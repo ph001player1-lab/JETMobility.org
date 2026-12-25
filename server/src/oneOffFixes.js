@@ -23,7 +23,7 @@ import { gameRole } from './game.js';
 import { cleanAvatar } from './avatars.js';
 import { setRequestSender } from './staffSender.js';
 import { forgetBotQuestions, glueOldRepeats, reparseBlocks, restoreContacts, setContactData, setRecord } from './journal/journal.js';
-import { parseMessage } from './journal/parse.js';
+import { parseMessage, PORTAL_TAG } from './journal/parse.js';
 import { digits } from './util.js';
 import fs from 'node:fs';
 import { invalidateStatuses, statusHistories, closeHiddenRent, clearStatusFix, setStatusFix, setEventWa, addCheck, addStatusEvent, addPastRent } from './vehicleStatus.js';
@@ -1701,9 +1701,45 @@ export async function swapBookings558() {
   console.log(`One-off: bookings with vehicle changes — ${done.join(', ') || 'nothing'}`);
 }
 
+/**
+ * Номер операции портала — не госномер (решение владельца 25.12). Сообщения, которые портал отправил в группу сам,
+ * кончаются меткой «[portal #51 · JM-… · Имя]», и разбор принимал 51 за вторую машину. Убираем такие номера из
+ * прочитанного — только те, которых в самом тексте отчёта нет. Остальное в записях не меняется.
+ */
+export async function portalTagPlates568() {
+  const FLAG = 'fix:portal-tag-plates-568';
+  if (db.getSetting(FLAG)) return;
+  const rows = db.raw.prepare("SELECT * FROM wa_messages WHERE instr(COALESCE(text, ''), '[portal #') > 0").all();
+  let n = 0;
+  for (const row of rows) {
+    const tags = new Set((row.text.match(PORTAL_TAG) || []).map((t) => t.match(/\d+/)[0]));
+    const data = JSON.parse(row.data || '{}');
+    if (!tags.size || !Array.isArray(data.plates)) continue;
+    const real = new Set((parseMessage(row.text, new Date(row.ts)).plates || []).map((p) => String(p.plate)));
+    const wrong = (plate) => tags.has(String(plate)) && !real.has(String(plate));
+    if (!data.plates.some((p) => wrong(p.plate))) continue;
+    data.plates = data.plates.filter((p) => !wrong(p.plate));
+    if (data.fields?.blocks) {
+      data.fields.blocks = data.fields.blocks.filter((b) => !wrong(b.plate));
+      if (!data.fields.blocks.length) delete data.fields.blocks;
+    }
+    setRecord(row.id, { kind: row.kind, status: row.status, data, editedBy: row.edited_by, editedAt: row.edited_at });
+    n += 1;
+  }
+  if (n) {
+    const { invalidateFleet } = await import('./fleet.js');
+    invalidateFleet();
+    invalidateStatuses();
+    (await import('./deals.js')).invalidateDeals();
+    (await import('./dashboard.js')).resetProblemsCache();
+  }
+  db.setSetting(FLAG, `done ${new Date().toISOString()}: ${n}`);
+  console.log(`One-off: portal operation numbers read as plates — ${n} messages cleaned`);
+}
+
 const FIXES = [fixRequest47, mergeRequests48to50, presetAvatars, markRequest83Staff, glueRepeats, fixAnalystIssued, closeTestRequest82, fixPlate9534,
   fixBooking4039Parts, fixJolionPeak, rereadMultiBlockReports, adsAgentSource, agentCommission10, markRent198Agent, mergeAgentDuplicates75,
-  fixAgentAdvance5257, markPartners434, linkAgentMarks437, reapplyBookingAnswers440, fixBooking3961Moved, restoreContacts475, fixTwoOrders479, fixOldTwoOrders483, archiveMoneyRequests484, fixSwap486, rereadReports488, forgetBotQuestions489, provenReports494, investorsFromNovember499, delivery1367Euro499, rental3961ToRequest107, reportQuestions514, aiLimit100, booking1788Note519, rent744November525, splitRent276On527, returnFiveRents528, sharedCabinet544, investorStart546, inventoryQuestion550, stockCheck554, swapBookings558];
+  fixAgentAdvance5257, markPartners434, linkAgentMarks437, reapplyBookingAnswers440, fixBooking3961Moved, restoreContacts475, fixTwoOrders479, fixOldTwoOrders483, archiveMoneyRequests484, fixSwap486, rereadReports488, forgetBotQuestions489, provenReports494, investorsFromNovember499, delivery1367Euro499, rental3961ToRequest107, reportQuestions514, aiLimit100, booking1788Note519, rent744November525, splitRent276On527, returnFiveRents528, sharedCabinet544, investorStart546, inventoryQuestion550, stockCheck554, swapBookings558, portalTagPlates568];
 export const _oneOffFixes = FIXES;
 
 export function startOneOffFixes() {

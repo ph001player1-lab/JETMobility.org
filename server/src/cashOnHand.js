@@ -309,7 +309,7 @@ function build(rates, fromIso) {
     if (c.out > 0) payouts.push({ ...base, conf: [], thb: c.out, dep: c.out, left: c.out });
   }
 
-  const { byPortal } = twinMap();
+  const { byPortal, issueByDesk } = twinMap();
   const desk = [];
   for (const m of q().moves.all(fromIso)) {
     const person = who.ofEmail(m.by_email, m.by_name);
@@ -330,7 +330,8 @@ function build(rates, fromIso) {
   }
   receipts.sort((a, b) => a.at - b.at);
   payouts.sort((a, b) => a.at - b.at);
-  match(receipts, desk.filter((e) => e.dir === 'in'), byPortal);
+  // Выдачу оформили в портале, бухгалтер внесла те же деньги — уже сопоставлено (issueTwins)
+  match(receipts, desk.filter((e) => e.dir === 'in'), new Map([...byPortal, ...issueByDesk]));
   match(payouts, desk.filter((e) => e.dir === 'out' && (e.category === 'deposit' || ['deposit_refund', 'booking_refund'].includes(e.kind))), null);
   // Предоплата вошла в сумму выдачи («Received 910 usd» — вся аренда вместе с ней): это те же деньги
   for (const r of receipts) {

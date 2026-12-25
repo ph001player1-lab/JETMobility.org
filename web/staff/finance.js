@@ -1579,6 +1579,8 @@
         if (o.moneyOut) parts.push(`${trRu('возвращено')} ${baht(o.moneyOut)}`);
         // Отчёт о возврате, а залог записала бухгалтер: сумма — в её записи
         if (o.twin?.part === 'returned') parts.push(`${trRu('возврат залога')} ${baht(o.twin.thb)} — ${trRu('посчитан по записи бухгалтера')}`);
+        // Выдача в портале, деньги которой внесла и бухгалтер: суммы — в её записях
+        else if (o.twin?.part === 'issue') parts.push(`${trRu('выдача в портале')} ${baht(o.twin.own)} — ${trRu('посчитана по записям бухгалтера')}`);
         // Запись портала, которая подтверждает отчёт группы: деньги посчитаны по отчёту
         else if (o.twin && !parts.length) parts.push(`${baht(o.twin.thb)} — ${trRu('подтверждает отчёт группы')} (${twinPart(o.twin.part)})`);
         else if (o.twin) parts.push(trRu('подтверждает отчёт группы'));
@@ -1602,7 +1604,7 @@
       rent: 'аренда', deposit: 'залог', revenue: 'выручка', in: 'весь приход', prepaid: 'предоплата', booking_received: 'предоплата',
       extras: 'допы', total: 'весь отчёт', net: 'отчёт без залога', received: 'получено', other: 'прочее', rent_delivery: 'аренда с доставкой',
       extension: 'продление', extra_received: 'доплата', delivery: 'доставка', pickup_fee: 'забор', helmet_fee: 'шлемы', box: 'бокс',
-      child_seat: 'детское кресло', overtime: 'переработка', fuel_fee: 'бензин', returned: 'возврат залога'
+      child_seat: 'детское кресло', overtime: 'переработка', fuel_fee: 'бензин', returned: 'возврат залога', issue: 'выдача в портале'
     };
     const TWIN_SRC = { rule: 'само', analyst: 'Аналитик', human: 'вручную' };
     const twinPart = (p) => trRu(TWIN_PART[p] || 'часть отчёта');
@@ -1630,7 +1632,7 @@
         html += `<details class="fin-glued"${st.gluedOpen ? ' open' : ''} data-fin-glued><summary>✓ <b>${trRu('Склеено:')} ${d.gluedCount}</b> · ${esc(baht(d.gluedSum))} —
           ${trRu('одни и те же деньги в записи бухгалтера и в отчёте группы, посчитаны один раз')}</summary>
           <ul>${glued.map((x) => `<li><span class="plate">#${esc(x.plate)}</span> ${esc(baht(x.thb))} (${esc(twinPart(x.part))}${x.partThb && Math.abs(x.partThb - x.thb) > 1 ? ` ${esc(baht(x.partThb))}` : ''})
-            · ${trRu('в портале:')} ${esc(x.portalBy || '—')}, ${esc(when(x.portalAt))} · ${x.viaPortal ? trRu('возврат оформил(а):') : trRu('в группе:')} ${esc(x.author || '—')}, ${esc(when(x.at))}
+            · ${trRu('в портале:')} ${esc(x.portalBy || '—')}, ${esc(when(x.portalAt))} · ${x.viaPortal ? trRu(x.part === 'issue' ? 'выдачу оформил(а):' : 'возврат оформил(а):') : trRu('в группе:')} ${esc(x.author || '—')}, ${esc(when(x.at))}
             <span class="pill">${esc(trRu(TWIN_SRC[x.src] || x.src))}</span>${x.approx ? ` <span class="pill">${trRu('≈ сумма отличается')}</span>` : ''}
             ${can ? ` ${twinBtn('apart', x, 'Это разные деньги', true)}` : ''}</li>`).join('')}</ul>${more}${list.length ? '' : msg}</details>`;
       } else if (!list.length && msg) html += msg;

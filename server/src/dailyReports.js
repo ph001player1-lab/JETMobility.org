@@ -31,6 +31,7 @@ import { chatForRequest } from './botChats.js';
 import { opsBetween } from './opsRegistry.js';
 import { payCategoryName } from './payCategories.js';
 import { getPortalSnapshot } from './fleet.js';
+import { twinMap } from './moneyTwins.js';
 import { bookingOutlook } from './dashboard.js';
 import { listVehicles } from './fleetStore.js';
 import { isSold } from './sold.js';
@@ -69,8 +70,7 @@ const q = {
     FROM bot_messages m JOIN bot_chats c ON c.chat_key = m.chat_key
     WHERE m.who = 'client' AND m.at >= ? AND m.at < ? GROUP BY m.chat_key ORDER BY last_at`),
   refVisits: db.raw.prepare('SELECT COALESCE(SUM(n), 0) n FROM marketing_visits WHERE day >= ? AND day <= ?'),
-  money: db.raw.prepare(`SELECT dir, kind, category, SUM(thb) thb FROM cash_moves WHERE deleted_at IS NULL AND at >= ? AND at < ?
-    GROUP BY dir, kind, category`),
+  money: db.raw.prepare('SELECT id, dir, kind, category, thb FROM cash_moves WHERE deleted_at IS NULL AND at >= ? AND at < ?'),
   jobs: db.raw.prepare('SELECT stage, stage_at, created_at FROM service_jobs')
 };
 
@@ -268,10 +268,13 @@ function collectSales(win, requests, ops) {
   const moneyIn = new Map();
   let deposits = 0;
   let refunds = 0;
+  // Выдачу или возврат оформил сотрудник, а бухгалтер внесла те же деньги — один раз, по её записи (moneyTwins.js)
+  const { deskByIssue, outLeft } = twinMap();
   for (const m of q.money.all(fromIso, toIso)) {
+    if (deskByIssue.has(m.id)) continue;
     if (m.dir === 'in' && m.category === 'deposit') deposits += m.thb;
     else if (m.dir === 'in') inc(moneyIn, m.category, m.thb);
-    if (m.dir === 'out' && m.kind === 'deposit_refund') refunds += m.thb;
+    if (m.dir === 'out' && m.kind === 'deposit_refund') refunds += outLeft.get(`pm${m.id}`) ?? m.thb;
   }
   return {
     leads: requests.filter((r) => r.kind !== 'question').length,

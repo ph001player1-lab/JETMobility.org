@@ -27,7 +27,7 @@ import { cashbookMeta, cashbookRows, PURPOSE_GROUP } from './cashbook.js';
 import { itPaymentsBetween } from './itSettings.js';
 import { portalExpensesBetween, portalMoneyRows } from './operations.js';
 import { portalBookingForecast } from './opsRegistry.js';
-import { withoutPaidRefund, sameDeposit, countedPortalRows, twinMap, twinDecision } from './moneyTwins.js';
+import { withoutPaidRefund, withoutDeskIssue, sameDeposit, countedPortalRows, twinMap, twinDecision } from './moneyTwins.js';
 import { canonKey } from './plateAlias.js';
 import { investorProfitByDay } from './investor.js';
 import { separateIds, separateStamp } from './prepaySeparate.js';
@@ -928,7 +928,7 @@ export function moneyRowsBetween(fromMs, untilMs) {
     SELECT id, ts, kind, author, author_name, text, data FROM wa_messages
     WHERE kind IN (${MONEY_KINDS.map(() => '?').join(',')}) AND status != 'ignored' AND ts >= ? AND ts < ? AND instr(COALESCE(text, ''), '[portal ') = 0
     ORDER BY ts`).all(...MONEY_KINDS, isoOf(fromMs), isoOf(untilMs))),
-  ...portalMoneyRows().filter((r) => r.at >= fromMs && r.at < untilMs)].sort((x, y) => x.at - y.at);
+  ...portalMoneyRows().filter((r) => r.at >= fromMs && r.at < untilMs).map(withoutDeskIssue)].sort((x, y) => x.at - y.at);
 }
 
 /** Одно и то же имя (кто внёс в портал и кто принял по отчёту) — без регистра и пробелов */
@@ -1166,6 +1166,16 @@ export async function financeReport({ from, to }, now = Date.now(), { clientsVis
         if (tAt >= start && tAt < end) h.handed += x;
       }
     }
+    // Выдачу оформил сотрудник в портале, а бухгалтер внесла эти деньги в кассу: у сотрудника они сданы
+    const deskPaid = row.portal ? twins.deskByIssue.get(Number(String(row.id).slice(2))) : null;
+    if (deskPaid?.some((t) => t.cash) && m.cashIn && !isOwner(cashHolder) && !sameName(deskPaid[0].by, cashHolder)) {
+      const tAt = Math.max(at, ...deskPaid.map((t) => Date.parse(t.at)));
+      if (tAt <= now) {
+        const h = holder(cashHolder);
+        h.events.push([tAt, -m.cashIn]);
+        if (tAt >= start && tAt < end) h.handed += m.cashIn;
+      }
+    }
     // Удержано из залога: залог (из отчёта о возврате или из выдачи) минус возвращённое
     // Возврат, записанный и в группе, и бухгалтером, — один раз, по отчёту: в нём обе машины и весь залог
     const paidRefund = row.portal ? twins.outByPortal.get(Number(String(row.id).slice(2))) : null;
@@ -1193,7 +1203,10 @@ export async function financeReport({ from, to }, now = Date.now(), { clientsVis
       recOps.push({ id: row.id, at, kind: row.kind, author: who(row), plates: m.plates.map((p) => p.plate), rent: m.rent, extras: m.extras, prepaid, deposit: m.deposit, out: m.moneyOutAll ?? m.moneyOut, shares: m.shares });
     }
     const refunds = twins.outByGroup.get(String(row.id));
-    const twinOut = row.twin ? { twin: { groupId: row.twin.groupId, part: row.twin.part, src: row.twin.src, thb: row.twin.thb } }
+    const byIssue = row.portal ? twins.issueByDesk.get(Number(String(row.id).slice(2))) : null;
+    // Выдача в портале, деньги которой внесла бухгалтер: сумма — в её записях
+    const twinOut = row.twin?.part === 'issue' ? { twin: row.twin }
+      : row.twin ? { twin: { groupId: row.twin.groupId, part: row.twin.part, src: row.twin.src, thb: row.twin.thb } }
       // Отчёт о возврате, залог из которого записала бухгалтер: сумма — в её записи
       : refunds ? { twin: { portalId: refunds[0].portalId, part: 'returned', src: refunds[0].src, thb: round(refunds.reduce((s, t) => s + t.thb, 0)), by: refunds[0].by } } : {};
     if (!m.revenue && !m.moneyIn && !m.moneyOut && !m.deposit && !prepaid) {
@@ -1260,7 +1273,8 @@ export async function financeReport({ from, to }, now = Date.now(), { clientsVis
       // «✓ подтверждено»: записи портала (бухгалтер по чекам) с теми же деньгами
       // или отчёт группы о возврате залога, который записала бухгалтер
       confirmed: confirmed ? confirmed.map((t) => ({ portalId: t.portalId, by: t.by, thb: t.thb, method: t.method, part: t.part, at: t.at, src: t.src }))
-        : paidRefund ? [{ groupId: paidRefund.groupId, by: who(paidRefund.groupBy), thb: paidRefund.groupThb, method: paidRefund.method, part: 'returned', at: paidRefund.groupAt, src: paidRefund.src }] : undefined,
+        : paidRefund ? [{ groupId: paidRefund.groupId, by: who(paidRefund.groupBy), thb: paidRefund.groupThb, method: paidRefund.method, part: 'returned', at: paidRefund.groupAt, src: paidRefund.src }]
+          : byIssue ? [{ groupId: byIssue.groupId, by: who(byIssue.groupBy), thb: byIssue.groupThb, method: byIssue.method, part: 'issue', at: byIssue.groupAt, src: byIssue.src }] : undefined,
       ...twinOut
     });
   }
@@ -1331,12 +1345,12 @@ export async function financeReport({ from, to }, now = Date.now(), { clientsVis
     glued.push({ portalId: t.portalId, groupId: t.groupId, plate: t.plate, thb: t.thb, part: t.part, src: t.src, approx: Boolean(t.approx), method: t.method,
       portalAt: t.at, portalBy: t.by, at: t.groupAt, groupKind: t.groupKind, author: g ? who(g) : null, partThb: g ? round(partThb(g.m, t.part)) : null });
   }
-  // Возвраты залога: посчитана запись бухгалтера, отчёт группы — подтверждение
-  for (const t of twins.outByPortal.values()) {
+  // Возвраты залога и выдачи в портале: посчитана запись бухгалтера, отчёт или выдача — подтверждение
+  for (const t of [...twins.outByPortal.values(), ...twins.issueByDesk.values()]) {
     const pAt = Date.parse(t.at);
     const gAt = Date.parse(t.groupAt);
     if (!((pAt >= start && pAt < end) || (gAt >= start && gAt < end))) continue;
-    glued.push({ portalId: t.portalId, groupId: t.groupId, plate: t.plate, thb: t.thb, part: t.part, src: t.src, approx: Math.abs(t.thb - t.groupThb) > 1, method: t.method,
+    glued.push({ portalId: t.portalId, groupId: t.groupId, plate: t.plate, thb: t.thb, part: t.part, src: t.src, approx: t.approx ?? Math.abs(t.thb - t.groupThb) > 1, method: t.method,
       portalAt: t.at, portalBy: t.by, at: t.groupAt, groupKind: t.groupKind, author: who(t.groupBy), partThb: t.groupThb, viaPortal: t.groupId.startsWith('pm') || undefined });
   }
   glued.sort((a, b) => String(b.at).localeCompare(String(a.at)));

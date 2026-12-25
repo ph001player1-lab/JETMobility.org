@@ -29,14 +29,17 @@ const expenseStmt = () => expenseRows || (expenseRows = db.raw.prepare('SELECT *
 export function vehiclePayments(v) {
   const key = plateKey(v.plate);
   const items = [];
-  const { byPortal } = twinMap();
+  const { byPortal, deskByIssue, issueByDesk } = twinMap();
   for (const m of activeMoves()) {
     if (m.vehicle_id !== v.id && plateKey(m.plate) !== key) continue;
     // Запись бухгалтера, которую подтверждает отчёт группы: показываем отметкой, в суммы не идёт (twin.counted)
     const t = byPortal.get(m.id);
+    // Выдача в портале, деньги которой внесла бухгалтер: в суммы идут её записи
+    const paid = deskByIssue.get(m.id);
     items.push({ at: m.at, src: 'portal', kind: m.kind, category: m.category, thb: m.dir === 'in' ? m.thb : -m.thb, method: m.method, who: m.by_name || m.by_email, note: m.note || '',
       moveId: m.id, opId: m.op_id || null, eventId: m.event_id || null, contractId: m.contract_id || null,
-      ...(t ? { twin: { groupId: t.groupId, part: t.part, src: t.src, counted: Boolean(t.cover.moneyIn) } } : {}) });
+      ...(t ? { twin: { groupId: t.groupId, part: t.part, src: t.src, counted: Boolean(t.cover.moneyIn) } } : {}),
+      ...(paid ? { twin: { portalId: paid[0].portalId, part: 'issue', src: paid[0].src, counted: true } } : {}), ...(issueByDesk.has(m.id) ? { viaIssue: true } : {}) });
   }
   for (const e of expenseStmt().all(v.id, v.plate)) {
     items.push({ at: e.created_at, day: e.date, src: 'expense', kind: 'expense', category: e.category, thb: -e.thb, method: e.method, who: e.by_name || e.by_email, note: [e.vendor, e.note].filter(Boolean).join(' — '), expenseId: e.id });

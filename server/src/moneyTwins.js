@@ -20,6 +20,9 @@
  * Залог бывает записан частями: отчёт о выдаче двух машин — один, а бухгалтер вносит залог за каждую
  * («500 usd + 40,000 rub» → четыре записи). Части сравниваем по валютам (depositParts).
  *
+ * Выдача, оформленная в портале: деньги записал сотрудник, а бухгалтер внесла их ещё раз своим приходом.
+ * Считаем записи бухгалтера (решение владельца 25.12), выдача их подтверждает: deskByIssue, issueByDesk (issueTwins).
+ *
  * Возврат залога — наоборот: считаем запись бухгалтера (решение владельца 25.12), а отчёт группы
  * о том же возврате её подтверждает. Один и тот же залог 200 $ в группе и у бухгалтера выходил разной
  * суммой в батах, и сверка складывала оба. Отдельные карты: outByPortal, outByGroup (см. refundTwins).
@@ -177,7 +180,7 @@ function buildMap() {
   const byPortal = new Map();
   const byGroup = new Map();
   const groups = new Map();
-  if (!portal.length && !refunds.length) return { byPortal, byGroup, groups, ...NO_REFUNDS };
+  if (!portal.length && !refunds.length) return { byPortal, byGroup, groups, ...NO_ISSUES, ...NO_REFUNDS };
   const times = [...portal, ...refunds].map((r) => r.at);
   const from = Math.min(...times) - (LATE_DAYS + 1) * DAY_MS;
   const to = Math.max(...times) + (LATE_DAYS + 1) * DAY_MS;
@@ -243,7 +246,7 @@ function buildMap() {
 
   // 3. Залог по частям: за каждую машину отчёта и в каждой валюте отдельно
   depositParts({ portal, portalById, rows, apart, byPortal, byGroup, usedOf, add });
-  return { byPortal, byGroup, groups, ...refundTwins(refunds, outs, decisions, apart, { from, to }) };
+  return { byPortal, byGroup, groups, ...issueTwins(portal, apart, byPortal), ...refundTwins(refunds, outs, decisions, apart, { from, to }) };
 }
 
 /**
@@ -301,6 +304,91 @@ function depositParts({ portal, portalById, rows, apart, byPortal, byGroup, used
   }
 }
 
+/* ------------------------------------------------------------ Выдача в портале и приход бухгалтера */
+
+const NO_ISSUES = { deskByIssue: new Map(), issueByDesk: new Map() };
+// Аренда в договоре и у бухгалтера расходится не больше чем на столько (13 470 и 12 630 + 500) — это одни деньги
+const ISSUE_TOL = 0.15;
+// Сколько записей бухгалтера перебираем для одной выдачи (аренда, доставка, шлемы…)
+const ISSUE_ROWS = 6;
+
+/** Почта бухгалтеров: их записи — касса */
+const deskEmails = () => new Set(q().finance.all().map((x) => x.email));
+
+/**
+ * Выдача по договору в портале (аренда 13 470, залог 15 000) и приход, который о ней же внесла
+ * бухгалтер (аренда 12 630 + доставка 500). Та же машина, ±1 день; аренда с услугами — сочетание её записей,
+ * ближайшее по сумме (до 15 %), залог — та же сумма в той же валюте (или разница только в курсе).
+ * → { deskByIssue: Map(id строки выдачи → [twin]), issueByDesk: Map(id записи бухгалтера → twin) }
+ */
+function issueTwins(portal, apart, byPortal) {
+  const free = portal.filter((r) => !byPortal.has(pmId(r)));
+  const issues = free.filter((r) => r.op === 'issue');
+  if (!issues.length) return NO_ISSUES;
+  const finance = deskEmails();
+  const desk = free.filter((r) => r.op === 'income' && finance.has(String(r.email || '').toLowerCase()));
+  if (!desk.length) return NO_ISSUES;
+  // Одна выдача — одна или несколько строк: аренда с услугами вместе, залог отдельно
+  const packs = new Map();
+  for (const r of issues) {
+    const key = [r.contractId || '', r.eventId || '', digits(r.m.plates[0].plate), r.m.deposit > 0 ? `deposit:${pmId(r)}` : 'rent'].join('|');
+    (packs.get(key) || packs.set(key, []).get(key)).push(r);
+  }
+  const cands = [];
+  for (const rows of packs.values()) {
+    const [first] = rows;
+    const plate = digits(first.m.plates[0].plate);
+    const deposit = first.m.deposit > 0;
+    const sum = rows.reduce((s, r) => s + r.m.moneyIn, 0);
+    const days = (e) => Math.abs(dayNum(first.at) - dayNum(e.at));
+    const near = desk.filter((e) => digits(e.m.plates[0].plate) === plate && e.m.deposit > 0 === deposit && days(e) <= NEAR_DAYS
+      && !rows.some((r) => apart.has(`${pmId(e)}|pm${pmId(r)}`)))
+      .sort((a, b) => days(a) - days(b) || Math.abs(a.at - first.at) - Math.abs(b.at - first.at)).slice(0, ISSUE_ROWS);
+    const push = (list, diff) => cands.push({ rows, list, sum, diff, dd: Math.max(...list.map(days)) });
+    if (deposit) {
+      const mine = first.m.inCur[0];
+      for (const e of near) {
+        const [c] = e.m.inCur;
+        if (!c || !mine) continue;
+        if (c.currency === mine.currency ? Math.abs(c.amount - mine.amount) <= 1 : sameDeposit(sum, e.m.moneyIn)) push([e], Math.abs(e.m.moneyIn - sum));
+      }
+      continue;
+    }
+    const rent = rows.some((r) => r.m.rent > 0);
+    for (let mask = 1; mask < 2 ** near.length; mask += 1) {
+      const list = near.filter((_, i) => mask >> i & 1);
+      const diff = Math.abs(list.reduce((s, e) => s + e.m.moneyIn, 0) - sum);
+      if (diff <= sum * ISSUE_TOL && (!rent || list.some((e) => e.m.rent > 0))) push(list, diff);
+    }
+  }
+  cands.sort((a, b) => a.dd - b.dd || a.diff - b.diff || a.list.length - b.list.length);
+  const deskByIssue = new Map();
+  const issueByDesk = new Map();
+  for (const { rows, list, sum, diff } of cands) {
+    if (deskByIssue.has(pmId(rows[0])) || list.some((e) => issueByDesk.has(pmId(e)))) continue;
+    const [first] = rows;
+    const twins = list.map((e) => ({
+      portalId: pmId(e), groupId: `pm${pmId(first)}`, part: 'issue', thb: round(e.m.moneyIn), groupThb: round(sum), approx: diff > 1, src: 'rule', by: e.author || null,
+      at: e.ts, groupAt: first.ts, groupKind: 'issue', groupBy: { author: first.author, author_name: first.author_name || null },
+      plate: e.m.plates[0].plate, cash: e.m.cashIn > 0, method: e.m.cashLike ? 'cash' : 'transfer'
+    }));
+    for (const r of rows) deskByIssue.set(pmId(r), twins);
+    for (const t of twins) issueByDesk.set(t.portalId, t);
+  }
+  return { deskByIssue, issueByDesk };
+}
+
+/**
+ * Строка выдачи, деньги которой внесла и бухгалтер: из сумм убираем, считаем по её записям. Наличные (cashIn)
+ * остаются у того, кто их взял, — пока не сдал. Остальные строки — без изменений.
+ */
+export function withoutDeskIssue(r) {
+  const paid = r.op === 'issue' && twinMap().deskByIssue.get(pmId(r));
+  if (!paid) return r;
+  return { ...r, m: { ...r.m, moneyIn: 0, revenue: 0, rent: 0, extras: 0, deposit: 0 },
+    twin: { portalId: paid[0].portalId, part: 'issue', src: paid[0].src, by: paid[0].by, thb: paid.reduce((s, t) => s + t.thb, 0), own: round(r.m.moneyIn) } };
+}
+
 /* ------------------------------------------------------------ Возврат залога */
 
 const NO_REFUNDS = { outByPortal: new Map(), outByGroup: new Map(), outLeft: new Map() };
@@ -329,7 +417,7 @@ function refundDay(g) {
  */
 function refundTwins(refunds, outs, decisions, apart, { from, to }) {
   if (!refunds.length) return NO_REFUNDS;
-  const finance = new Set(q().finance.all().map((x) => x.email));
+  const finance = deskEmails();
   const isDesk = (r) => finance.has(String(r.email || '').toLowerCase());
   // Возврат, который сотрудник оформил в портале сам, — такой же отчёт, как в группе (id «pm…»)
   const reports = [...outs, ...refunds.filter((r) => !isDesk(r)).map((r) => ({ ...r, plates: [digits(r.m.plates[0].plate)] }))];
@@ -462,7 +550,7 @@ export function countedPortalRows() {
   return portalMoneyRows().map((r) => {
     if (r.m.moneyOut) return { ...r, m: withoutPaidRefund(r.id, r.m) };
     const t = byPortal.get(Number(String(r.id).slice(2)));
-    if (!t) return r;
+    if (!t) return withoutDeskIssue(r);
     const m = { ...r.m };
     // Приход — по отчёту группы; наличные остаются у того, кто внёс в портал (cashIn не трогаем)
     if (t.cover.moneyIn) m.moneyIn = 0;
@@ -507,7 +595,7 @@ const WHOLE_CUR_TOL = 0.15;
 export function nearTwins(fromMs) {
   const map = twinMap();
   const portal = portalMoneyRows().filter((r) => r.at >= fromMs && r.m.moneyIn > 0 && r.m.plates.length && digits(r.m.plates[0].plate)
-    && !map.byPortal.has(Number(String(r.id).slice(2))));
+    && !map.byPortal.has(pmId(r)) && !map.deskByIssue.has(pmId(r)) && !map.issueByDesk.has(pmId(r)));
   if (!portal.length) return [];
   const apart = new Set(q().decisions.all().filter((d) => d.state === 'apart').map((d) => `${d.portal_id}|${d.group_id}`));
   const raw = new Map(db.raw.prepare(`SELECT id, amount, currency FROM cash_moves WHERE id IN (${portal.map(() => '?').join(',')})`)

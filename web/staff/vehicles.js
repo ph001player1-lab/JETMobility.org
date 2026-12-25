@@ -739,6 +739,8 @@
       return `<details class="vh-hist vh-pay" data-vh-pay="${car.vehicleId}"${p?.open ? ' open' : ''}>
         <summary>💰 ${esc(t('fpl.payTitle'))}</summary><div data-vh-paylist>${payList(car.vehicleId)}</div></details>`;
     }
+    // Те же деньги записаны ещё раз — кем и что посчитано
+    const TWIN_NOTE = { returned: 'fpl.twinOut', issue: 'fpl.twinIssue' };
     const PAY_KIND = { booking: 'fpl.pk.booking', booking_refund: 'fpl.pk.booking_refund', issue: 'fpl.pk.issue', extension: 'fpl.pk.extension', income: 'fpl.pk.income',
       deposit_refund: 'fpl.pk.deposit_refund', return_extra: 'fpl.pk.return_extra', expense: 'fpl.pk.expense', payment: 'fpl.pk.payment', return: 'fpl.pk.return', changed: 'fpl.pk.changed' };
     function payList(id) {
@@ -749,7 +751,7 @@
       return `<p class="muted jr-small">${esc(t('fpl.paySum', { in: ctx.money(d.in), out: ctx.money(-d.out) }))}</p>
         <ol class="vh-paylist">${d.items.map((x) => `<li><span class="${x.thb < 0 ? 'vh-pay--out' : 'vh-pay--in'}">${x.thb < 0 ? '−' : '+'}${esc(ctx.money(Math.abs(x.thb)))}</span>
           <b>${esc(t(PAY_KIND[x.kind] || 'fpl.pk.payment'))}${x.category === 'deposit' ? ` · ${esc(t('fpl.deposit'))}` : ''}</b>
-          <span class="muted jr-small">${esc(ctx.dateTime(x.at))} · ${esc(t(x.src === 'group' ? 'fpl.src.group' : x.src === 'expense' ? 'fpl.src.expense' : 'fpl.src.portal'))}${x.who ? ` · ${esc(x.who)}` : ''}${x.method ? ` · ${esc(t(`op.pay.${x.method}`))}` : ''}${x.note ? ` · ${esc(x.note)}` : ''}${x.twin ? ` · ✓ ${esc(t(x.twin.part === 'returned' ? 'fpl.twinOut' : 'fpl.twin'))}` : ''}</span></li>`).join('')}</ol>`;
+          <span class="muted jr-small">${esc(ctx.dateTime(x.at))} · ${esc(t(x.src === 'group' ? 'fpl.src.group' : x.src === 'expense' ? 'fpl.src.expense' : 'fpl.src.portal'))}${x.who ? ` · ${esc(x.who)}` : ''}${x.method ? ` · ${esc(t(`op.pay.${x.method}`))}` : ''}${x.note ? ` · ${esc(x.note)}` : ''}${x.twin ? ` · ✓ ${esc(t(TWIN_NOTE[x.twin.part] || 'fpl.twin'))}` : ''}</span></li>`).join('')}</ol>`;
     }
     async function loadPays(box) {
       const id = Number(box.dataset.vhPay);

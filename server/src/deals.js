@@ -613,7 +613,8 @@ function moneySum(c, items, contract, bookingTotal) {
     // Долг по договору: сумма минус оплаты аренды по договору и предоплата брони (если её платили не по договору).
     // Договор из отчёта группы (выдан не в портале): деньги записаны отчётами группы, а не по договору — долг не считаем
     if (m.total && !(d.source === 'group' && !contract.issued)) {
-      const byContract = items.filter((x) => x.src === 'portal' && x.contractId === contract.id && x.category === 'rent' && x.thb > 0);
+      // Приход бухгалтера о той же выдаче (viaIssue) — не вторая оплата
+      const byContract = items.filter((x) => x.src === 'portal' && x.contractId === contract.id && x.category === 'rent' && x.thb > 0 && !x.viaIssue);
       const prepaidOutside = byContract.some((x) => x.kind === 'booking') ? 0 : Number(d.prepaid) || 0;
       const paid = byContract.reduce((s, x) => s + x.thb, 0) + prepaidOutside;
       m.paidRent = Math.round(paid);

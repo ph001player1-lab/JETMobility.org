@@ -69,6 +69,8 @@ const MONEY_LABELS = [
 
 // Подпись вопросов Аналитика в конце сообщения (MARK в analystQuestions.js)
 const ANALYST_ASK = /\[portal #an\d+\]\s*$/;
+// Метка сообщений, которые портал отправил сам: «[portal #51 · JM-… · Имя]». 51 — номер операции, а не машины
+export const PORTAL_TAG = /\[portal #(?:op)?\d+[^\]\n]*\]/gi;
 
 const clean = (text) => plainText(text)
   .replace(/<(image|video|audio|sticker|document|gif) omitted>|<attached:[^>]*>|<album message>|<unknown message>|<this message was edited>/gi, '')
@@ -494,7 +496,7 @@ export function parseMessage(text, ref = new Date()) {
  * knownKind — вид отчёта, если первую строку правила не поняли, а словарь её знает.
  */
 export function parsePlain(text, ref = new Date(), knownKind = null) {
-  const body = clean(text);
+  const body = clean(text).replace(PORTAL_TAG, '').trim();
   // Фото или видео без подписи — их привяжем к отчёту, на который ответили
   if (!body) return { kind: 'media', status: 'ok', plates: [], fields: {} };
   // Вопрос самого Аналитика («🔎 Booking … Reply with the plate (#1234)») — не отчёт

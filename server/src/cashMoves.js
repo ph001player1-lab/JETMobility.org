@@ -116,6 +116,8 @@ export function portalMoneyRows() {
     return {
       id: `pm${r.id}`, ts: r.at, at, portal: true, kind: inn || back ? (r.kind === 'extension' ? 'extension' : 'payment') : 'return',
       author: r.by_name || r.by_email, author_name: r.by_name || r.by_email, email: r.by_email || null, text: '', data: '{}',
+      // Откуда запись: выдача по договору ('issue'), приход бухгалтера ('income')… — см. issueTwins в moneyTwins.js
+      op: r.kind, contractId: r.contract_id || null, eventId: r.event_id || null,
       // Статья и сумма записи (как внесли) — для денег одной машины (vehicleMoney.js)
       category: r.category, note: r.note || '', gross: inn ? r.thb : -r.thb,
       m: {
