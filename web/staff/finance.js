@@ -36,8 +36,10 @@
   // Журнал денег: метка строки (есть в обоих чатах, только в одном…)
   const J_STATUS = {
     ok: [trRu('✓ есть в обоих'), 'fin-ok'], diff: [trRu('≠ суммы разные'), 'fin-less'], only_group: [trRu('⚠ только в группе'), 'fin-less'], only_acc: [trRu('⚠ только у бухгалтера'), 'fin-less'],
-    other_day: [trRu('↔ соседним днём'), 'fin-ok'], typo: [trRu('≈ опечатка в номере?'), 'fin-less'], info: [trRu('ℹ не выручка'), 'fin-ok'], no_report: [trRu('отчёта бухгалтера нет'), 'fin-ok']
+    other_day: [trRu('↔ другим днём'), 'fin-ok'], typo: [trRu('≈ опечатка в номере?'), 'fin-less'], info: [trRu('ℹ не выручка'), 'fin-ok'], off_cash: [trRu('↗ не через кассу'), 'fin-ok'], no_report: [trRu('отчёта бухгалтера нет'), 'fin-ok']
   };
+  // Деньги мимо кассы бухгалтера: счёт, на который пришёл перевод (server/src/moneyWays.js)
+  const WAY_ACCOUNT = { alexey: trRu('Счёт Алексея'), company: trRu('Счёт компании'), unknown: trRu('Перевод, кому — не указано') };
   const J_BAD = new Set(['diff', 'only_group', 'only_acc', 'typo']);
   const RECON_SELF = {
     income_sum: (x) => `${trRu('Приход в отчёте не сходится: касса на начало + строки')} = ${x.expected}, ${trRu('в итоговой строке')} ${x.actual}.`,
@@ -352,6 +354,7 @@
         [trRu('Оплата за аренду'), s.rent, trRu('аренда и продления в отчётах о выдаче, продлении, оплате')],
         [trRu('Оплата за доп. услуги'), s.extras, trRu('доставка, шлемы, детское кресло, бокс, топливо, переработка')],
         [trRu('Предоплата за заявку/бронь'), s.prepaid, trRu('«Booking received» в бронях — войдёт в аренду при выдаче')],
+        ...(s.prepaidUsed ? [[trRu('Предоплата вошла в аренду при выдаче'), -s.prepaidUsed, trRu('эти деньги пришли раньше, при брони, — второй раз не считаем')]] : []),
         ...(s.sold ? [[trRu('Продажа техники'), s.sold, trRu('деньги пришли, но это не выручка от аренды')]] : []),
         ...(s.own ? [[trRu('Свои деньги со счёта в кассу'), s.own, trRu('перевод внутри компании — не выручка')]] : []),
         [trRu('Внесение залога'), d.deposits.taken, trRu('залоги в отчётах о выдаче')],
@@ -1072,10 +1075,27 @@
           return { key, accountant: a, portal: p, diff: a - p, ok: list.every((t) => t.ok) };
         });
       }
-      return `<h3 class="fin-rc__h">${esc(title)}</h3><div class="fin-totals">${rows.map((t) => `<div class="fin-total fin-total--${t.ok ? 'ok' : 'bad'}">
+      return `<h3 class="fin-rc__h">${esc(title)}</h3><p class="muted jr-small">${trRu('Выручка, предоплаты и залоги — только наличные, которые проходят через кассу бухгалтера. Переводы и долги — ниже, отдельно.')}</p><div class="fin-totals">${rows.map((t) => `<div class="fin-total fin-total--${t.ok ? 'ok' : 'bad'}">
         <span class="fin-total__k">${esc(RECON_KEYS[t.key] || t.key)}</span>
         <span class="jr-small">🟣 ${trRu('Бухгалтер')} <b>${esc(num(t.accountant))}</b> · 🟢 ${trRu('Портал')} <b>${esc(num(t.portal))}</b></span>
         <b class="fin-total__d">${t.ok ? trRu('✓ сходится') : `${trRu('разница')} ${esc(signed(t.diff))} ฿`}</b></div>`).join('')}</div>`;
+    }
+
+    /** Что в кассу бухгалтера не попадает: переводы по счетам, оплаченное при брони, долги клиентов */
+    function renderWays() {
+      const list = rc.mode === 'day' ? [dayState(rc.day).x].filter((x) => x?.ways) : rc.data.days.filter((x) => x.ways && x.day >= rc.from && x.day <= rc.to);
+      const all = (key) => list.flatMap((x) => x.ways[key].map((w) => ({ ...w, day: x.day })));
+      const sum = (l) => l.reduce((n, x) => n + x.thb, 0);
+      const line = (w) => `<li><span class="muted jr-small">${esc(day(w.day))}</span> ${esc(KIND[w.kind] || '')} ${plates(w.plates)} — <b>${esc(baht(w.thb))}</b>${w.amount && w.paid !== 'THB' ? ` <span class="muted jr-small">(${esc(num(w.amount))} ${esc(w.paid)})</span>` : ''}${w.who ? ` <span class="muted jr-small">${esc(w.who)}</span>` : ''}</li>`;
+      const block = (name, l) => (l.length ? `<details class="fin-way"><summary>${esc(name)} — <b>${esc(baht(sum(l)))}</b> <span class="muted jr-small">(${l.length})</span></summary><ul class="fin-list">${l.map(line).join('')}</ul></details>` : '');
+      const transfers = all('transfer');
+      const accounts = [...new Set(transfers.map((w) => `${w.account}|${w.currency}`))]
+        .map((k) => { const [account, currency] = k.split('|'); return { name: `${WAY_ACCOUNT[account] || account} · ${currency}`, items: transfers.filter((w) => w.account === account && w.currency === currency) }; })
+        .sort((x, y) => sum(y.items) - sum(x.items));
+      const body = `${accounts.map((a) => block(a.name, a.items)).join('')}${block(trRu('Оплачено раньше, при брони'), all('early'))}${block(trRu('Клиент ещё должен'), all('debt'))}`;
+      if (!body) return '';
+      return `<details class="fin-ways" open><summary><b>↗ ${trRu('Мимо кассы бухгалтера')}</b>${transfers.length ? ` · ${trRu('переводы')} ${esc(baht(sum(transfers)))}` : ''}</summary>
+        <p class="muted jr-small">${trRu('Этих денег в отчёте бухгалтера нет и быть не должно: в выручку портала они входят, в сравнение с кассой — нет.')}</p>${body}</details>`;
     }
 
     const jMoney = (x) => {
@@ -1103,11 +1123,18 @@
       const src = x.src === 'group' && x.text ? `<details class="fin-ai-src"><summary>${trRu('текст')}</summary><pre class="fin-template">${esc(x.text)}</pre></details>` : x.text && x.src === 'acc' ? `<span class="muted jr-small">«${esc(x.text)}»</span>` : '';
       return `<li class="fin-j${J_BAD.has(x.status) ? ' fin-j--bad' : ''}">
         <div>${jSrc(x)} <span class="muted jr-small">${x.src === 'acc' ? trRu('из отчёта за день') : esc(when(x.at))}${x.author && x.src === 'group' ? ` · ${esc(x.author)}` : ''}</span> ${plates(x.plates)} ${jBadge(x.status)}</div>
-        <div><b>${esc(what)}</b> — ${esc(jMoney(x))}${x.src === 'group' && x.plates?.[0] && !x.portal ? journalLink(x.plates[0]) : ''}</div>${src}
+        <div><b>${esc(what)}</b> — ${esc(jMoney(x))}${x.src === 'group' && x.plates?.[0] && !x.portal ? journalLink(x.plates[0]) : ''}</div>${waysLine(x.ways)}${cashDayLine(x)}${src}
       </li>`;
     }
 
-    const itemLine = (x, withTime) => `<li>${esc([x.title && trRu(x.title), x.category && trRu(x.category)].filter(Boolean).join(' · '))}: <b>${esc(jMoney(x))}</b>${withTime ? ` <span class="muted jr-small">${esc(when(x.at))}${x.author ? ` · ${esc(x.author)}` : ''}</span>` : ''}</li>`;
+    /** «в кассу 19 360 ฿ · при брони 10 000 ฿» — если не вся сумма операции прошла через кассу */
+    const waysLine = (w) => {
+      if (!w || !(w.transfer || w.early || w.debt)) return '';
+      const parts = [w.cash && `${trRu('в кассу')} ${baht(w.cash)}`, w.transfer && `${trRu('переводом')} ${baht(w.transfer)}`, w.early && `${trRu('раньше, при брони')} ${baht(w.early)}`, w.debt && `${trRu('клиент должен')} ${baht(w.debt)}`].filter(Boolean);
+      return `<div class="muted jr-small">↗ ${esc(parts.join(' · '))}</div>`;
+    };
+    const cashDayLine = (x) => (x.cashDay ? `<div class="muted jr-small">↔ ${trRu('в кассе')} ${esc(day(x.cashDay))}</div>` : '');
+    const itemLine = (x, withTime) => `<li>${esc([x.title && trRu(x.title), x.category && trRu(x.category)].filter(Boolean).join(' · '))}: <b>${esc(jMoney(x))}</b>${withTime ? ` <span class="muted jr-small">${esc(when(x.at))}${x.author ? ` · ${esc(x.author)}` : ''}</span>` : ''}${waysLine(x.ways)}${cashDayLine(x)}</li>`;
     const cellOf = (list, withTime) => (list.length ? `<ul class="fin-jcell">${list.map((x) => itemLine(x, withTime)).join('')}</ul>` : '<span class="muted">—</span>');
 
     /** Пары за день: машина — отчёт бухгалтера, группа и портал, что внесла бухгалтер, итог; расходы — одной строкой */
@@ -1139,8 +1166,8 @@
         body.push(`<tr class="fin-exp-more"><td colspan="5"><details><summary>${trRu('Расходы по строкам')} (${list.length})</summary><ul class="fin-list">${list.map((x) => `<li>${jBadge(x.status)} ${esc(trRu(x.title || '') || trRu('Расход'))}: 🟣 ${side(x.acc)} · 🟢 ${side(x.group)}</li>`).join('')}</ul></details></td></tr>`);
       }
       if (!rc.onlyBad) {
-        for (const r of j.rows.filter((x) => x.type === 'info')) {
-          body.push(row(`<b>${esc(trRu(r.title))}</b>`, cellOf(r.acc, false), cellOf(notMine(r.group), true), cellOf(mine(r.group), true), jBadge('info')));
+        for (const r of j.rows.filter((x) => ['info', 'off', 'other'].includes(x.type))) {
+          body.push(row(`<b>${esc(trRu(r.title))}</b>${r.type !== 'info' ? `<div>${plates([...new Set([...r.group, ...r.acc].flatMap((x) => x.plates))])}</div>` : ''}`, cellOf(r.acc, false), cellOf(notMine(r.group), true), cellOf(mine(r.group), true), jBadge(r.status)));
         }
       }
       if (!body.length) return `<p class="muted">${rc.onlyBad ? trRu('Расхождений нет.') : trRu('За этот день денег нет ни в отчёте, ни в портале.')}</p>`;
@@ -1532,6 +1559,7 @@
       return `<section class="card fin-sec fin-rc${rc.loading ? ' fin--loading' : ''}" id="fin-recon">${head}
         ${renderStrip()}
         ${renderTotals()}
+        ${renderWays()}
         <h3 class="fin-rc__h">${esc(day(rc.day))} — ${trRu('по машинам и статьям')}</h3>
         ${legend}${body}
         ${closeBlock()}

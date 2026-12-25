@@ -18,7 +18,7 @@
 import * as db from './db.js';
 import { amountsIn, parseNumber, blockOf } from './journal/parse.js';
 import { sameText, lidPhones, timesheet } from './journal/journal.js';
-import { staffRates } from './access.js';
+import { staffRates, allStaff } from './access.js';
 import { isSold, soldList } from './sold.js';
 import { groupStatusByPlate } from './journal/reconcile.js';
 import { getFleet, plateKey } from './fleet.js';
@@ -26,6 +26,8 @@ import { staffPhones } from './staffUsers.js';
 import { cashbookMeta, cashbookRows, PURPOSE_GROUP } from './cashbook.js';
 import { itPaymentsBetween } from './itSettings.js';
 import { portalExpensesBetween, portalMoneyRows } from './operations.js';
+import { earnedPrepaidRows } from './cashMoves.js';
+import { waysOf } from './moneyWays.js';
 import { portalBookingForecast } from './opsRegistry.js';
 import { withoutPaidRefund, withoutDeskIssue, sameDeposit, countedPortalRows, twinMap, twinDecision } from './moneyTwins.js';
 import { canonKey } from './plateAlias.js';
@@ -237,6 +239,53 @@ export function prepayRepeatPairs(now = Date.now()) {
 }
 export const resetPrepayRepeats = () => { prepayCache = { at: 0, map: new Map(), stamp: -1 }; };
 
+/* ------------------------------------------- Замена повторяет оплату выдачи (решение владельца 25.12) */
+
+const SWAP_BACK_MS = 14 * DAY_MS;
+let swapQ = null;
+const sameLine = (a, b) => a > 0 && b > 0 && Math.abs(a - b) <= b * 0.05;
+
+/**
+ * Выдали мотоцикл, на другой день клиент пересел, и в отчёте о замене — вся оплата ещё раз («Rent: 300 usd + 11,800 thb /
+ * Delivery: 500 thb / Helmet: 800 thb / Received: 800 usd + 13,100 thb»). Строки, равные строкам выдачи прежней машины
+ * (±5 %), уже посчитаны; новое — только шлем. Приход — без того, что получили при выдаче.
+ * Меняет заказы отчёта; → { of, revenueAll, moneyIn, inItems, cashIn } или null (аренда в отчётах разная).
+ */
+function swapRepeat(row, data, { orders, moneyIn, inItems, cashIn }, rates) {
+  const from = [...new Set((data.plates || []).filter((p) => p.role === 'from').map((p) => p.plate))];
+  if (!from.length || orders.length !== 1) return null;
+  swapQ ||= db.raw.prepare(`SELECT m.id, m.ts, m.kind, m.author, m.author_name, m.text, m.data FROM wa_messages m
+    JOIN wa_message_plates p ON p.message_id = m.id AND p.role != 'mention' AND p.role != 'from'
+    WHERE p.plate = ? AND m.kind = 'issue' AND m.status != 'ignored' AND m.ts < ? AND m.ts >= ? ORDER BY m.ts DESC LIMIT 1`);
+  const at = row.ts ? Date.parse(row.ts) : row.at;
+  const base = from.map((p) => swapQ.get(p, new Date(at).toISOString(), new Date(at - SWAP_BACK_MS).toISOString())).filter(Boolean)[0];
+  if (!base) return null;
+  const was = moneyOf(base, rates);
+  const [o] = orders;
+  const main = Math.max(was.keys.rent || 0, was.keys.rent_delivery || 0);
+  if (!(o.rent > 0) || !sameLine(o.rent, main)) return null;
+  const revenueAll = o.revenue;
+  const all = o.revenue + o.deposit;
+  const keysAll = Object.fromEntries(Object.entries(o.byKey).map(([k, v]) => [k, v.thb]));
+  const seen = ['delivery', 'pickup_fee', 'helmet_fee', 'box', 'child_seat', 'overtime', 'fuel_fee'].filter((k) => sameLine(o.byKey[k]?.thb, was.keys[k]));
+  o.rent = 0;
+  o.extras = Math.max(0, o.extras - seen.reduce((s, k) => s + o.byKey[k].thb, 0));
+  o.revenue = o.extras;
+  if (sameLine(o.deposit, was.deposit)) { o.deposit = 0; seen.push('deposit'); }
+  for (const k of ['rent', 'rent_delivery', ...seen]) delete o.byKey[k];
+  // «Received» — вся оплата вместе с прежней: новое — остальное
+  const whole = moneyIn > 0 && moneyIn + o.debt >= (all || revenueAll) * 0.95 && moneyIn >= was.moneyIn;
+  if (!whole) return { of: base.id, revenueAll, keysAll, moneyIn, inItems, cashIn };
+  const before = new Map();
+  for (const c of was.inCash) before.set(c.currency, (before.get(c.currency) || 0) + c.amount);
+  const items = inItems.map((i) => ({ ...i, cash: i.cash.map((c) => {
+    const x = Math.min(c.amount, before.get(c.currency) || 0);
+    before.set(c.currency, (before.get(c.currency) || 0) - x);
+    return { ...c, amount: c.amount - x };
+  }).filter((c) => c.amount > 0) }));
+  return { of: base.id, revenueAll, keysAll, moneyIn: moneyIn - was.moneyIn, inItems: items, cashIn: Math.max(0, cashIn - was.cashIn) };
+}
+
 const spanDays = (from, to) => (from && to && to >= from ? Math.round((Date.parse(to) - Date.parse(from)) / DAY_MS) + 1 : 0);
 
 /**
@@ -416,6 +465,8 @@ export function moneyOf(row, rates) {
   const transferLike = inItems.some((i) => i.transfer) || /transfer|bank|wallet/i.test(row.text);
   let cashIn = inItems.filter((i) => i.isCash).reduce((s, i) => s + i.thb, 0);
   if (!cashIn && cashLike && !transferLike) cashIn = moneyIn;
+  // Клиент пересел, и в отчёте о замене ещё раз названа вся оплата выдачи: считаем только новое
+  const swap = row.kind === 'changed' && row.id ? swapRepeat(row, data, { orders, moneyIn, inItems, cashIn }, rates) : null;
   const outItems = orders.map((o) => OUT_KEYS.map((k) => o.byKey[k]).filter(Boolean).sort((a, b) => b.thb - a.thb)[0]).filter(Boolean);
   const outItem = outItems[0];
   // Повтор предоплаты на другой машине: те же деньги уже пришли с первым отчётом
@@ -426,9 +477,15 @@ export function moneyOf(row, rates) {
     cashIn = 0;
   }
   const debtNote = orders.map((o) => (o.debtBase ? /\(([^)]{3,80})\)/.exec(o.debtBase.text)?.[1]?.trim() : null)).find(Boolean) || null;
+  if (swap) ({ moneyIn, inItems, cashIn } = swap);
   const shares = repeatOf ? null : sharesOf(orders, fields, plates);
+  // Весь приход отчёта о брони — предоплата, даже если строка названа «Total … (received)», а не «Booking received»
+  const booked = row.kind === 'booking' && !repeatOf ? Math.max(keySum('booking_received'), moneyIn - keySum('deposit_received')) : keySum('booking_received');
   return {
     prepayRepeatOf: repeatOf || undefined,
+    ...(row.kind === 'changed' ? { fromPlates: (data.plates || []).filter((p) => p.role === 'from').map((p) => p.plate) } : {}),
+    // revenueAll, keysAll — всё, что названо в отчёте о замене (сверить с записями бухгалтера, moneyTwins.js)
+    ...(swap ? { swapOf: swap.of, revenueAll: swap.revenueAll, keysAll: swap.keysAll } : {}),
     revenue: total((o) => o.revenue),
     rent: total((o) => o.rent),
     extras: total((o) => o.extras),
@@ -456,7 +513,7 @@ export function moneyOf(row, rates) {
     toReceive: keySum('to_receive'),
     toReturn: keySum('to_return'),
     bookingTotal: row.kind === 'booking' ? total((o) => Math.max(o.byKey.total?.thb || 0, (o.byKey.rent?.thb || 0) + (o.byKey.delivery?.thb || 0))) : 0,
-    prepaid: repeatOf ? 0 : keySum('booking_received'),
+    prepaid: repeatOf ? 0 : booked,
     receiver: receiverOf(row.text),
     plates,
     from: fields.from || null,
@@ -466,6 +523,105 @@ export function moneyOf(row, rates) {
     keys: Object.fromEntries([...new Set(orders.flatMap((o) => Object.keys(o.byKey)))].map((k) => [k, keySum(k)]))
   };
 }
+
+/* ------------------------------------------- Предоплата, которая уже пришла раньше (решение владельца 25.12) */
+
+const BOOKED_BACK_MS = 300 * DAY_MS;
+const RESENT_MS = 60 * DAY_MS;
+// Клиент в отчёте — номер телефона, а без него ник («@nick»)
+const clientKey = (s) => phoneKey(s) || (/[a-zа-яё0-9_]{4,}/i.test(String(s || '')) ? String(s).toLowerCase().replace(/[^a-zа-яё0-9_]/g, '') : null);
+const nearPrepaid = (a, b) => Math.abs(a - b) <= Math.max(1, b * 0.05);
+let paidCache = { at: 0, stamp: null, map: new Map() };
+
+/**
+ * «Booking received: 10,000» в отчёте о выдаче и повторный отчёт о той же брони называют деньги, которые уже
+ * пришли с первым отчётом о брони (или записью портала): Map(id отчёта → { thb — сколько уже посчитано раньше,
+ * moneyIn — сколько из этого названо в приходе отчёта ещё раз }).
+ * Клиент — по телефону или нику; без них — та же машина и та же сумма (или те же дни).
+ */
+function paidEarlier() {
+  const stamp = JSON.stringify(db.raw.prepare('SELECT (SELECT COALESCE(MAX(rowid), 0) FROM wa_messages) AS a, (SELECT COUNT(*) FROM wa_messages) AS b, (SELECT COALESCE(MAX(id), 0) FROM cash_moves) AS c, (SELECT COUNT(*) FROM cash_moves WHERE deleted_at IS NOT NULL) AS d').get());
+  if (paidCache.stamp === stamp && Date.now() - paidCache.at < 30000) return paidCache.map;
+  const { rates } = currentRates();
+  const map = new Map();
+  const got = []; // { at, plates, phone, from, to, thb, left }
+  const separate = separateIds();
+  const reports = withoutRepeats(db.raw.prepare(`SELECT id, ts, kind, author, author_name, text, data FROM wa_messages
+    WHERE kind IN ('booking', 'issue', 'changed') AND status != 'ignored' AND instr(COALESCE(text, ''), '[portal ') = 0 ORDER BY ts`).all());
+  const rows = [...reports, ...countedPortalRows().filter((r) => r.m.prepaid > 0)].sort((a, b) => a.at - b.at);
+  for (const row of rows) {
+    let m;
+    try { m = row.m || moneyOf(row, rates); } catch { continue; }
+    const booking = row.portal || row.kind === 'booking';
+    if (booking && !(m.prepaid > 0)) continue;
+    const phone = row.portal ? null : clientKey(JSON.parse(row.data || '{}').fields?.contact);
+    const plates = [...m.plates.map((p) => plateKey(p.plate)), ...(m.fromPlates || []).map(plateKey)];
+    const span = { from: m.from, to: m.to || m.from };
+    const sameCar = (x) => x.plates.some((p) => plates.includes(p));
+    const sameDays = (x) => !x.from || !span.from || crosses(x, span);
+    const before = got.filter((x) => x.at < row.at && row.at - x.at <= (booking ? RESENT_MS : BOOKED_BACK_MS));
+    if (booking) {
+      let thb = 0;
+      // Ту же бронь прислали ещё раз (на ту же машину или, позже, на другую): сумма прежняя или стала больше — доплатили
+      if (!row.portal && !separate.has(String(row.id))) {
+        const x = before.filter((y) => sameDays(y) && (!phone || !y.phone || y.phone === phone)
+          && (sameCar(y) || (phone && y.phone === phone && row.at - y.at >= MOVE_GAP_MS))
+          && (nearPrepaid(m.prepaid, y.thb) || (sameCar(y) && y.phone && y.phone === phone && m.prepaid > y.thb))).at(-1);
+        if (x) {
+          thb = Math.min(m.prepaid, x.thb);
+          map.set(String(row.id), { thb, moneyIn: thb });
+          x.plates = [...new Set([...x.plates, ...plates])];
+        }
+      }
+      if (m.prepaid - thb >= 1) got.push({ at: row.at, plates, phone, ...span, thb: m.prepaid - thb, left: m.prepaid - thb });
+      continue;
+    }
+    // Выдача: сколько из её цены клиент заплатил при брони
+    const open = before.filter((x) => x.left > 0);
+    let list = phone ? open.filter((x) => x.phone === phone && (m.prepaid > 0 || sameDays(x))) : [];
+    if (!list.length) list = open.filter((x) => (!x.phone || !phone) && sameCar(x) && (m.prepaid > 0 ? nearPrepaid(x.left, m.prepaid) : x.from && span.from && crosses(x, span))).slice(-1);
+    const due = m.revenue + m.deposit;
+    const cap = m.prepaid > 0 ? m.prepaid : due;
+    let used = 0;
+    for (const x of list) {
+      const part = Math.min(x.left, cap - used);
+      if (part <= 0) break;
+      x.left -= part;
+      used += part;
+    }
+    if (!(used >= 1)) continue;
+    if (m.prepaid > 0) {
+      if (nearPrepaid(used, m.prepaid)) used = m.prepaid; // разница только в курсе
+      map.set(String(row.id), { thb: used, moneyIn: used });
+      continue;
+    }
+    // «Received: 19,500 (transferred)» повторяет отчёт о брони — в приходе выдачи эти деньги второй раз не считаем;
+    // названы только новые деньги («Received: 400 euro in cash (deposit)») — приход остаётся как есть
+    const again = m.moneyIn >= used * 0.95 && (m.moneyIn > (due - used) * 1.05
+      || [m.keys.received, m.keys.total].some((v) => v > 0 && nearPrepaid(v, used)));
+    map.set(String(row.id), { thb: used, moneyIn: again ? used : 0 });
+  }
+  paidCache = { at: Date.now(), stamp, map };
+  return map;
+}
+
+/**
+ * Деньги отчёта группы для сумм: без залога, возврат которого записала бухгалтер, и без предоплаты, уже
+ * посчитанной раньше. prepaid — только новая предоплата (отчёт о брони), prepaidUsed — сколько полной цены
+ * в отчёте о выдаче заплатили ещё при брони.
+ */
+export const countedReport = (row, rates) => withPaidEarlier(row, withoutPaidRefund(row.id, moneyOf(row, rates)));
+export function withPaidEarlier(row, m) {
+  if (!['booking', 'issue', 'changed'].includes(row.kind)) return m.prepaid ? { ...m, prepaid: 0 } : m;
+  const booking = row.kind === 'booking';
+  const was = paidEarlier().get(String(row.id));
+  if (!was) return booking || !m.prepaid ? m : { ...m, prepaid: 0 };
+  const left = Math.max(0, m.moneyIn - was.moneyIn);
+  const moneyIn = left < Math.max(1, was.moneyIn * 0.01) ? 0 : left;
+  return { ...m, moneyIn, cashIn: Math.min(m.cashIn, moneyIn), prepaid: booking ? Math.max(0, m.prepaid - was.thb) : 0, prepaidUsed: booking ? 0 : was.thb };
+}
+/** Новая предоплата строки: отчёт о брони или деньги портала (в отчёте о выдаче «Booking received» — не новые деньги) */
+export const newPrepaid = (row, m) => (row.portal || row.kind === 'booking' ? m.prepaid || 0 : 0);
 
 /* ------------------------------------------- Расходы и сдача кассы в группе */
 
@@ -856,10 +1012,12 @@ export const plainProfit = ({ investors = 0, payouts = 0, ...d }) => ({ ...d, ex
 /**
  * Деньги по дням для сверки с отчётом бухгалтера (finbot.js): выручка (аренда и услуги),
  * предоплаты броней, залоги взятые и возвращённые, расходы — и операции по машинам.
+ * prepaid — предоплаты, полученные в этот день; prepaidUsed — часть выручки дня, оплаченная раньше бронью.
+ * ways: true — у каждой операции ещё и части: наличные, переводы, оплачено раньше, долг (moneyWays.js).
  * sold — пришло за проданную технику, own — свои деньги со счёта в кассу: не выручка (incomeNature.js).
  * [{ day, revenue, prepaid, depositsIn, depositsOut, expenses, expensesAll, ops: [{ id, at, kind, plates, revenue, prepaid, deposit, out, portal }] }]
  */
-export function moneyByDay({ from, to }, now = Date.now()) {
+export function moneyByDay({ from, to }, now = Date.now(), { ways = false } = {}) {
   refreshRates();
   const { rates } = currentRates();
   const start = dayStart(from);
@@ -870,16 +1028,19 @@ export function moneyByDay({ from, to }, now = Date.now()) {
     WHERE kind IN (${MONEY_KINDS.map(() => '?').join(',')}) AND status != 'ignored' AND ts >= ? AND ts < ? AND instr(COALESCE(text, ''), '[portal ') = 0
     ORDER BY ts`).all(...MONEY_KINDS, isoOf(start), isoOf(end))),
   ...countedPortalRows().filter((r) => r.at >= start && r.at < end)];
+  const { byGroup } = ways ? twinMap() : {};
+  const people = ways ? allStaff() : null;
   const byDay = new Map();
-  const dayOf = (d) => byDay.get(d) || byDay.set(d, { day: d, revenue: 0, prepaid: 0, depositsIn: 0, depositsOut: 0, sold: 0, own: 0, ops: [] }).get(d);
+  const dayOf = (d) => byDay.get(d) || byDay.set(d, { day: d, revenue: 0, prepaid: 0, prepaidUsed: 0, depositsIn: 0, depositsOut: 0, sold: 0, own: 0, ops: [] }).get(d);
   for (const row of rows) {
     // Возврат залога, который записала бухгалтер, — по её записи, отчёт группы второй раз не считаем
-    const m = row.m || withoutPaidRefund(row.id, moneyOf(row, rates));
-    const prepaid = row.kind === 'booking' || row.kind === 'issue' ? m.prepaid : 0;
-    if (!m.revenue && !m.deposit && !m.moneyOut && !prepaid && !m.sale && !m.own) continue;
+    const m = row.m || countedReport(row, rates);
+    const prepaid = newPrepaid(row, m);
+    if (!m.revenue && !m.deposit && !m.moneyOut && !prepaid && !m.sale && !m.own && !m.prepaidUsed) continue;
     const d = dayOf(bangkokIso(row.at));
     d.revenue += m.revenue;
     d.prepaid += prepaid;
+    d.prepaidUsed += m.prepaidUsed || 0;
     d.depositsIn += m.deposit;
     d.depositsOut += m.moneyOut;
     d.sold += m.sale || 0;
@@ -887,6 +1048,7 @@ export function moneyByDay({ from, to }, now = Date.now()) {
     d.ops.push({ id: row.id, at: isoOf(row.at), kind: row.kind, plates: m.plates.map((x) => x.plate), revenue: round(m.revenue), prepaid: round(prepaid),
       deposit: round(m.deposit), out: round(m.moneyOut), moneyIn: round(m.moneyIn), cash: Boolean(m.cashLike), transfer: Boolean(m.transferLike),
       portal: Boolean(row.portal), author: row.author_name || row.author || null, email: row.email || null, text: String(row.text || '').slice(0, 600),
+      ...(ways ? { ways: waysOf(row, m, { prepaid, twins: byGroup.get(String(row.id)) || [], rates, people }) } : {}),
       ...(m.sale || m.own ? { nature: m.sale ? 'sale' : 'own', text: row.note || '' } : {}) });
   }
   const cashMeta = cashbookMeta();
@@ -898,7 +1060,7 @@ export function moneyByDay({ from, to }, now = Date.now()) {
     // Не операционные — для денежного потока: кредиты, покупка машин, личные владельца
     const notOp = (key) => round(exp.notOperating.find((c) => c.key === key)?.sum || 0);
     days.push({
-      day: d.day, revenue: round(d.revenue), prepaid: round(d.prepaid), depositsIn: round(d.depositsIn), depositsOut: round(d.depositsOut),
+      day: d.day, revenue: round(d.revenue), prepaid: round(d.prepaid), prepaidUsed: round(d.prepaidUsed), depositsIn: round(d.depositsIn), depositsOut: round(d.depositsOut),
       sold: round(d.sold), own: round(d.own),
       expenses: round(exp.total), expensesAll: round(exp.total + exp.notOperating.reduce((s, c) => s + c.sum, 0)),
       loan: notOp('loan'), vehicleBuy: notOp('vehicles'), personal: notOp('personal'),
@@ -933,7 +1095,7 @@ export function moneyRowsBetween(fromMs, untilMs) {
     SELECT id, ts, kind, author, author_name, text, data FROM wa_messages
     WHERE kind IN (${MONEY_KINDS.map(() => '?').join(',')}) AND status != 'ignored' AND ts >= ? AND ts < ? AND instr(COALESCE(text, ''), '[portal ') = 0
     ORDER BY ts`).all(...MONEY_KINDS, isoOf(fromMs), isoOf(untilMs))),
-  ...portalMoneyRows().filter((r) => r.at >= fromMs && r.at < untilMs).map(withoutDeskIssue)].sort((x, y) => x.at - y.at);
+  ...[...portalMoneyRows().map(withoutDeskIssue), ...earnedPrepaidRows()].filter((r) => r.at >= fromMs && r.at < untilMs)].sort((x, y) => x.at - y.at);
 }
 
 /** Одно и то же имя (кто внёс в портал и кто принял по отчёту) — без регистра и пробелов */
@@ -989,7 +1151,9 @@ export function findDebts(parsed, now, who) {
     const amount = m.debt;
     if (amount < 100 || !m.plates.length) continue;
     const plates = m.plates.map((p) => p.plate);
-    const paid = parsed.slice(i + 1).some((x) => x.row.at <= now && PAY_KINDS.has(x.row.kind) && x.m.moneyIn > 0 && x.m.plates.some((p) => plates.includes(p.plate)));
+    // Пересел на другую машину и доплатил — долг прежней тоже закрыт
+    const paid = parsed.slice(i + 1).some((x) => x.row.at <= now && PAY_KINDS.has(x.row.kind) && x.m.moneyIn > 0
+      && (x.m.plates.some((p) => plates.includes(p.plate)) || x.m.fromPlates?.some((p) => plates.includes(p))));
     if (paid) continue;
     // Срок: «at return» — конец аренды, «tomorrow» — следующий день, «end of the month» — конец месяца
     const promise = `${m.debtNote || ''} ${row.text}`;
@@ -1093,7 +1257,7 @@ export async function financeReport({ from, to }, now = Date.now(), { clientsVis
   const recOps = [];
   const notes = groupCashNotes(rates);
 
-  const summary = { revenue: 0, rent: 0, extras: 0, prepaid: 0, sold: 0, own: 0, moneyIn: 0, moneyOut: 0, depositsTaken: 0, reports: 0, inCash: 0, inTransfer: 0 };
+  const summary = { revenue: 0, rent: 0, extras: 0, prepaid: 0, prepaidUsed: 0, sold: 0, own: 0, moneyIn: 0, moneyOut: 0, depositsTaken: 0, reports: 0, inCash: 0, inTransfer: 0 };
   const months = new Map();
   const accounts = new Map();
   const monthOf = (at) => bangkokIso(at).slice(0, 7);
@@ -1119,7 +1283,7 @@ export async function financeReport({ from, to }, now = Date.now(), { clientsVis
   for (const row of rows) {
     const at = row.at;
     // Возврат залога, который записала бухгалтер, — по её записи (moneyTwins.js), отчёт группы второй раз не считаем
-    const m = row.m || withoutPaidRefund(row.id, moneyOf(row, rates));
+    const m = row.m || countedReport(row, rates);
     parsed.push({ row, m });
     const inPeriod = at >= start && at < end;
     // Периоды аренды по отчётам (для загрузки машин): выдача, продление, замена «куда»
@@ -1203,7 +1367,7 @@ export async function financeReport({ from, to }, now = Date.now(), { clientsVis
     if (m.deposit) for (const p of moneyPlates(m)) { const dep = shareOf(m, p).deposit; if (dep) lastDeposit.set(p, dep); }
 
     if (!inPeriod) continue;
-    const prepaid = row.kind === 'booking' || row.kind === 'issue' ? m.prepaid : 0;
+    const prepaid = newPrepaid(row, m);
     if (!row.portal && recStart !== null && at >= recStart && at < recEnd && (m.revenue || prepaid || m.deposit || m.moneyOutAll || m.moneyOut)) {
       recOps.push({ id: row.id, at, kind: row.kind, author: who(row), plates: m.plates.map((p) => p.plate), rent: m.rent, extras: m.extras, prepaid, deposit: m.deposit, out: m.moneyOutAll ?? m.moneyOut, shares: m.shares });
     }
@@ -1214,7 +1378,7 @@ export async function financeReport({ from, to }, now = Date.now(), { clientsVis
       : row.twin ? { twin: { groupId: row.twin.groupId, part: row.twin.part, src: row.twin.src, thb: row.twin.thb } }
       // Отчёт о возврате, залог из которого записала бухгалтер: сумма — в её записи
       : refunds ? { twin: { portalId: refunds[0].portalId, part: 'returned', src: refunds[0].src, thb: round(refunds.reduce((s, t) => s + t.thb, 0)), by: refunds[0].by } } : {};
-    if (!m.revenue && !m.moneyIn && !m.moneyOut && !m.deposit && !prepaid) {
+    if (!m.revenue && !m.moneyIn && !m.moneyOut && !m.deposit && !prepaid && !m.prepaidUsed) {
       // Запись бухгалтера, которую целиком подтверждает отчёт группы (или отчёт о возврате, записанный бухгалтером): в списке видна, в суммах — нет
       if (twinOut.twin) {
         operations.push({ id: row.id, ts: row.ts, kind: row.kind, author: who(row), plates: m.plates.map((p) => p.plate),
@@ -1227,6 +1391,7 @@ export async function financeReport({ from, to }, now = Date.now(), { clientsVis
     summary.rent += m.rent;
     summary.extras += m.extras;
     summary.prepaid += prepaid;
+    summary.prepaidUsed += m.prepaidUsed || 0;
     // Пришли, но не выручка: продажа техники и свои деньги со счёта (incomeNature.js)
     summary.sold += m.sale || 0;
     summary.own += m.own || 0;

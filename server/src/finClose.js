@@ -28,7 +28,7 @@
  */
 
 import * as db from './db.js';
-import { currentRates, moneyOf, moneyPlates, shareOf, moneyRowsBetween, cashNotesAt, isOwnerName } from './finance.js';
+import { currentRates, moneyOf, withPaidEarlier, newPrepaid, moneyPlates, shareOf, moneyRowsBetween, cashNotesAt, isOwnerName } from './finance.js';
 import { refundParts, sameDeposit, twinMap } from './moneyTwins.js';
 import { reportOfDay, reportsBetween } from './finbot.js';
 import { portalExpensesBetween } from './operations.js';
@@ -153,11 +153,13 @@ function flowFigures(rows, a, b, rates) {
   const out = { g: side(), p: side() };
   for (const row of rows) {
     if (row.at < a || row.at >= b) continue;
-    const m = row.m || moneyOf(row, rates);
+    const m = row.m || withPaidEarlier(row, moneyOf(row, rates));
     const s = row.portal ? out.p : out.g;
-    const prepaid = row.kind === 'booking' || row.kind === 'issue' ? m.prepaid : 0;
+    const prepaid = newPrepaid(row, m);
     const plate = m.plates[0]?.plate || '';
-    if (m.revenue || prepaid) { s.income += m.revenue + prepaid; s.n++; }
+    // Приход дня: выручка без той части, что заплатили раньше бронью, и новые предоплаты
+    const income = m.revenue + prepaid - (m.prepaidUsed || 0);
+    if (income) { s.income += income; s.n++; }
     s.sold += m.sale || 0;
     // Взятый залог — у каждой машины отчёта свой (бухгалтер вносит его за каждую отдельно)
     if (m.deposit) for (const x of m.plates.length ? moneyPlates(m) : ['']) addTo(s.dep.in, x, x ? shareOf(m, x).deposit : m.deposit);

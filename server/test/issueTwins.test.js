@@ -99,9 +99,10 @@ test('предоплата брони: точная сумма, «Прочее»
   assert.equal(of(g.d1), `pm${g.book}`);
   assert.equal(of(g.d2), null);
   assert.equal(Math.round(day('2026-12-14').revenue), 4600);
-  assert.equal(Math.round(day('2026-12-15').revenue), 5000);
+  // Предоплата — не выручка, пока машину не выдали
+  assert.deepEqual([Math.round(day('2026-12-15').revenue), Math.round(day('2026-12-15').prepaid)], [0, 5000]);
   const row = tw.countedPortalRows().find((r) => r.id === `pm${g.d1}`);
-  assert.deepEqual([row.category, row.m.rent, row.m.extras], ['rent', 5000, 0]);
+  assert.deepEqual([row.category, row.m.rent, row.m.extras, row.m.prepaid], ['rent', 0, 0, 5000]);
   // В карточке деньги бухгалтера относятся к той же брони
   const item = pay.vehiclePayments({ id: -1, plate: '7310' }).find((i) => i.moveId === g.d1);
   assert.deepEqual([item.kind, item.category, item.opId, item.viaIssue, item.dealAt], ['booking', 'rent', 901, true, at('2026-12-14', '18:00')]);
@@ -109,7 +110,8 @@ test('предоплата брони: точная сумма, «Прочее»
 
 test('предоплата другой суммы, доставка и шлем — разные деньги', () => {
   for (const id of [h.d1, h.d2, h.d3]) assert.equal(of(id), null);
-  assert.equal(Math.round(day('2026-12-16').revenue), 7700);
+  const d = day('2026-12-16');
+  assert.deepEqual([Math.round(d.revenue), Math.round(d.prepaid)], [4200, 3500]);
 });
 
 test('оплата продления — один раз; выдача и продление рядом не путаются', () => {

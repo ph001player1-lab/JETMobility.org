@@ -229,12 +229,20 @@ export function startFinBot() {
 
 /* ------------------------------------------------------------ Сверка */
 
-const REVENUE_ITEMS = new Set(['rent', 'extension', 'delivery', 'pickup', 'helmet', 'child_seat', 'service', 'other']);
+// Не через кассу: перевод, а в старых отчётах (до 8 декабря) — ещё и сумма вне колонки кассы без пометки «наличные».
+// Доллары, евро и фунты в колонку батов не попадают, но это наличные
+const NOT_CASH = new Set(['THB', 'RUB', 'USDT']);
+const byTransfer = (x) => !x.inCashColumn && (x.method === 'transfer' || (x.method === 'unknown' && x.inCashColumn === false && NOT_CASH.has(x.currency)));
+const REVENUE_ITEMS = new Set(['rent', 'extension', 'delivery', 'pickup', 'helmet', 'child_seat', 'service', 'balance', 'other']);
 
-/** Отчёт бухгалтера → суммы дня в батах и по машинам */
+/**
+ * Отчёт бухгалтера → суммы дня в батах и по машинам. Переводы (не в колонке кассы) — отдельно: сверяем наличные
+ * с наличными (moneyWays.js).
+ */
 export function accountantFigures(data, rates) {
   const thb = (x) => (x.currency === 'THB' ? x.amount : x.amount * (rates[x.currency] || 0));
-  const sum = { revenue: 0, prepaid: 0, depositsIn: 0, depositsOut: 0, refunds: 0, expenses: 0, handover: 0, sold: 0, unknownCurrency: 0 };
+  const sum = { revenue: 0, prepaid: 0, depositsIn: 0, depositsOut: 0, refunds: 0, expenses: 0, handover: 0, sold: 0, transfers: 0, unknownCurrency: 0 };
+  const transfers = [];
   const plates = new Map();
   const plate = (p, vehicle) => {
     const key = digits(p);
@@ -245,18 +253,25 @@ export function accountantFigures(data, rates) {
     if (x.currency === 'other') { sum.unknownCurrency++; continue; }
     const v = thb(x);
     // Продажа техники и свои деньги со счёта — не выручка, как и в портале; к машинам дня не относятся
-    const item = reportItem(x);
+    let item = reportItem(x);
+    // Остаток («Left amount»): за залог — это залог; рядом с полной ценой той же машины — уже внутри неё
+    if (item === 'balance' && /deposit|залог/i.test(x.text || '')) item = 'deposit';
+    if (item === 'balance' && (data.income || []).some((y) => y !== x && y.item === 'rent' && digits(y.plate) === digits(x.plate) && y.amount >= x.amount)) continue;
     if (item === 'sale') { sum.sold += v; continue; }
-    if (item !== x.item) { sum.handover += v; continue; }
+    if (item === 'handover') { sum.handover += v; continue; }
+    if (byTransfer(x)) {
+      sum.transfers += v;
+      transfers.push({ plate: digits(x.plate) || null, vehicle: x.vehicle || '', thb: round(v), text: x.text || `${x.item} ${x.amount} ${x.currency}` });
+      continue;
+    }
     const p = plate(x.plate, x.vehicle);
-    if (REVENUE_ITEMS.has(x.item)) { sum.revenue += v; if (p) p.revenue += v; }
-    else if (x.item === 'booking') { sum.prepaid += v; if (p) p.prepaid += v; }
-    else if (x.item === 'deposit') { sum.depositsIn += v; if (p) p.deposit += v; }
-    else if (x.item === 'handover') sum.handover += v;
+    if (REVENUE_ITEMS.has(item)) { sum.revenue += v; if (p) p.revenue += v; }
+    else if (item === 'booking') { sum.prepaid += v; if (p) p.prepaid += v; }
+    else if (item === 'deposit') { sum.depositsIn += v; if (p) p.deposit += v; }
     if (!p) continue;
     p.lines.push(x.text || `${x.item} ${x.amount} ${x.currency}`);
     // Каждая оплата аренды и брони отдельно: за один день на машине бывают деньги двух клиентов
-    if (REVENUE_ITEMS.has(x.item) || x.item === 'booking') p.sums.push({ thb: v, prepaid: x.item === 'booking', foreign: x.currency !== 'THB', text: x.text || `${x.item} ${x.amount} ${x.currency}` });
+    if (REVENUE_ITEMS.has(item) || item === 'booking') p.sums.push({ thb: v, prepaid: item === 'booking', foreign: x.currency !== 'THB', text: x.text || `${x.item} ${x.amount} ${x.currency}` });
   }
   for (const x of data.returned || []) {
     if (x.currency === 'other') { sum.unknownCurrency++; continue; }
@@ -266,7 +281,7 @@ export function accountantFigures(data, rates) {
     if (p) { p.returned += v; p.lines.push(`↩ ${x.text || `${x.amount} ${x.currency}`}`); }
   }
   for (const x of data.expenses || []) sum.expenses += x.currency === 'other' ? 0 : thb(x);
-  return { sum, plates };
+  return { sum, plates, transfers };
 }
 
 /** Проверка самого отчёта: суммы строк и итогов, касса на начало = итог прошлого дня */
@@ -372,16 +387,49 @@ const reportOf = (r, data, sum) => ({
   expenses: (data.expenses || []).map((x) => ({ category: x.category, text: [x.vehicle, x.plate && `(${x.plate})`, x.text].filter(Boolean).join(' '), amount: x.amount, currency: x.currency }))
 });
 
+// Отчёт группы бывает на неделю позже денег у бухгалтера (склейка moneyTwins.js) — смотрим вперёд
+const LATE_DAYS = 8;
+
+/** Наличные операций по дням кассы, а рядом — что прошло мимо неё: { cash: Map(day → [op]), off: Map(day → { transfer, early, debt }) } */
+function cashByDay(list) {
+  const cash = new Map();
+  const off = new Map();
+  const at = (map, day, empty) => map.get(day) || map.set(day, empty()).get(day);
+  for (const o of list) {
+    const own = bangkokDay(Date.parse(o.at));
+    const byKey = new Map(); // день и машины → наличная часть операции
+    const part = (day, plates) => {
+      const k = `${day}|${plates.join('+')}`;
+      return byKey.get(k) || byKey.set(k, { day, op: { id: o.id, plates, revenue: 0, prepaid: 0, deposit: 0, out: 0 } }).get(k);
+    };
+    const plates = (o.plates || []).map(digits).filter(Boolean);
+    if (o.out) part(own, plates).op.out += o.out;
+    for (const w of o.ways || []) {
+      if (w.way === 'cash') { part(w.day, w.plates).op[w.key] += w.thb; continue; }
+      const box = at(off, w.day, () => ({ transfer: [], early: [], debt: [] }))[w.way];
+      const same = box.find((x) => x.id === o.id && x.account === w.account && x.currency === w.currency);
+      if (same) same.thb += w.thb;
+      else box.push({ id: o.id, at: o.at, kind: o.kind, plates: w.plates, thb: w.thb, ...(w.account ? { account: w.account, currency: w.currency, amount: w.amount || null, paid: w.paid || w.currency, who: w.who || null } : {}) });
+    }
+    for (const x of byKey.values()) at(cash, x.day, () => []).push(x.op);
+  }
+  return { cash, off };
+}
+
 /**
  * Сверка за дни [from, to]: по каждому дню — отчёт бухгалтера (последний за день),
  * итоги «бухгалтер / портал / разница», машины и проверка самого отчёта.
+ * Выручка, предоплаты и залоги — только наличные с обеих сторон; ways — что прошло мимо кассы:
+ * transfer (переводы по счетам), early (оплачено раньше, при брони), debt (клиент ещё должен).
  */
 export function reconcile({ from, to }, now = Date.now()) {
   const { rates } = currentRates();
   const reports = q.inDays.all(addDays(from, -1), addDays(to, 1));
   const byDay = new Map();
   for (const r of reports) byDay.set(r.day, r); // последний по времени — главный
-  const portal = new Map(moneyByDay({ from: addDays(from, -1), to: addDays(to, 1) }, now).map((d) => [d.day, d]));
+  const portal = new Map(moneyByDay({ from: addDays(from, -1), to: addDays(to, LATE_DAYS) }, now, { ways: true }).map((d) => [d.day, d]));
+  const { cash, off } = cashByDay([...portal.values()].flatMap((d) => d.ops));
+  const sumOf = (list, k) => (list || []).reduce((s, x) => s + x[k], 0);
   const names = new Map(listVehicles().map((v) => [digits(v.plate), v.clientModel || `${v.brand} ${v.model}`.trim()]));
   const accOf = (day) => { const r = byDay.get(day); return r ? accountantFigures(JSON.parse(r.data || '{}'), rates).plates : new Map(); };
   const firstReport = q.firstDay.get()?.d || null;
@@ -396,22 +444,26 @@ export function reconcile({ from, to }, now = Date.now()) {
     }
     const data = JSON.parse(r.data || '{}');
     const prev = byDay.get(addDays(d, -1));
-    const { sum, plates } = accountantFigures(data, rates);
+    const { sum, plates, transfers } = accountantFigures(data, rates);
+    const ops = cash.get(d) || [];
     const totals = [
-      ['revenue', sum.revenue, p.revenue],
-      ['prepaid', sum.prepaid, p.prepaid],
-      ['depositsIn', sum.depositsIn, p.depositsIn],
+      ['revenue', sum.revenue, sumOf(ops, 'revenue')],
+      ['prepaid', sum.prepaid, sumOf(ops, 'prepaid')],
+      ['depositsIn', sum.depositsIn, sumOf(ops, 'deposit')],
       ['depositsOut', sum.depositsOut, p.depositsOut],
       ['expenses', sum.expenses, p.expensesAll]
     ].map(([key, acc, por]) => ({ key, accountant: round(acc), portal: round(por), diff: round(acc - por), ok: close(acc, por) }));
-    const vehicles = compareVehicles(plates, p.ops, {
-      nearOps: [...(portal.get(addDays(d, -1))?.ops || []), ...(portal.get(addDays(d, 1))?.ops || [])],
+    const vehicles = compareVehicles(plates, ops, {
+      nearOps: [...(cash.get(addDays(d, -1)) || []), ...(cash.get(addDays(d, 1)) || [])],
       nearAcc: new Set([...accOf(addDays(d, -1)).keys(), ...accOf(addDays(d, 1)).keys()]),
       names
     });
     const self = selfCheck(data, prev ? JSON.parse(prev.data || '{}') : null);
     const bad = totals.some((x) => !x.ok) || vehicles.some((v) => ['not_in_portal', 'diff', 'not_in_report', 'plate_typo'].includes(v.status)) || self.length > 0;
-    days.push({ day: d, status: bad ? 'diff' : 'ok', totals, vehicles, self, report: reportOf(r, data, sum) });
+    const way = off.get(d) || { transfer: [], early: [], debt: [] };
+    const whole = (list) => list.map((x) => ({ ...x, thb: round(x.thb) })).filter((x) => x.thb).sort((x, y) => y.thb - x.thb);
+    days.push({ day: d, status: bad ? 'diff' : 'ok', totals, vehicles, self, report: reportOf(r, data, sum),
+      revenueAll: p.revenue, ways: { transfer: whole(way.transfer), early: whole(way.early), debt: whole(way.debt), accountant: transfers } });
   }
   return { days, firstReport, rates: { USD: rates.USD, EUR: rates.EUR, USDT: rates.USDT } };
 }
@@ -424,6 +476,12 @@ const KIND_RU = { booking: 'Бронь', issue: 'Выдача', return: 'Воз�
 const ITEM_RU = { rent: 'аренда', extension: 'продление', delivery: 'доставка', pickup: 'забор', helmet: 'шлем', child_seat: 'детское кресло', service: 'услуга',
   booking: 'предоплата брони', balance: 'доплата', deposit: 'залог', handover: 'внесено в кассу', sale: 'продажа техники', other: 'другое', refund: 'возврат за аренду' };
 
+/** Части денег операции для журнала: { cash, transfer, early, debt } в батах */
+const waysSum = (ways) => {
+  const out = {};
+  for (const w of ways) out[w.way] = (out[w.way] || 0) + w.thb;
+  return Object.fromEntries(Object.entries(out).map(([k, v]) => [k, round(v)]).filter(([, v]) => v));
+};
 const NATURE_RU = { sale: 'Продажа техники', own: 'Свои деньги со счёта' };
 
 /**
@@ -435,7 +493,9 @@ export function moneyJournal(day, now = Date.now()) {
   const { rates } = currentRates();
   const thb = (amount, currency) => round(currency === 'THB' ? amount : amount * (rates[currency] || 0));
   const rec = reconcile({ from: day, to: day }, now).days.find((x) => x.day === day && x.status !== 'no_report') || null;
-  const p = moneyByDay({ from: day, to: day }, now)[0] || { ops: [] };
+  // Свои операции дня и поздние отчёты группы, чьи наличные бухгалтер записала в этот день
+  const ops = moneyByDay({ from: day, to: addDays(day, LATE_DAYS) }, now, { ways: true })
+    .flatMap((d) => (d.day === day ? d.ops : d.ops.filter((o) => o.ways.some((w) => w.way === 'cash' && w.day === day))));
   const a = Date.parse(`${day}T00:00:00+07:00`);
   const b = a + DAY_MS;
   const reports = q.inDays.all(day, day);
@@ -446,13 +506,17 @@ export function moneyJournal(day, now = Date.now()) {
 
   // Рабочая группа
   const group = [];
-  for (const o of p.ops) {
+  for (const o of ops) {
     const plates = (o.plates || []).map(digits).filter(Boolean);
-    const st = plates.map((pl) => plateStatus.get(pl)).find(Boolean);
+    const cash = o.ways.filter((w) => w.way === 'cash');
+    const st = [...plates, ...cash.flatMap((w) => w.plates)].map((pl) => plateStatus.get(pl)).find(Boolean);
+    // В кассе этих денег в этот день не было: перевод, оплата при брони, долг — или бухгалтер записала их другим днём
+    const away = o.out || !o.ways.length ? null : !cash.length ? 'off_cash' : cash.some((w) => w.day === day) ? null : 'other_day';
     group.push({
       src: 'group', at: o.at, id: o.id, type: 'vehicle', kind: o.portal ? 'portal' : o.kind, title: o.nature ? NATURE_RU[o.nature] : KIND_RU[o.kind] || o.kind, plates, author: o.author, email: o.email || null,
       text: o.text, portal: o.portal, money: { revenue: o.revenue, prepaid: o.prepaid, deposit: o.deposit, returned: o.out, received: o.moneyIn },
-      method: o.cash ? 'cash' : o.transfer ? 'transfer' : null, status: o.nature ? 'info' : st?.status || (rec ? 'only_group' : 'no_report'), row: st?.row || plates.join(' + ')
+      method: o.cash ? 'cash' : o.transfer ? 'transfer' : null, status: o.nature ? 'info' : !rec ? 'no_report' : away || st?.status || 'only_group', row: (!away && st?.row) || plates.join(' + '), ways: waysSum(o.ways),
+      ...(rec && away === 'other_day' ? { cashDay: cash[0].day } : {})
     });
   }
   const groupExpenses = [];
@@ -480,7 +544,7 @@ export function moneyJournal(day, now = Date.now()) {
       const st = pl ? plateStatus.get(pl) : null;
       acc.push({ src: 'acc', at, type: item === 'handover' ? 'handover' : 'vehicle', title: ITEM_RU[item] || item, vehicle: x.vehicle, plates: pl ? [pl] : [], text: x.text,
         amount: x.amount, currency: x.currency, thb: thb(x.amount, x.currency), method: x.method, inCash: x.inCashColumn,
-        status: item === 'handover' || item === 'sale' || !pl ? 'info' : st?.status || 'only_acc', row: st?.row || pl });
+        status: item === 'handover' || item === 'sale' ? 'info' : byTransfer(x) ? 'off_cash' : !pl ? 'info' : st?.status || 'only_acc', row: (!byTransfer(x) && st?.row) || pl });
     }
     for (const x of data.returned || []) {
       const pl = digits(x.plate);
@@ -528,13 +592,18 @@ export function moneyJournal(day, now = Date.now()) {
   if (!rec) {
     for (const g of group.filter((x) => x.type === 'vehicle')) rows.push({ type: 'vehicle', key: g.row, status: g.status, title: '', plates: g.plates, group: [g], acc: [] });
   }
+  // Не расхождение: в кассе другим днём; мимо кассы — перевод, предоплата, долг
+  const aside = (type, title, list) => { if (list.length) rows.push({ type, key: type, status: type === 'off' ? 'off_cash' : 'other_day', title, plates: [], group: list.filter((x) => x.src === 'group'), acc: list.filter((x) => x.src === 'acc') }); };
+  const cars = rec ? [...group, ...acc].filter((x) => x.type === 'vehicle') : [];
+  aside('other', 'В кассе другим днём', cars.filter((x) => x.status === 'other_day' && x.src === 'group' && !rows.some((r2) => r2.group.includes(x))));
+  aside('off', 'Не через кассу', cars.filter((x) => x.status === 'off_cash'));
   rows.push(...pairs);
   const info = [...group, ...acc].filter((x) => x.type === 'handover' || (x.status === 'info' && x.type !== 'expense'));
   if (info.length) rows.push({ type: 'info', key: 'info', status: 'info', title: 'Внесено в кассу и сдача кассы', group: info.filter((x) => x.src === 'group'), acc: info.filter((x) => x.src === 'acc') });
 
   const feed = [...group, ...acc].sort((x, y) => x.at.localeCompare(y.at) || (x.src === y.src ? 0 : x.src === 'group' ? -1 : 1));
   return {
-    day, today: bangkokDay(now), status: rec ? rec.status : r ? 'parsed' : 'no_report', totals: rec?.totals || null, self: rec?.self || [],
+    day, today: bangkokDay(now), status: rec ? rec.status : r ? 'parsed' : 'no_report', totals: rec?.totals || null, ways: rec?.ways || null, self: rec?.self || [],
     report: r && data ? reportOf(r, data, accountantFigures(data, rates).sum) : null, feed, rows,
     counts: { group: group.length, acc: acc.length, diff: [...group, ...acc].filter((x) => ['diff', 'only_acc', 'only_group', 'typo'].includes(x.status)).length }
   };

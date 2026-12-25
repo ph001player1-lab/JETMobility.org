@@ -1123,6 +1123,9 @@ li.fin-j--bad { border-radius: 8px; padding: 6px 8px; }
 .fin-pairs td { vertical-align: top; }
 .fin-exp-more td { padding-top: 0; }
 .fin-exp-more summary { cursor: pointer; color: var(--muted); font-size: 13px; }
+.fin-ways { margin: 10px 0 0; }
+.fin-ways > summary, .fin-way > summary { cursor: pointer; }
+.fin-way { margin: 6px 0 0 14px; }
 .fin-acc { margin: 10px 0 0; }
 .fin-acc summary { cursor: pointer; }
 .fin-acc__off { opacity: .6; text-decoration: line-through; }

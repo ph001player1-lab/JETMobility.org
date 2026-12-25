@@ -33,7 +33,7 @@ import * as db from './db.js';
 import { canCheck, isDayKey } from './finChecks.js';
 import { getClose } from './finClose.js';
 import { putPortalReport, hasGroupReport, reportOfDay } from './finbot.js';
-import { currentRates, moneyOf, moneyRowsBetween, cashNotesAt } from './finance.js';
+import { currentRates, moneyOf, withPaidEarlier, moneyRowsBetween, cashNotesAt } from './finance.js';
 import { listVehicles } from './fleetStore.js';
 import { postMoneyEvent } from './wabot.js';
 import { sheetsCall, robotEmail, SheetsError } from './google/sheets.js';
@@ -430,7 +430,7 @@ export function suggestionsFor(day, ops = opsOfDay(day)) {
   const out = [];
   for (const row of moneyRowsBetween(a, b)) {
     if (row.portal) continue; // деньги портала — ниже, из самих записей
-    const m = row.m || moneyOf(row, rates);
+    const m = row.m || withPaidEarlier(row, moneyOf(row, rates));
     const p = m.plates[0];
     const title = p ? label(p.plate, p.model) : '';
     const method = m.transferLike && !m.cashLike ? 'transfer' : 'cash';

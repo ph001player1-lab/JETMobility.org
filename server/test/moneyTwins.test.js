@@ -2,7 +2,7 @@
 // отчёт о выдаче. Правило склеивает (та же машина, тот же день, сумма = часть отчёта) — деньги считаются
 // один раз, по отчёту группы. «Это разные деньги» отменяет склейку, «Одни и те же» — склеивает похожие суммы.
 // Удержание при возврате: приход снимается, выручка остаётся (в отчёте о возврате выручки нет).
-// Аналитик: почти совпало (2 %) — вопрос, 1 % — склейка сама. Данные выдуманные.
+// Аренда до 3 % меньше отчёта — та же аренда (правило). Аналитик: 4 % — вопрос, залог с разницей 1 % — склейка сама. Данные выдуманные.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { tempDataDir } from './helpers.js';
@@ -42,12 +42,15 @@ const pFuel = move(at('2026-12-12', '12:00'), 500, '8302', 'fuel');
 // 8303: та же сумма — правило склеит, а человек скажет «разные деньги»
 report('g3', 'issue', at('2026-12-12', '11:00'), '8303', [['rent', 'Rent: 5 000 THB'], ['received', 'Received: 5 000 THB cash']]);
 const pApart = move(at('2026-12-12', '10:00'), 5000, '8303', 'rent');
-// 8304: суммы отличаются на 2 % — правило не склеивает, Аналитик спрашивает
+// 8304: суммы отличаются на 4 % — правило не склеивает, Аналитик спрашивает
 report('g4', 'issue', at('2026-12-13', '18:00'), '8304', [['rent', 'Rent: 10 000 THB'], ['received', 'Received: 10 000 THB transfer']], 'issue 8304 transfer');
-const pNear = move(at('2026-12-13', '12:00'), 9800, '8304', 'rent', 'transfer');
-// 8305: разница 1 % — Аналитик склеит сам
-report('g5', 'issue', at('2026-12-13', '19:00'), '8305', [['rent', 'Rent: 8 000 THB'], ['received', 'Received: 8 000 THB transfer']], 'issue 8305 transfer');
-const pClose = move(at('2026-12-13', '15:00'), 7920, '8305', 'rent', 'transfer');
+const pNear = move(at('2026-12-13', '12:00'), 9600, '8304', 'rent', 'transfer');
+// 8305: залог, разница 1 % — Аналитик склеит сам
+report('g5', 'issue', at('2026-12-13', '19:00'), '8305', [['rent', 'Rent: 3 000 THB'], ['deposit', 'Deposit: 8 000 THB'], ['received', 'Received: 11 000 THB transfer']], 'issue 8305 transfer');
+const pClose = move(at('2026-12-13', '15:00'), 7920, '8305', 'deposit', 'transfer');
+// 8307: аренда у бухгалтера на 2 % меньше — та же аренда, вопроса нет
+report('g7', 'issue', at('2026-12-13', '20:00'), '8307', [['rent', 'Rent: 10 000 THB'], ['received', 'Received: 10 000 THB cash']]);
+const pTwo = move(at('2026-12-13', '15:00'), 9800, '8307', 'rent');
 // 8306: запись бухгалтера через 3 дня — не склеиваем
 report('g6', 'issue', at('2026-12-08', '18:00'), '8306', [['rent', 'Rent: 4 000 THB'], ['received', 'Received: 4 000 THB cash']]);
 const pFar = move(at('2026-12-11', '10:00'), 4000, '8306', 'rent');
@@ -104,7 +107,12 @@ test('«Финансы»: склеенное в отдельном списке,
   assert.equal(portalOp.twin.thb, 13000);
 });
 
-test('Аналитик: 1 % — склеивает сам, 2 % — спрашивает; «Одни и те же» склеивает пару с разницей', async () => {
+test('аренда на 2 % меньше отчёта — та же аренда, без вопроса', () => {
+  assert.equal(glued(pTwo)?.groupId, 'g7');
+  assert.equal(counted(pTwo).m.revenue, 0);
+});
+
+test('Аналитик: залог с разницей 1 % — склеивает сам, аренда с 4 % — спрашивает; «Одни и те же» склеивает пару с разницей', async () => {
   const near = tw.nearTwins(Date.parse('2026-12-01T00:00:00+07:00'));
   const a = near.find((c) => c.group.id === 'g4');
   const b = near.find((c) => c.group.id === 'g5');
@@ -112,7 +120,7 @@ test('Аналитик: 1 % — склеивает сам, 2 % — спраши�
   assert.equal(a.conf, 85);
   assert.equal(b.rule, 'twin_near');
   assert.equal(b.conf, 92);
-  assert.equal(a.diff, -200);
+  assert.equal(a.diff, -400);
   // Аналитик: ≥ 90 % — предложение склеить самому, меньше — вопрос
   const props = [];
   const hyps = [];
@@ -129,7 +137,7 @@ test('Аналитик: 1 % — склеивает сам, 2 % — спраши�
   assert.equal(money.moneyStillValid(p5), false);
   assert.equal(money.moneyUndo('twin', p5.data), true);
   assert.equal(glued(pClose), null);
-  // «Одни и те же» человеком — для пары с разницей 2 %
+  // «Одни и те же» человеком — для пары с разницей 4 %
   tw.linkTwin(pNear, 'g4', 'rent', 'human', 'Test Owner');
   const t = glued(pNear);
   assert.equal(t?.groupId, 'g4');

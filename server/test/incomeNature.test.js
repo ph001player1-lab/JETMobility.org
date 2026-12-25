@@ -32,7 +32,9 @@ test('Пометка бухгалтера: свои деньги, продажа
   assert.deepEqual(incomeNature('Продажа мотоцикла'), { nature: 'sale', plate: null });
   assert.deepEqual(incomeNature('ขายรถ #7836'), { nature: 'sale', plate: '7836' });
   assert.equal(incomeNature('Sale', '7836').nature, 'sale');
-  for (const s of ['', null, 'Booking', 'Unlimited mileage', 'Helmet', 'pickup=500/charge fuel 270', 'จองรถ ADV (4 คัน)', 'Sold helmet', 'Sale old tires 7836',
+  // Предоплата брони — не выручка, пока машину не выдали
+  for (const s of ['Booking', 'จองรถ ADV (4 คัน)', 'Предоплата брони']) assert.equal(incomeNature(s)?.nature, 'booking', s);
+  for (const s of ['', null, 'Unlimited mileage', 'Helmet', 'pickup=500/charge fuel 270', 'Sold helmet', 'Sale old tires 7836',
     'Sale discount 10% car', 'Cash from customer', 'โอนจากบัญชีลูกค้า', 'Exchange bike fee', 'Продление', 'Sale']) assert.equal(incomeNature(s), null, String(s));
   // С госномером это оплата клиента, а не свои деньги
   assert.equal(incomeNature('From Jet mobility account', '5148'), null);

@@ -193,8 +193,8 @@ export function cashFlow(from, to, now = Date.now(), rates = currentRates().rate
     const owner = round(inByDay.get(x.day) || 0) - round((x.personal || 0) + (outByDay.get(x.day) || 0));
     return {
       day: x.day, revenue: x.revenue, expenses: x.expenses, work, deposits, depositsIn: x.depositsIn, depositsOut: x.depositsOut,
-      prepaid: x.prepaid, loans, vehicleBuy: x.vehicleBuy || 0, sold: soldByDay.get(x.day) || 0, vehicles, owner,
-      change: work + deposits + x.prepaid + loans + vehicles + owner, free: work + loans - (x.vehicleBuy || 0)
+      prepaid: x.prepaid - (x.prepaidUsed || 0), loans, vehicleBuy: x.vehicleBuy || 0, sold: soldByDay.get(x.day) || 0, vehicles, owner,
+      change: work + deposits + x.prepaid - (x.prepaidUsed || 0) + loans + vehicles + owner, free: work + loans - (x.vehicleBuy || 0)
     };
   });
   const tot = (k) => round(sum(rows, (r) => r[k]));

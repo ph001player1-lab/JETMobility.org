@@ -34,7 +34,9 @@ export function vehiclePayments(v) {
   const { byPortal, deskByIssue, issueByDesk } = twinMap();
   const moves = activeMoves();
   for (const m of moves) {
-    if (m.vehicle_id !== v.id && plateKey(m.plate) !== key) continue;
+    // Запись без номера («Box», залог): машину назвала склейка с отчётом или выдачей в портале
+    const found = !m.vehicle_id && !m.plate ? (byPortal.get(m.id) || issueByDesk.get(m.id))?.plate : null;
+    if (m.vehicle_id !== v.id && plateKey(m.plate || found) !== key) continue;
     // Деньги за проданную машину — не оплата аренды
     if (m.kind === 'income' && m.category === 'other' && incomeNature(m.note, m.plate)?.nature === 'sale') continue;
     // Запись бухгалтера, которую подтверждает отчёт группы: показываем отметкой, в суммы не идёт (twin.counted)

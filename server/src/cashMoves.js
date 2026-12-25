@@ -99,8 +99,10 @@ export function updateMove(id, { amount, currency, method, note, category }) {
 
 /**
  * Деньги из портала — строками, как отчёты группы, для «Финансов» (выручка, касса у сотрудников,
- * залоги): row.m — уже посчитанное (как moneyOf отчёта). Возврат предоплаты брони уменьшает
- * выручку и наличные того, кто вернул (не «возврат залога»).
+ * залоги): row.m — уже посчитанное (как moneyOf отчёта).
+ * m.prepaid — предоплата брони: бронь в портале или «Booking» бухгалтера. Деньги пришли, а выручкой станут
+ * при выдаче (earnedPrepaidRows или полная цена в отчёте группы). Возврат предоплаты её уменьшает,
+ * и наличные того, кто вернул, — тоже (это не «возврат залога»).
  * m.own — свои деньги (со счёта компании в кассу), m.sale — продажа техники: пришли, но это не
  * выручка (incomeNature.js); m.salePlate — какая техника.
  */
@@ -110,10 +112,11 @@ export function portalMoneyRows() {
     const cash = r.method === 'cash' || !r.method;
     const inn = r.dir === 'in';
     const back = !inn && r.kind === 'booking_refund' ? r.thb : 0;
-    const rent = inn && (r.kind === 'extension' || RENT_CATEGORIES.has(r.category)) ? r.thb : back ? -back : 0;
-    // Всё остальное, кроме залога, — доп. услуги (доставка, мойка, штраф… — статьи из «Настроек»)
     const other = r.kind === 'income' && r.category === 'other' ? incomeNature(r.note, r.plate) : null;
-    const extras = inn && !rent && !other && r.category !== 'deposit' ? r.thb : 0;
+    const prepaid = inn && (r.kind === 'booking' || other?.nature === 'booking') ? r.thb : -back;
+    const rent = inn && !prepaid && (r.kind === 'extension' || RENT_CATEGORIES.has(r.category)) ? r.thb : 0;
+    // Всё остальное, кроме залога, — доп. услуги (доставка, мойка, штраф… — статьи из «Настроек»)
+    const extras = inn && !prepaid && !rent && !other && r.category !== 'deposit' ? r.thb : 0;
     const deposit = inn && r.category === 'deposit' ? r.thb : 0;
     const moneyIn = inn ? r.thb : back ? -back : 0;
     const at = Date.parse(r.at);
@@ -128,8 +131,37 @@ export function portalMoneyRows() {
         revenue: rent + extras, rent, extras, own: other?.nature === 'own' ? r.thb : 0, sale: other?.nature === 'sale' ? r.thb : 0, salePlate: other?.plate || null, moneyIn, inCash: moneyIn && cash ? [{ currency: r.currency, amount: inn ? r.amount : -r.amount }] : [],
         cashLike: cash, transferLike: !cash, cashIn: moneyIn && cash ? moneyIn : 0, inCur: inn ? [{ currency: r.currency || 'THB', amount: r.amount }] : [],
         moneyOut: inn || back ? 0 : r.thb, outCur: inn || back ? [] : [{ currency: r.currency || 'THB', amount: r.amount }], outCash: !inn && !back && cash, deposit, returnDeposit: 0, left: 0, debt: 0, debtNote: null, toReceive: 0, toReturn: 0,
-        bookingTotal: 0, prepaid: 0, receiver: r.by_name || r.by_email, plates: r.plate ? [{ plate: r.plate, model: null }] : [], from: null, to: null, keys: {}
+        bookingTotal: 0, prepaid, receiver: r.by_name || r.by_email, plates: r.plate ? [{ plate: r.plate, model: null }] : [], from: null, to: null, keys: {}
       }
     };
   });
+}
+
+let earnedQ = null;
+/**
+ * Предоплата брони стала выручкой: машину выдали по договору портала (в оплату при выдаче предоплата не входит)
+ * или бронь отменили, а предоплату оставили себе. Денег в этот день не пришло — они пришли раньше (m.prepaidUsed).
+ * Выдачу отчётом группы здесь не считаем: в нём и так полная цена.
+ */
+export function earnedPrepaidRows() {
+  earnedQ ||= {
+    issued: db.raw.prepare(`SELECT d.id, d.number, CAST(json_extract(d.data, '$.prepaid') AS REAL) AS thb, MIN(e.at) AS at, e.plate, e.by_name, e.by_email
+      FROM documents d JOIN vehicle_events e ON e.doc_id = d.id AND e.kind = 'rent' AND e.undone_at IS NULL
+      WHERE d.kind = 'contract' AND d.event_id IS NOT NULL AND CAST(json_extract(d.data, '$.prepaid') AS REAL) > 0
+        AND json_extract(d.data, '$.group.issuedAt') IS NULL GROUP BY d.id`),
+    kept: db.raw.prepare(`SELECT o.id, o.state_at AS at, SUM(CASE WHEN m.dir = 'in' THEN m.thb ELSE -m.thb END) AS thb, MAX(m.plate) AS plate, o.state_by AS by_name
+      FROM op_drafts o JOIN cash_moves m ON m.op_id = o.id AND m.deleted_at IS NULL AND m.kind IN ('booking', 'booking_refund')
+      WHERE o.state = 'cancelled' AND o.state_at IS NOT NULL GROUP BY o.id HAVING thb >= 1`)
+  };
+  const row = (id, r, note) => ({
+    id, ts: r.at, at: Date.parse(r.at), portal: true, kind: 'payment', op: 'earned', category: 'rent', note, gross: r.thb,
+    author: r.by_name || r.by_email || null, author_name: r.by_name || r.by_email || null, email: r.by_email || null, text: '', data: '{}', contractId: null, eventId: null,
+    m: {
+      revenue: r.thb, rent: r.thb, extras: 0, own: 0, sale: 0, salePlate: null, moneyIn: 0, inCash: [], cashLike: false, transferLike: false, cashIn: 0, inCur: [],
+      moneyOut: 0, outCur: [], outCash: false, deposit: 0, returnDeposit: 0, left: 0, debt: 0, debtNote: null, toReceive: 0, toReturn: 0,
+      bookingTotal: 0, prepaid: 0, prepaidUsed: r.thb, receiver: null, plates: r.plate ? [{ plate: r.plate, model: null }] : [], from: null, to: null, keys: {}
+    }
+  });
+  return [...earnedQ.issued.all().map((r) => row(`earned:doc${r.id}`, r, `предоплата брони вошла в аренду · ${r.number}`)),
+    ...earnedQ.kept.all().map((r) => row(`earned:op${r.id}`, r, 'предоплата отменённой брони осталась у компании'))];
 }

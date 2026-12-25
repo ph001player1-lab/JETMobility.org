@@ -9,6 +9,7 @@
  * ============================================================================
  */
 
+import { linkTwin, twinDecision } from './moneyTwins.js';
 import * as db from './db.js';
 import { config } from './config.js';
 import { formatShortDate, rentalDays } from './format.js';
@@ -1737,9 +1738,33 @@ export async function portalTagPlates568() {
   console.log(`One-off: portal operation numbers read as plates — ${n} messages cleaned`);
 }
 
+/**
+ * Две записи бухгалтера названы на другую машину, поэтому правила их не находят (решение владельца 25.12 — убрать двойной счёт):
+ * 2 900 ฿ «Extra» от 08.12 на 3954 — это продление 181 (отчёт 03.12); 5 000 ฿ «Booking» от 19.12 на 278 — предоплата
+ * брони 4596 → 284 → 4596 («cash at office, 19.12»). Связываем с отчётами; сами записи бухгалтера не меняются.
+ */
+export function linkMoney575() {
+  const FLAG = 'fix:link-money-575';
+  if (db.getSetting(FLAG)) return;
+  const pairs = [
+    { move: 9, thb: 2900, group: 'ACD3628BD52ABBFD8AFB9307B70988E4', part: 'extension' },
+    { move: 83, thb: 5000, group: 'AC61A7968C3002356B1D604CE6A82E68', part: 'booking_received' }
+  ];
+  const done = [];
+  for (const x of pairs) {
+    const m = db.raw.prepare('SELECT thb FROM cash_moves WHERE id = ? AND deleted_at IS NULL').get(x.move);
+    const g = db.raw.prepare("SELECT 1 FROM wa_messages WHERE id = ? AND status != 'ignored'").get(x.group);
+    if (!m || !g || Math.round(m.thb) !== x.thb || twinDecision(x.move, x.group)) continue;
+    linkTwin(x.move, x.group, x.part, 'human', 'Решение владельца');
+    done.push(x.move);
+  }
+  db.setSetting(FLAG, `done ${new Date().toISOString()}: ${done.join(', ') || '—'}`);
+  console.log(`One-off: money entries linked to group reports — ${done.join(', ') || 'nothing'}`);
+}
+
 const FIXES = [fixRequest47, mergeRequests48to50, presetAvatars, markRequest83Staff, glueRepeats, fixAnalystIssued, closeTestRequest82, fixPlate9534,
   fixBooking4039Parts, fixJolionPeak, rereadMultiBlockReports, adsAgentSource, agentCommission10, markRent198Agent, mergeAgentDuplicates75,
-  fixAgentAdvance5257, markPartners434, linkAgentMarks437, reapplyBookingAnswers440, fixBooking3961Moved, restoreContacts475, fixTwoOrders479, fixOldTwoOrders483, archiveMoneyRequests484, fixSwap486, rereadReports488, forgetBotQuestions489, provenReports494, investorsFromNovember499, delivery1367Euro499, rental3961ToRequest107, reportQuestions514, aiLimit100, booking1788Note519, rent744November525, splitRent276On527, returnFiveRents528, sharedCabinet544, investorStart546, inventoryQuestion550, stockCheck554, swapBookings558, portalTagPlates568];
+  fixAgentAdvance5257, markPartners434, linkAgentMarks437, reapplyBookingAnswers440, fixBooking3961Moved, restoreContacts475, fixTwoOrders479, fixOldTwoOrders483, archiveMoneyRequests484, fixSwap486, rereadReports488, forgetBotQuestions489, provenReports494, investorsFromNovember499, delivery1367Euro499, rental3961ToRequest107, reportQuestions514, aiLimit100, booking1788Note519, rent744November525, splitRent276On527, returnFiveRents528, sharedCabinet544, investorStart546, inventoryQuestion550, stockCheck554, swapBookings558, portalTagPlates568, linkMoney575];
 export const _oneOffFixes = FIXES;
 
 export function startOneOffFixes() {

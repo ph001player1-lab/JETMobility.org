@@ -318,7 +318,7 @@ function allMoves(staffNames, rates) {
     const nature = m.kind === 'income' && m.category === 'other' ? incomeNature(m.note, m.plate)?.nature : null;
     if (m.dir === 'in') {
       items.push({ at: m.at, src: `pm${m.id}`, portal: true, from: { type: nature === 'own' ? 'bank' : 'client', name: null }, to: cash ? who : { type: 'bank', name: null }, thb: Math.round(m.thb || 0),
-        purpose: m.kind === 'extension' || RENT_CATEGORIES.has(m.category) ? 'rent' : m.category === 'deposit' ? 'deposit' : m.category === 'damage' ? 'damage' : nature ? (nature === 'own' ? 'transfer' : 'sale') : m.category === 'other' ? 'other' : 'extras',
+        purpose: m.kind === 'extension' || nature === 'booking' || RENT_CATEGORIES.has(m.category) ? 'rent' : m.category === 'deposit' ? 'deposit' : m.category === 'damage' ? 'damage' : nature ? (nature === 'own' ? 'transfer' : 'sale') : m.category === 'other' ? 'other' : 'extras',
         method: m.method, note: m.note || '' });
     } else {
       const to = m.kind === 'deposit_refund' || m.kind === 'booking_refund' ? { type: 'client', name: null }

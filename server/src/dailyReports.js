@@ -277,9 +277,9 @@ function collectSales(win, requests, ops) {
     // Продажа техники — отдельной строкой; свои деньги со счёта в кассу — не приход
     const nature = m.kind === 'income' && m.category === 'other' ? incomeNature(m.note, m.plate)?.nature : null;
     if (nature === 'sale') sold += m.thb;
-    if (nature) continue;
+    if (nature && nature !== 'booking') continue;
     if (m.dir === 'in' && m.category === 'deposit') deposits += m.thb;
-    else if (m.dir === 'in') inc(moneyIn, m.category, m.thb);
+    else if (m.dir === 'in') inc(moneyIn, nature === 'booking' ? 'rent' : m.category, m.thb);
     if (m.dir === 'out' && m.kind === 'deposit_refund') refunds += outLeft.get(`pm${m.id}`) ?? m.thb;
   }
   return {
