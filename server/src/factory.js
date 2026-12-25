@@ -305,7 +305,7 @@ export function bottleneck({ gates, dialogs, requests, fleet }) {
   const steps = [];
   const step = (key, value, norm, data = {}) => { if (value !== null && Number.isFinite(value)) steps.push({ key, value, norm, score: value / norm, ...data }); };
   if (!gates.late && !dialogs.late && gates.total >= MIN_SAMPLE.gates) step('gates', share(dialogs.total, gates.total), NORMS.gates);
-  if (dialogs.total >= MIN_SAMPLE.dialogs) step('dialogs', share(dialogs.withRequest, dialogs.total), NORMS.dialogs);
+  if (dialogs.base >= MIN_SAMPLE.dialogs) step('dialogs', share(dialogs.withRequest, dialogs.base), NORMS.dialogs);
   const settled = requests.reached + requests.lost;
   if (settled >= MIN_SAMPLE.requests) step('requests', share(requests.reached, settled), NORMS.requests, { settled });
   for (const t of fleet.types) {
@@ -335,7 +335,8 @@ async function build(period, lang, now) {
   const requests = requestsOf(q().requests.all(iso(a), iso(b)), ctx);
   const since = q().dialogsSince.get()?.d;
   const dialogsSince = since ? dayOf(Date.parse(since)) : null;
-  const dialogs = { total: mk.dialogs, withRequest: mk.withRequest, without: mk.dialogs - mk.withRequest, fresh: mk.freshClients,
+  // Доля — от base: без тех, у кого заявка уже была, и пустых запусков (dialogKind.js)
+  const dialogs = { total: mk.dialogs, base: mk.dialogsBase, had: mk.dialogsHad, empty: mk.dialogsEmpty, withRequest: mk.withRequest, without: mk.dialogsBase - mk.withRequest, fresh: mk.freshClients,
     byChannel: mk.byChannel.map(([key, n]) => ({ key, n })), since: dialogsSince, late: !dialogsSince || dialogsSince > range.fromDay };
   const gates = gatesOf(range.fromDay, range.toDay, mk.refVisits);
   const last = lastFinished(now, 14);

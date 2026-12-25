@@ -153,7 +153,7 @@
       const p = Math.round(n.value * 100);
       const enough = F.free > F.total * 0.2 ? ` ${tr('Свободно {n} из {total}, значит техники хватает.', { n: F.free, total: F.total })}` : '';
       if (n.key === 'gates') return { title: tr(NECK_NAME.gates), text: tr('Из {a} посетителей написали {b}, это {p} %. Ориентир — {norm} %.', { a: num(d.gates.total), b: num(d.dialogs.total), p, norm }), btn: tr('Открыть «Маркетинг»'), go: 'marketing' };
-      if (n.key === 'dialogs') return { title: tr(NECK_NAME.dialogs), text: tr('Из {a} диалогов заявку оставили {b}, это {p} %. Ориентир — {norm} %.', { a: num(d.dialogs.total), b: num(d.dialogs.withRequest), p, norm }) + enough, btn: tr('Открыть диалоги без заявки'), go: 'dialogs' };
+      if (n.key === 'dialogs') return { title: tr(NECK_NAME.dialogs), text: tr('Из {a} новых диалогов заявку оставили {b}, это {p} %. Ориентир — {norm} %.', { a: num(d.dialogs.base), b: num(d.dialogs.withRequest), p, norm }) + enough, btn: tr('Открыть диалоги без заявки'), go: 'dialogs' };
       if (n.key === 'requests') {
         return { title: tr(NECK_NAME.requests), text: tr('Из {a} заявок с итогом до брони дошло {b}, это {p} %. Ориентир — {norm} %.', { a: n.settled, b: d.requests.reached, p, norm }) + enough,
           ...(d.requests.work ? { btn: tr('Заявки в работе: {n}', { n: d.requests.work }), block: 'requests' } : { btn: tr('Почему отказались'), block: 'bookings' }) };
@@ -304,7 +304,7 @@
       s += cell('bookings', tr('Брони'), num(q.reached), tr('дошли до брони'), 592, 126, 136, 3,
         (q.booked ? T(606, G - 26, tr('{n} ждут выдачи', { n: q.booked }), { s: 12.5, m: 104 }) : '') + badge(592, G + 74, 'bookings', 170));
       s += [186, 202, 218].map((x) => man(x - 3, G)).join('') + [376, 394].map((x) => man(x, G)).join('') + man(566, G);
-      s += pill(203, G + 44, gateDialog(), neckOn('dialogs')) + pill(386, G + 44, pct(d.dialogs.withRequest, d.dialogs.total), neckOn('requests')) + pill(566, G + 44, pct(q.reached, q.total), neckOn('bookings'));
+      s += pill(203, G + 44, gateDialog(), neckOn('dialogs')) + pill(386, G + 44, pct(d.dialogs.withRequest, d.dialogs.base), neckOn('requests')) + pill(566, G + 44, pct(q.reached, q.total), neckOn('bookings'));
       // Лоток «Потеряли»
       s += P(`M296 ${G + 18}V${G + 84}M478 ${G + 18}V${G + 84}`, { st: 'var(--fa-lost)', sw: 2, d: '4 4' }) + R(232, G + 84, 306, 44, { r: 10, f: 'var(--surface-2)', st: 'var(--fa-lost)', sw: 1.5 })
         + T(290, G + 103, noDialogs() ? '—' : num(d.dialogs.without), { s: 15, w: 800, a: 'middle' }) + T(290, G + 119, tr('без заявки'), { s: 12, a: 'middle', c: 'var(--muted)', m: 92 }) + T(484, G + 103, num(q.lost), { s: 15, w: 800, a: 'middle' }) + T(484, G + 119, tr('отказались'), { s: 12, a: 'middle', c: 'var(--muted)', m: 92 })
@@ -406,7 +406,7 @@
         ${stage('gates', tr('Ворота'), badgeText('gates') || tr('зашли на сайты'), d.gates.total, 100)}
         ${conv(gateDialog(), '', neckOn('dialogs'))}
         ${stage('dialogs', tr('Диалоги'), dialogsSub() || badgeText('dialogs') || d.dialogs.byChannel.slice(0, 2).map((c) => `${tr(CHANNEL[c.key] || c.key)} ${c.n}`).join(', '), dialogsN(), 90)}
-        ${conv(pct(d.dialogs.withRequest, d.dialogs.total), noDialogs() ? '' : tr('{n} без заявки', { n: d.dialogs.without }), neckOn('requests'))}
+        ${conv(pct(d.dialogs.withRequest, d.dialogs.base), noDialogs() ? '' : tr('{n} без заявки', { n: d.dialogs.without }), neckOn('requests'))}
         ${stage('requests', tr('Заявки'), tr('{n} ещё в работе', { n: q.work }), q.total, 80)}
         ${conv(pct(q.reached, q.total), tr('{n} отказались', { n: q.lost }), neckOn('bookings'))}
         ${stage('bookings', tr('Брони'), badgeText('bookings') || tr('{n} ждут выдачи', { n: q.booked }), q.reached, 70)}
@@ -442,16 +442,22 @@
 
       // Клиенты: от диалога до аренды
       const top = 92;
-      const base = Math.max(Math.max(q.total, d.dialogs.withRequest) + d.dialogs.without, q.total + 30, d.rents.started * 2, 1);
-      const u = 194 / base;
+      // Не в счёт: заявка уже была или только нажали «Старт» — третья лента, до заявок не доходит
+      const skip = d.dialogs.had + d.dialogs.empty;
+      const base = Math.max(Math.max(q.total, d.dialogs.withRequest) + d.dialogs.without + skip, q.total + 30, d.rents.started * 2, 1);
+      const u = (skip ? 166 : 194) / base;
       const h = (n) => n * u;
       let c = T(48, 42, tr('Клиенты'), { s: 18, w: 700 }) + T(48, 62, tr('от первого сообщения до аренды'), { s: 13, c: 'var(--muted)' });
       if (!d.dialogs.total && !q.total && !d.rents.started) c += T(474, 180, tr('За этот период клиентов ещё не было'), { s: 15, a: 'middle', c: 'var(--muted)' });
       else {
         const without = Math.max(top + h(Math.max(q.total, d.dialogs.withRequest)) + 30, 0);
         c += node(170, top, h(d.dialogs.total), O) + lab(158, top + Math.max(h(d.dialogs.total) / 2 - 6, 10), tr('Диалоги'), dialogsSub() || num(d.dialogs.total), 'end');
-        c += rib(182, top, 372, top, h(d.dialogs.withRequest), O) + rib(182, top + h(d.dialogs.withRequest), 372, without, h(d.dialogs.without), gray, 0.3) + (d.dialogs.without ? node(372, without, h(d.dialogs.without), gray) + lab(394, without + Math.max(h(d.dialogs.without) / 2 - 4, 8), tr('Без заявки'), `${num(d.dialogs.without)}, ${pct(d.dialogs.without, d.dialogs.total)}`) : '');
+        c += rib(182, top, 372, top, h(d.dialogs.withRequest), O) + rib(182, top + h(d.dialogs.withRequest), 372, without, h(d.dialogs.without), gray, 0.3) + (d.dialogs.without ? node(372, without, h(d.dialogs.without), gray) + lab(394, without + Math.max(h(d.dialogs.without) / 2 - 4, 8), tr('Без заявки'), `${num(d.dialogs.without)}, ${pct(d.dialogs.without, d.dialogs.base)}`) : '');
         c += node(372, top, h(q.total), O) + T(378, top - 9, `${tr('Заявки')} ${num(q.total)}`, { s: 14, w: 700, a: 'middle' });
+        if (skip) {
+          const ySkip = without + Math.max(h(d.dialogs.without) + 14, 40);
+          c += rib(182, top + h(d.dialogs.withRequest + d.dialogs.without), 372, ySkip, h(skip), gray, 0.18) + node(372, ySkip, h(skip), 'var(--fa-free2)') + lab(394, ySkip + Math.max(h(skip) / 2 - 4, 8), tr('Не в счёт'), num(skip));
+        }
         spot('dialogs', `${tr('Диалоги')}: ${num(d.dialogs.total)}`, 90, top, 96, h(d.dialogs.total));
         spot('requests', `${tr('Заявки')}: ${num(q.total)}`, 330, top - 24, 100, h(q.total) + 24);
         // Куда разошлись заявки: дошли, в работе, отказались — подписи не ближе 34 px
@@ -542,7 +548,7 @@
       const max = Math.max(...rows.map((x) => x[1]), 1);
       return `<div class="fa-ph">
         <button type="button" class="fa-cd" data-fa-block="bookings"><span class="fa-hd"><b>${esc(tr('Клиенты'))}</b>${lampHtml('bookings')}</span>
-          ${line(tr('Диалоги'), d.dialogs.total, [['cl', d.dialogs.withRequest], ['lost', d.dialogs.without]], dialogsSub() || tr('с заявкой {a}, без заявки {b}', { a: d.dialogs.withRequest, b: d.dialogs.without }))}
+          ${line(tr('Диалоги'), d.dialogs.total, [['cl', d.dialogs.withRequest], ['lost', d.dialogs.without], ['free', d.dialogs.had + d.dialogs.empty]], dialogsSub() || tr('с заявкой {a}, без заявки {b}, не в счёт {c}', { a: d.dialogs.withRequest, b: d.dialogs.without, c: d.dialogs.had + d.dialogs.empty }))}
           ${line(tr('Заявки'), q.total, [['cl', q.reached], ['res', q.work], ['lost', q.lost]], tr('дошли до брони {a}, в работе {b}, отказались {c}', { a: q.reached, b: q.work, c: q.lost }))}
           ${line(tr('Аренды'), d.rents.started, [['cl', d.rents.viaRequest], ['res', d.rents.direct]], tr('по заявкам {a}, без заявки {b}', { a: d.rents.viaRequest, b: d.rents.direct }))}</button>
         <button type="button" class="fa-cd" data-fa-block="fleet"><span class="fa-hd"><b>${esc(tr('Парк'))}</b><small>${d.fleet.total} ${esc(pl(d.fleet.total, 'единица сейчас', 'единицы сейчас', 'единиц сейчас'))}</small>${lampHtml('fleet')}</span>
@@ -609,7 +615,9 @@
         const max = Math.max(...d.dialogs.byChannel.map((c) => c.n), 1);
         return { title: tr('Диалоги'), sub: dialogsSub() ? tr('Диалоги считаются с {day}.', { day: dmy(d.dialogs.since) }) : tr('{n} человек написали нам за {period}', { n: num(d.dialogs.total), period }),
           html: h3(tr('Где пишут')) + d.dialogs.byChannel.map((c) => barRow(tr(CHANNEL[c.key] || c.key), c.n, max, num(c.n), 'cl')).join('')
-            + h3(tr('Чем закончилось')) + barRow(tr('Оставили заявку'), d.dialogs.withRequest, d.dialogs.total, `${num(d.dialogs.withRequest)} <em>${pct(d.dialogs.withRequest, d.dialogs.total)}</em>`, 'cl') + barRow(tr('Без заявки'), d.dialogs.without, d.dialogs.total, `${num(d.dialogs.without)} <em>${pct(d.dialogs.without, d.dialogs.total)}</em>`, 'lost')
+            + h3(tr('Чем закончилось')) + barRow(tr('Оставили заявку'), d.dialogs.withRequest, d.dialogs.base, `${num(d.dialogs.withRequest)} <em>${pct(d.dialogs.withRequest, d.dialogs.base)}</em>`, 'cl') + barRow(tr('Без заявки'), d.dialogs.without, d.dialogs.base, `${num(d.dialogs.without)} <em>${pct(d.dialogs.without, d.dialogs.base)}</em>`, 'lost')
+            + (d.dialogs.had + d.dialogs.empty ? h3(tr('Не в счёт')) + barRow(tr('Заявка уже была'), d.dialogs.had, d.dialogs.base, num(d.dialogs.had), 'free') + barRow(tr('Только нажали «Старт»'), d.dialogs.empty, d.dialogs.base, num(d.dialogs.empty), 'free')
+              + `<p class="fa-note">${esc(tr('Они пишут по прежней заявке или ничего не спросили, поэтому в долю не входят.'))}</p>` : '')
             + (d.dialogs.late && d.dialogs.since && !noDialogs() ? `<p class="fa-note">${esc(tr('Диалоги считаются с {day}.', { day: dmy(d.dialogs.since) }))}</p>` : '') + link(tr('Открыть диалоги без заявки'), 'data-fa-go="dialogs"') + fixHtml(key) };
       }
       if (key === 'requests') {

@@ -124,7 +124,7 @@ test('вердикты: причины ухода, «не клиент» не в
   assert.deepEqual(view.causes, [{ cause: 'price', n: 1 }]);
   assert.equal(view.botErrors, 1);
   assert.equal(view.unanalyzed, 0);
-  assert.deepEqual(view.counts, { left: 1, request: 1, talking: 0, other: 1, guard: 0, site: 0 });
+  assert.deepEqual(view.counts, { left: 1, request: 1, talking: 0, skip: 0, other: 1, guard: 0, site: 0 });
 });
 
 test('клиент написал после разбора — вердикт устарел, диалог снова ждёт разбора', () => {
@@ -200,4 +200,21 @@ test('день шага — по Пхукету', () => {
   const r = db.raw.prepare("SELECT day FROM bot_funnel WHERE chat_key = 'wa:66800000006'").get();
   assert.equal(r.day, bangkokDay(at));
   assert.equal(r.day, '2026-12-10');
+});
+
+test('не в счёт: заявка уже была (даже если ИИ написал «заявка») и пустой запуск — не «без заявки» и не в воронке', () => {
+  const before = dlg.dialogsView({ period: '7d' }, { clients: true }, later());
+  chat('wa:66800000021', 'Test Old', [['bot', 'Аренда ещё актуальна?'], ['client', 'Уже не нужно']]);
+  const id = db.createRequest({ channel: 'whatsapp', clientChatId: '66800000021@s.whatsapp.net', clientName: 'Test Old', clientPhone: '+66800000021', vehicleType: 'scooter', kind: 'rental' })?.id
+    || db.raw.prepare('SELECT MAX(id) id FROM requests').get().id;
+  db.raw.prepare('UPDATE requests SET created_at = ? WHERE id = ?').run(new Date(Date.now() - 20 * 86400000).toISOString(), id);
+  chat('wa:66800000022', 'Test Start', [['client', '/start'], ['client', '🔘 🇷🇺 Русский']]);
+  const upto = db.raw.prepare("SELECT MAX(at) at FROM bot_messages WHERE chat_key = 'wa:66800000021'").get().at;
+  dlg.saveVerdicts([{ key: 'wa:66800000021', upto, outcome: 'request', reason: 'заявка уже есть' }], 'evening');
+  const view = dlg.dialogsView({ period: '7d' }, { clients: true }, later());
+  assert.deepEqual([row(view, 'wa:66800000021').status, row(view, 'wa:66800000021').skip], ['skip', { kind: 'had', ids: [id] }]);
+  assert.deepEqual([row(view, 'wa:66800000022').status, row(view, 'wa:66800000022').skip.kind], ['skip', 'empty']);
+  assert.deepEqual(view.funnel, before.funnel);
+  assert.equal(view.counts.left, before.counts.left);
+  assert.equal(view.counts.skip, before.counts.skip + 2);
 });

@@ -163,12 +163,12 @@ const BOARDS = {
   async mkt(data, win, now, ceiled) {
     const m = (await data.reports()).marketing;
     const visitors = sum(m.hosts, (h) => h.visitors);
-    const conv = m.dialogs ? Math.round((m.withRequest / m.dialogs) * 100) : null;
+    const conv = m.dialogsBase ? Math.round((m.withRequest / m.dialogsBase) * 100) : null;
     const unknown = (m.sources.find(([name]) => !name) || [null, 0])[1];
     const top = m.sources.find(([name]) => name);
     const nums = [n('visitors', visitors), n('dialogs', m.dialogs), n('leads', m.leads), n('conv', conv, 'pct'), n('topSource', top ? top[0] : null, 'text')];
     const problems = [];
-    if (m.dialogs >= 5 && conv < 20) problems.push(problem('lowConv', { pct: conv, n: m.withRequest, of: m.dialogs }));
+    if (m.dialogsBase >= 5 && conv < 20) problems.push(problem('lowConv', { pct: conv, n: m.withRequest, of: m.dialogsBase }));
     if (win.period !== 'today' && !visitors) problems.push(problem('noVisits'));
     if (m.leads >= 3 && unknown / m.leads >= 0.3) problems.push(problem('noSource', { n: unknown, of: m.leads }));
     // Разбор диалогов — только если раздел «Диалоги» открыт роли агента (плитка владельца — без потолка)

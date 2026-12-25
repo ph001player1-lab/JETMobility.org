@@ -11,8 +11,9 @@
  */
 
 import * as db from './db.js';
-import { bangkokDay, BANGKOK_MS, digits } from './util.js';
-import { chatForRequest, messagesOf } from './botChats.js';
+import { bangkokDay, BANGKOK_MS } from './util.js';
+import { messagesOf } from './botChats.js';
+import { chatKeyOf, outOfCount } from './dialogKind.js';
 import { analyzeDialogs, maskContacts, CAUSES } from './reportAi.js';
 import { guardState } from './botGuard.js';
 import { can } from './roles.js';
@@ -22,7 +23,7 @@ import { unsentDrafts } from './siteDrafts.js';
 import { isStaffDialog } from './staffSender.js';
 
 export const STAGES = ['dates', 'options', 'model', 'request'];
-export const STATUSES = ['left', 'request', 'talking', 'other'];
+export const STATUSES = ['left', 'request', 'talking', 'skip', 'other'];
 const OUTCOMES = new Set(['request', 'left', 'talking', 'other']);
 // Ещё общаемся: клиент писал меньше 2 часов назад, а ИИ этот диалог не разбирал
 const TALKING_MS = 2 * 3600000;
@@ -105,9 +106,7 @@ export function periodOf({ period = 'today', from = '', to = '' } = {}, now = Da
 function requestsByChat(win) {
   const map = new Map();
   for (const r of q.requests.all(new Date(win.from).toISOString(), new Date(win.to).toISOString())) {
-    let key = null;
-    try { key = chatForRequest(r)?.chat_key || null; } catch { key = null; }
-    if (!key && digits(r.client_phone)) key = `wa:${digits(r.client_phone)}`;
+    const key = chatKeyOf(r);
     if (!key) continue;
     if (!map.has(key)) map.set(key, []);
     map.get(key).push({ id: r.id, kind: r.kind === 'question' ? 'question' : 'rental' });
@@ -125,8 +124,11 @@ const verdictView = (v, lastAt) => (v ? {
 const furthest = (stages, hasRequest) => (hasRequest ? 4 : Math.max(0, ...[...stages].map((s) => STAGES.indexOf(s) + 1)));
 
 function statusOf(row, now) {
-  if (row.requests.length || row.verdict?.outcome === 'request') return 'request';
   const v = row.verdict && !row.verdict.stale ? row.verdict : null;
+  if (row.requests.length) return 'request';
+  // Вердикт «заявка» у того, у кого она уже была, — про прежнюю заявку
+  if (row.skip) return v?.outcome === 'other' ? 'other' : 'skip';
+  if (row.verdict?.outcome === 'request') return 'request';
   if (v?.outcome === 'other') return 'other';
   if (v?.outcome === 'talking' || (!v && now - Date.parse(row.lastAt) < TALKING_MS)) return 'talking';
   return 'left';
@@ -144,7 +146,10 @@ function rowsFor(win, viewer, now) {
   }
   const verdicts = new Map(q.verdicts.all().map((v) => [v.chat_key, v]));
   // Переписки сотрудников (курьер спросил про клиента) — не клиентские диалоги
-  return q.dialogs.all(new Date(win.from).toISOString(), new Date(win.to).toISOString()).filter((d) => !isStaffDialog(d)).map((d) => {
+  const list = q.dialogs.all(new Date(win.from).toISOString(), new Date(win.to).toISOString()).filter((d) => !isStaffDialog(d));
+  // Заявка уже была или клиент только нажал «Старт»: такой диалог не потеря, в воронку и «Без заявки» не входит
+  const skip = outOfCount(list, new Set(reqs.keys()), win);
+  return list.map((d) => {
     const requests = reqs.get(d.chat_key) || [];
     const g = guardState(d.chat_key, now);
     const row = {
@@ -158,6 +163,7 @@ function rowsFor(win, viewer, now) {
       lastAt: d.last_at,
       newClient: Date.parse(d.created_at) >= win.from,
       requests,
+      skip: skip.get(d.chat_key) || null,
       stage: furthest(stages.get(d.chat_key) || [], requests.length > 0),
       verdict: verdictView(verdicts.get(d.chat_key), d.last_at),
       guard: g && g.state !== 'trusted' ? { state: g.state, reason: g.reason } : null
@@ -176,8 +182,8 @@ function rowsFor(win, viewer, now) {
 export function dialogsView(params = {}, viewer = null, now = Date.now()) {
   const win = periodOf(params, now);
   const rows = rowsFor(win, viewer, now);
-  // Воронка — без «не клиент» (спам, партнёры, проверки)
-  const real = rows.filter((r) => r.status !== 'other');
+  // Воронка — без «не клиент» (спам, партнёры, проверки) и без тех, кто не в счёт (dialogKind.js)
+  const real = rows.filter((r) => !['other', 'skip'].includes(r.status));
   const funnel = [0, 1, 2, 3, 4].map((i) => real.filter((r) => r.stage >= i).length);
   const causes = new Map();
   for (const r of rows) if (r.status === 'left' && r.verdict && !r.verdict.stale) causes.set(r.verdict.cause || 'unknown', (causes.get(r.verdict.cause || 'unknown') || 0) + 1);

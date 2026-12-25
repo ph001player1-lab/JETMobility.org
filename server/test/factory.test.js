@@ -98,13 +98,13 @@ test('лампы: ошибка — красная, вопрос — жёлтая
 
 test('узкое место: дальше всех от ориентира; мало данных — не выдумываем', () => {
   const types = (free = 5) => [{ type: 'scooter', total: 20, free, service: 0 }];
-  const base = { gates: { total: 1000, late: false }, dialogs: { total: 100, withRequest: 40, late: false }, requests: { reached: 30, lost: 20 }, fleet: { total: 20, service: 0, types: types() } };
+  const base = { gates: { total: 1000, late: false }, dialogs: { total: 130, base: 100, withRequest: 40, late: false }, requests: { reached: 30, lost: 20 }, fleet: { total: 20, service: 0, types: types() } };
   assert.equal(bottleneck(base).neck, null, 'все шаги не хуже ориентира');
   const low = bottleneck({ ...base, requests: { reached: 10, lost: 30 } }).neck;
   assert.deepEqual([low.key, low.value, low.settled], ['requests', 0.25, 40]);
   assert.equal(bottleneck({ ...base, fleet: { total: 20, service: 0, types: types(0) } }).neck.type, 'scooter', 'сдавать нечего — узкое место парк');
   assert.equal(bottleneck({ ...base, fleet: { total: 20, service: 6, types: types() } }).neck.key, 'service');
-  const few = bottleneck({ ...base, dialogs: { total: 3, withRequest: 0, late: true }, requests: { reached: 0, lost: 2 } });
+  const few = bottleneck({ ...base, dialogs: { total: 3, base: 3, withRequest: 0, late: true }, requests: { reached: 0, lost: 2 } });
   assert.equal(few.neck, null);
   assert.equal(few.few, true);
 });
@@ -122,7 +122,8 @@ test('отчёт за месяц: выручка, расходы и остато
   assert.equal(sum(d.money.byType, (x) => x.thb) + d.money.rest, d.money.revenue);
   assert.equal(d.requests.total, 5);
   assert.equal(d.dialogs.total, 1);
-  assert.equal(d.dialogs.withRequest + d.dialogs.without, d.dialogs.total);
+  assert.equal(d.dialogs.withRequest + d.dialogs.without, d.dialogs.base);
+  assert.equal(d.dialogs.base + d.dialogs.had + d.dialogs.empty, d.dialogs.total);
   for (const t of d.fleet.types) assert.equal(t.free + t.rent + t.reserve + t.service, t.total);
   assert.equal(d.rents.viaRequest + d.rents.direct, d.rents.started);
   assert.equal(await factoryReport('month', 'ru', NOW + 1000), d, 'минуту — из памяти');

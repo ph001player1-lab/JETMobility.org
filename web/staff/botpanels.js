@@ -269,7 +269,8 @@
       };
       const table = `<table class="bp-num"><thead><tr><th></th><th>${esc(t('bt.num.days', { n: a.days }))}</th><th>${esc(t('bt.num.days', { n: b.days }))}</th></tr></thead><tbody>
         ${row(t('bt.num.dialogs'), (p) => p.dialogs)}
-        ${row(t('bt.num.withRequest'), (p) => `${p.withRequest}${pct(p.withRequest, p.dialogs)}`)}
+        ${row(t('bt.num.base'), (p) => p.base)}
+        ${row(t('bt.num.withRequest'), (p) => `${p.withRequest}${pct(p.withRequest, p.base)}`)}
         ${row(t('bt.num.leads'), (p) => p.leads)}
         ${row(t('bt.num.booked'), (p) => `${p.booked}${pct(p.booked, p.leads)}`)}
         ${row(t('bt.num.questions'), (p) => p.questions)}

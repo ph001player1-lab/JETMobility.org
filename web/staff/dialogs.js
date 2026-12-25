@@ -13,7 +13,7 @@
 
   const PERIODS = ['today', '7d', '30d', 'custom'];
   // site — бронь с сайта: нажали «Отправить в WhatsApp / Telegram», но так и не отправили
-  const FILTERS = ['left', 'request', 'talking', 'other', 'guard', 'site', 'all'];
+  const FILTERS = ['left', 'request', 'talking', 'skip', 'other', 'guard', 'site', 'all'];
   const STEP_KEYS = ['start', 'dates', 'options', 'model', 'request'];
   const CH_ICON = { get whatsapp() { return window.ChLogo.wa(15); }, get telegram() { return window.ChLogo.tg(15); } };
   const PERIOD_KEY = 'jr_dialogs_period';
@@ -192,6 +192,7 @@
         const ids = r.requests.map((x) => `#${x.id}`).join(', ');
         return `✅ ${t('dg.gotRequest')}${ids ? ` ${ids}` : ''}`;
       }
+      if (r.status === 'skip') return r.skip.kind === 'had' ? `${t('dg.had')} ${r.skip.ids.map((id) => `#${id}`).join(', ')}` : t('dg.empty');
       return `${t('dg.stopped')}: ${t(`dg.step.${STEP_KEYS[r.stage]}`)}`;
     }
 

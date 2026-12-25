@@ -188,7 +188,7 @@ export async function consultantPeriod(days, now = Date.now(), ctx = null) {
   const deals = ctx || await dealContext();
   const requests = consultantQ.requests.all(since);
   const booked = requests.filter((r) => BOOKED.has(dealOf(r, deals).stage)).length;
-  return { days, dialogs: d.marketing.dialogs, withRequest: d.marketing.withRequest, leads: d.sales.leads, questions: d.sales.questions,
+  return { days, dialogs: d.marketing.dialogs, base: d.marketing.dialogsBase, withRequest: d.marketing.withRequest, leads: d.sales.leads, questions: d.sales.questions,
     booked, handoffs: handoffStats(since) };
 }
 

@@ -24,10 +24,10 @@ import crypto from 'node:crypto';
 import * as db from './db.js';
 import { config } from './config.js';
 import { escapeHtml, formatThb } from './format.js';
-import { DAY_MS, BANGKOK_MS, bangkokDay, workingMinutes, digits } from './util.js';
+import { DAY_MS, BANGKOK_MS, bangkokDay, workingMinutes } from './util.js';
 import { siteStats, sitePeople, SITE_HOSTS } from './siteStats.js';
 import { sourceByCode } from './marketing.js';
-import { chatForRequest } from './botChats.js';
+import { chatKeyOf, outOfCount } from './dialogKind.js';
 import { opsBetween } from './opsRegistry.js';
 import { payCategoryName } from './payCategories.js';
 import { getPortalSnapshot } from './fleet.js';
@@ -206,11 +206,6 @@ function sourceOf(r) {
   return heard || null;
 }
 
-/** Ключ диалога заявки (для «из диалогов дошли до заявки») */
-function chatKeyOf(r) {
-  try { return chatForRequest(r)?.chat_key || (digits(r.client_phone) ? `wa:${digits(r.client_phone)}` : null); } catch { return null; }
-}
-
 function collectMarketing(win, requests, dialogs) {
   const site = siteStats(win.siteFrom, win.siteTo);
   // Посетители — люди за период (уникальные, без роботов и превью ссылок)
@@ -228,6 +223,8 @@ function collectMarketing(win, requests, dialogs) {
   const sources = new Map();
   for (const r of leads) inc(sources, sourceOf(r) || '');
   const keys = new Set(requests.map(chatKeyOf).filter(Boolean));
+  // Заявка уже была или клиент только нажал «Старт» — в долю «диалог → заявка» не входят
+  const skip = [...outOfCount(dialogs, keys, win).values()];
   // Брони с сайта: дошли в WhatsApp / Telegram по коду, оставили только телефон, нажали и не отправили
   const drafts = draftCounts(iso(win.from), iso(win.to));
   const phoneOnly = leads.filter((r) => r.channel === 'site').length;
@@ -242,6 +239,10 @@ function collectMarketing(win, requests, dialogs) {
     leads: leads.length,
     questions: requests.length - leads.length,
     withRequest: dialogs.filter((d) => keys.has(d.chat_key)).length,
+    // Диалоги, которые могли стать заявкой: доля считается от них
+    dialogsBase: dialogs.length - skip.length,
+    dialogsHad: skip.filter((x) => x.kind === 'had').length,
+    dialogsEmpty: skip.filter((x) => x.kind === 'empty').length,
     sources: sorted(sources)
   };
 }
@@ -460,7 +461,7 @@ export function formatMarketing(win, data) {
     lines.push(g('rep.dialogsNone'));
   }
   lines.push(g('rep.leads', { n: m.leads, q: m.questions }) + was(m.leads, p?.leads)
-    + (m.dialogs ? g('rep.fromChats', { with: m.withRequest, chats: m.dialogs }) : ''));
+    + (m.dialogsBase ? g('rep.fromChats', { with: m.withRequest, chats: m.dialogsBase }) : ''));
   if (m.sources.length) lines.push(g('rep.sources', { list: list(m.sources, (k, n) => `${k ? escapeHtml(k) : g('rep.unknownSource')} ${n}`) }));
   if (m.siteBook) lines.push(g('rep.siteBook', m.siteBook));
   return cut(lines);

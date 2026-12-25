@@ -44,7 +44,7 @@ export const METRICS = {
   visitors: { unit: 'n', agg: 'sum', dir: 'up', get: async (d) => sum((await d.rep()).marketing.hosts, (h) => h.visitors) },
   dialogs: { unit: 'n', agg: 'sum', dir: 'up', get: async (d) => (await d.rep()).marketing.dialogs },
   leads: { unit: 'n', agg: 'sum', dir: 'up', get: async (d) => (await d.rep()).marketing.leads },
-  conv: { unit: 'pct', agg: 'rate', dir: 'up', get: async (d) => { const m = (await d.rep()).marketing; return pct(m.withRequest, m.dialogs); } },
+  conv: { unit: 'pct', agg: 'rate', dir: 'up', get: async (d) => { const m = (await d.rep()).marketing; return pct(m.withRequest, m.dialogsBase); } },
   agentLeads: { unit: 'n', agg: 'sum', dir: 'up', get: async (d) => sum((await d.agents()).list, (a) => a.leads) },
   // 💼 Продажник
   taken: { unit: 'n', agg: 'sum', dir: 'up', get: async (d) => (await d.rep()).sales.taken },

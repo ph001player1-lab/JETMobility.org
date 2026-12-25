@@ -32,12 +32,19 @@ addChat('wa:66800000001', 'whatsapp', '66800000001@s.whatsapp.net', at(NOW - 10 
 addMsg('wa:66800000001', 'client', 'Нужна машина с 12.12 по 20.12', NOW - 5 * HOUR);
 addChat('tg:777', 'telegram', '777', at(NOW - 3 * DAY));
 addMsg('tg:777', 'client', 'Старое сообщение', NOW - 2 * DAY);
+// Не в счёт доли «диалог → заявка»: у одного заявка уже была, второй только нажал «Старт»
+addChat('wa:66800000002', 'whatsapp', '66800000002@s.whatsapp.net', at(NOW - 9 * DAY));
+addMsg('wa:66800000002', 'client', 'Уже не нужно, спасибо', NOW - 6 * HOUR);
+addChat('tg:502', 'telegram', '502', at(NOW - 6 * HOUR));
+addMsg('tg:502', 'client', '/start', NOW - 6 * HOUR);
+addMsg('tg:502', 'client', '🔘 🇷🇺 Русский', NOW - 6 * HOUR + 1000);
 
 // Заявки за сутки: две на аренду (одна взята), вопрос менеджеру; прошлая неделя — одна
 const r1 = addRequest({ at: at(NOW - 4 * HOUR), channel: 'whatsapp', phone: '+66800000001', status: 'taken', by: 'Менеджер Один', takenAt: at(NOW - 4 * HOUR + 20 * 60000), heard: 'instagram: реклама' });
 addRequest({ at: at(NOW - 2 * HOUR), channel: 'telegram', chat: '888' });
 addRequest({ at: at(NOW - HOUR), channel: 'telegram', chat: '999', kind: 'question' });
 addRequest({ at: at(Date.parse('2026-12-02T12:00:00+07:00')), channel: 'site' });
+addRequest({ at: at(NOW - 25 * DAY), channel: 'whatsapp', phone: '+66800000002' });
 // Отказ по заявке — «дорого»
 db.raw.prepare("INSERT INTO request_stages (request_id, stage, stage_at, stage_by, lost_reason) VALUES (?, 'lost', ?, 'Менеджер Один', 'expensive')").run(r1, at(NOW - HOUR));
 
@@ -82,11 +89,12 @@ test('цифры дня: заявки, взятые, отказы, брони, �
   const win = rep.reportWindow('day', NOW);
   const data = await rep.collectReport(win, { ai: false });
   const m = data.marketing;
-  assert.equal(m.dialogs, 2);
-  assert.equal(m.freshClients, 1);
+  assert.equal(m.dialogs, 4);
+  assert.equal(m.freshClients, 2);
   assert.equal(m.leads, 2);
   assert.equal(m.questions, 1);
   assert.equal(m.withRequest, 1, 'диалог WhatsApp дошёл до заявки (по телефону)');
+  assert.deepEqual([m.dialogsBase, m.dialogsHad, m.dialogsEmpty], [2, 1, 1], 'доля — без прежних заявок и пустых запусков');
   assert.deepEqual(m.sources.find(([k]) => k === 'instagram'), ['instagram', 1]);
   const s = data.sales;
   assert.equal(s.taken, 1);
