@@ -151,8 +151,8 @@
       if ((diff || []).includes('km') && r.km) more.push(`${t('an.f.mileage')} ${num(r.km)}`);
       if ((diff || []).includes('fuel') && r.fuel !== null && r.fuel !== undefined) more.push(`${t('jr.money.fuel_fee')} ${r.fuel}%`);
       const pl = (p) => (p ? `#${p}` : '?');
-      return [tOr(`jr.kind.${r.kind}`, r.kind), (r.main || []).map(pl).join(', '), !(r.main || []).length && (r.from || r.to) ? `${pl(r.from)} → ${pl(r.to)}` : r.from ? `${t('an.obs.from')} ${pl(r.from)}` : '',
-        dates(r.dFrom, r.dTo), ...more, r.status === 'review' ? t('an.obs.review') : ''].filter(Boolean).join(' · ');
+      return [tOr(`jr.kind.${r.kind}`, r.kind), r.parts?.length ? '' : (r.main || []).map(pl).join(', '), !(r.main || []).length && (r.from || r.to) ? `${pl(r.from)} → ${pl(r.to)}` : r.from ? `${t('an.obs.from')} ${pl(r.from)}` : '',
+        r.parts?.length ? r.parts.map((p) => `${p.plate ? pl(p.plate) : p.model || '?'} ${dates(p.from, p.to)}`).join(' → ') : dates(r.dFrom, r.dTo), ...more, r.status === 'review' ? t('an.obs.review') : ''].filter(Boolean).join(' · ');
     }
     // Ответы на вопрос о записи: «как прочитал ИИ» и «верно у Наблюдателя» (или «клиент пересел», если номер другой машины)
     const obsPick = (x, a) => (a === 'keep' && x.typo?.swap ? t('an.obs.swapYes', { from: `#${x.typo.now}`, to: `#${x.typo.was}` })

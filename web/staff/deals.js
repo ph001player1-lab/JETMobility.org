@@ -779,7 +779,7 @@
     function cardHtml(c) {
       const client = c.client ? [c.client.name, c.client.phone].filter(Boolean).join(' · ') : '';
       const crm = c.crmId && ctx.canCrm() ? ` <button type="button" class="link" data-dl-client="${c.crmId}">${esc(tr('карточка клиента'))} ›</button>` : '';
-      const vehicles = c.vehicles.map((v) => `<button type="button" class="link" data-dl-vehicle="${esc(v.plate)}">${esc(v.plate)}</button>`).join(' → ');
+      const vehicles = c.vehicles.map((v) => `<button type="button" class="link" data-dl-vehicle="${esc(v.plate)}">${esc(v.plate)}</button>${c.vehicles.length > 1 && v.from && v.to ? ` <span class="muted">(${esc(`${d(v.from)}–${d(v.to)}`)})</span>` : ''}`).join(' → ');
       const rows = [
         [tr('Клиент'), client ? `${esc(client)}${crm}` : `<span class="muted">—</span>`],
         [tr('Техника'), `${esc(c.model)} · ${vehicles}`],

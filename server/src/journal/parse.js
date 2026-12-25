@@ -54,7 +54,7 @@ const MONEY_LABELS = [
   ['to_deduct', /^to deduct/],
   ['left', /^left amount|^rent left amount/],
   ['rent_delivery', /^rent \+ delivery/],
-  ['rent', /^rent\b|^price\b|^\d+(st|nd|rd|th) month/],
+  ['rent', /^rent\b|^price\b|^total rent\b|^\d+(st|nd|rd|th) month/],
   ['deposit', /^deposit\b/],
   ['delivery', /^d[a-z]?livery\b|^deliver\b|^delivery \+ pick ?up/],
   ['pickup_fee', /^pick ?up\b/],
@@ -127,7 +127,7 @@ const withYear = (iso, year) => `${year}${iso.slice(iso.indexOf('-'))}`;
  * на год раньше отчёта — следующий год; почти на год позже — прошлый (январь, а пишут про декабрь)
  */
 export function reportDate(raw, ref = new Date()) {
-  const iso = parseDate(raw, ref);
+  const iso = parseDate(raw, ref) || wordDate(raw, ref);
   if (!iso) return null;
   const now = ref.getTime();
   const y = ref.getUTCFullYear();
@@ -140,6 +140,49 @@ export function reportDate(raw, ref = new Date()) {
   if (now - at(year) > 180 * DAY && Math.abs(at(year + 1) - now) < 200 * DAY && at(year + 1) > now - 7 * DAY) return withYear(iso, year + 1);
   if (at(year) - now > 300 * DAY && Math.abs(at(year - 1) - now) < 60 * DAY) return withYear(iso, year - 1);
   return iso;
+}
+
+// Дата словами: «Jan 04», «4th of January 2027», «04 Feb»
+const MONTH = '(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\\.?(?![a-z])';
+const MONTH_NO = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
+const NTH = '(?:st|nd|rd|th)?(?![a-z\\d])';
+const WORD_DAY = new RegExp(`(?<![a-z])${MONTH}\\s*(\\d{1,2})${NTH}(?:,?\\s+(20\\d{2}))?|(?<![\\d.,/#])(\\d{1,2})(?:st|nd|rd|th)?\\s*(?:of\\s+)?${MONTH}(?:,?\\s+(20\\d{2}))?`, 'i');
+const isoOf = (y, m, d) => (m >= 1 && m <= 12 && d >= 1 && d <= new Date(Date.UTC(y, m, 0)).getUTCDate() ? `${y}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}` : null);
+/** «Jan 04» / «4 January 2027» → '2027-01-04'; без года — год отчёта (дальше его правит reportDate) */
+function wordDate(raw, ref) {
+  const m = WORD_DAY.exec(String(raw || ''));
+  if (!m) return null;
+  const month = MONTH_NO.indexOf((m[1] || m[5]).slice(0, 3).toLowerCase()) + 1;
+  return isoOf(Number(m[3] || m[6]) || ref.getUTCFullYear(), month, Number(m[2] || m[4]));
+}
+
+// Срок одной строкой: «Jan 04 - 10», «Jan 24 - 04 Feb», «04 - 10 Jan», «04.01.27 – 10.01.27», «from Jan 4 to Jan 10»
+const DAY_ANY = `(?:${WORD_DAY.source.replace(/\((?!\?)/g, '(?:')}|(?<![\\d.,/#])\\d{1,2}[./]\\d{1,2}(?:[./]\\d{2,4})?(?![\\d.,/]*\\d))`;
+const DAY_ONLY = `(?<![\\d.,/#])\\d{1,2}${NTH}(?![.,/]\\d)`;
+const DASH = '\\s*(?:[-–—]|\\bto\\b|\\btill\\b|\\buntil\\b)\\s*';
+const RANGES = [new RegExp(`(?:\\bfrom\\s+)?(${DAY_ANY})${DASH}(${DAY_ANY})`, 'i'), new RegExp(`(?:\\bfrom\\s+)?(${DAY_ANY})${DASH}(${DAY_ONLY})`, 'i'),
+  new RegExp(`(?:\\bfrom\\s+)?(${DAY_ONLY})${DASH}(${WORD_DAY.source.replace(/\((?!\?)/g, '(?:')})`, 'i')];
+/** Срок в строке → { from, to, rest — строка без срока } или null */
+function rangeOf(line, ref) {
+  for (const re of RANGES) {
+    const m = re.exec(line);
+    if (!m) continue;
+    let from = reportDate(m[1], ref);
+    let to = reportDate(m[2], ref);
+    // Месяц назван один раз: «Jan 04 - 10», «04 - 10 Jan»; «Jan 24 - 04» — уже следующий месяц
+    if (from && !to) {
+      const [y, mo, d] = from.split('-').map(Number);
+      const day = parseInt(m[2], 10);
+      to = day >= d ? isoOf(y, mo, day) : isoOf(mo === 12 ? y + 1 : y, mo === 12 ? 1 : mo + 1, day);
+    } else if (to && !from) {
+      const [y, mo, d] = to.split('-').map(Number);
+      const day = parseInt(m[1], 10);
+      from = day <= d ? isoOf(y, mo, day) : isoOf(mo === 1 ? y - 1 : y, mo === 1 ? 12 : mo - 1, day);
+    }
+    if (from && to && to < from) to = withYear(to, Number(from.slice(0, 4)) + (withYear(to, from.slice(0, 4)) < from ? 1 : 0));
+    if (from && to && to >= from) return { from, to, rest: `${line.slice(0, m.index)} ${line.slice(m.index + m[0].length)}`.replace(/\(\s*\)/g, ' ').replace(/^[\s:;,–—-]+|[\s:;,–—-]+$/g, '') };
+  }
+  return null;
 }
 
 /** «To: 20.20.26», 9 дней с 12.12 → 20.12: месяц не читается, но день совпал с «дата начала + дни» */
@@ -354,6 +397,55 @@ export function contactIn(text) {
   return null;
 }
 
+/* ------------------------------------------------------------ Пересадки в одной аренде */
+
+/** Машина из шапки отчёта по модели: «Honda ADV350» — это «Adv350 #284». Подходит не одна — null */
+function plateByModel(said, plates) {
+  const words = wordsOf(said).filter((w) => w.length > 2);
+  const hit = plates.filter((p) => p.model && wordsOf(p.model).some((w) => w.length > 2 && words.includes(w)));
+  return hit.length === 1 ? hit[0].plate : null;
+}
+
+/**
+ * Часть аренды с пересадками одной строкой (решение владельца 25.12): «Jan 04 - 10: Yamaha Xmax300 #4596»,
+ * «ADV350 #284 (10.01 - 24.01)» → { plate, model, from, to } или null. Без госномера — машина из шапки с этой
+ * моделью; нет такой, но части уже начались — plate null (Аналитик спросит номер)
+ */
+function partOf(line, plates, started, ref) {
+  const r = rangeOf(line, ref);
+  if (!r || amountsIn(line).length) return null;
+  const plate = plateOf(r.rest);
+  const model = modelOf(r.rest)?.replace(/^[\s:;,–—-]+|[\s:;,–—(-]+$/g, '') || null;
+  // «Клиент поменяет байк с 04.01 до 10.01 на #284» — рассказ, а не строка плана
+  if (SENTENCE.test(model || '') || (model || '').length > 40) return null;
+  if (plate) return { plate, model, from: r.from, to: r.to };
+  if (!model || !/[a-z]{2}/i.test(model) || /\b(days?|months?|period|dates?|rent(al)?|total|time)\b/i.test(model)) return null;
+  const known = plateByModel(model, plates);
+  return known || started ? { plate: known, model, from: r.from, to: r.to } : null;
+}
+
+/** Строка, где только срок (и, может, число дней): «Rental period: October 4–8, 5 days» → { from, to, days } или null */
+function datesLine(line, ref) {
+  const r = rangeOf(line, ref);
+  if (!r) return null;
+  const rest = r.rest.replace(/^(?:rental\s+)?(?:period|dates?|rent)\s*[:;–—-]*/i, '').replace(/[\s:;,.()–—-]+/g, ' ').trim();
+  const days = /^(\d{1,3}) (?:days?|nights?)$/i.exec(rest);
+  return !rest || days ? { from: r.from, to: r.to, days: days ? Number(days[1]) : null } : null;
+}
+
+/**
+ * «Forza300» под датами первой машины, а ниже свои «From / To»: клиент пересядет на неё, номер не написали.
+ * Модель строки i или null
+ */
+function nextPartModel(lines, i, fields, plates) {
+  const line = lines[i];
+  if (!plates.length || !fields.from || !fields.to || fields.money.length) return null;
+  const next = lines.slice(i + 1).find((l) => l);
+  if (!next || !/^(from|fron|date)\s*[:;]/i.test(next) || !/\d/.test(next)) return null;
+  if (line.length > 40 || !/[a-z]{2}/i.test(line) || MESSENGER_LINE.test(line) || SENTENCE.test(line) || /^\d+\s*(days?|months?)\b/i.test(line) || amountsIn(line).length) return null;
+  return modelOf(line);
+}
+
 /**
  * Отчёт с дописанным ответом сотрудника. Ответ читается и вместе с отчётом, и сам по себе (под первой строкой
  * отчёта): если отчёт кончается заметкой («Note! …»), приклеенный к нему ответ попал бы в ту же заметку
@@ -372,6 +464,7 @@ export function parseAmended(text, add, ref = new Date()) {
   const money = [...(fields.money || []), ...(alone.fields?.money || []).filter((m) => !seen.has(m.key))];
   if (money.length) fields.money = money;
   const plates = both.plates.length ? both.plates : alone.plates;
+  fillParts(both.kind, fields, plates, add, ref);
   return { ...both, fields, plates, status: both.plates.length ? both.status : alone.status };
 }
 
@@ -412,6 +505,10 @@ export function parseMessage(text, ref = new Date()) {
   const unread = [];
   // Второй заказ в одном отчёте: деньги, написанные после его машины, — его (money[].plate)
   let order = null;
+  // Пересадки в одной аренде: первая часть — даты операции, остальные — fields.blocks (см. partOf)
+  let parts = 0;
+  // Строка только с датами перед машиной («Jan 10 - 24», ниже «ADV350 #284») — дни следующей машины
+  let ahead = null;
 
   for (let i = 1; i < lines.length; i++) {
     const line = lines[i];
@@ -443,6 +540,24 @@ export function parseMessage(text, ref = new Date()) {
       continue;
     }
 
+    // «Jan 04 - 10: Yamaha Xmax300 #4596» — часть аренды: у каждой машины свои дни, оплата одна на все
+    const part = ['booking', 'issue'].includes(kind) ? partOf(line, plates, parts > 0, ref) : null;
+    if (part) {
+      addPart(fields, plates, part, parts++);
+      block = null;
+      order = null;
+      continue;
+    }
+
+    // Только даты: «Jan 04 - 10», «04.01.27 – 10.01.27 (7 days)»
+    const span = ['booking', 'issue'].includes(kind) && !plateOf(line) && !parts ? datesLine(line, ref) : null;
+    if (span) {
+      const t = block || fields;
+      if (t.from && t.to) ahead = span; else Object.assign(t, { from: span.from, to: span.to });
+      if (span.days && t.from === span.from) t.days ??= span.days;
+      continue;
+    }
+
     const lv = labelOf(line);
     const plate = plateOf(line);
 
@@ -470,7 +585,8 @@ export function parseMessage(text, ref = new Date()) {
       // Вторая машина после дат первой («Changed the bikes»: новая машина с датами, ниже старая со своим
       // продлением): с этой строки даты, дни и цена в сутки — её, а не всей операции (datesFor)
       if (role === 'main' && plates.length > 1 && (fields.from || fields.to || fields.days)) {
-        block = { plate, from: null, to: null, days: null, months: null, perDay: null };
+        block = { plate, from: ahead?.from || null, to: ahead?.to || null, days: null, months: null, perDay: null };
+        ahead = null;
         (fields.blocks ||= []).push(block);
       }
       if (role === 'main' && plates.length > 1 && (block || fields.money.length)) order = plate;
@@ -484,6 +600,13 @@ export function parseMessage(text, ref = new Date()) {
         else fields.model = model;
         continue;
       }
+    }
+
+    const later = ['booking', 'issue'].includes(kind) && !plate && !lv ? nextPartModel(lines, i, fields, plates) : null;
+    if (later) {
+      block = { plate: null, model: later, from: null, to: null, days: null, months: null, perDay: null, part: true };
+      (fields.blocks ||= []).push(block);
+      continue;
     }
 
     if (/^contact$/i.test(line) || /^contact\s*:/i.test(line)) {
@@ -524,6 +647,8 @@ export function parseMessage(text, ref = new Date()) {
     if (label === 'fuel' && /%/.test(value)) { pushPercent(fields, value); lastLabel = 'fuel'; continue; }
     if (label === 'mileage') { pushMileage(fields, value); lastLabel = 'mileage'; continue; }
     // Даты — операции или машины своего блока; первая дата операции дальше уже не перезаписывается чужой
+    // Срок по частям уже известен — общие «From / To» его не меняют
+    if (parts && !block && /^(from|fron|date|to|return|rental start(ed)?|rental ends?)$/.test(label) && reportDate(value, ref)) continue;
     if (/^(from|fron|date|rental start(ed)?)$/.test(label)) { const t = block || fields; t.from = reportDate(value, ref) || t.from; continue; }
     if (/^(to|return|rental end(s)?|rental ends)$/.test(label)) {
       const t = block || fields;
@@ -548,7 +673,14 @@ export function parseMessage(text, ref = new Date()) {
     }
 
     let amounts = amountsIn(value);
-    const key = MONEY_LABELS.find(([, re]) => re.test(label))?.[0] || 'other';
+    let key = MONEY_LABELS.find(([, re]) => re.test(label))?.[0] || 'other';
+    // «1 month: 12,500 thb» — аренда за этот срок, если строки «Rent» в отчёте нет (решение владельца 25.12).
+    // Две такие строки («17 days: …» и «3 days: …») — цена по частям: что из них итог, решает «Total»
+    const term = ['booking', 'issue'].includes(kind) && key === 'other' ? /^(\d{1,2}) (month|day)s?$/.exec(label) : null;
+    if (term && amounts.length) {
+      const other = lines.filter((l) => l !== line && (/^(rent|price|total rent)\b/i.test(l) || /^\d{1,2} (month|day)s?\s*[:;]/i.test(l)) && amountsIn(l).length);
+      if (!other.length) { key = 'rent'; const t = block || fields; t[`${term[2]}s`] ??= Number(term[1]); }
+    }
     // «Price: 1.780 * 2 = 3.560» — без валюты: аренда в батах
     if (!amounts.length && key === 'rent') amounts = [productOf(value)].filter(Boolean);
     if (amounts.length) {
@@ -597,6 +729,24 @@ export function parseMessage(text, ref = new Date()) {
 
 const nextDay = (iso, n = 1) => new Date(Date.parse(`${iso}T00:00:00Z`) + n * 86400000).toISOString().slice(0, 10);
 
+/** Часть аренды с пересадками: первая — машина и даты операции, остальные — блоки; той же машины второй раз — again */
+function addPart(fields, plates, part, n) {
+  const at = part.plate ? plates.find((p) => p.plate === part.plate) : null;
+  if (at) at.model ||= part.model;
+  // Даты первой машины уже стояли под ней («Xmax #4596 / From … / To …»), а эта строка — о другой: следующая часть
+  if (!n && !(fields.from && fields.to && plates[0] && plates[0].plate !== part.plate)) {
+    // Первая часть — первая машина отчёта: в шапке машины могут стоять в другом порядке
+    if (at) plates.splice(plates.indexOf(at), 1);
+    plates.unshift(at || { plate: part.plate, model: part.model, role: 'main' });
+    fields.from = part.from;
+    fields.to = part.to;
+    return;
+  }
+  if (part.plate && !at) plates.push({ plate: part.plate, model: part.model, role: 'main' });
+  const again = Boolean(part.plate) && (plates[0]?.plate === part.plate || (fields.blocks || []).some((b) => b.plate === part.plate));
+  (fields.blocks ||= []).push({ plate: part.plate, model: part.plate ? null : part.model, from: part.from, to: part.to, part: true, again: again || null });
+}
+
 /** Строка i под чертой — новая машина, а ниже (до следующей черты) её даты или деньги */
 function orderBelow(lines, i, plates) {
   const plate = plateOf(lines[i]);
@@ -611,10 +761,20 @@ function orderBelow(lines, i, plates) {
 /**
  * Что значит второй блок отчёта:
  *   same — та же аренда, клиент пересядет на эту машину (дни подряд, оплата одна на все машины);
+ *   again — та же машина второй раз («4596, потом 284, потом снова 4596»); без plate — номер не написали;
  *   роль машины 'later' — в отчёте о выдаче её ещё не выдали: дни начинаются позже (бронь, а не аренда).
  */
 function markBlocks(kind, fields, plates, ref) {
-  if (['booking', 'issue'].includes(kind) && !fields.money.some((m) => !m.plate)) {
+  // Части одной аренды (partOf) написаны списком: оплата у них одна, где бы она ни стояла
+  const parts = fields.blocks.every((b) => b.part);
+  for (const b of fields.blocks) delete b.part;
+  // Та же машина второй раз под своими датами («Xmax #4596 / даты / ADV #284 / даты / Xmax #4596 / даты»)
+  if (['booking', 'issue'].includes(kind) && fields.to) {
+    fields.blocks.forEach((b, i) => {
+      if (b.plate && b.from && b.to && b.from >= fields.to && (plates[0]?.plate === b.plate || fields.blocks.slice(0, i).some((x) => x.plate === b.plate))) b.again = true;
+    });
+  }
+  if (['booking', 'issue'].includes(kind) && (parts || !fields.money.some((m) => !m.plate))) {
     let end = fields.to || null;
     for (const b of fields.blocks) {
       if (!end || !b.from || !b.to || b.from < end || b.from > nextDay(end)) break;
@@ -624,10 +784,41 @@ function markBlocks(kind, fields, plates, ref) {
   }
   if (!['issue', 'extension', 'payment'].includes(kind)) return;
   const today = new Date(ref.getTime() + 7 * 3600000).toISOString().slice(0, 10);
+  const p0 = plates[0]?.plate;
   for (const b of fields.blocks) {
     if (!b.from || b.from <= nextDay(today)) continue;
+    // Первая машина отчёта, на которую клиент ещё раз пересядет, выдана сейчас
+    if (b.again && p0 === b.plate) continue;
     for (const p of plates) if (p.plate === b.plate && p.role === 'main') p.role = 'later';
   }
+}
+
+/** Часть аренды, у которой не написали номер («Forza300 / 05.01–09.01»): { model, from, to } или null */
+export const openPart = (fields) => (fields?.blocks || []).find((b) => b.same && !b.plate) || null;
+
+/**
+ * Номер для такой части — из ответа сотрудника («#7051», «1. XMAX300 #278 2. FORZA300 #7051»): номера, которых у частей
+ * отчёта ещё нет, по порядку. Меняет fields.blocks и plates. true — номер нашёлся
+ */
+export function fillParts(kind, fields, plates, add, ref = new Date()) {
+  if (!openPart(fields)) return false;
+  const first = plates.find((p) => p.role === 'main')?.plate;
+  const used = new Set([first, ...fields.blocks.map((b) => b.plate)].filter(Boolean));
+  const said = [...new Set([...String(add || '').matchAll(/#\s?(\d{2,5})\b/g)].map((m) => m[1]))].filter((n) => !used.has(n));
+  let done = false;
+  const today = new Date(ref.getTime() + 7 * 3600000).toISOString().slice(0, 10);
+  fields.blocks = fields.blocks.map((b) => {
+    if (!b.same || b.plate || !said.length) return b;
+    const plate = said.shift();
+    const role = kind === 'issue' && b.from > nextDay(today) ? 'later' : 'main';
+    const at = plates.find((p) => p.plate === plate);
+    if (at) Object.assign(at, { role, model: at.model || b.model || null });
+    else plates.push({ plate, model: b.model || null, role });
+    done = true;
+    const { model: _, ...rest } = b;
+    return { ...rest, plate };
+  });
+  return done;
 }
 
 /** Деньги первого заказа отчёта (у второго — своя машина в money[].plate). Оплата одна на всех — все строки */
@@ -650,13 +841,30 @@ function pushMileage(fields, text) {
   }
 }
 
+/** Блок машины в отчёте. Её повторный блок (again: пересядет на неё ещё раз) — отдельная часть, см. againOf */
+export const blockOf = (fields, plate) => (fields?.blocks || []).find((b) => b.plate === String(plate) && !b.again) || null;
+/** Дни, когда клиент вернётся на эту же машину: [{ from, to, same, n }] — n: какая это часть аренды (2, 3 …) */
+export const againOf = (fields, plate) => (fields?.blocks || []).map((b, i) => ({ ...b, n: i + 2 })).filter((b) => b.again && b.plate === String(plate) && b.from && b.to);
+/** Все дни машины в отчёте: свои даты и дни, когда клиент на неё вернётся: [{ from, to }] */
+export const spansFor = (fields, plate) => [datesFor(fields, plate), ...againOf(fields, plate)].map((x) => ({ from: x.from || null, to: x.to || null }));
+/** Части аренды с пересадками: [{ plate, model, from, to }] по порядку; отчёт без пересадок — null */
+export function partsOf(data) {
+  const f = data?.fields || {};
+  const same = (f.blocks || []).filter((b) => b.same);
+  const first = (data?.plates || []).find((p) => p.role === 'main' || p.role === 'later');
+  if (!same.length || !first || !f.from || !f.to) return null;
+  const model = (plate) => (data.plates || []).find((p) => p.plate === plate)?.model || null;
+  return [{ plate: first.plate, model: first.model || null, from: f.from, to: f.to },
+    ...same.map((b) => ({ plate: b.plate || null, model: b.model || model(b.plate), from: b.from, to: b.to }))];
+}
+
 /**
  * Даты операции для этой машины: в отчёте о нескольких машинах у каждой свой блок («Changed the bikes»:
  * новая машина с датами, ниже старая со своим продлением). Нет своего блока или в нём нет дат — даты операции
  */
 export function datesFor(fields, plate) {
   const f = fields || {};
-  const b = plate ? (f.blocks || []).find((x) => x.plate === String(plate)) : null;
+  const b = plate ? blockOf(f, plate) : null;
   if (!b || (!b.from && !b.to)) return { from: f.from || null, to: f.to || null, days: f.days || null, perDay: f.perDay || null };
   return { from: b.from || null, to: b.to || null, days: b.days || null, perDay: b.perDay || null };
 }

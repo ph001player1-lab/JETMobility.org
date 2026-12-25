@@ -173,10 +173,10 @@ export function senseOf(row, fix, diff, { now = Date.now() } = {}) {
   const text = textOf(row);
   const f = parse(row.data, {}).fields || {};
   const has = (...k) => k.some((x) => diff.includes(x));
-  if (has('plate', 'plateFrom', 'plateTo')) {
+  if (has('plate', 'plateFrom', 'plateTo', 'parts')) {
     const fleet = listVehicles();
     // Только номера, которые меняем: остальное записано как было
-    const fresh = [...(has('plate') ? [...fix.main, fix.from, fix.to] : []), has('plateFrom') && fix.from, has('plateTo') && fix.to];
+    const fresh = [...(has('plate', 'parts') ? [...fix.main, fix.from, fix.to] : []), has('plateFrom') && fix.from, has('plateTo') && fix.to];
     for (const p of [...new Set(fresh.filter(Boolean))]) {
       const v = fleet.find((x) => canonKey(String(x.plate)) === canonKey(String(p)));
       if (!v) { bad.add('plate'); continue; }
@@ -193,6 +193,7 @@ export function senseOf(row, fix, diff, { now = Date.now() } = {}) {
   }
   const day = dayOf(Date.parse(row.ts));
   if (isDay(fix.dFrom) && isDay(fix.dTo) && fix.dTo < fix.dFrom) bad.add('order');
+  if (has('parts') && fix.parts?.some((p) => dayNum(p.from) > dayNum(day) + 400 || p.to < addDays(day, -1))) bad.add('past');
   if (has('dFrom', 'dTo')) {
     const far = (d) => isDay(d) && (dayNum(d) > dayNum(day) + 400 || dayNum(d) < dayNum(day) - 370);
     if (far(fix.dFrom) || far(fix.dTo) || (['booking', 'issue', 'extension'].includes(fix.kind) && isDay(fix.dTo) && fix.dTo < day)) bad.add('past');
@@ -238,26 +239,34 @@ const moneyEn = (m) => `${Number(m.amount).toLocaleString('en-US')} ${CUR[m.curr
 const moneyName = (k, kind) => (k === 'rent' ? 'rent' : isBack(kind) ? { deposit: 'deposit returned', delivery: 'pick-up fee' }[k] : k);
 const spanEn = (r) => (isDay(r.dFrom) && isDay(r.dTo) ? `${dmy(r.dFrom)}–${dmy(r.dTo)}` : isDay(r.dFrom) ? `from ${dmy(r.dFrom)}, no return date` : isDay(r.dTo) ? `until ${dmy(r.dTo)}` : '');
 
+/** Аренда с пересадками: «#4596 04.01–10.01 → #284 10.01–24.01 → #4596 24.01–04.02» */
+const partsEn = (list) => list.map((p) => `${p.plate ? `#${p.plate}` : p.model || '#?'} ${dmy(p.from).slice(0, 5)}–${dmy(p.to).slice(0, 5)}`).join(' → ');
+/** Суммы, пробег и топливо, которыми варианты отличаются */
+function sumsEn(rec, diff, kind) {
+  const out = ['rent', 'deposit', 'delivery'].filter((k) => diff.includes(k) && rec[k]).map((k) => `${moneyName(k, kind)} ${moneyEn(rec[k])}`);
+  if (diff.includes('km') && rec.km) out.push(`mileage ${Number(rec.km).toLocaleString('en-US')} km`);
+  if (diff.includes('fuel') && rec.fuel !== null && rec.fuel !== undefined) out.push(`fuel ${rec.fuel}%`);
+  return out;
+}
+
 /** Запись словами — только то, чем варианты отличаются и что в ней есть: «booking · #181 · 03.01.27–07.01.27» */
 function recordWords(rec, diff, kind = rec.kind) {
   const has = (...k) => k.some((x) => diff.includes(x));
   if (rec.kind === 'note') return KIND_EN.note;
   const out = [];
   if (has('kind')) out.push(KIND_EN[rec.kind] || 'another report');
-  if (has('plate', 'plateFrom', 'plateTo', 'kind')) {
+  if (has('plate', 'plateFrom', 'plateTo', 'kind', 'parts')) {
     if ((rec.from || rec.to) && !rec.main.length) out.push(`${rec.from ? `#${rec.from}` : 'old vehicle not named'} → ${rec.to ? `#${rec.to}` : 'new vehicle not named'}`);
     else if (rec.main.length) out.push(rec.main.map((p) => `#${p}`).join(', '));
   }
-  if (has('dFrom', 'dTo') || (has('kind') && (rec.dFrom || rec.dTo))) out.push(spanEn(rec));
-  for (const k of ['rent', 'deposit', 'delivery']) if (has(k) && rec[k]) out.push(`${moneyName(k, kind)} ${moneyEn(rec[k])}`);
-  if (has('km') && rec.km) out.push(`mileage ${Number(rec.km).toLocaleString('en-US')} km`);
-  if (has('fuel') && rec.fuel !== null && rec.fuel !== undefined) out.push(`fuel ${rec.fuel}%`);
-  return out.filter(Boolean).join(' · ');
+  if (has('parts') && rec.parts) return [...out.filter((x) => !x.startsWith('#')), partsEn(rec.parts), ...sumsEn(rec, diff, kind)].join(' · ');
+  if (has('dFrom', 'dTo', 'parts') || (has('kind') && (rec.dFrom || rec.dTo))) out.push(spanEn(rec));
+  return [...out, ...sumsEn(rec, diff, kind)].filter(Boolean).join(' · ');
 }
 
 /** «Is this message …?» — чем ИИ счёл сообщение, которое код принял за переписку */
 const ASK_NOTE = { booking: 'a booking', pickup_task: 'a pick-up task', change_task: 'a task to change a vehicle', reschedule: 'a new date or time' };
-const NAME_EN = { plate: 'the plate', plateFrom: 'the old vehicle', plateTo: 'the new vehicle', dFrom: 'the start date', dTo: 'the return date', km: 'the mileage', fuel: 'the fuel level' };
+const NAME_EN = { parts: 'which vehicle the client has on which days', plate: 'the plate', plateFrom: 'the old vehicle', plateTo: 'the new vehicle', dFrom: 'the start date', dTo: 'the return date', km: 'the mileage', fuel: 'the fuel level' };
 /** «the return date and the rent» */
 function namesOf(d) {
   const both = ['dFrom', 'dTo'].every((k) => (d.diff || []).includes(k));

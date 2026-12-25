@@ -241,7 +241,7 @@ function recEn(r) {
   if (!r) return '?';
   const pl = (x) => (x ? `#${x}` : '?');
   return [r.kind, (r.main || []).length ? r.main.map(pl).join(', ') : '', r.from || r.to ? `${pl(r.from)} → ${pl(r.to)}` : '',
-    r.dFrom || r.dTo ? `${r.dFrom || '?'}→${r.dTo || '?'}` : '', r.status === 'review' ? '(Observer did not understand it)' : '']
+    r.parts ? r.parts.map((p) => `${p.plate ? pl(p.plate) : p.model || '?'} ${p.from}→${p.to}`).join(', then ') : r.dFrom || r.dTo ? `${r.dFrom || '?'}→${r.dTo || '?'}` : '', r.status === 'review' ? '(Observer did not understand it)' : '']
     .filter(Boolean).join(' ');
 }
 

@@ -21,7 +21,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { config } from '../config.js';
 import * as db from '../db.js';
-import { parseMessage as parseRaw, parseAmended as parseAmendedRaw, contactIn } from './parse.js';
+import { parseMessage as parseRaw, parseAmended as parseAmendedRaw, contactIn, fillParts } from './parse.js';
 import { canonParsed, canonKey } from '../plateAlias.js';
 import { parseExport } from './exportImport.js';
 
@@ -372,6 +372,8 @@ export function amendReport(id, addText, { want = [] } = {}) {
   const main = (data.plates || []).some((p) => p.role === 'main');
   const plates = main ? data.plates : (parsed.plates?.length ? parsed.plates : data.plates || []);
   if (!main && plates.some((p) => p.role === 'main')) added.push('plate');
+  // Часть аренды без номера («Forza300 05.01–09.01»): номер — из ответа
+  if (fillParts(row.kind, fields, plates, add, new Date(row.ts))) added.push('part');
   const status = row.status === 'ignored' ? 'ignored' : parsed.status === 'ok' ? 'ok' : row.status;
   db.raw.prepare('UPDATE wa_messages SET status = ?, data = ?, edited_by = COALESCE(edited_by, ?), edited_at = COALESCE(edited_at, ?) WHERE id = ?')
     .run(status, JSON.stringify({ ...data, plates, fields, analystAdd: extra }), ANALYST, new Date().toISOString(), id);

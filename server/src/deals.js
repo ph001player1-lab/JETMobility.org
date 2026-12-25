@@ -84,6 +84,9 @@ const clientOf = (c) => {
 
 /* ------------------------------------------------------------------ Сбор */
 
+/** Происхождение карточки брони. Клиент вернётся на эту же машину (part) — отдельная часть того же отчёта */
+const bookingOrigin = (b, key) => `booking:${b.src}:${b.ref}:${key}${b.part ? `:${b.part}` : ''}`;
+
 /** Все брони, аренды и ремонты из хронологии техники — «эпизоды» (у каждого своё происхождение) */
 function collect(now) {
   const hist = statusHistories(now);
@@ -102,14 +105,14 @@ function collect(now) {
         kind: 'rent', origin: `rent:${r.src}:${r.ref}:${key}`, key, v, start: r.start, end: r.end ?? null, until: r.until || null,
         src: r.src, ref: r.ref, client: clientOf(r.client || r.contact), docId: r.docId || null, fixed: Boolean(r.fixed),
         opener: r.opener, steps: r.steps || [r.opener], closedBy: r.closedBy || null,
-        bookingOrigins: (r.bookings || []).map((b) => `booking:${b.src}:${b.ref}:${key}`),
+        bookingOrigins: (r.bookings || []).map((b) => bookingOrigin(b, key)),
         // «＋ Прошлая аренда»: цена, причина, кто внёс
         past: r.past || null
       });
     }
     for (const b of h.allBookings || []) {
       eps.push({
-        kind: 'booking', origin: `booking:${b.src}:${b.ref}:${key}`, key, v, start: b.at, from: b.from, to: b.to, src: b.src, ref: b.ref,
+        kind: 'booking', origin: bookingOrigin(b, key), part: b.part || null, key, v, start: b.at, from: b.from, to: b.to, src: b.src, ref: b.ref,
         client: clientOf(b.client || b.contact), docId: b.docId || null, fixed: Boolean(b.fixed), by: b.by || null, opId: b.opId || null, note: b.note || null,
         dups: b.dups || [], issued: b.issued ? { ts: b.issued.ts, origin: `rent:${b.issued.src}:${b.issued.ref}:${key}` } : null,
         same: Boolean(b.same),
@@ -194,12 +197,12 @@ function collect(now) {
     if (r) { b.issued.origin = r.origin; r.bookingOrigins.push(b.origin); }
   }
 
-  // Бронь на две машины подряд одним отчётом («3114 до 01.12, дальше 2474», оплата одна) — одна карточка брони
+  // Бронь на несколько машин подряд одним отчётом («3114 до 01.12, дальше 2474», оплата одна) — одна карточка брони
   const refsOf = (b) => [b, ...(b.dups || [])].filter((x) => x.src === 'group').map((x) => String(x.ref));
   for (const b of eps) {
     if (b.kind !== 'booking' || !b.same) continue;
     const mine = new Set(refsOf(b));
-    const before = eps.filter((a) => a !== b && a.kind === 'booking' && a.key !== b.key && a.to <= b.from && addDaysIso(a.to, 1) >= b.from && refsOf(a).some((x) => mine.has(x)));
+    const before = eps.filter((a) => a !== b && a.kind === 'booking' && (a.key !== b.key || b.part) && a.to <= b.from && addDaysIso(a.to, 1) >= b.from && refsOf(a).some((x) => mine.has(x)));
     // Все дни совпали — брони могли бы сослаться друг на друга по кругу
     let up = before.length === 1 ? before[0] : null;
     while (up && up !== b) up = up.joins;
@@ -426,13 +429,13 @@ function wsDates(cards, snap, now) {
 /** «Верно: WS» — запись портала, которую проверка не учитывает (в занятости её нет) */
 function checkWs(cards, snap) {
   if (!snap) return;
-  const plans = new Map(snap.cars.map((car) => [car.vehicleId, new Set((car.plan || []).map((x) => `${x.kind}:${x.src}:${x.ref}`))]));
+  const plans = new Map(snap.cars.map((car) => [car.vehicleId, new Set((car.plan || []).map((x) => `${x.kind}:${x.src}:${x.ref}:${x.part || ''}`))]));
   for (const c of cards.values()) {
     const p = c.parts[c.parts.length - 1];
     const live = (c.kind === 'rent' && c.open) || (c.kind === 'booking' && ['planned', 'waiting'].includes(c.state));
     const plan = plans.get(p.v.id);
     if (!live || !plan) continue;
-    const k = `${c.kind === 'rent' ? 'rent' : 'reserve'}:${p.src}:${p.ref}`;
+    const k = `${c.kind === 'rent' ? 'rent' : 'reserve'}:${p.src}:${p.ref}:${p.part || ''}`;
     if (!plan.has(k)) c.wsOverride = true;
   }
 }
@@ -449,7 +452,7 @@ function bookingVsWs(cards, snap) {
     for (const p of c.parts) {
       const car = cars.get(p.v.id);
       const plan = car?.plan || [];
-      const i = plan.findIndex((x) => x.kind === 'reserve' && x.src === p.src && String(x.ref) === String(p.ref));
+      const i = plan.findIndex((x) => x.kind === 'reserve' && x.src === p.src && String(x.ref) === String(p.ref) && (x.part || null) === (p.part || null));
       if (i < 0) continue;
       if (plan[i].wsDates && !c.wsDates) { c.wsDates = plan[i].wsDates; c.wsPart = p; }
       const pair = (car.conflicts || []).find((x) => x.includes(i) && plan[x[0] === i ? x[1] : x[0]]?.kind === 'service');

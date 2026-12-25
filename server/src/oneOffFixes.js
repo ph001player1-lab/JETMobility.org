@@ -1639,9 +1639,71 @@ export async function stockCheck554() {
   console.log(`One-off: stock check statuses — ${done.join(', ') || 'nothing'}; old results refreshed: ${old}, explained: ${settled}`);
 }
 
+/**
+ * Брони с пересадками (решение владельца 25.12): 4596 → 284 → 4596 — тремя частями, вопросы о ней закрыть; Xmax #278, потом
+ * Forza300 05–09.01 — второй частью, номер Forza подтвердить у менеджера («это #7051?») и после «да» записать.
+ * 3136: «1 month: 12,500» — аренда, вопрос бухгалтеру снять. Перечитываем, только если человек отчёт не правил и деньги
+ * отчёта от этого не меняются (кроме строки «1 month»)
+ */
+export async function swapBookings558() {
+  const FLAG = 'fix:swap-bookings-558';
+  if (db.getSetting(FLAG)) return;
+  const { markRight } = await import('./analystObserver.js');
+  const done = [];
+  const sums = (f) => JSON.stringify((f?.money || []).map((m) => m.amounts));
+  const reread = (id, ok) => {
+    const row = db.raw.prepare('SELECT * FROM wa_messages WHERE id = ?').get(id);
+    if (!row || (row.edited_by && row.edited_by !== 'ai:analyst')) return null;
+    const old = JSON.parse(row.data || '{}');
+    const p = parseMessage(row.text, new Date(row.ts));
+    if (old.analystAdd || p.kind !== row.kind || sums(p.fields) !== sums(old.fields) || !ok(p.fields, p.plates)) return null;
+    setRecord(id, { kind: row.kind, status: row.status, data: { ...old, plates: p.plates, fields: p.fields }, editedBy: row.edited_by, editedAt: row.edited_at });
+    return row;
+  };
+  const drop = (hyps) => {
+    for (const h of hyps) {
+      db.raw.prepare("UPDATE analyst_hypotheses SET state = 'gone', decided_at = ? WHERE id = ? AND state = 'open'").run(new Date().toISOString(), h.id);
+      db.raw.prepare("UPDATE analyst_questions SET state = 'gone' WHERE deal = ? AND state IN ('queued', 'asked')").run(`hyp:${h.id}`);
+    }
+  };
+
+  const trio = 'AC61A7968C3002356B1D604CE6A82E68';
+  if (reread(trio, (f) => f.blocks?.length === 2 && f.blocks.every((b) => b.same && b.plate))) {
+    drop(db.raw.prepare("SELECT id FROM analyst_hypotheses WHERE target = ? AND kind = 'obs'").all(`msg:${trio}`));
+    db.raw.prepare("UPDATE analyst_questions SET state = 'gone' WHERE key = ? AND state IN ('queued', 'asked')").run(`fresh:${trio}`);
+    markRight(trio);
+    done.push('4596 → 284 → 4596');
+  }
+
+  const month = (f) => f.money?.some((m) => m.key === 'rent');
+  if (reread('ACDA4566EEE8B534B343B78FED46F654', month)) {
+    reread('AC2D075E7928DD2BD711C3D0C6EEE25C', month);
+    drop(db.raw.prepare("SELECT id FROM analyst_hypotheses WHERE key LIKE 'money:d360:%' AND state = 'open'").all());
+    done.push('3136');
+  }
+
+  const part = (f) => f.blocks?.length === 1 && f.blocks[0].same && !f.blocks[0].plate && f.blocks[0].from === '2027-01-05';
+  const forza = reread('AC8638887ADA42DDDEEBEBAB4AB0D3B4', part);
+  if (forza) {
+    reread('AC12024EE56E79E895604B98BEEC90AE', part);
+    const data = { kind: 'booking', missing: ['part'], tries: 0, asks: [], answers: [], author: forza.author, authorName: forza.author_name, guess: '7051', next: 'first', holdTill: '2027-01-04T00:00:00+07:00' };
+    db.raw.prepare(`INSERT INTO analyst_questions (at, key, deal, msg_id, plate, fresh, question, state, data) VALUES (?, ?, ?, ?, '278', 1, '', 'queued', ?)
+      ON CONFLICT(key) DO NOTHING`).run(new Date().toISOString(), `fresh:${forza.id}`, `group:${forza.id}`, forza.id, JSON.stringify(data));
+    done.push('278 → Forza300 (question about #7051)');
+  }
+
+  const { invalidateFleet } = await import('./fleet.js');
+  invalidateFleet();
+  invalidateStatuses();
+  (await import('./deals.js')).invalidateDeals();
+  (await import('./dashboard.js')).resetProblemsCache();
+  db.setSetting(FLAG, `done ${new Date().toISOString()}: ${done.join(', ') || '—'}`);
+  console.log(`One-off: bookings with vehicle changes — ${done.join(', ') || 'nothing'}`);
+}
+
 const FIXES = [fixRequest47, mergeRequests48to50, presetAvatars, markRequest83Staff, glueRepeats, fixAnalystIssued, closeTestRequest82, fixPlate9534,
   fixBooking4039Parts, fixJolionPeak, rereadMultiBlockReports, adsAgentSource, agentCommission10, markRent198Agent, mergeAgentDuplicates75,
-  fixAgentAdvance5257, markPartners434, linkAgentMarks437, reapplyBookingAnswers440, fixBooking3961Moved, restoreContacts475, fixTwoOrders479, fixOldTwoOrders483, archiveMoneyRequests484, fixSwap486, rereadReports488, forgetBotQuestions489, provenReports494, investorsFromNovember499, delivery1367Euro499, rental3961ToRequest107, reportQuestions514, aiLimit100, booking1788Note519, rent744November525, splitRent276On527, returnFiveRents528, sharedCabinet544, investorStart546, inventoryQuestion550, stockCheck554];
+  fixAgentAdvance5257, markPartners434, linkAgentMarks437, reapplyBookingAnswers440, fixBooking3961Moved, restoreContacts475, fixTwoOrders479, fixOldTwoOrders483, archiveMoneyRequests484, fixSwap486, rereadReports488, forgetBotQuestions489, provenReports494, investorsFromNovember499, delivery1367Euro499, rental3961ToRequest107, reportQuestions514, aiLimit100, booking1788Note519, rent744November525, splitRent276On527, returnFiveRents528, sharedCabinet544, investorStart546, inventoryQuestion550, stockCheck554, swapBookings558];
 export const _oneOffFixes = FIXES;
 
 export function startOneOffFixes() {

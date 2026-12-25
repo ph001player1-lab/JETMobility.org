@@ -33,7 +33,7 @@ import { rentEndMs, isOverdue, checkoutTime } from './rentRules.js';
 import { hiddenRefs } from './statusHidden.js';
 import { compose, vehicleTitle, datesBlock, contactBlock, portalMark, ddmmyy, statusWords, statusUpdateReport, serviceReport, readyReport } from './groupReport.js';
 import { getParking } from './parkings.js';
-import { datesFor } from './journal/parse.js';
+import { datesFor, blockOf, againOf } from './journal/parse.js';
 
 const DAY_MS = 86400000;
 const BANGKOK_MS = 7 * 3600000;
@@ -191,18 +191,29 @@ function histories() {
     // Отчёт о нескольких машинах: у каждой свои даты (новая машина — даты аренды, старая — своё продление)
     const f = { ...(parseJson(r.data).fields || {}) };
     // Та же аренда с пересадкой на эту машину: её бронь — часть брони первой машины (deals.js)
-    const block = (f.blocks || []).find((b) => b.plate === String(r.plate));
+    const block = blockOf(f, r.plate);
+    const again = againOf(f, r.plate);
+    // Аренда с пересадками: у каждой машины свои дни, даты исправления всего отчёта — только для первой
+    const multi = (f.blocks || []).some((b) => b.same);
     Object.assign(f, datesFor(f, r.plate));
     // Исправление — на весь отчёт или только на одну его машину (group:<id>:<номер>); есть оба — верно последнее
-    const fix = [fixes.get(`group:${r.id}`), fixes.get(`group:${r.id}:${keyOf(r.plate)}`)].filter(Boolean).sort((a, b) => b.at.localeCompare(a.at))[0];
+    const whole = fixes.get(`group:${r.id}`);
+    const fix = [whole && block?.same ? { ...whole, date_from: null, date_to: null } : whole, fixes.get(`group:${r.id}:${keyOf(r.plate)}`)].filter(Boolean).sort((a, b) => b.at.localeCompare(a.at))[0];
     const contact = fix && (fix.client_name || fix.client_phone) ? { name: fix.client_name || '', phone: fix.client_phone || '' } : contactOf(f.contact);
     // Второй заказ в отчёте о выдаче: эту машину выдадут позже — пока это бронь на её дни, а не аренда
     const later = r.role === 'later';
     items.push({ plate: r.plate, ts: Date.parse(r.ts), kind: later ? 'booking' : r.kind, role: later ? 'main' : r.role, same: Boolean(block?.same),
       from: isIso(fix?.date_from) ? fix.date_from : isIso(f.from) ? f.from : null, to: isIso(fix?.date_to) ? fix.date_to : isIso(f.to) ? f.to : null,
-      src: 'group', ref: r.id, by: r.author_name || null, contact, fixed: Boolean(fix),
+      src: 'group', ref: r.id, by: r.author_name || null, contact, fixed: Boolean(fix), multi,
       // Исправление из карточки: начало аренды и с какого момента прежние отчёты не меняют дату возврата
       fixAt: fix ? Date.parse(fix.at) : null, fixFrom: isIso(fix?.date_from) ? fix.date_from : null });
+    // Клиент вернётся на эту же машину («4596, потом 284, потом снова 4596»): её дни — вторая бронь того же отчёта
+    if (['booking', 'issue'].includes(r.kind) && ['main', 'later'].includes(r.role)) {
+      for (const b of again) {
+        items.push({ plate: r.plate, ts: Date.parse(r.ts), kind: 'booking', role: 'main', same: Boolean(b.same), part: b.n, multi, from: b.from, to: b.to,
+          src: 'group', ref: r.id, by: r.author_name || null, contact, fixed: false, fixAt: null, fixFrom: null });
+      }
+    }
   }
   for (const e of q.events.all()) {
     const client = e.client_name || e.client_phone ? { name: e.client_name || '', phone: e.client_phone || '' } : null;
@@ -289,7 +300,9 @@ function histories() {
           const from = it.from || dayOf(it.ts);
           const cx = cancels.get(it.src === 'group' ? `group:${it.ref}:${keyOf(it.plate)}` : `portal:${it.ref}`) || null;
           const b = { from, to: it.to && it.to >= from ? it.to : from, at: it.ts, src: it.src, ref: it.ref, client: it.client || null, contact: it.contact || null, docId: it.docId || null, fixed: it.fixed || false,
-            by: it.by || null, opId: it.opId || null, note: it.note || null, fixAt: it.fixAt || null, cancelled: cx, same: it.same || false };
+            by: it.by || null, opId: it.opId || null, note: it.note || null, fixAt: it.fixAt || null, cancelled: cx, same: it.same || false,
+            // Дни на машинах одной аренды с пересадками; part — клиент возвращается на эту же машину (какая часть)
+            ...(it.multi ? { multi: true } : {}), ...(it.part ? { part: it.part } : {}) };
           // Та же бронь второй раз (те же даты, клиент тот же или не указан) — одна бронь.
           // Отменённая и новая на те же даты (клиент вернулся) — разные брони
           // «Одна бронь двумя записями» (Аналитик узнал клиента по нику, решение 25.12) — тоже одна: деньги и фото обеих на месте
@@ -466,7 +479,8 @@ export function portalSnapshot(units, now = Date.now(), win = null, { ws: wsOver
       bookingChecks.push({ sig, src: b.src, ref: b.ref, portalFrom: b.from, portalTo: b.to, wsFrom: x.from, wsTo: x.open ? null : x.to, wsSeen: x.to,
         since: new Date(Math.max(portalAt, wsChanged.get(key) || 0) || now).toISOString(),
         portalAt: portalAt ? new Date(portalAt).toISOString() : null, wsAt: wsChanged.get(key) ? new Date(wsChanged.get(key)).toISOString() : null,
-        opId: b.opId || null, dups: (b.dups || []).map((d) => ({ src: d.src, ref: d.ref, ...(d.opId ? { opId: d.opId } : {}) })),
+        opId: b.opId || null, ...(b.multi ? { multi: true } : {}), ...(b.part ? { part: b.part } : {}),
+        dups: (b.dups || []).map((d) => ({ src: d.src, ref: d.ref, ...(d.opId ? { opId: d.opId } : {}) })),
         checked: ok ? { by: ok.by_name || ok.by_email, at: ok.at } : null });
     }
     // Будущее в Автопрокате (кроме совпавшего с бронью портала и проверенного «Верно: портал») — в календаре пунктиром
@@ -599,7 +613,7 @@ export function portalSnapshot(units, now = Date.now(), win = null, { ws: wsOver
     const { plan, conflicts } = planOf(h, bookings, u, wsInPlan, now, wsRightAt);
     // Бронь портала, у которой в Автопрокате другие даты — в карточке: какие даты там и проверено ли
     for (const c of bookingChecks) {
-      const p = plan.find((x) => x.kind === 'reserve' && x.src === c.src && String(x.ref) === String(c.ref));
+      const p = plan.find((x) => x.kind === 'reserve' && x.src === c.src && String(x.ref) === String(c.ref) && x.from === c.portalFrom);
       if (p) p.wsDates = { from: c.wsFrom, to: c.wsTo, seen: c.wsSeen, sig: c.sig, checked: c.checked };
     }
     return {
@@ -666,7 +680,7 @@ function planOf(h, bookings, u, wsSegs, now, wsRightAt = null) {
     bookings = bookings.filter((b) => !wrong(dayStart(b.from), dayStart(b.to) + DAY_MS));
   }
   if (h.rent && !wrong(h.rent.start, Infinity)) plan.push({ kind: 'rent', from: dayOf(h.rent.start), to: h.rent.until || null, src: h.rent.src, ref: h.rent.ref, client: who(h.rent), docId: h.rent.docId || null, fixed: h.rent.fixed || false, active: true, startTs: h.rent.start, at: h.rent.opener?.ts || h.rent.start, madeAt: madeAtOf(h.rent) });
-  for (const b of bookings) plan.push({ kind: 'reserve', from: b.from, to: b.to, src: b.src, ref: b.ref, client: who(b), docId: b.docId || null, fixed: b.fixed || false, active: b.from <= today, at: Math.max(b.at || 0, b.fixAt || 0) || null, madeAt: b.at || null, opId: b.opId || null, ...(b.dups?.length ? { dups: b.dups } : {}) });
+  for (const b of bookings) plan.push({ kind: 'reserve', from: b.from, to: b.to, src: b.src, ref: b.ref, client: who(b), docId: b.docId || null, fixed: b.fixed || false, active: b.from <= today, at: Math.max(b.at || 0, b.fixAt || 0) || null, madeAt: b.at || null, opId: b.opId || null, ...(b.multi ? { multi: true } : {}), ...(b.part ? { part: b.part } : {}), ...(b.dups?.length ? { dups: b.dups } : {}) });
   if (u.status === 'In Repair' && wsRightAt === null) {
     const until = isIso(u.repairUntil) ? (u.repairUntil < today ? today : u.repairUntil) : null;
     plan.push({ kind: 'service', from: today, to: until, src: 'card', ref: null, client: null, active: true, ...(until && until !== u.repairUntil ? { late: u.repairUntil } : {}) });

@@ -3252,6 +3252,7 @@ window.STAFF_TR.en = {
   "машина": "vehicle",
   "машина «откуда»": "vehicle “from”",
   "машина «куда»": "vehicle “to”",
+  "машины по дням": "vehicles by day",
   "бухгалтер": "accountant",
   "Неуверенность по дням": "Uncertainty by day",
   "максимум": "max",

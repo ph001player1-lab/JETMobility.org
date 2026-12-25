@@ -27,7 +27,7 @@
     field: 'поля карточек', fleet: 'парк и Автопрокат', act: 'действия по сообщениям'
   };
   const MONEY_WORD = { deposit: 'залог', rent: 'аренда', delivery: 'доставка' };
-  const WHAT_WORD = { kind: 'вид операции', plate: 'машина', plateFrom: 'машина «откуда»', plateTo: 'машина «куда»' };
+  const WHAT_WORD = { kind: 'вид операции', plate: 'машина', plateFrom: 'машина «откуда»', plateTo: 'машина «куда»', parts: 'машины по дням' };
   const FIN_KINDS = new Set(['pay', 'expense', 'money', 'twin', 'cash', 'invpay']);
   const STALE_MS = 2 * 60 * 1000;
 

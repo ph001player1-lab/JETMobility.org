@@ -50,7 +50,7 @@ import * as db from './db.js';
 import { nowIso, DAY_MS, workingMinutes, WORK_FROM_H, WORK_TO_H, BANGKOK_MS, escapeHtml } from './util.js';
 import { analystOn, analystTasks, isDry, BY } from './analyst.js';
 import { amendReport } from './journal/journal.js';
-import { parseDate, datesFor, contactIn } from './journal/parse.js';
+import { parseDate, datesFor, contactIn, openPart } from './journal/parse.js';
 import { TAX_PER_DAY } from './analystDocs.js';
 import { getPortalSnapshot, invalidateFleet, plateKey, freePlatesLike, freeUnitsLike } from './fleet.js';
 import { addStatusEvent, addCheck, confirmAfterEvent, setEventWa, invalidateStatuses, StatusError, cancelledBookings, freeOnDates, repairStarts } from './vehicleStatus.js';
@@ -140,6 +140,12 @@ const q = {
   openForMsg: db.raw.prepare("SELECT * FROM analyst_questions WHERE (key = ? OR key = ?) AND state IN ('queued', 'asked', 'unclear')"),
   openHyps: db.raw.prepare("SELECT * FROM analyst_hypotheses WHERE state = 'open' ORDER BY id"),
   hypRow: db.raw.prepare('SELECT * FROM analyst_hypotheses WHERE id = ?'),
+  // О сообщении уже спросили в группе и ждём ответа (кроме вопросов бухгалтеру) — второй вопрос о нём не задаём
+  msgAsked: db.raw.prepare("SELECT * FROM analyst_questions WHERE msg_id = ? AND state = 'asked' AND id != ? AND instr(data, '\"fin\":true') = 0"),
+  obsOpen: db.raw.prepare("SELECT 1 FROM analyst_hypotheses WHERE state = 'open' AND kind = 'obs' AND target = ? LIMIT 1"),
+  // Отчёты о бронях и выдачах с пересадкой (в них есть части аренды)
+  parted: db.raw.prepare(`SELECT id, ts, kind, text, data FROM wa_messages WHERE kind IN ('booking', 'issue') AND status != 'ignored' AND repeat_of IS NULL
+    AND id != ? AND ts > ? AND instr(data, '"same":true') > 0 ORDER BY ts DESC`),
   hypGone: db.raw.prepare("UPDATE analyst_hypotheses SET state = 'gone', decided_at = ? WHERE id = ? AND state = 'open'"),
   obsAsked: db.raw.prepare("SELECT COUNT(*) AS n FROM analyst_hypotheses WHERE kind = 'obs' AND target = ?"),
   setHypData: db.raw.prepare('UPDATE analyst_hypotheses SET data = ? WHERE id = ?'),
@@ -167,6 +173,7 @@ const NO_DEPOSIT_RE = /\b(no|without|w\/o)\s+deposit\b|\bdeposit\s*[:\-–]?\s*(
 // Подсказка в вопросе — как дописать (по-английски, как пишут отчёты)
 export const FIELD_HINT = {
   plate: 'plate number (#1234)',
+  part: 'plate of the vehicle the client changes to (#1234)',
   dates: 'rental dates (From: DD.MM, To: DD.MM)',
   to: 'return date (To: DD.MM)',
   contact: 'client phone or nick (Contact: …)',
@@ -175,9 +182,9 @@ export const FIELD_HINT = {
 };
 // Пример, когда ответ прочитать не вышло: прислать только это
 const FIELD_EXAMPLE = {
-  plate: '#1234', dates: 'From: 20.12, To: 25.12', to: 'To: 25.12', contact: 'Contact: +66 81 234 5678', rent: 'Rent: 5000 THB', deposit: 'Deposit: 3000 THB'
+  plate: '#1234', part: '#1234', dates: 'From: 20.12, To: 25.12', to: 'To: 25.12', contact: 'Contact: +66 81 234 5678', rent: 'Rent: 5000 THB', deposit: 'Deposit: 3000 THB'
 };
-const FIELD_RU = { plate: 'госномер', dates: 'даты', to: 'дата возврата', contact: 'телефон или ник клиента', rent: 'сумма аренды', deposit: 'залог' };
+const FIELD_RU = { plate: 'госномер', part: 'номер машины, на которую пересядет клиент', dates: 'даты', to: 'дата возврата', contact: 'телефон или ник клиента', rent: 'сумма аренды', deposit: 'залог' };
 
 /** Чего не хватает в отчёте группы: ['plate', 'to', …] */
 export function missingOf(kind, data, text = '') {
@@ -204,8 +211,15 @@ export function missingOf(kind, data, text = '') {
   } else if (kind === 'return') {
     if (!hasPlate) out.push('plate');
   }
+  // Аренда с пересадкой, а номер второй машины не написали («Forza300 05.01–09.01»)
+  if (['booking', 'issue'].includes(kind) && openPart(f)) out.push('part');
   return out;
 }
+
+/** «plate of Forza300 for 05.01–09.01 (#1234)»: чего не хватает — словами; у пересадки называем модель и дни */
+const hintOf = (k, d) => (k === 'part' && d?.part ? `plate of ${d.part.model || 'the second vehicle'} for ${dm(d.part.from)}–${dm(d.part.to)} (#1234)` : FIELD_HINT[k]);
+/** «Да» на вопрос «это #7051?» */
+const YES_RE = /^\s*(?:yes|yep|yeah|ok(?:ay)?|correct|right|sure|да|верно|ага|ใช่|ถูก)(?![\p{L}])/iu;
 
 /** Сколько машин в брони: «X2 Honda ADV350», «2x ADV», «2* Forza» — 2; иначе 1 */
 const QTY_RE = /^\s*(?:x\s*(\d)|(\d)\s*[x×*])\s/i;
@@ -358,8 +372,12 @@ function freshText(row, missing, how, d = null) {
     const head = how === 'again' ? '🤔 Thanks! One more question' : how === 'unclear' ? '🤔 Sorry, I didn\'t get it' : '🔎 Please clarify';
     return `${head}: ${d.question}\nReply to this message.\n${MARK(row.id)}`;
   }
-  const list = missing.map((k) => FIELD_HINT[k]).join(', ');
-  const free = missing.includes('plate') && d?.free ? `${freeLine(d.free, d.from, d.to)}\n` : '';
+  const list = missing.map((k) => hintOf(k, d)).join(', ');
+  // Номер уже можно предположить (назвали раньше или свободна одна машина) — спрашиваем «это #7051?»
+  if (d?.guess && missing.length === 1 && missing[0] === 'part' && how === 'first') {
+    return `🔁 ${d.part.model || 'The second vehicle'} for ${dm(d.part.from)}–${dm(d.part.to)}: is it #${d.guess}?\nReply "yes" or send the right plate.\n${MARK(row.id)}`;
+  }
+  const free = (missing.includes('plate') || missing.includes('part')) && d?.free ? `${freeLine(d.free, d.from, d.to)}\n` : '';
   const tail = `${free}Reply to this message.\n${MARK(row.id)}`;
   const example = missing.map((k) => FIELD_EXAMPLE[k]).join(', ');
   // «Уже есть в отчёте» — перечитал и не нашёл: так и сказать, а не «не понял»
@@ -590,7 +608,10 @@ function freshCandidates(now) {
     if (stillReading(r, now)) continue;
     const data = parse(r.data, {});
     const missing = missingOf(r.kind, data, r.text);
-    if (!missing.length) continue;
+    // Уже спрашиваем, верно ли прочитан этот отчёт, — чего не хватает, спросим после ответа
+    if (!missing.length || q.obsOpen.get(`msg:${r.id}`) || q.msgAsked.get(r.id, 0)) continue;
+    // Номер второй машины уже назвали в брони этого клиента
+    if (missing.length === 1 && missing[0] === 'part' && sharePart(r.id, { learn: true, now })) continue;
     const plate = (data.plates || []).find((p) => p.role === 'main')?.plate || null;
     q.add.run(nowIso(), `fresh:${r.id}`, `group:${r.id}`, r.id, plate, 1, freshText({ id: 0 }, missing, 'first'),
       JSON.stringify({ kind: r.kind, missing, tries: 0, asks: [], answers: [], author: r.author, authorName: r.author_name }));
@@ -660,12 +681,14 @@ async function freshAnswer(row, d, replies, now) {
     return;
   }
   // Ответ «6391» без решётки — госномер машины парка: дописать как «#6391»
-  const said = d.missing.includes('plate') ? await withHash(text) : text;
+  const guessed = d.guess && d.missing.includes('part') && YES_RE.test(text) && !/\d{3}/.test(text) ? `#${d.guess}` : null;
+  const said = guessed || (d.missing.includes('plate') || d.missing.includes('part') ? await withHash(text) : text);
   // Вопрос «какая машина?» о старой брони — только про госномер, остальное не переспрашиваем
   const only = (list) => (d.kind === 'noplate' ? list.filter((k) => k === 'plate') : list);
   const before = d.missing;
   const { left: now2 } = await fillReport(report, before, said, now, only);
   const got = before.filter((k) => !now2.includes(k));
+  if (got.includes('part')) sharePart(report.id, { now });
   d.filled = [...new Set([...(d.filled || []), ...got])];
   d.missing = now2;
   if (!now2.length) {
@@ -691,6 +714,7 @@ async function askFresh(row, d, now) {
   if (!report) return false;
   // Бронь без госномера: назвать свободные машины этой модели на даты брони
   if (report.kind === 'booking' && (d.missing || []).includes('plate')) await withFree(d, parse(report.data, {}));
+  else if ((d.missing || []).includes('part')) await withPart(d, parse(report.data, {}));
   const how = d.next || 'first';
   const text = freshText(row, d.missing, how, d);
   // Первый вопрос — ответом на отчёт; следующие — ответом на свой прошлый вопрос
@@ -711,6 +735,17 @@ async function withFree(d, data) {
   } catch (err) {
     console.error('Analyst question: free vehicles failed:', err.message);
   }
+  return d;
+}
+
+/** d.part — часть аренды без номера: модель и дни; свободна одна машина этой модели — предположить её (d.guess) */
+async function withPart(d, data) {
+  const p = openPart(data.fields);
+  if (!p) return d;
+  d.part = { model: p.model || null, from: p.from, to: p.to };
+  delete d.free;
+  if (p.model) await withFree(d, { fields: { model: p.model, from: p.from, to: p.to } });
+  if (!d.guess && d.free?.free?.length === 1) d.guess = String(d.free.free[0].plate || d.free.free[0]).replace(/^#/, '');
   return d;
 }
 
@@ -1747,6 +1782,8 @@ async function hypCandidates(now) {
     const data = await hypData(h, { fin: money });
     // Выбирать не из чего — догадка остаётся во вкладке
     if (data.opts.length < 2) continue;
+    // Одно сообщение — один вопрос: о нём уже спросили — подождём ответа
+    if (!money && h.kind === 'obs' && msgBusy(data.msg, h.data)) continue;
     if (!money) {
       const mine = out.find((x) => !x.data.fin && sameQuestion(x.data, data));
       if (mine) { mine.data.also = [...(mine.data.also || []), r.id]; continue; }
@@ -1775,7 +1812,7 @@ export async function askHypNow(hypId, now = Date.now()) {
   const deal = `hyp:${Number(hypId) || 0}`;
   if (!r || r.state !== 'open' || q.hypCount.get(deal).n) return false;
   const data = { ...await hypData({ ...r, data: parse(r.data, {}) }, { prio: -1 }), now: true };
-  if (data.opts.length < 2) return false;
+  if (data.opts.length < 2 || (r.kind === 'obs' && msgBusy(data.msg, parse(r.data, {})))) return false;
   const key = `${deal}:1`;
   sendingNow.add(key);
   try {
@@ -1783,6 +1820,43 @@ export async function askHypNow(hypId, now = Date.now()) {
     if (isDry()) return true;
     return await askOld(q.byKey.get(key), data, now);
   } finally { sendingNow.delete(key); }
+}
+
+/**
+ * Та же пересадка в другом отчёте этого клиента (бронь и потом выдача пишутся одним текстом): номер назвали в одном —
+ * берём его и для другого, второй раз не спрашиваем. learn — взять номер для отчёта id, иначе — раздать из него
+ */
+function sharePart(id, { learn = false, now = Date.now() } = {}) {
+  const row = q.report.get(String(id));
+  const f = parse(row?.data, {}).fields || {};
+  const phone = phoneOf(f.contact);
+  if (!phone) return 0;
+  const has = (data, open) => (parse(data, {}).fields?.blocks || []).filter((b) => b.same && Boolean(b.plate) !== open);
+  let n = 0;
+  for (const x of q.parted.all(row.id, new Date(now - 180 * DAY_MS).toISOString())) {
+    if (phoneOf(parse(x.data, {}).fields?.contact) !== phone) continue;
+    const [from, to] = learn ? [x, row] : [row, x];
+    const want = has(to.data, true);
+    const plates = want.map((w) => has(from.data, false).find((b) => b.from === w.from && b.to === w.to)?.plate);
+    if (!want.length || plates.some((p) => !p)) continue;
+    if (amendReport(to.id, plates.map((p) => `#${p}`).join(' '))) n += 1;
+    if (learn && n) break;
+  }
+  if (n) { invalidateStatuses(); invalidateFleet(); }
+  return n;
+}
+
+// Что из недостающего ИИ уже прочитал и просит подтвердить: вопрос «допишите» тогда лишний
+const READ_AS = { plate: ['plate', 'parts'], part: ['parts'], dates: ['dFrom', 'dTo', 'parts'], to: ['dTo', 'parts'], rent: ['rent'], deposit: ['deposit'] };
+/** О сообщении уже спросили: наш вопрос отвечает на то же — прежний снимаем (false), иначе ждём ответа (true) */
+function msgBusy(msgId, d = null) {
+  let busy = false;
+  for (const row of msgId ? q.msgAsked.all(String(msgId), 0) : []) {
+    const was = parse(row.data, {});
+    const covered = d && row.fresh && was.missing?.length && was.missing.every((k) => (READ_AS[k] || []).some((x) => (d.diff || []).includes(x)));
+    if (covered) q.setState.run('gone', JSON.stringify({ ...was, result: 'replaced' }), row.id); else busy = true;
+  }
+  return busy;
 }
 
 /** Предупреждения «Обзора», к которым относится догадка (пусто — уже ушли) */
@@ -2021,7 +2095,8 @@ export async function scanQuestions(now = Date.now()) {
         return !r || now - Date.parse(r.ts) > MSG_KEEP_MS;
       })() : row.fresh ? (() => {
         const r = q.report.get(row.msg_id);
-        return !r || now - Date.parse(r.ts) > (d.next ? DAY_MS : FRESH_MS) || !missingOf(r.kind, parse(r.data, {}), r.text).length;
+        const late = d.holdTill ? now > Date.parse(d.holdTill) : r && now - Date.parse(r.ts) > (d.next ? DAY_MS : FRESH_MS);
+        return !r || late || !missingOf(r.kind, parse(r.data, {}), r.text).length;
       })()
         // Техпаспорта — списком, а не по одной машине; «выдана?» с предоплатой — отдельным вопросом с @
         : d.kind === 'regbook' || (d.kind === 'notissued' && !d.dealId && Boolean(q.byKey.get(`${row.key}:pay`))) || !stillOpen(d, snap, now, docAskOpen);
@@ -2033,6 +2108,8 @@ export async function scanQuestions(now = Date.now()) {
     let asked = 0;
     for (const row of q.inState.all('queued')) {
       const d = parse(row.data, {});
+      // Поставили в очередь разово, отчёт не свежий (holdTill) — спрашиваем в рабочее время
+      if (d.holdTill && !isWorkTime(now)) continue;
       if (row.fresh ? await askFresh(row, d, now) : d.now && !sendingNow.has(row.key) && await askOld(row, d, now)) asked += 1;
     }
     // Бухгалтер ответил, а денег в портале ещё нет: внесли — закрыть, нет — попросить или напомнить (moneyNeeds.js)

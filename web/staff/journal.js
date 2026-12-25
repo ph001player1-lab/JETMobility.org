@@ -142,7 +142,7 @@
       for (const b of f.blocks || []) {
         if (!b.from && !b.to) continue;
         const len = b.days ? tn('n.days', b.days) : b.months ? tn('jr.months', b.months) : '';
-        list.push(`📅 #${b.plate}: ${ctx.shortDate(b.from)} → ${ctx.shortDate(b.to)}${len ? ` (${len})` : ''}`);
+        list.push(`📅 ${b.plate ? `#${b.plate}` : `${b.model || ''} ${t('jr.noPlate')}`.trim()}: ${ctx.shortDate(b.from)} → ${ctx.shortDate(b.to)}${len ? ` (${len})` : ''}`);
       }
       if (f.location) list.push(`📍 ${/^https?:/.test(f.location) ? t('jr.onMap') : f.location}`);
       if (f.time) list.push(`🕑 ${f.time}`);

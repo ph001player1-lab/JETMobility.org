@@ -16,7 +16,7 @@
  */
 
 import * as db from './db.js';
-import { amountsIn, parseNumber } from './journal/parse.js';
+import { amountsIn, parseNumber, blockOf } from './journal/parse.js';
 import { sameText, lidPhones, timesheet } from './journal/journal.js';
 import { staffRates } from './access.js';
 import { isSold, soldList } from './sold.js';
@@ -317,7 +317,7 @@ function ordersOf(fields, items) {
     map.get(key).push(item);
   }
   if (map.size < 2 || !map.has('')) return [{ plate: null, items }];
-  return [...map].map(([plate, list]) => ({ plate: plate || null, items: list, block: (fields.blocks || []).find((b) => b.plate === plate) || null }));
+  return [...map].map(([plate, list]) => ({ plate: plate || null, items: list, block: plate ? blockOf(fields, plate) : null }));
 }
 
 /**
@@ -327,24 +327,35 @@ function ordersOf(fields, items) {
  *     залог — последней (с ней его и вернут).
  */
 function sharesOf(orders, fields, plates) {
-  const same = (fields.blocks || []).filter((b) => b.same);
+  // Машина без номера («Forza300», номер ещё не написали) в долях не участвует: её деньги пока у остальных
+  const same = (fields.blocks || []).filter((b) => b.same && b.plate);
   if (orders.length === 1 && same.length && plates[0]) {
     const o = orders[0];
-    const list = [{ plate: plates[0].plate, days: Number(fields.days) || spanDays(fields.from, fields.to) },
-      ...same.map((b) => ({ plate: b.plate, days: Number(b.days) || spanDays(b.from, b.to) }))];
+    // «Total: 31 days» — весь срок, а не дни первой машины
+    const span = spanDays(fields.from, fields.to);
+    const said = Number(fields.days) || 0;
+    const list = [{ plate: plates[0].plate, days: said && (!span || Math.abs(said - span) <= 1) ? said : span },
+      ...same.map((b) => ({ plate: b.plate, days: Number(b.days) || spanDays(b.from, b.to) }))]
+      // Клиент возвращается на ту же машину — её дни вместе
+      .reduce((out, x) => {
+        const at = out.find((y) => y.plate === x.plate);
+        if (at) at.days = at.days && x.days ? at.days + x.days : 0; else out.push(x);
+        return out;
+      }, []);
     const days = list.reduce((s, x) => s + x.days, 0);
     if (!days || list.some((x) => !x.days)) return null;
     const revenue = o.revenue;
     // Залог в валюте по курсу чуть больше записанного в батах — всё сверх аренды и допов считаем залогом
     const depIn = o.deposit ? Math.max(0, o.moneyIn - revenue + o.debt) : 0;
     let left = o.rent;
+    const end = same.at(-1).plate;
     return list.map((x, i) => {
       const last = i === list.length - 1;
       const rent = last ? left : round((o.rent * x.days) / days);
       left -= rent;
       const rev = rent + (i ? 0 : o.extras);
       const part = revenue > 0 ? rev / revenue : i ? 0 : 1;
-      return { plate: x.plate, revenue: rev, rent, deposit: last ? o.deposit : 0, moneyIn: (o.moneyIn - depIn) * part + (last ? depIn : 0), debt: o.debt * part };
+      return { plate: x.plate, revenue: rev, rent, deposit: x.plate === end ? o.deposit : 0, moneyIn: (o.moneyIn - depIn) * part + (x.plate === end ? depIn : 0), debt: o.debt * part };
     });
   }
   if (orders.length < 2) return null;
@@ -373,7 +384,8 @@ export function moneyOf(row, rates) {
   const items = (fields.money || []).map((item, idx) => ({ ...item, key: plainKey(item), idx, value: valueOf(item.text || '', rates) }));
   const plates = (data.plates || []).filter((p) => p.role !== 'mention' && p.role !== 'from' && p.role !== 'later').map((p) => {
     // У второй машины отчёта свои дни (для загрузки парка)
-    const own = (fields.blocks || []).find((b) => b.plate === p.plate && b.from && b.to);
+    const block = blockOf(fields, p.plate);
+    const own = block?.from && block.to ? block : null;
     return { plate: p.plate, model: p.model, ...(own ? { from: own.from, to: own.to } : {}) };
   });
   const hasRevenue = REVENUE_KINDS.has(row.kind);

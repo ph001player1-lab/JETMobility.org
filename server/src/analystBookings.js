@@ -47,6 +47,7 @@ import {
   setBookingMark, undoEvent, redoEvent, ignoreWsBooking, cancelledBookings, invalidateStatuses,
   addStatusEvent, freeOnDates, modelKey
 } from './vehicleStatus.js';
+import { spansFor } from './journal/parse.js';
 
 export const BOOKING_RULES = {
   booking_group_ws: 95, booking_group_portal: 92, booking_dates: 65, booking_overlap: 60,
@@ -121,9 +122,13 @@ export function rangeIn(text, ts) {
   return { from, to };
 }
 
-/** Сообщение группы о брони: даты из полей отчёта («From / To») или из текста */
-function msgDates(m) {
+/** Сообщение группы о брони: даты из полей отчёта («From / To») или из текста; аренда с пересадками — дни этой машины */
+function msgDates(m, plate, days) {
   const f = parse(m.data).fields || {};
+  if ((f.blocks || []).some((b) => b.same)) {
+    const list = spansFor(f, plate).filter((x) => isIso(x.from) && isIso(x.to) && x.to >= x.from);
+    return list.find((x) => x.to >= days[0] && x.from <= days[1]) || list[0] || null;
+  }
   if (isIso(f.from) && isIso(f.to) && f.to >= f.from) return { from: f.from, to: f.to };
   return rangeIn(m.text, m.ts);
 }
@@ -139,7 +144,7 @@ export function groupBookingMsg(car, days, ref, now = Date.now()) {
   const cancelled = cancelledBookings();
   for (const m of rows) {
     if (others.has(String(m.id)) || cancelled.has(`group:${m.id}:${plateKey(car.plate)}`)) continue;
-    const d = msgDates(m);
+    const d = msgDates(m, car.plate, days);
     if (!d || d.to < days[0] || d.from > days[1]) continue;
     return { id: m.id, at: m.ts, by: m.author_name || null, kind: m.kind, from: d.from, to: d.to, text: clip(m.text) };
   }
@@ -164,7 +169,7 @@ function datesProposal(car, c) {
   const tG = g ? msOf(g.at) : 0;
   const data = {
     mode: 'booking_dates', plate: car.plate, model: car.model || '', vehicleId: car.vehicleId || null, sig: c.sig, src: c.src, ref: c.ref,
-    dups: c.dups || [], opId: c.opId || null, portalFrom: c.portalFrom, portalTo: c.portalTo, portalAt: c.portalAt || null,
+    dups: c.dups || [], opId: c.opId || null, ...(c.multi ? { multi: true } : {}), portalFrom: c.portalFrom, portalTo: c.portalTo, portalAt: c.portalAt || null,
     wsFrom: c.wsFrom, wsTo: c.wsTo || null, wsSeen: c.wsSeen, wsAt: c.wsAt || null,
     group: g, msgId: g ? g.id : (c.src === 'group' ? c.ref : null), eqP, eqW, touch, days
   };
@@ -186,7 +191,7 @@ function datesProposal(car, c) {
 
 const clientOf = (c) => (c && (c.name || c.phone) ? { name: String(c.name || '').trim().slice(0, 80), phone: String(c.phone || '').trim().slice(0, 40) } : null);
 const itemOf = (p) => ({ kind: p.kind, src: p.src, ref: p.ref, from: p.from, to: p.to || null, at: p.at ? new Date(p.at).toISOString() : null, opId: p.opId || null,
-  client: clientOf(p.client), docId: p.docId || null,
+  client: clientOf(p.client), docId: p.docId || null, ...(p.multi ? { multi: true } : {}),
   ...(p.dups?.length ? { dups: p.dups.map((x) => ({ src: x.src, ref: x.ref, ...(x.opId ? { opId: x.opId } : {}) })) } : {}) });
 const refOf = (x) => `${x.src}:${x.ref}`;
 /** Бронь из «＋ Операция» — сама или её повтор (отчёт группы пришёл раньше, бронь портала стала повтором) */
@@ -458,7 +463,8 @@ function overlapProposal(car, x, now, cars, wsOn) {
 /** Предложения по броням машины: уверен — в out (сделает сам), нет — в hyps (вопрос). cars — все машины снимка */
 export function bookingRuleProposals(car, now, out, hyps, cars = [], repeats = [], wsOn = true) {
   for (const c of car.bookingChecks || []) {
-    if (c.checked || workingMinutes(Date.parse(c.since), now) < WAIT_MIN) continue;
+    // Клиент вернётся на эту же машину (part): даты этой части правит только человек или новый текст отчёта
+    if (c.checked || c.part || workingMinutes(Date.parse(c.since), now) < WAIT_MIN) continue;
     const p = datesProposal(car, c);
     if (p.ask) { delete p.ask; hyps.push(p); } else out.push(p);
   }
@@ -635,6 +641,9 @@ export function bookingLabel(o) {
 
 /* ------------------------------------------------------------ Сделать и отменить */
 
+/** Исправление брони из отчёта группы: у аренды с пересадками — только на эту машину */
+const fixRef = (b, plate) => `${b.ref}${b.multi ? `:${plateKey(plate)}` : ''}`;
+
 /** Перенести бронь портала (и её повторы) на даты: что было — для «Отменить» */
 function moveBooking(d, from, to, by) {
   if (!isIso(from) || !isIso(to) || to < from || to < dayOf(Date.now())) return null;
@@ -647,9 +656,10 @@ function moveBooking(d, from, to, by) {
       before.push({ src: 'portal', ref: r.ref, from: e.date_from, to: e.date_to });
       editEvent(r.ref, { from, to });
     } else {
-      const fix = getStatusFix(`group:${r.ref}`);
-      before.push({ src: 'group', ref: r.ref, fix: fix ? { from: fix.date_from, to: fix.date_to, clientName: fix.client_name, clientPhone: fix.client_phone } : null });
-      setStatusFix(`group:${r.ref}`, { from, to, clientName: fix?.client_name, clientPhone: fix?.client_phone }, by);
+      const ref = fixRef({ ref: r.ref, multi: d.multi }, d.plate);
+      const fix = getStatusFix(`group:${ref}`);
+      before.push({ src: 'group', ref, fix: fix ? { from: fix.date_from, to: fix.date_to, clientName: fix.client_name, clientPhone: fix.client_phone } : null });
+      setStatusFix(`group:${ref}`, { from, to, clientName: fix?.client_name, clientPhone: fix?.client_phone }, by);
     }
   }
   return before.length ? { moved: { from, to }, before } : null;
@@ -848,9 +858,10 @@ function moveToCombo(car, d, o, by) {
     // Бронь из отчёта группы: первый кусок — новая бронь на той машине, бронь из отчёта — на дни второго куска
     const e = addStatusEvent({ plate: t.plate }, { kind: 'reserve', from: s1.from, to: s1.to, clientName: b.client?.name, clientPhone: b.client?.phone, note: tag }, by);
     undo.added.push(e.id);
-    const fix = getStatusFix(`group:${b.ref}`);
-    undo.fixes.push({ ref: b.ref, fix: fix ? { from: fix.date_from, to: fix.date_to, clientName: fix.client_name, clientPhone: fix.client_phone } : null });
-    setStatusFix(`group:${b.ref}`, { from: s2.from, to: s2.to, clientName: fix?.client_name ?? b.client?.name, clientPhone: fix?.client_phone ?? b.client?.phone }, by);
+    const ref = fixRef(b, here);
+    const fix = getStatusFix(`group:${ref}`);
+    undo.fixes.push({ ref, fix: fix ? { from: fix.date_from, to: fix.date_to, clientName: fix.client_name, clientPhone: fix.client_phone } : null });
+    setStatusFix(`group:${ref}`, { from: s2.from, to: s2.to, clientName: fix?.client_name ?? b.client?.name, clientPhone: fix?.client_phone ?? b.client?.phone }, by);
   }
   // Остальное на этой машине — отменить (бронь портала из повтора перенесена, тогда и сам отчёт группы)
   const rest = (viaDup ? [b, ...(b.dups || [])] : (b.dups || [])).filter((x) => !(main && x.src === 'portal' && String(x.ref) === String(main.id)));

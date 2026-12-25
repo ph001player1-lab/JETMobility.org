@@ -170,7 +170,7 @@ const PROOF = {
 export const provenByText = (rec, fix, diff, text, facts = {}) => diff.length > 0 && diff.every((k) => Boolean(PROOF[k]?.(fix, text, rec, facts)));
 
 // Чего в записи нет: пусто то, что прочитал ИИ
-const EMPTY = { kind: (r) => r.kind === 'note', plate: (r) => !r.main.length, plateFrom: (r) => !r.from, plateTo: (r) => !r.to, dFrom: (r) => !r.dFrom, dTo: (r) => !r.dTo,
+const EMPTY = { kind: (r) => r.kind === 'note', parts: (r) => !r.parts, plate: (r) => !r.main.length, plateFrom: (r) => !r.from, plateTo: (r) => !r.to, dFrom: (r) => !r.dFrom, dTo: (r) => !r.dTo,
   rent: (r) => !r.rent, deposit: (r) => !r.deposit, delivery: (r) => !r.delivery, km: (r) => !r.km, fuel: (r) => r.fuel === null || r.fuel === undefined };
 /** В отчёте этого просто нет (записано пусто, противоречия нет) — вопрос «да / нет», а не «что верно» */
 export const onlyMissing = (d) => (d.diff || []).length > 0 && !(d.sense || []).some((x) => x !== 'date') && d.diff.every((k) => d.record?.kind === 'note' || EMPTY[k]?.(d.record || {}));

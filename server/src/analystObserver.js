@@ -42,6 +42,7 @@ import { fromMessage, cashExists } from './analystActs.js';
 import { canonKey } from './plateAlias.js';
 import { listVehicles, keyOf } from './fleetStore.js';
 import { contextOf, previousOf, senseOf, selfDoubt, maskPhones, textOf } from './groupReader.js';
+import { partsOf } from './journal/parse.js';
 import { provenByText, moneyInText, dateInText, dateStands, endByDays, isBack } from './reportProof.js';
 
 /** obs_fix — по прочтению ИИ; obs_text — новая запись доказана текстом отчёта (своя точность) */
@@ -97,6 +98,9 @@ const q = () => Q || (Q = {
     FROM wa_messages WHERE author = ? AND id != ? AND source = 'live' AND repeat_of IS NULL AND kind IN ('booking', 'issue', 'extension')
       AND json_extract(data, '$.fields.days') > 0 AND json_extract(data, '$.fields.to') IS NOT NULL ORDER BY ts DESC LIMIT 40`),
   hypByKey: db.raw.prepare("SELECT id FROM analyst_hypotheses WHERE key = ? AND state = 'open'"),
+  // Открытые вопросы об этой записи (сообщение с тех пор исправили или автор дописал ответ)
+  openObs: db.raw.prepare("SELECT id, data FROM analyst_hypotheses WHERE state = 'open' AND kind = 'obs' AND target = ? AND rule IN ('obs_fix', 'obs_text')"),
+  hypGone: db.raw.prepare("UPDATE analyst_hypotheses SET state = 'gone', decided_at = ? WHERE id = ? AND state = 'open'"),
   addCheck: db.raw.prepare('INSERT OR IGNORE INTO analyst_obs_checks (message_id, at, ts, verdict, rec_status, conf) VALUES (?, ?, ?, ?, ?, ?)'),
   setCheck: db.raw.prepare('UPDATE analyst_obs_checks SET verdict = ? WHERE message_id = ?'),
   dropCheck: db.raw.prepare('DELETE FROM analyst_obs_checks WHERE message_id = ?'),
@@ -159,7 +163,29 @@ export function recordOf(row, money = moneyKeys(row.kind)) {
     fuel: Number.isFinite(Number(f.fuel?.[0]?.percent)) && f.fuel?.length ? Number(f.fuel[0].percent) : null
   };
   for (const [k, keys] of money) rec[k] = moneyOf(f, keys, isBack(row.kind));
+  // Аренда с пересадками («4596, потом 284, потом снова 4596»): части по порядку
+  const parts = partsOf(data);
+  if (parts) rec.parts = parts;
   return rec;
+}
+
+const PART_KINDS = new Set(['booking', 'issue']);
+const partSig = (list) => (list || []).map((p) => [p.plate || null, p.from, p.to]);
+/**
+ * Части аренды, как их прочитал ИИ, — только если всё это есть в тексте: номера, даты, дни идут подряд и машины
+ * меняются. Иначе null: придуманную или рваную аренду не записываем
+ */
+export function partsFromAi(list, text) {
+  if (!Array.isArray(list) || list.length < 2 || list.length > 8) return null;
+  const out = list.map((p) => ({ plate: digits(p.plate) || null, model: clip(p.model, 40) || null, from: isoDay(p.from), to: isoDay(p.to) }));
+  const nextDay = (d) => iso(Date.parse(`${d}T00:00:00Z`) + DAY_MS).slice(0, 10);
+  for (const [i, p] of out.entries()) {
+    if (!p.from || !p.to || p.to < p.from || !dateInText(p.from, text) || !dateInText(p.to, text)) return null;
+    if (p.plate ? !numberInText(p.plate, text) : !p.model) return null;
+    const prev = out[i - 1];
+    if (prev && (p.from < prev.to || p.from > nextDay(prev.to) || (p.plate === prev.plate && (p.plate || p.model === prev.model)))) return null;
+  }
+  return out[0].plate ? out : null;
 }
 
 /**
@@ -181,7 +207,8 @@ function reportFacts(row) {
   return { money: f.money || [], days, habit: days ? dayHabit(row) : null, day: new Date(Date.parse(row.ts) + BKK_MS).toISOString().slice(0, 10) };
 }
 // Подпись записи: вид, машины, даты (как раньше — открытые вопросы со старой подписью остаются в силе) …
-export const sigOf = (r) => JSON.stringify([r.kind, [...(r.main || [])].sort(), r.from || null, r.to || null, r.dFrom || null, r.dTo || null]);
+export const sigOf = (r) => JSON.stringify([r.kind, [...(r.main || [])].sort(), r.from || null, r.to || null, r.dFrom || null, r.dTo || null,
+  ...(r.parts ? [partSig(r.parts)] : [])]);
 // … и суммы, пробег, топливо
 export const sig2Of = (r) => JSON.stringify([...MONEY.map(([k]) => (r[k] ? `${r[k].amount} ${r[k].currency}` : null)), r.km || null, r.fuel ?? null]);
 
@@ -202,7 +229,14 @@ export function aiFix(rec, a, text = '', facts = {}) {
   const fix = { ...rec, main: [...rec.main], kind };
   const diff = [];
   if (kind !== rec.kind) diff.push('kind');
-  if (SWAP.has(kind)) {
+  // Аренда с пересадками: машины и даты сравниваем частями, а не «первая машина и весь срок»
+  const parts = PART_KINDS.has(kind) ? partsFromAi(a.parts, text) : null;
+  const byParts = PART_KINDS.has(kind) && Boolean(parts || rec.parts);
+  if (parts && JSON.stringify(partSig(parts)) !== JSON.stringify(partSig(rec.parts))) {
+    Object.assign(fix, { parts, main: [...new Set(parts.map((p) => p.plate).filter(Boolean))], from: null, to: null, dFrom: parts[0].from, dTo: parts[0].to });
+    diff.push('parts');
+  }
+  if (byParts) { /* уже сравнили */ } else if (SWAP.has(kind)) {
     const pf = digits(a.plateFrom);
     const pt = digits(a.plateTo);
     if (pf && pf !== rec.from) { fix.from = pf; diff.push('plateFrom'); }
@@ -220,7 +254,7 @@ export function aiFix(rec, a, text = '', facts = {}) {
   }
   // Возврат и забор закрывают аренду днём отчёта: дата в них («Date: 04.12») ничего в портале не меняет
   const back = isBack(kind);
-  for (const [k, v] of back ? [] : [['dFrom', a.from], ['dTo', a.to]]) {
+  for (const [k, v] of back || byParts ? [] : [['dFrom', a.from], ['dTo', a.to]]) {
     let d = isoDay(v);
     // «Day: 2» без даты возврата: считаем дни так, как их считает автор
     const byDays = k === 'dTo' && !rec.dTo ? endByDays(fix.dFrom, facts, text) : null;
@@ -266,6 +300,7 @@ export function dataOf(row, fix) {
     ...old.filter((x) => ['mention', 'later'].includes(x.role) && !used.has(x.plate))
   ].filter(Boolean);
   const fields = { ...(data.fields || {}) };
+  if (fix.parts && JSON.stringify(partSig(fix.parts)) !== JSON.stringify(partSig(rec.parts))) setParts(row, fix, fields, plates);
   if (fix.dFrom) fields.from = fix.dFrom;
   if (fix.dTo) fields.to = fix.dTo;
   for (const [k, keys] of moneyKeys(fix.kind)) {
@@ -284,6 +319,25 @@ export function dataOf(row, fix) {
   if (fix.km && fix.km !== rec.km) fields.mileage = [{ km: fix.km, plate }, ...(fields.mileage || []).slice(1)];
   if (fix.fuel !== null && fix.fuel !== undefined && fix.fuel !== rec.fuel) fields.fuel = [{ percent: fix.fuel, plate }, ...(fields.fuel || []).slice(1)];
   return { ...data, plates, fields };
+}
+
+/** Части аренды — в запись, как их записал бы Наблюдатель (journal/parse.js: addPart, markBlocks) */
+function setParts(row, fix, fields, plates) {
+  const soon = iso(Date.parse(row.ts) + BKK_MS + DAY_MS).slice(0, 10);
+  const seen = new Set();
+  for (const p of fix.parts) {
+    if (!p.plate || seen.has(p.plate)) continue;
+    seen.add(p.plate);
+    // В отчёте о выдаче машина следующей части ещё не выдана: это бронь
+    const role = fix.kind === 'issue' && seen.size > 1 && p.from > soon ? 'later' : 'main';
+    const at = plates.find((x) => x.plate === p.plate);
+    if (at) Object.assign(at, { role, model: at.model || p.model }); else plates.push({ plate: p.plate, model: p.model, role });
+  }
+  // Оплата одна на все части: сумма, прочитанная под второй машиной, — не только её
+  fields.money = (fields.money || []).map(({ plate: _, ...m }) => m);
+  plates.sort((a, b) => Number(b.plate === fix.parts[0].plate) - Number(a.plate === fix.parts[0].plate));
+  fields.blocks = fix.parts.slice(1).map((p, i) => ({ plate: p.plate, ...(p.plate ? {} : { model: p.model }), from: p.from, to: p.to, same: true,
+    ...(p.plate && fix.parts.slice(0, i + 1).some((x) => x.plate === p.plate) ? { again: true } : {}) }));
 }
 
 /** Как Наблюдатель: операция без нужного госномера (или замена без «куда») — «не понял» */
@@ -305,7 +359,7 @@ const SCHEMA = {
       type: 'array',
       items: {
         type: 'object', additionalProperties: false,
-        required: ['id', 'verdict', 'kind', 'plate', 'plateFrom', 'plateTo', 'from', 'to', 'deposit', 'depositCur', 'rent', 'delivery', 'km', 'fuel',
+        required: ['id', 'verdict', 'kind', 'plate', 'plateFrom', 'plateTo', 'from', 'to', 'parts', 'deposit', 'depositCur', 'rent', 'delivery', 'km', 'fuel',
           'action', 'until', 'nextKm', 'works', 'amount', 'currency', 'dir', 'category', 'corrects', 'question', 'confidence', 'why'],
         properties: {
           id: str('Message id as given (M1, M2…)'),
@@ -316,6 +370,10 @@ const SCHEMA = {
           plateTo: str('Only for changed / change_task: the new vehicle plate, else empty'),
           from: str('Start date YYYY-MM-DD from the text, or empty'),
           to: str('End / return date YYYY-MM-DD from the text, or empty'),
+          parts: { type: 'array', description: 'Only for a booking or issue where the client changes vehicles during the same rent: every part in order. Else an empty list',
+            items: { type: 'object', additionalProperties: false, required: ['plate', 'model', 'from', 'to'], properties: {
+              plate: str('Plate digits of this part, or empty when the text gives only the model'), model: str('Model as written, or empty'),
+              from: str('First day of this part YYYY-MM-DD'), to: str('Last day of this part YYYY-MM-DD') } } },
           deposit: str('Deposit amount, digits only, as written in the text, or empty'),
           depositCur: str('Deposit currency: THB, USD, EUR, RUB or empty'),
           rent: str('Rent amount from the «Rent» line, digits only, as written, or empty'),
@@ -364,6 +422,10 @@ Rules: values come from the message text. Never invent plates, dates or sums: if
 A vehicle named only in a side note is not the vehicle of the report («you can deliver this one first, and then pick up the Hypermotard #1788»,
 «deposit was moved to MG #744»): compare it with the model in the header; when they differ and the header has no plate, plate is empty.
 «Date: 25.12, Day: 2» without an end date: give the end date those days lead to. «Price: 1.780 * 2 = 3.560»: rent is 3560.
+One rent with vehicle changes («Jan 04 - 10: Xmax #4596, Jan 10 - 24: ADV #284, Jan 24 - Feb 04: Xmax #4596 again», or a second
+model with its own From / To under the first one): list every part in «parts» in order — the same vehicle may come twice; from and to
+are the dates of the FIRST part, plate is the first vehicle, sums are for the whole rent. The record shows such a rent as parts=…:
+when these parts match the text, it is right. Two separate rents with their own sums are not parts.
 Staff write with typos: «3.01.217» is 3 January 2027, «20.20.26» with «8 days» is the date those 8 days give, «Reservation» is
 a booking, «Depositv» is the deposit. Read what they meant.
 
@@ -396,6 +458,7 @@ const recLine = (r) => [
   r.main.length ? `plate=${r.main.map((p) => `#${p}`).join(', ')}` : 'plate=none',
   r.from || r.to ? `from_plate=${r.from ? `#${r.from}` : '?'} to_plate=${r.to ? `#${r.to}` : '?'}` : '',
   r.dFrom ? `from=${r.dFrom}` : '', r.dTo ? `to=${r.dTo}` : '',
+  r.parts ? `parts=${r.parts.map((p) => `${p.plate ? `#${p.plate}` : `${p.model || 'vehicle'} (no plate)`} ${p.from}..${p.to}`).join(' → ')}` : '',
   ...MONEY.map(([k]) => (r[k] ? `${k}=${r[k].amount} ${r[k].currency}` : '')),
   r.km ? `km=${r.km}` : '', r.fuel !== null && r.fuel !== undefined ? `fuel=${r.fuel}%` : ''
 ].filter(Boolean).join(' ');
@@ -494,13 +557,29 @@ export async function checkObserver({ now = Date.now(), propose, ask = null, ask
   return out;
 }
 
+/**
+ * Одно сообщение — один вопрос: отчёт поправили, ИИ прочитал его ещё раз. Сомнение то же — прежний вопрос остаётся
+ * (true), второй не задаём; другое или сомнений нет — прежний вопрос снимаем
+ */
+function sameDoubt(row, p = null) {
+  const sigFix = (d) => JSON.stringify([[...(d.diff || [])].sort(), sigOf(d.fix || {}), sig2Of(d.fix || {})]);
+  let same = false;
+  for (const h of q().openObs.all(`msg:${row.id}`)) {
+    const d = parse(h.data, {});
+    if (d.corrBy) continue;   // поправка другим сообщением — свой вопрос
+    if (p && !same && obsStillValid(d) && sigFix(d) === sigFix(p.data)) { same = true; continue; }
+    q().hypGone.run(nowIso(), h.id);
+  }
+  return same;
+}
+
 async function handle(row, a, now, propose, ctx) {
   const rec = recordOf(row);
   const conf = Math.max(0, Math.min(99, Math.round(Number(a.confidence) || 0)));
   const recStatus = row.kind === 'note' ? 'note' : row.status;
   const mark = (verdict) => { q().addCheck.run(row.id, iso(now), row.ts, verdict, recStatus, conf); return verdict; };
   const old = now - Date.parse(row.ts) > SELF_FIX_MS;
-  if (a.verdict === 'chat') return mark('chat');
+  if (a.verdict === 'chat') { sameDoubt(row); return mark('chat'); }
   if (a.verdict === 'unclear' && (!a.action || a.action === 'none')) return mark('unclear');
   const run = async (p) => {
     const r = propose ? await propose(p) : 'skipped';
@@ -516,7 +595,8 @@ async function handle(row, a, now, propose, ctx) {
   const { fix, diff } = aiFix(rec, a, textOf(row), reportFacts(row));
   if (a.verdict === 'fix' && diff.length) {
     if (old && ctx.oldAsked >= OLD_ASK_CAP) return null;   // подождёт: вопросов по старым и так много
-    const r = await run(await fixProposal(row, rec, fix, diff, a, conf, now));
+    const p = await fixProposal(row, rec, fix, diff, a, conf, now);
+    const r = sameDoubt(row, p) ? 'exists' : await run(p);
     verdict = r === 'applied' ? 'fixed' : r === 'asked' || r === 'planned' || r === 'exists' ? 'asked' : null;
   } else if (!old) {
     // Записано как в тексте, но текст сам себе противоречит («10 days», а даты на 22 дня) — знает только автор
@@ -524,9 +604,9 @@ async function handle(row, a, now, propose, ctx) {
     if (doubt) {
       const p = await fixProposal(row, rec, { ...rec, dTo: doubt.dTo }, ['dTo'], { why: `В отчёте ${doubt.days} дн., а даты — на ${doubt.span + 1} дн.` }, 60, now);
       p.data.sense = ['days'];
-      const r = await run({ ...p, ask: true });
+      const r = sameDoubt(row, p) ? 'exists' : await run({ ...p, ask: true });
       if (r === 'asked' || r === 'exists') verdict = 'asked';
-    }
+    } else sameDoubt(row);
   }
   // 2. Не отчёт по шаблону (или «сервис»): ремонт, сервисная книжка, поломка, доставка, деньги
   const action = ACTIONS.includes(a.action) ? a.action : 'none';

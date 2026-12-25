@@ -116,9 +116,9 @@ export function moneyOfQuestion(row, rates = { THB: 1 }, opTotal = () => null) {
       const thb = changed.reduce((s, k) => s + Math.abs(thbOf(fix[k], rates) - thbOf(rec[k], rates)), 0);
       return thb > 0 ? { thb, reason: 'obs_amount', vars: { what: changed }, keys } : null;
     }
-    if (diff.some((k) => ['kind', 'plate', 'plateFrom', 'plateTo'].includes(k))) {
+    if (diff.some((k) => ['kind', 'plate', 'plateFrom', 'plateTo', 'parts'].includes(k))) {
       const thb = moneyKeys.reduce((s, k) => s + thbOf(rec[k], rates), 0);
-      return thb > 0 ? { thb, reason: 'obs_where', vars: { what: diff.filter((k) => ['kind', 'plate', 'plateFrom', 'plateTo'].includes(k)) }, keys } : null;
+      return thb > 0 ? { thb, reason: 'obs_where', vars: { what: diff.filter((k) => ['kind', 'plate', 'plateFrom', 'plateTo', 'parts'].includes(k)) }, keys } : null;
     }
     return null;
   }
