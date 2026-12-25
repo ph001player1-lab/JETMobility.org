@@ -3975,6 +3975,7 @@ window.STAFF_I18N.en = {
   "tm.m.blocks": "Blocked",
   "tm.m.note": "A work day is any day with something done: an «in» mark, a message in a work group, an action or work in the portal. Load is how long the person was active (portal, actions, work groups; in 15-minute slots) per work day on average and as % of the {day} work day (from «⚙ Rules»). Cost is days × the daily rate from «Access». «Time to «Take»» counts working minutes (10:00–19:00) from the request to «Take». A handover or return of one vehicle per day counts once. AI is the Anthropic bill, in baht at {rate} ฿ per $.",
   "tm.m.noteHours": "Hours come from «in» and «out» marks in the work group, like the timesheet in «Finance». Cost is hours × the hourly rate from «Access». Load is how long the person was active (portal, actions, work groups; in 15-minute slots) per work day on average and as % of the {day} work day (from «⚙ Rules»). «Time to «Take»» counts working minutes (10:00–19:00) from the request to «Take». A handover or return of one vehicle per day counts once. AI is the Anthropic bill, in baht at {rate} ฿ per $.",
+  "tab.factory": "Factory",
   "tab.logistics": "Logistics",
   "tab.rules": "Rules",
   "tm.v.rules": "⚙ Rules",

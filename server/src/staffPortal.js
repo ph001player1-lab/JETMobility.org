@@ -150,6 +150,7 @@ import { checkAiSchemas } from './aiCheck.js';
 import { dialogsRoute, dialogChatRoute, dialogsAnalyzeRoute } from './dialogs.js';
 import { teamRoute, teamStatusRoute, teamAiRoute, teamRulesRoute, teamJobRoute, teamJobVersionRoute, teamJobSaveRoute, teamJobProposalRoute, teamGoalsRoute, teamGoalsSaveRoute } from './team.js';
 import { logisticsRoute } from './logistics.js';
+import { factoryRoute } from './factory.js';
 import { noPlateRoute } from './analystQuestions.js';
 import { analystRoute, analystApplyRoute, analystUndoRoute, analystDecideRoute, analystSettingsRoute, analystRunRoute, analystOn, analystCounts, analystActionRoute, analystQuestionRoute } from './analyst.js';
 import { analystNotes, mergeSameCause } from './analystOverview.js';
@@ -2138,6 +2139,8 @@ const ROUTES = {
   'POST /api/staff/team/goals': signedIn(teamGoalsSaveRoute),
   // «🚚 Логистика» — отчёт Диспетчера ⑥ по курьерам (владелец и админ)
   'GET /api/staff/logistics': signedIn(logisticsRoute),
+  // «🏭 Завод» — весь бизнес одной схемой (владелец и админ)
+  'GET /api/staff/factory': signedIn(factoryRoute),
   // 🔎 Аналитик ⑦ — владелец и админ (проверка в analyst.js)
   'GET /api/staff/analyst': signedIn(analystRoute),
   'GET /api/staff/analyst/evidence': signedIn(analystEvidenceRoute),

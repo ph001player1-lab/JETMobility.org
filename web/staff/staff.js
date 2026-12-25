@@ -114,7 +114,9 @@
   ICONS.rules = '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M18 2H6c-1.1 0-2 .9-2 2v16c0 1.1.9 2 2 2h12c1.1 0 2-.9 2-2V4c0-1.1-.9-2-2-2zM9 4h2v5l-1-.75L9 9V4zm9 16H6V4h1v9l3-2.25L13 13V4h5v16z"/></svg>';
   // домик — «🏠 Мой день» (менеджер, механик) и «🏠 Мой маршрут» (курьер): свой рабочий экран
   ICONS.home = '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M10 20v-6h4v6h5v-8h3L12 3 2 12h3v8h5z"/></svg>';
-  const ALL_TABS = ['home', 'cabinet', 'invest', 'overview', 'fleet', 'price', 'journal', 'calendar', 'requests', 'service', 'docs', 'ops', 'crm', 'marketing', 'game', 'finance', 'bots', 'team', 'logistics', 'analyst', 'scheme', 'server', 'rules', 'settings', 'access', 'tickets'];
+  const ALL_TABS = ['home', 'cabinet', 'invest', 'overview', 'fleet', 'price', 'journal', 'calendar', 'requests', 'service', 'docs', 'ops', 'crm', 'marketing', 'game', 'finance', 'bots', 'team', 'logistics', 'analyst', 'scheme', 'server', 'rules', 'settings', 'access', 'tickets', 'factory'];
+  // Экраны без кнопки в полосе вкладок: «🏭 Завод» открывается из «Обзора» (на нём и подсвечена вкладка)
+  const NO_BUTTON = { factory: 'overview' };
   // Внизу на телефоне помещается 6 кнопок; если вкладок больше — последние уходят в «Ещё»
   const BOTTOM_MAX = 6;
   // Главные кнопки внизу по роли — первыми (остальные по общему порядку, лишние — в «Ещё»)
@@ -155,6 +157,8 @@
     team: [],
     // «🚚 Логистика» — отчёт Диспетчера ⑥ по курьерам (владелец и админ, позже — помощник Логист)
     logistics: [],
+    // «🏭 Завод» — весь бизнес одной схемой (владелец и админ), вход из «Обзора»
+    factory: [],
     // «🔎 Аналитик» — журнал, вопросы и план ИИ-бота ⑦ (владелец и админ)
     analyst: [],
     // «📚 Правила компании» — читают все сотрудники и агенты (кроме инвесторов), меняют владелец и админ
@@ -241,7 +245,7 @@
     }
     if (back) back.hidden = !show;
   }
-  const tabs = () => ALL_TABS.filter((id) => (!isGuest() || window.STAFF_GUEST.TABS.includes(id)) && (id === 'home' ? Boolean(state.user?.home) : id === 'cabinet' ? cabinetVisible() : id === 'invest' ? investVisible() : id === 'requests' ? Boolean(state.user) : id === 'rules' ? Boolean(state.user) && state.user.role !== 'investor' : id === 'game' ? gameOn() : id === 'team' || id === 'logistics' || id === 'analyst' ? ['owner', 'admin'].includes(state.user?.role) : TAB_PERMISSION[id].some(can)))
+  const tabs = () => ALL_TABS.filter((id) => (!isGuest() || window.STAFF_GUEST.TABS.includes(id)) && (id === 'home' ? Boolean(state.user?.home) : id === 'cabinet' ? cabinetVisible() : id === 'invest' ? investVisible() : id === 'requests' ? Boolean(state.user) : id === 'rules' ? Boolean(state.user) && state.user.role !== 'investor' : id === 'game' ? gameOn() : id === 'team' || id === 'logistics' || id === 'analyst' || id === 'factory' ? ['owner', 'admin'].includes(state.user?.role) : TAB_PERMISSION[id].some(can)))
     .map((id) => ({ id, title: tabTitle(id) }));
   /** У курьера свой экран называется «🏠 Мой маршрут» */
   const tabTitle = (id) => (id === 'home' && state.user?.home === 'delivery' ? t('tab.homeRoute') : t(`tab.${id}`));
@@ -666,6 +670,7 @@
     if (state.tab === 'bots') bots.load();
     if (state.tab === 'team') team.load();
     if (state.tab === 'logistics') logistics.load();
+    if (state.tab === 'factory') factory.load();
     if (state.tab === 'analyst') analyst.load();
     if (state.tab === 'home') myDay.load();
     // «📚 Правила»: грузим сразу у всех — значок «🆕», если правила поменялись
@@ -859,11 +864,12 @@
 
   function renderTabs() {
     const count = newRequestsCount();
-    const list = tabs();
+    const list = tabs().filter((x) => !NO_BUTTON[x.id]);
+    const current = NO_BUTTON[state.tab] || state.tab;
     // Внизу на телефоне — только значки (подпись видна у открытого раздела),
     // поэтому у кнопки есть aria-label и title с названием
     const button = (tab) => `
-      <button type="button" data-tab="${tab.id}" aria-label="${esc(tab.title)}" title="${esc(tab.title)}" ${state.tab === tab.id ? 'aria-current="page"' : ''}>
+      <button type="button" data-tab="${tab.id}" aria-label="${esc(tab.title)}" title="${esc(tab.title)}" ${current === tab.id ? 'aria-current="page"' : ''}>
         ${ICONS[tab.id]}<span class="tab__label">${esc(tab.title)}</span>
         ${tab.id === 'requests' && count ? `<span class="count">${count}</span>` : ''}
         ${tab.id === 'service' && service.newCount() ? `<span class="count">${service.newCount()}</span>` : ''}
@@ -890,7 +896,7 @@
       const others = list.filter((tab) => tab.id !== 'tickets').sort((a, b) => rank(a) - rank(b));
       const main = [...others.slice(0, BOTTOM_MAX - 1 - pinned.length), ...pinned];
       const rest = others.slice(main.length - pinned.length);
-      const inRest = rest.some((tab) => tab.id === state.tab);
+      const inRest = rest.some((tab) => tab.id === current);
       const more = t('tab.more');
       // «Сервер» спрятан в «Ещё» — значок тревоги и на кнопке «Ещё»
       const hidden = rest.map((tab) => tabBadge(tab.id)).filter(Boolean);
@@ -1455,7 +1461,8 @@
   // возвращает на прошлую вкладку (а не уходит из портала)
   let ignorePop = false;
   const pendingPush = [];
-  let closingByPop = false;
+  // Окна, которые закрыла кнопка «Назад»: событие close приходит позже, второй шаг назад ему не нужен (окно поверх окна)
+  const closedByPop = new WeakSet();
   function historyPush(step) {
     const entry = { jm: 1, tab: state.tab, ...step };
     // Только что ушли «назад» из окна — запишем шаг, когда браузер закончит
@@ -1470,7 +1477,7 @@
     if (!state.user) return;
     historyPush({ modal: true });
     this.addEventListener('close', () => {
-      if (closingByPop || !history.state?.modal) return;
+      if (closedByPop.delete(this) || !history.state?.modal) return;
       ignorePop = true;
       history.back();
     }, { once: true });
@@ -1491,9 +1498,8 @@
     // 1. Открыто окно (фото, операция, статус…) — закрываем его
     const dialogs = [...document.querySelectorAll('dialog[open]')];
     if (dialogs.length) {
-      closingByPop = true;
+      closedByPop.add(dialogs[dialogs.length - 1]);
       dialogs[dialogs.length - 1].close();
-      closingByPop = false;
       return;
     }
     const s = event.state || {};
@@ -1509,6 +1515,8 @@
     if (tab === 'dialogs') { tab = 'bots'; bots.show('dialogs'); }
     if (!tabs().some((x) => x.id === tab)) tab = tabs()[0]?.id || 'overview';
     const changed = tab !== state.tab;
+    // Ушли с «Завода» кнопкой из окна блока — окно закрываем
+    if (changed) document.getElementById('fa-dialog')?.close();
     // «Игра»: на телефоне — на весь экран; ушли из неё её кнопкой — показываем дорогу обратно
     if (tab === 'game') {
       if (changed) state.beforeGame = state.tab;
@@ -1528,6 +1536,7 @@
     if (tab === 'bots') bots.load();
     if (tab === 'team') team.load();
     if (tab === 'logistics') logistics.load();
+    if (tab === 'factory') factory.load();
     if (tab === 'analyst') analyst.load();
     if (tab === 'home') myDay.load();
     if (tab === 'rules') rules.load();
@@ -1691,10 +1700,11 @@
     if (background && formsDirty()) return;
     const view = $('#view');
     // «Игра» — на всю ширину экрана
-    view.classList.toggle('view--wide', state.tab === 'game' || state.tab === 'scheme');
+    view.classList.toggle('view--wide', state.tab === 'game' || state.tab === 'scheme' || state.tab === 'factory');
     // В «Игре» кнопки справа внизу — компактные, не закрывают приборы
     document.body.classList.toggle('in-game', state.tab === 'game');
     document.body.classList.toggle('in-scheme', state.tab === 'scheme');
+    document.body.classList.toggle('in-factory', state.tab === 'factory');
     syncGameDock();
     if (state.tab === 'overview') view.innerHTML = renderOverview();
     if (state.tab === 'fleet') {
@@ -1724,6 +1734,8 @@
     if (state.tab === 'team' && (!view.querySelector('.tm') || team.canRefresh())) view.innerHTML = team.render();
     // «Логистика»: пока раскрыт курьер — фоновое обновление вкладку не трогает
     if (state.tab === 'logistics' && (!view.querySelector('.lg') || logistics.canRefresh())) view.innerHTML = logistics.render();
+    // «Завод»: пока вписывают свои даты — фоновое обновление экран не трогает
+    if (state.tab === 'factory' && (!view.querySelector('.fa') || factory.canRefresh())) view.innerHTML = factory.render();
     // «Аналитик»: пока раскрыт список или идёт действие — фоновое обновление вкладку не трогает
     if (state.tab === 'analyst' && (!view.querySelector('.an') || analyst.canRefresh())) view.innerHTML = analyst.render();
     // «Правила»: пока правят пункт или таблицу предоплаты — фоновое обновление вкладку не трогает
@@ -2170,6 +2182,33 @@
     openTeam: (view) => { team.setView(view); setTab('team'); },
     rerender: () => { if (state.tab === 'logistics') $('#view').innerHTML = logistics.render(); }
   });
+
+  /* ---------------------------------------------------- «🏭 Завод» — весь бизнес одной схемой */
+
+  const factory = window.STAFF_FACTORY.create({
+    api, t, esc,
+    problemItem: (p) => problemItem(p),
+    back: () => setTab('overview'),
+    openRequest: (id) => {
+      if (reqcrm.has(id)) return reqcrm.openCard(id);
+      document.getElementById('fa-dialog')?.close();
+      setTab('requests');
+      reqcrm.setSearch(`#${id}`);
+      return render();
+    },
+    // Кнопки блоков: в раздел, где это правят
+    go: (to) => {
+      if (to === 'dialogs') { bots.show('dialogs'); return setTab('bots'); }
+      if (to === 'inventory') return inventory.open();
+      if (to === 'learn') { analyst.show('wait'); return setTab('analyst'); }
+      if (to === 'free') { state.filters = { q: '', type: 'all', status: 'free' }; return setTab('fleet'); }
+      return setTab(to);
+    },
+    rerender: () => { if (state.tab === 'factory') $('#view').innerHTML = factory.render(); }
+  });
+  /** Вход на «Завод» — широкой кнопкой вверху «Обзора» (владелец и админ) */
+  const factoryButton = () => (tabs().some((x) => x.id === 'factory')
+    ? `<button type="button" class="fa-open" data-tab="factory"><span aria-hidden="true">🏭</span><b>${esc(trRu('Завод'))}</b><small>${esc(trRu('весь бизнес одной схемой: клиенты, парк, деньги, ошибки'))}</small><i aria-hidden="true">›</i></button>` : '');
 
   /* ------------------------------------------- «📥 Перенос из Автопроката» (скриншоты) */
 
@@ -3043,7 +3082,7 @@
   function renderOverview() {
     if (!state.fleet) return loadingBox();
     const all = cars();
-    if (!all.length) return `${renderProblems()}<div class="empty">${esc(t(state.fleet.enabled ? 'ov.noWsData' : 'ov.wsOff'))}</div>`;
+    if (!all.length) return `${factoryButton()}${renderProblems()}<div class="empty">${esc(t(state.fleet.enabled ? 'ov.noWsData' : 'ov.wsOff'))}</div>`;
 
     const count = (status, type) => all.filter((c) => (!status || c.status === status) && (!type || c.type === type)).length;
     // «Сейчас»: свободна, в аренде, в сервисе. Брони — отдельным блоком ниже
@@ -3097,6 +3136,7 @@
       </div>`;
 
     return `
+      ${factoryButton()}
       ${renderProblems()}
       ${renderRequestsBlock(fresh)}
       <h2 class="section-title">${esc(t('ov.rightNow', { vehicles: tn('n.vehicles', all.length) }))}</h2>
@@ -4774,6 +4814,7 @@
       if (state.tab === 'tickets' && tickets.onClick(event)) return;
       if (state.tab === 'team' && team.onClick(event)) return;
       if (state.tab === 'logistics' && logistics.onClick(event)) return;
+      if (state.tab === 'factory' && factory.onClick(event)) return;
       if (state.tab === 'home' && myDay.onClick(event)) return;
       if (state.tab === 'analyst' && analyst.onClick(event)) return;
       if (state.tab === 'rules' && rules.onClick(event)) return;
@@ -5044,9 +5085,11 @@
       if (state.tab === 'scheme') scheme.load();
       if (state.tab === 'bots' && bots.view() === 'dialogs') dialogs.load();
       if (state.tab === 'journal') journal.load();
+      if (state.tab === 'factory') factory.load(true);
     });
     document.addEventListener('submit', (event) => {
       if (reqcrm.onSubmit(event)) return;
+      if (state.tab === 'factory' && factory.onSubmit(event)) return;
       const noteForm = event.target.closest?.('[data-req-note-form]');
       if (noteForm) {
         event.preventDefault();

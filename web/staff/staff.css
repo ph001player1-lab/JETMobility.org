@@ -2867,8 +2867,8 @@ section > .gm-awayline { margin-top: 4px; }
 /* Агент и инвестор: служебная зона и чужая техника в тени */
 .gm-outsider .gm-zoom [data-gm-act="chart"] { display: none; }
 /* В «Игре» кнопки справа внизу — круглые, без подписей: не закрывают приборы */
-body.in-game .dock-btn__label, body.in-scheme .dock-btn__label { display: none; }
-body.in-game .dock-btn, body.in-scheme .dock-btn { width: 52px; justify-content: center; padding: 0; font-size: 22px; }
+body.in-game .dock-btn__label, body.in-scheme .dock-btn__label, body.in-factory .dock-btn__label { display: none; }
+body.in-game .dock-btn, body.in-scheme .dock-btn, body.in-factory .dock-btn { width: 52px; justify-content: center; padding: 0; font-size: 22px; }
 .gm-ptoggle { display: none; }
 .gm-hint { position: absolute; left: 50%; bottom: 12px; transform: translateX(-50%); z-index: 1; font-size: 11px; color: var(--gm-muted); background: rgba(0,0,0,.35); padding: 3px 10px; border-radius: 99px; pointer-events: none; white-space: nowrap; transition: opacity .4s; }
 .gm-skip { position: absolute; right: 14px; bottom: 14px; z-index: 5; display: none; background: rgba(0,0,0,.55); border: 1px solid rgba(255,255,255,.3); border-radius: 9px; padding: 8px 12px; font-size: 13px; }
@@ -5266,3 +5266,166 @@ details.stk-sec { display: block; }
 .lrn-ok { color: var(--free); }
 .lrn-link { padding: 0; border: 0; background: none; color: var(--brand); font: inherit; font-weight: 600; text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
 .lrn-text { margin: 6px 0 0; padding: 8px 10px; border-radius: 10px; background: var(--surface-2); font: inherit; font-size: 13px; white-space: pre-wrap; overflow-wrap: anywhere; }
+
+/* ---------------------------------------------------- «🏭 Завод» — весь бизнес одной схемой (factory.js) */
+.fa, .fa-dlg {
+  --fa-cl: #e07b2c; --fa-cl2: #f6c79b; --fa-res: #fbe3cc; --fa-work: #dba66c; --fa-ink: #3b1c00;
+  --fa-mo: #16834a; --fa-srv: #8f9db3; --fa-lost: #a9b7c5; --fa-free: #fbfcfd; --fa-free2: #e4eaf1;
+  --fa-steel: #33414f; --fa-roll: #8696a6; --fa-ground: #c5ced8; --fa-shop: #ffffff; --fa-shop2: #f7f9fb; --fa-hot: #fff7ef;
+  --fa-er: #a02a20; --fa-er2: #fde4df; --fa-wa: #8a5a00; --fa-wa2: #fdf0d3;
+  --fa-l-ok: #1f9d57; --fa-l-warn: #e0a106; --fa-l-err: #d0402f; --fa-l-off: #cfd7e0;
+  --fa-safe: #0f3d27; --fa-safe-t: #cfeedd; --fa-minus: #6b1f18;
+}
+@media (prefers-color-scheme: dark) {
+  .fa, .fa-dlg {
+    --fa-cl: #e58a3f; --fa-cl2: #8a5a30; --fa-res: #4a3220; --fa-work: #a9794a; --fa-ink: #241000;
+    --fa-mo: #239a5b; --fa-srv: #75859e; --fa-lost: #56687d; --fa-free: #0d1826; --fa-free2: #26384d;
+    --fa-steel: #6b7f95; --fa-roll: #0a1420; --fa-ground: #2a3d53; --fa-shop: #142335; --fa-shop2: #122031; --fa-hot: #2c1f12;
+    --fa-er: #ffb3a4; --fa-er2: #4a211a; --fa-wa: #fbd27a; --fa-wa2: #3a2c0c;
+    --fa-l-off: #2b3d52; --fa-safe: #0f4a2e; --fa-minus: #5c2019;
+  }
+}
+.fa { max-width: 1520px; margin: 0 auto; font-variant-numeric: tabular-nums; }
+.fa.is-loading > :not(.fa-top) { opacity: .55; transition: opacity .15s .25s; }
+.fa-top { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 14px; margin: 4px 0 10px; }
+.fa-top h1 { margin: 0; font-size: 22px; letter-spacing: -.01em; }
+.fa-back { padding: 6px 8px 6px 0; border: 0; background: none; color: var(--brand); font: inherit; font-weight: 600; cursor: pointer; }
+.fa-seg { display: flex; gap: 3px; padding: 3px; border-radius: 12px; background: var(--surface-2); }
+.fa-seg button { padding: 7px 12px; border: 0; border-radius: 9px; background: none; color: var(--muted); font: inherit; font-size: 14px; font-weight: 600; white-space: nowrap; cursor: pointer; }
+.fa-seg button:hover { color: var(--text); }
+.fa-seg button[aria-pressed="true"] { background: var(--text); color: var(--bg); }
+.fa-seg--view { margin-left: auto; }
+.fa-seg--view button[aria-pressed="true"] { background: var(--surface); color: var(--text); box-shadow: 0 1px 3px rgba(15, 27, 42, .18); }
+.fa-own { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; margin-bottom: 10px; }
+.fa-own input { width: auto; padding: 6px 10px; font-size: 14px; }
+.fa-neck { display: flex; align-items: center; gap: 8px 16px; padding: 11px 16px; border: 1px solid var(--brand); border-radius: var(--radius); background: var(--fa-hot); }
+.fa-neck b { color: var(--brand); font-size: 16px; white-space: nowrap; }
+.fa-neck p { margin: 0; font-size: 14.5px; }
+.fa-neck .btn { flex: none; margin-left: auto; white-space: nowrap; }
+.fa-neck.is-quiet { border-color: var(--line); background: var(--surface); }
+.fa-neck.is-quiet b { color: var(--text); }
+.fa-svg { display: block; width: 100%; height: auto; margin-top: 10px; }
+.fa-svg text, .fa-ph svg text { font-family: inherit; pointer-events: none; }
+.fa-b { cursor: pointer; }
+.fa-b:focus { outline: none; }
+.fa-b:focus-visible .fa-hit { stroke: var(--brand) !important; stroke-width: 3 !important; }
+.fa-b:hover .fa-body { filter: brightness(.975); }
+@media (prefers-color-scheme: dark) { .fa-b:hover .fa-body { filter: brightness(1.15); } }
+.fa-foot { margin: 6px 0 0; color: var(--muted); font-size: 13px; }
+.fa-wait, .fa-fail { padding: 24px 4px; color: var(--muted); }
+/* Телефон: конвейер сверху вниз */
+.fa-ph { max-width: 560px; margin: 14px auto 0; }
+.fa-st { display: flex; align-items: center; gap: 10px; margin: 0 auto; padding: 9px 12px; border: 2px solid var(--fa-steel); border-radius: 8px; background: var(--fa-shop); color: var(--text); font: inherit; text-align: left; cursor: pointer; }
+.fa-st span { display: grid; min-width: 0; }
+.fa-st small { color: var(--muted); font-size: 12.5px; }
+.fa-st strong { margin-left: auto; font-size: 25px; font-weight: 800; letter-spacing: -.02em; }
+.fa-st.is-neck, .fa-cd.is-neck { outline: 2.5px dashed var(--brand); outline-offset: 4px; }
+.fa-cv { display: grid; grid-template-columns: 1fr 14px 1fr; align-items: center; gap: 10px; height: 32px; color: var(--muted); font-size: 13px; }
+.fa-cv b { color: var(--text); text-align: right; }
+.fa-cv.is-neck b { color: var(--brand); }
+.fa-cv i { height: 32px; background: repeating-linear-gradient(var(--fa-steel) 0 5px, var(--fa-roll) 5px 8px); }
+.fa-lp { position: relative; flex: none; width: 12px; height: 28px; border-radius: 3px; background: var(--fa-l-off); }
+.fa-lp::after { content: ""; position: absolute; left: 0; right: 0; height: 9px; border-radius: 2px; }
+.fa-lp.is-err::after { top: 0; background: var(--fa-l-err); }
+.fa-lp.is-warn::after { top: 9.5px; background: var(--fa-l-warn); }
+.fa-lp.is-ok::after { bottom: 0; background: var(--fa-l-ok); }
+.fa-cd { display: block; width: 100%; padding: 12px; border: 2px solid var(--fa-steel); border-radius: 8px; background: var(--fa-shop); color: var(--text); font: inherit; text-align: left; }
+button.fa-cd { cursor: pointer; }
+.fa-cd + .fa-cd, .fa-cd + .fa-sf { margin-top: 12px; }
+.fa-cd svg { display: block; width: 100%; height: auto; }
+.fa-cd p { margin: 6px 0 0; font-weight: 700; font-size: 14px; }
+.fa-hd { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; }
+.fa-hd b { font-size: 16px; }
+.fa-hd small { color: var(--muted); font-size: 12.5px; }
+.fa-hd .fa-lp { margin-left: auto; }
+.fa-big { display: block; font-size: 29px; font-weight: 800; letter-spacing: -.02em; }
+.fa-bd { display: inline-block; margin-top: 8px; padding: 3px 10px; border-radius: 12px; font-size: 12.5px; font-weight: 700; }
+.fa-bd.is-err { background: var(--fa-er2); color: var(--fa-er); }
+.fa-bd.is-warn { background: var(--fa-wa2); color: var(--fa-wa); }
+.fa-pp { display: flex; align-items: center; width: 28px; height: 28px; margin: 0 auto; border: solid var(--fa-steel); border-width: 0 2px; background: var(--fa-mo); }
+.fa-pp span { margin-left: 36px; color: var(--muted); font-size: 13px; white-space: nowrap; }
+.fa-pp--thin { width: 20px; }
+.fa-sf { display: block; width: 100%; padding: 14px 18px; border: 0; border-radius: 16px; background: var(--fa-safe); color: #fff; font: inherit; text-align: left; cursor: pointer; }
+.fa-sf.is-minus { background: var(--fa-minus); }
+.fa-sf span { display: block; color: var(--fa-safe-t); font-size: 13px; }
+.fa-sf b { font-size: 29px; font-weight: 800; letter-spacing: -.02em; }
+.fa-lg { display: flex; flex-wrap: wrap; gap: 4px 14px; margin-top: 8px; color: var(--muted); font-size: 12.5px; }
+.fa-lg span { display: inline-flex; align-items: center; gap: 6px; }
+.fa-lg i { width: 12px; height: 12px; border: 1px solid var(--fa-lost); border-radius: 3px; }
+.fa .is-cl, .fa-dlg .is-cl { background: var(--fa-cl); }
+.fa .is-mo, .fa-dlg .is-mo { background: var(--fa-mo); }
+.fa .is-srv, .fa-dlg .is-srv { background: var(--fa-srv); }
+.fa .is-lost, .fa-dlg .is-lost { background: var(--fa-lost); }
+.fa .is-free, .fa-dlg .is-free { background: var(--fa-free2); }
+.fa .is-res, .fa-dlg .is-res { background: repeating-linear-gradient(45deg, var(--fa-cl) 0 3px, var(--fa-res) 3px 7px); }
+.fa-fl { display: block; padding: 7px 0; }
+.fa-fl > span { display: flex; justify-content: space-between; margin-bottom: 4px; }
+.fa-fl small { display: block; margin-top: 3px; color: var(--muted); font-size: 12.5px; }
+.fa-strip { display: flex; gap: 2px; }
+.fa-strip i { height: 24px; min-width: 3px; border-radius: 4px; color: var(--fa-ink); font-style: normal; font-size: 13px; font-weight: 700; line-height: 24px; text-align: center; }
+.fa-strip .is-lost, .fa-strip .is-free { color: var(--text); }
+.fa-strip .is-res { text-shadow: 0 0 3px var(--fa-res), 0 0 3px var(--fa-res), 0 0 4px var(--fa-res); color: var(--text); }
+/* Строка «название — полоса — число» */
+.fa-rw { display: grid; grid-template-columns: minmax(96px, 128px) 1fr minmax(64px, auto); align-items: center; gap: 10px; padding: 5px 0; font-size: 14px; }
+.fa-rw span { overflow-wrap: anywhere; }
+.fa-rw i { display: block; height: 10px; border-radius: 4px; background: var(--surface-2); }
+.fa-rw u { display: block; height: 10px; border-radius: 4px; }
+.fa-rw b { text-align: right; white-space: nowrap; }
+.fa-rw em { color: var(--muted); font-style: normal; font-weight: 400; }
+.fa-rwb { display: flex; align-items: center; gap: 10px; width: 100%; padding: 3px 0; border: 0; border-top: 1px solid var(--line); background: none; color: var(--text); font: inherit; text-align: left; cursor: pointer; }
+.fa-rwb .fa-rw { flex: 1; min-width: 0; }
+/* Окно блока: справа, на телефоне — на весь экран снизу */
+.fa-dlg { width: min(500px, 100vw); max-width: none; height: 100dvh; max-height: none; margin: 0 0 0 auto; padding: 18px 20px calc(24px + var(--safe-bottom)); overflow-y: auto; border: 0; border-radius: 18px 0 0 18px; background: var(--surface); color: var(--text); font-variant-numeric: tabular-nums; }
+.fa-dlg::backdrop { background: rgba(10, 18, 28, .45); }
+.fa-dh { display: flex; align-items: flex-start; gap: 10px; }
+.fa-dh > div { flex: 1; }
+.fa-dh h2 { margin: 0; font-size: 22px; }
+.fa-dh p { margin: 2px 0 0; color: var(--muted); }
+.fa-dlg h3 { margin: 20px 0 6px; font-size: 15px; }
+.fa-dlg .fa-rw { grid-template-columns: 128px 1fr minmax(76px, auto); }
+.fa-go { display: flex; align-items: center; gap: 10px; width: 100%; margin-top: 6px; padding: 9px 12px; border: 1px solid var(--line); border-radius: 12px; background: none; color: var(--text); font: inherit; font-size: 14px; text-align: left; cursor: pointer; }
+.fa-go:hover { background: var(--surface-2); }
+.fa-go b { min-width: 28px; }
+.fa-go b.is-err { color: var(--fa-er); }
+.fa-go b.is-warn { color: var(--fa-wa); }
+.fa-go span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.fa-go small { color: var(--muted); }
+.fa-go i { color: var(--muted); font-style: normal; font-size: 18px; line-height: 1; }
+.fa-prob { margin-top: 8px; border: 1px solid var(--line); border-radius: 12px; overflow: hidden; }
+.fa-prob > .problem:first-child { border-top: 0; }
+.fa-prob .problem__an, .fa-prob .problem__pick { padding-left: 14px; }
+.fa-prob .problem { flex-wrap: wrap; }
+.fa-prob .problem__level { width: 100%; padding-top: 0; }
+.fa-ft { display: flex; justify-content: space-between; gap: 12px; padding: 6px 0; font-size: 14px; }
+.fa-sum { border-top: 1px solid var(--line); }
+.fa-sum .fa-ft { font-size: 16px; font-weight: 700; }
+.fa-note { margin: 6px 0; color: var(--muted); font-size: 13px; }
+.fa-ok { margin: 4px 0; color: var(--free); font-weight: 600; }
+.fa-btns { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+.fa-tb { width: 100%; margin-top: 14px; border-collapse: collapse; font-size: 14px; }
+.fa-tb th, .fa-tb td { padding: 7px 4px; border-bottom: 1px solid var(--line); text-align: right; font-weight: 400; }
+.fa-tb thead th { color: var(--muted); font-size: 12.5px; }
+.fa-tb tbody th { font-weight: 600; text-align: left; }
+/* Кнопка входа в «Обзоре» */
+.fa-open { display: flex; align-items: center; gap: 10px; width: 100%; margin: 4px 0 12px; padding: 12px 16px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); color: var(--text); font: inherit; text-align: left; cursor: pointer; box-shadow: var(--shadow); }
+.fa-open:hover { border-color: var(--brand); }
+.fa-open > span { font-size: 22px; }
+.fa-open b { font-size: 16px; }
+.fa-open small { flex: 1; min-width: 0; color: var(--muted); font-size: 13.5px; }
+.fa-open i { color: var(--muted); font-style: normal; font-size: 22px; line-height: 1; }
+/* Справа — место под круглые кнопки портала: сейф и проценты они не закрывают */
+@media (min-width: 1100px) and (max-width: 1700px) { .fa-svg { width: calc(100% - 60px); } }
+@media (max-width: 1099.98px) {
+  .fa-top h1 { font-size: 20px; }
+  .fa-neck { flex-wrap: wrap; }
+  .fa-neck b { white-space: normal; }
+  .fa-neck p { flex: 1 1 100%; }
+  .fa-neck .btn { margin-left: 0; }
+}
+@media (max-width: 640px) {
+  .fa-seg { flex: 1 1 100%; order: 3; overflow-x: auto; scrollbar-width: none; }
+  .fa-seg button { flex: 1 0 auto; padding: 8px 8px; font-size: 13.5px; }
+  .fa-seg--view { flex: 0 0 auto; order: 2; }
+  .fa-neck .btn { width: 100%; }
+  .fa-dlg { border-radius: 0; }
+}
