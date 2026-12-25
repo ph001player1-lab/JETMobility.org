@@ -387,6 +387,7 @@
       </table></div>` : ('<p class="muted">' + trRu('За период наличных в отчётах нет.') + '</p>');
       const handoverNote = c.handoverReports
         ? ('<p class="muted jr-small">' + trRu('«На руках» — с последнего сообщения «Cash handover» этого сотрудника (считаем, что при сдаче отдают всё). Минус — выдал больше, чем принял (например, залоги из кассы офиса).') + '</p>')
+        : st.ai?.balances?.items ? `<p class="muted jr-small">${trRu('Кто что ещё не сдал — список «Наличные: не сдано» в разделе «ИИ-касса» ниже.')}</p>`
         : `<p class="fin-warn">${trRu('«На руках» пока не считается: в группе не пишут, когда сдают кассу. Попросите сотрудников при сдаче писать одной строкой:')}</p>${template('handover')}`;
       const office = c.office ? `<h4>${trRu('Касса офиса по WS (счёт')} Office)</h4>
         <div class="stats fin-tiles">
@@ -838,6 +839,7 @@
       const items = list.map((e) => {
         const pills = [STATUS[e.status] ? `<span class="pill">${esc(STATUS[e.status])}</span>` : '', noMoney(e) ? ('<span class="pill">' + trRu('не про деньги') + '</span>') : '',
           e.photos ? `<span class="pill">📷 ${esc(e.photos)}</span>` : '',
+          e.skip ? `<span class="pill">${e.skip === 'plan' ? trRu('план — деньги ещё не получены') : trRu('повтор отчёта')}</span>` : '',
           e.unsure ? ('<span class="pill">❓ ' + trRu('неуверенно') + '</span>') : ''].join(' ');
         const btns = !a.canEdit ? '' : [
           e.status === 'done' && e.relevant ? `<button type="button" class="btn btn--small" data-fin-aiignore="${esc(e.id)}:1">${trRu('Неверно — не учитывать')}</button>` : '',
@@ -856,16 +858,18 @@
       const portalItems = (st.aiPortalAll ? a.portal : a.portal.slice(0, 10)).map((l) => `<li><span class="muted">${esc(when(l.at))}</span> ${aiLine(l).replace(/^<li>|<\/li>$/g, '')}</li>`).join('');
       const intro = trRu('Счетовод ④ читает каждое сообщение рабочей группы, отчёты о выдаче и возврате и фото чеков и переводов с суммой в подписи — и записывает деньги как движение «откуда → куда»: сдачу кассы, закрытие дня, расходы, залоги, оплаты, выплаты. ')
         + trRu('Деньги из «＋ Операция» добавляются как есть. Из этого считаются остатки сейфов и наличные у сотрудников — отдельно операционные и залоги (у сотрудника в кармане может быть и то, и другое). «Всего» — сейф офиса плюс деньги на руках. Это тест: в общие цифры «Финансов» пока не входит — копим данные несколько дней.');
+      // Бухгалтер ведёт отчёт в портале: касса — её отчёт, у сотрудников — только то, что она ещё не внесла
+      const introNow = trRu('Счетовод ④ читает сообщения рабочей группы и записывает деньги как движение «откуда → куда». Остатки считаются иначе: касса офиса — из отчёта бухгалтера, у сотрудников — наличные, которые они приняли по отчётам, а бухгалтер ещё не внесла.');
       return section('ai', trRu('ИИ-касса — сообщения группы про деньги (тест)'), `
         ${blocked ? `<p class="md-status is-error" role="status">${esc(blocked)}</p>` : ''}
         ${tiles}
-        <h4>${trRu('Наличные у сотрудников')}</h4>${people}
+        <h4>${b.items ? trRu('Наличные: не сдано') : trRu('Наличные у сотрудников')}</h4>${b.items && window.CashHand ? window.CashHand.render(b.items, { esc, tr: trRu, money: baht, since: b.sinceDay }) : people}
         ${checks}
         <h4>${trRu('Журнал за период')}</h4>
         <p class="muted jr-small">${trRu('Разобрано')} ${c('done')} · ${trRu('в очереди')} ${c('queued')}${c('error') ? ` · ${trRu('не разобрано')} ${c('error')}` : ''} · ${trRu('не учитывается')} ${c('ignored')} · ${trRu('расход на ИИ')} ${usd.toFixed(2)} $ — ${trRu('с')} ${esc(when(a.since))}</p>
         <ul class="fin-ops">${items || ('<li class="muted">' + trRu('За период сообщений про деньги нет.') + '</li>')}</ul>${showAll('aiAll', shown.length, 30)}
         ${hidden && !st.aiNoMoney ? `<button type="button" class="btn btn--small" data-fin-all="aiNoMoney">${trRu('Показать и сообщения не про деньги')} (${hidden})</button>` : ''}
-        ${a.portal.length ? `<h4>${trRu('Из «＋ Операция» (без ИИ)')}</h4><ul class="fin-ops">${portalItems}</ul>${showAll('aiPortalAll', a.portal.length, 10)}` : ''}`, intro);
+        ${a.portal.length ? `<h4>${trRu('Из «＋ Операция» (без ИИ)')}</h4><ul class="fin-ops">${portalItems}</ul>${showAll('aiPortalAll', a.portal.length, 10)}` : ''}`, b.items ? introNow : intro);
     }
 
     /* ------------------------------------------- Сейчас: кассы и прибыль */
@@ -1369,7 +1373,7 @@
       const head = `<div class="fin-cl__row fin-cl__head"><div>${trRu('Что сверяем')}</div>${CL_SRC.map(([k, n]) => `<div><i class="fin-cl__dot fin-cl__dot--${k}"></i>${esc(n)}</div>`).join('')}<div>${trRu('Выбор бухгалтера')}</div></div>`;
       const cashRows = C.cashKeys.map((c) => clRow(C, d, `cash.${c}`, esc(CUR_NAME[c] || c), c === 'THB' ? trRu('сейф: Total в отчёте') : `${trRu('курс дня')} ${C.rates?.[c] ?? '—'} ฿`, lock)).join('');
       const sec = `<div class="fin-cl__sec"><b><span class="fin-cl__n">3</span>${trRu('Касса общая на конец дня')}</b><b>${T.total === null || T.total === undefined ? `<span class="fin-less">${trRu('выберите все строки кассы')}</span>` : esc(baht(T.total))}</b>
-        ${C.ledger?.total ? `<small class="muted">${trRu('Рабочая группа (ИИ-касса, тест): наличные')} ${esc(baht(C.ledger.total))}</small>` : ''}</div>`;
+        ${C.ledger?.total ? `<small class="muted">${trRu('Касса вместе с деньгами у сотрудников:')} ${esc(baht(C.ledger.total))}</small>` : ''}</div>`;
       let foot = '';
       if (C.canClose) {
         if (rec && C.monthClosed) foot = `<p class="muted jr-small">${trRu('Месяц закрыт — исправить день можно, когда владелец или админ откроет месяц.')}</p>`;

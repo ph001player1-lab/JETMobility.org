@@ -68,6 +68,7 @@ import { staleQuestions, staleOpen, closedActionOf, STALE_ASK_DAYS } from './ana
 import { oldMatter, sameQuestion, wantsToSee, weekOf, booksList, booksText, booksNamed } from './analystQuiet.js';
 import { obsQuestion, stillReading } from './groupReader.js';
 import { needOf, needThai, needSent, followNeeds, needReply } from './moneyNeeds.js';
+import { followCash, cashFinReply } from './cashAsk.js';
 import { groupOptions, statusWords, fieldWords, valueWords, sourceWords, isDocField, readAnswer, applyAnswer, tagOf, accountantTag, moneyOf, accQuestionThai, accOptionsThai, ACC_KINDS, APPLY_PCT } from './analystAsk.js';
 
 // Свежий отчёт — спрашиваем, пока ему меньше 2 часов (потом — уже не «только что написал»)
@@ -1614,6 +1615,20 @@ async function followMoney(now) {
   return sent;
 }
 
+/** «Сдали деньги?»: наличные сотрудников, которых бухгалтер не нашла (cashAsk.js) — в общий с вопросами перерыв группы */
+async function followCashHand(now) {
+  const workGroup = await groupOf();
+  const finGroup = await finGroupOf();
+  const side = (group, key) => (group ? {
+    work: isWorkTime(now), free: now - (Date.parse(db.getSetting(key) || '') || 0) >= PAUSE_MS,
+    post: (text, quoted, tag) => post(group, text, quoted, tag ? [tag.id] : [])
+  } : null);
+  const sent = await followCash({ work: side(workGroup, LAST_KEY), fin: accountantTag() ? side(finGroup, FIN_LAST_KEY) : null, accTag: accountantTag }, now);
+  if (sent.work) db.setSetting(LAST_KEY, new Date(now).toISOString());
+  if (sent.fin) db.setSetting(FIN_LAST_KEY, new Date(now).toISOString());
+  return sent.work + sent.fin;
+}
+
 /** День денег догадки (её отчёт бухгалтера) */
 function moneyDay(kind, d = {}) {
   if (kind === 'pay') return d.pay?.day;
@@ -1811,7 +1826,8 @@ export async function financeReply(body, now = Date.now()) {
     return true;
   }
   const quoted = { id: body.id, participant: body.authorJid || undefined, text: clip(text) };
-  return needReply(qid, text, async (msg) => post(await finGroupOf(), msg, quoted), now);
+  const answer = async (msg) => post(await finGroupOf(), msg, quoted);
+  return await cashFinReply(qid, text, answer, now) || needReply(qid, text, answer, now);
 }
 
 /* ------------------------------------------------------------ Ответ из портала */
@@ -2020,6 +2036,8 @@ export async function scanQuestions(now = Date.now()) {
     }
     // Бухгалтер ответил, а денег в портале ещё нет: внесли — закрыть, нет — попросить или напомнить (moneyNeeds.js)
     asked += await followMoney(now).catch((err) => { console.error('Analyst: money needs failed:', err.message); return 0; });
+    // Наличные, которых бухгалтер не нашла: спросить того, кто их принял
+    asked += await followCashHand(now).catch((err) => { console.error('Analyst: cash questions failed:', err.message); return 0; });
     // 5. Новый вопрос о прошлой сделке отвлекает менеджера: только в рабочее время и не чаще одного сообщения
     //    в 2 часа — напоминания тоже считаются (решение 22.12). Рабочая и финансовая группы — каждая своё
     if (!isWorkTime(now)) return { asked };

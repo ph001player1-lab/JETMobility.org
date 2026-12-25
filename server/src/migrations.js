@@ -1911,7 +1911,8 @@ export const MIGRATIONS = [
   { version: 80, name: 'Инвесторы: выплата знает запись бухгалтера, по которой её нашли', up: investorPayoutSource },
   { version: 81, name: 'ИИ: все сотрудники на Sonnet 5.6, глубина Medium, у сложных задач Extra', up: allSonnet56 },
   { version: 82, name: '📋 Инвентаризация парка по фото: проверки и фотографии', up: inventoryTables },
-  { version: 83, name: 'Ещё один вход в тот же кабинет: своя почта, имя и WhatsApp', up: secondLogins }
+  { version: 83, name: 'Ещё один вход в тот же кабинет: своя почта, имя и WhatsApp', up: secondLogins },
+  { version: 84, name: 'Наличные, которых бухгалтер не нашла: вопросы сотрудникам', up: cashAsks }
 ];
 
 /**
@@ -3177,6 +3178,21 @@ function secondLogins(db) {
       active     INTEGER NOT NULL DEFAULT 1,
       created_at TEXT NOT NULL,
       updated_at TEXT NOT NULL
+    );
+  `);
+}
+
+/**
+ * Миграция 84 (решение владельца 25.12): вопросы сотрудникам о наличных, которых бухгалтер не нашла, — cashAsk.js.
+ * data — { who, tag, unknown, items: [{ id, n, what, thb, day, a, aAt, by, holder }], sentAt, sentIds, pings, pingAt, acc }
+ */
+function cashAsks(db) {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS cash_asks (
+      id    INTEGER PRIMARY KEY AUTOINCREMENT,
+      at    TEXT NOT NULL,
+      state TEXT NOT NULL DEFAULT 'asked',
+      data  TEXT NOT NULL
     );
   `);
 }

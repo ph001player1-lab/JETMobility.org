@@ -23,6 +23,7 @@ import { currentRates, financeReport, moneyByDay, cashNotesAt, isOwnerName, loan
 import { cashAsOf } from './finDaily.js';
 import { depositsHeldOn, closedRates, addDays } from './finClose.js';
 import { ledgerSnapshot, ledgerAt } from './groupFinance.js';
+import { itemView } from './cashOnHand.js';
 import { agentsBalance } from './agent.js';
 import { investorsDebt } from './investor.js';
 import { fleetValue } from './vehicleValues.js';
@@ -89,7 +90,10 @@ export async function computeBalance(day, now = Date.now(), { current = true } =
     .map((p) => ({ name: p.name, thb: round(p.thb) })).sort((a, b) => b.thb - a.thb);
   const money = {
     cash: round(cash?.total), cashDay: cash?.day || null, safe, safeThb: sum(safe, (x) => x.thb),
-    account: round(cash?.account), staff: people, staffThb: sum(people, (p) => p.thb)
+    account: round(cash?.account), staff: people, staffThb: sum(people, (p) => p.thb),
+    // Из чего складывается: кто, сколько, за какую машину и с какого дня (cashOnHand.js)
+    staffList: (ledger?.items || []).filter((x) => people.some((p) => p.name === x.name)).map(itemView),
+    staffSince: ledger?.sinceDay || null
   };
   money.total = money.cash + money.safeThb + money.account + money.staffThb;
 

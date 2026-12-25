@@ -576,7 +576,8 @@ export async function walletOf(name, now = Date.now()) {
   try {
     const ai = ledgerSnapshot();
     if (ai?.ready) {
-      const p = (ai.staff || []).find((x) => low(x.name) === key);
+      // people — все, кто принимал наличные: сдал всё — кошелёк есть, но пустой
+      const p = (ai.people || ai.staff || []).find((x) => low(x.name) === key);
       return p ? { op: Math.round(p.op), dep: Math.round(p.dep) } : null;
     }
   } catch (err) { console.error('Game wallet (ledger) failed:', err.message); }

@@ -85,7 +85,8 @@
         case 'cash': return `<p class="muted jr-small">${m.cashDay ? tr('По отчёту бухгалтера за {d} (наличные баты в кассе).', { d: ddmm(m.cashDay) }) : tr('Отчёта бухгалтера ещё нет.')}</p>`;
         case 'safe': return list(m.safe.map((x) => li(`${esc(num(x.amount))} ${esc(x.cur)}`, esc(thb(x.thb)))), tr('Валюты в сейфе нет.'));
         case 'account': return `<p class="muted jr-small">${tr('Счёт компании — из отчёта бухгалтера (Jet account).')}</p>`;
-        case 'staff': return list(m.staff.map((p) => li(esc(p.name), esc(main(p.thb)))), tr('У сотрудников денег компании нет.'));
+        case 'staff': return m.staffList && window.CashHand ? window.CashHand.render(m.staffList, { esc, tr, money: main, since: m.staffSince })
+          : list(m.staff.map((p) => li(esc(p.name), esc(main(p.thb)))), tr('У сотрудников денег компании нет.'));
         case 'running': return list(r.debts.filter((d) => !d.overdue).map((d) => li(`${plates(d.plates)} ${tr('до')} ${esc(ddmm(d.due))}`, esc(main(d.amount)))));
         case 'late30': return list(r.debts.filter((d) => d.overdue && d.late <= 30).map((d) => li(`${plates(d.plates)} · ${tr('просрочено {n} дн.', { n: d.late })}`, esc(main(d.amount)))));
         case 'old': return `<p class="muted jr-small">${tr('Под вопросом: в собственный капитал не входит.')}</p>${list(r.debts.filter((d) => d.overdue && d.late > 30).map((d) => li(`${plates(d.plates)} · ${tr('просрочено {n} дн.', { n: d.late })}`, esc(main(d.amount)))))}`;

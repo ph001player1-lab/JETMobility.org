@@ -16,10 +16,11 @@
  * Деньги из «＋ Операция» берём из портала как есть (в группе они с меткой
  * [portal …] и ИИ не нужны).
  *
- * Из движений считаем остатки: операционный сейф, залоговый сейф, наличные у
- * каждого сотрудника. «Закрытие дня» — снимок: ставит остаток и показывает,
- * насколько он разошёлся с посчитанным. Ошибочную запись финансист отмечает
- * «не учитывать». В общие цифры «Финансов» пока не входит — копим данные.
+ * Остатки (решение владельца 25.12): касса офиса — отчёт бухгалтера; у сотрудников —
+ * только то, что они приняли по отчётам, а бухгалтер ещё не внесла (cashOnHand.js).
+ * Пока бухгалтер отчёт в портале не ведёт — остатки из движений ИИ, как раньше:
+ * операционный и залоговый сейф, наличные у каждого, «закрытие дня» — снимок.
+ * Ошибочную запись финансист отмечает «не учитывать».
  * Наблюдатель по-прежнему ничего не пишет в группу.
  * ============================================================================
  */
@@ -37,6 +38,9 @@ import { aiBotModel } from './itSettings.js';
 import { aiLedgerTaskAllowed } from './access.js';
 import { readGroupFinance, readGroupFinanceBatch } from './ai/groupFinance.js';
 import { RENT_CATEGORIES } from './payCategories.js';
+import { cashOnHand, cashBook, cashSince, itemView, invalidateCash, dayIso } from './cashOnHand.js';
+import { cashAsOf } from './finDaily.js';
+import { depositsHeldOn } from './finClose.js';
 
 const SCAN_MS = 30 * 1000;
 const BACKFILL_DAYS = 3;
@@ -371,24 +375,62 @@ function balancesOf(items) {
   };
 }
 
-/** Остатки для «Игры»: сейфы и наличные сотрудников (ready — есть хоть одна разобранная запись) */
+const staffNamesNow = () => activeStaff().map((s) => s.name).filter((n) => /\p{L}/u.test(n || ''));
+const readyNow = () => (q.counts.all(since()).find((c) => c.status === 'done')?.n || 0) > 0;
+
+/**
+ * Деньги компании на момент until (мс; null — сейчас), когда бухгалтер ведёт отчёт в портале (решение владельца 25.12):
+ *   офис — её отчёт (касса и валюта в сейфе), залоги клиентов — из них;
+ *   у сотрудников — только то, что они приняли, а она ещё не внесла (cashOnHand.js).
+ * null — отчёта бухгалтера ещё нет: считаем по чтению группы, как раньше
+ */
+let officeCache = null;
+function officeCash(day, rates) {
+  const key = `${day}|${JSON.stringify(rates)}`;
+  if (officeCache?.key === key && Date.now() - officeCache.at < 60000) return officeCache.data;
+  const cash = cashAsOf(day);
+  const data = {
+    total: Math.round((cash?.total || 0) + Object.entries(cash?.safe || {}).reduce((s, [cur, n]) => s + (Number(n) || 0) * (Number(rates[cur]) || 0), 0)),
+    held: Math.round(depositsHeldOn(day, rates).held || 0)
+  };
+  officeCache = { key, at: Date.now(), data };
+  return data;
+}
+function companyCash(rates, until = null) {
+  const hand = cashOnHand(rates, until);
+  if (!hand) return null;
+  const office = officeCash(dayIso(until ? until - 1 : Date.now()), rates);
+  const op = hand.staff.reduce((s, p) => s + p.op, 0);
+  const dep = hand.staff.reduce((s, p) => s + p.dep, 0);
+  const safe = Math.max(0, Math.min(office.total, office.held - dep));
+  return { op: office.total - safe, dep: safe, staff: hand.staff, people: hand.people, items: hand.items, since: hand.since, sinceDay: dayIso(Date.parse(hand.since)),
+    totals: { op: office.total - safe + op, dep: safe + dep }, checks: [] };
+}
+
+/** Остатки для «Игры» и «Баланса»: сейфы и несданные деньги сотрудников (ready — есть что показать) */
 export function ledgerSnapshot() {
-  const done = q.counts.all(since()).find((c) => c.status === 'done')?.n || 0;
-  const staffNames = activeStaff().map((s) => s.name).filter((n) => /\p{L}/u.test(n || ''));
-  const b = balancesOf(allMoves(staffNames, currentRates().rates));
-  return { ready: done > 0, op: b.op, dep: b.dep, staff: b.staff, totals: b.totals };
+  const { rates } = currentRates();
+  const now = companyCash(rates);
+  if (now) return { ready: true, ...now };
+  const b = balancesOf(allMoves(staffNamesNow(), rates));
+  return { ready: readyNow(), op: b.op, dep: b.dep, staff: b.staff, totals: b.totals };
 }
 
 /**
- * ИИ-касса на момент untilIso (для «Закрытия дня», столбец «Группа»): наличные в офисе и у сотрудников,
- * операционные и залоги. null — если ИИ читает группу позже этого дня или ещё ничего не разобрал.
+ * Наличные компании на момент untilIso (для «Закрытия дня» и «Баланса» за прошлый день): в офисе и у сотрудников,
+ * операционные и залоги. null — если этого дня в учёте ещё нет.
  */
 export function ledgerAt(untilIso) {
-  if (String(untilIso) <= since()) return null;
-  const done = q.counts.all(since()).find((c) => c.status === 'done')?.n || 0;
-  if (!done) return null;
-  const staffNames = activeStaff().map((s) => s.name).filter((n) => /\p{L}/u.test(n || ''));
-  const b = balancesOf(allMoves(staffNames, currentRates().rates).filter((it) => String(it.at) < untilIso));
+  const { rates } = currentRates();
+  const from = cashSince();
+  if (from && String(untilIso) > from) {
+    const b = companyCash(rates, Date.parse(untilIso));
+    return { op: b.totals.op, dep: b.totals.dep, total: b.totals.op + b.totals.dep, staff: b.staff, items: b.items, sinceDay: b.sinceDay };
+  }
+  if (String(untilIso) <= since() || !readyNow()) return null;
+  // До первого отчёта бухгалтера в портале: кто сколько сдал, уже не узнать — у сотрудников ничего не числим
+  if (from) return { op: 0, dep: 0, total: 0, staff: [] };
+  const b = balancesOf(allMoves(staffNamesNow(), rates).filter((it) => String(it.at) < untilIso));
   return { op: b.totals.op, dep: b.totals.dep, total: b.totals.op + b.totals.dep, staff: b.staff };
 }
 
@@ -405,6 +447,9 @@ export async function financeAiLog(staff, req, res, url) {
   const staffNames = activeStaff().map((s) => s.name).filter((n) => /\p{L}/u.test(n || ''));
   const { rates } = currentRates();
   const items = allMoves(staffNames, rates);
+  const company = companyCash(rates);
+  // Почему сообщение не считается деньгами: задание «забрать», «получить с клиента» или повтор отчёта
+  const skipped = company ? cashBook(rates, company.since).skipped : new Map();
   const bySrc = new Map();
   for (const it of items) { if (!bySrc.has(it.src)) bySrc.set(it.src, []); bySrc.get(it.src).push(it); }
   const view = (it) => it.balance
@@ -417,12 +462,13 @@ export async function financeAiLog(staff, req, res, url) {
       id: row.message_id, at: row.ts, who: row.who || row.author_name || row.author, text: row.text, kind: row.kind, status: row.status,
       relevant: r ? Boolean(r.relevant) : null, summary: r?.summary || '', unsure: Boolean(r?.unsure), question: r?.question || '',
       lines: row.status === 'done' ? (bySrc.get(row.message_id) || []).map(view) : (r && row.status === 'ignored' ? (r.moves || []).map((m) => ({ from: m.from === 'staff' ? m.fromName : ACC_RU[m.from], to: m.to === 'staff' ? m.toName : ACC_RU[m.to], thb: number(m.amount), purpose: PURPOSE_RU[m.purpose] || '' })) : []),
-      error: row.error, usd: row.usd || 0, ignoredBy: row.ignored_by || null, photos: row.photos || 0
+      error: row.error, usd: row.usd || 0, ignoredBy: row.ignored_by || null, photos: row.photos || 0,
+      skip: skipped.get(row.message_id) || null
     };
   });
   const portal = items.filter((it) => it.portal && it.at >= fromIso && it.at < toIso).map((it) => ({ at: it.at, ...view(it) })).reverse();
   const counts = Object.fromEntries(q.counts.all(since()).map((c) => [c.status, { n: c.n, usd: Math.round(c.usd * 100) / 100 }]));
-  sendJson(res, 200, { since: since(), blocked, counts, balances: balancesOf(items), entries, portal: portal.slice(0, 100), canEdit: can(staff, 'finance.view') });
+  sendJson(res, 200, { since: since(), blocked, counts, balances: company ? { ...company, items: company.items.map(itemView) } : balancesOf(items), entries, portal: portal.slice(0, 100), canEdit: can(staff, 'finance.view') });
 }
 
 /** POST /api/staff/finance/ai-log/ignore { id, ignored } — «не учитывать» / «учитывать снова» */
@@ -433,6 +479,7 @@ export async function financeAiIgnore(staff, req, res) {
   if (!row) throw new HttpError(404, 'not_found');
   const r = q.ignore.run(ignored ? 'ignored' : 'done', ignored ? (staff.name || staff.email) : null, new Date().toISOString(), row.message_id);
   if (!r.changes) throw new HttpError(409, 'not_ready');
+  invalidateCash();
   sendJson(res, 200, { ok: true });
 }
 

@@ -4951,6 +4951,12 @@ body.gm-incity .as-dockbar { display: none; }
 .fin-bal__list li { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; flex-wrap: wrap; font-size: 14px; }
 .fin-bal__list li > span { min-width: 0; overflow-wrap: anywhere; }
 .fin-bal__list li b { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.cash-hand .cash-hand__who:not(:first-child) { margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--line, rgba(127, 127, 127, .25)); }
+.cash-hand .cash-hand__row { flex-wrap: nowrap; }
+.cash-hand .cash-hand__row > span:first-child { flex: 1 1 auto; }
+.cash-hand .cash-hand__sum { flex: 0 0 auto; white-space: nowrap; }
+.cash-hand__said { display: block; }
+.cash-hand + p { margin-top: 8px; }
 .fin-bal__own { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0; }
 .fin-bal__own .search { width: 160px; }
 .fin-bal__warn { color: var(--warn); font-size: 13px; margin: 0 0 6px; }
