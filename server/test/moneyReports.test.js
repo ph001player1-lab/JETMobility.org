@@ -51,6 +51,27 @@ test('«Rent + deliver + box» — доставка и бокс уже внут�
   assert.equal(money(['Rent: 5,000 thb', 'Delivery: 500 thb', 'Received: 5,500 thb cash']).revenue, 5500);
 });
 
+test('обещанные деньги брони — не приход: «will pay in cash», «to collect», «No booking payments received»', () => {
+  const book = (lines) => {
+    const text = ['Booking & delivery', 'Test Scooter #8801', 'From: 15.12.26', 'To: 18.12.26', '4 days', 'Rent: 9,000 thb', ...lines].join('\n');
+    const p = parseMessage(text, new Date(TS));
+    assert.equal(p.kind, 'booking', text);
+    return moneyOf({ id: 'b1', ts: TS, at: Date.parse(TS), kind: p.kind, status: 'parsed', text, data: JSON.stringify({ fields: p.fields, plates: p.plates }) }, RATES);
+  };
+  for (const lines of [['Total: 9,500 thb + 200 usd (customer will pay in cash)'], ['Total: 9,500 thb (to collect, client will pay in cash)'],
+    ['Total: 300 usdt (will transfer when we deliver the car)'], ['Total: 9,500 thb (by transfer) + 200 usd (in cash)', 'No booking payments received.'],
+    ['Total: 9,500 thb in cash', '(customer will pay at delivery)']]) {
+    const m = book(lines);
+    assert.equal(m.moneyIn, 0, lines[0]);
+    assert.equal(m.cashIn, 0, lines[0]);
+  }
+  // Уже пришли — приход, как раньше
+  assert.equal(book(['Total: 9,500 thb (already received)', 'No need to collect any payments from the customer.']).moneyIn, 9500);
+  assert.equal(book(['Total: 9,500 thb (transferred to Test bank)', 'All payments received, no need to collect cash from customer']).moneyIn, 9500);
+  // Предоплата пришла, остальное обещано — только предоплата
+  assert.equal(book(['Total: 9,500 thb (customer will pay in cash)', 'Booking received: 1,000 thb in cash', 'Left amount: 8,500 thb (to collect)']).moneyIn, 1000);
+});
+
 test('разово: денежные заявки — в архив, выплаты агентам и другие заявки не тронуты; второй раз не выполняется', async () => {
   const add = (title, stage = 'new') => Number(db.raw.prepare(`INSERT INTO internal_requests (created_at, created_by_email, title, stage, updated_at)
     VALUES (?, 'boss@test', ?, ?, ?)`).run(TS, title, stage, TS).lastInsertRowid);

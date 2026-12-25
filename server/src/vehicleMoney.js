@@ -247,39 +247,84 @@ function readEvents(key) {
 
 /* ------------------------------------------------------- Аренды и загрузка */
 
-/**
- * Аренды машин по датам (без клиентов): Map(ключ номера → [{ from, to, active, ws? }]); при сбое — пусто.
- * До конца кассы Автопроката отчёты группы были не о каждой аренде — дополняем историей аренд Автопроката.
- */
-export async function rentalsMap(now = Date.now()) {
-  const out = new Map();
-  const add = (plate, list) => { const k = canonKey(plate); if (k) out.set(k, [...(out.get(k) || []), ...list]); };
-  try {
-    for (const [plate, list] of await rentalsByPlate(now)) add(plate, list);
-    const end = cashbookMeta()?.coveredTo;
-    if (end) for (const r of q().wsHistory.all(end)) add(r.plate_key, [{ from: dayOf(Date.parse(r.seg_from)), to: dayOf(Math.min(Date.parse(r.seg_to), now)), active: false, ws: true }]);
-  } catch (err) { console.error('Vehicle rentals failed:', err.message); }
-  return out;
-}
-
 const addDay = (iso, n) => new Date(Date.parse(`${iso}T00:00:00Z`) + n * DAY_MS).toISOString().slice(0, 10);
 
+// Автопрокат и карточка расходятся на несколько дней — верим карточке; больше недели — карточки этой аренды просто нет
+const WS_GAP_DAYS = 7;
+
+/** Дни отрезка, которых нет ни в одной аренде по карточкам: [{ from, to }] */
+function uncovered(x, rents) {
+  let parts = [{ from: x.from, to: x.to }];
+  for (const r of rents) {
+    parts = parts.flatMap((p) => (r.to < p.from || r.from > p.to ? [p]
+      : [{ from: p.from, to: addDay(r.from, -1) }, { from: addDay(r.to, 1), to: p.to }].filter((y) => y.from <= y.to)));
+  }
+  return parts;
+}
+
+/**
+ * Чем была занята машина по дням: ({ id, plate }) → [{ id, kind: rent|booking|service, from, to, active, overdue, ws? }] —
+ * карточки аренд, броней и ремонтов, как в календаре её карточки (deals.js), поэтому дни аренды и календарь всегда сходятся.
+ * История Автопроката — только там, где карточки нет (аренда была до отчётов группы или в портал не попала),
+ * и чтобы узнать день возврата, если его никто не отметил. У проданной машины карточек нет — её аренды из CRM и Автопроката.
+ */
+export async function vehicleCalendars(now = Date.now()) {
+  const { vehicleSpans } = await import('./deals.js');
+  const ws = new Map();
+  for (const r of q().wsHistory.all(new Date(now).toISOString())) {
+    const k = canonKey(r.plate_key);
+    if (k) ws.set(k, [...(ws.get(k) || []), { id: null, kind: 'rent', from: dayOf(Date.parse(r.seg_from)), to: dayOf(Math.min(Date.parse(r.seg_to), now)), active: false, overdue: false, ws: true }]);
+  }
+  let crm = null;
+  const cache = new Map();
+  return async (v) => {
+    const key = canonKey(v.plate);
+    if (cache.has(key)) return cache.get(key);
+    let list = null;
+    try { list = v.id ? vehicleSpans(v.id, now) : null; } catch (err) { console.error('Vehicle calendar failed:', err.message); }
+    const past = ws.get(key) || [];
+    if (list) {
+      list = list.map(({ noReturn, ...x }) => {
+        const end = noReturn ? past.filter((y) => y.from <= x.to && y.to >= x.from).map((y) => y.to).sort().pop() : null;
+        return end && end < x.to ? { ...x, to: end } : x;
+      });
+      const rents = list.filter((x) => x.kind === 'rent');
+      const extra = past.flatMap((x) => {
+        const parts = uncovered(x, rents);
+        const whole = parts.length === 1 && parts[0].from === x.from && parts[0].to === x.to;
+        return parts.filter((p) => whole || addDay(p.from, WS_GAP_DAYS) <= p.to).map((p) => ({ ...x, ...p }));
+      });
+      list = [...list, ...extra];
+    } else {
+      if (!crm) {
+        crm = new Map();
+        try { for (const [plate, rents] of await rentalsByPlate(now)) { const k = canonKey(plate); if (k) crm.set(k, [...(crm.get(k) || []), ...rents]); } } catch (err) { console.error('Vehicle rentals failed:', err.message); }
+      }
+      // Аренда без даты возврата: идёт — до сегодня, закрыта — один день
+      const rents = (crm.get(key) || []).filter((r) => r.from).map((r) => ({ id: null, kind: 'rent', from: r.from, to: r.to || (r.active ? dayOf(now) : r.from), active: Boolean(r.active), overdue: false }));
+      list = [...rents, ...past];
+    }
+    list.sort((a, b) => a.from.localeCompare(b.from) || a.to.localeCompare(b.to));
+    cache.set(key, list);
+    return list;
+  };
+}
+
 /** Сколько дней машина была в аренде за период (день выдачи и день возврата считаются) */
-export function rentedDays(rentals, from, to, today = dayOf(Date.now())) {
+export function rentedDays(spans, from, to) {
   const days = new Set();
-  for (const r of rentals || []) {
-    // Аренда без даты возврата: идёт — до сегодня, закрыта — один день
-    const end = r.to || (r.active ? today : r.from);
-    if (!r.from || end < from || r.from > to) continue;
-    for (let d = r.from > from ? r.from : from; d <= end && d <= to; d = addDay(d, 1)) days.add(d);
+  for (const r of spans || []) {
+    if (r.kind !== 'rent' || r.to < from || r.from > to) continue;
+    for (let d = r.from > from ? r.from : from; d <= r.to && d <= to; d = addDay(d, 1)) days.add(d);
   }
   return days.size;
 }
 
-/** Даты аренды, за которую пришли деньги: из отчёта или из аренд машины рядом с этим днём */
-export function rentalOf(event, rentals) {
-  if (event.from) return { from: event.from, to: event.to || null };
-  const near = (rentals || []).filter((r) => r.from <= addDay(event.day, 7) && (r.to || r.from) >= addDay(event.day, -1))
-    .sort((a, b) => Math.abs(Date.parse(a.from) - Date.parse(event.day)) - Math.abs(Date.parse(b.from) - Date.parse(event.day)))[0];
-  return near ? { from: near.from, to: near.to || null } : { from: null, to: null };
+/** Аренда, за которую пришли деньги: даты — из отчёта или из аренд машины рядом с этим днём; id — её карточка */
+export function rentalOf(event, spans) {
+  const at = event.from || event.day;
+  const near = (spans || []).filter((r) => r.kind === 'rent' && r.from <= addDay(at, event.from ? 1 : 7) && r.to >= addDay(at, -1))
+    .sort((a, b) => Math.abs(Date.parse(a.from) - Date.parse(at)) - Math.abs(Date.parse(b.from) - Date.parse(at)))[0] || null;
+  if (event.from) return { from: event.from, to: event.to || null, id: near?.id || null };
+  return near ? { from: near.from, to: near.to, id: near.id } : { from: null, to: null, id: null };
 }

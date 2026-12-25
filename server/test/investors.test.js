@@ -12,7 +12,9 @@ await import('../src/staffPortal.js');
 const db = await import('../src/db.js');
 const { saveStaff, staffById } = await import('../src/access.js');
 const { saveVehicle, listVehicles } = await import('../src/fleetStore.js');
-const { vehicleEvents, payerOf, rentedDays } = await import('../src/vehicleMoney.js');
+const { vehicleEvents, payerOf, rentedDays, rentalOf, vehicleCalendars } = await import('../src/vehicleMoney.js');
+const { invalidateDeals } = await import('../src/deals.js');
+const { invalidateStatuses } = await import('../src/vehicleStatus.js');
 const inv = await import('../src/investor.js');
 const pay = await import('../src/investorPayouts.js');
 const { profitByDay, plainProfit } = await import('../src/finance.js');
@@ -96,12 +98,15 @@ test('Кабинет: инвестор видит только себя, без 
   const me = { staffId: olga.id, role: 'investor', investorPercent: 65, email: null };
   const own = await inv.investorCabinetData(me, new URL(`http://x/?staff=${igor.id}&month=2026-12`), NOW);
   assert.equal(own.investor.id, olga.id, 'чужой кабинет по ссылке не открыть');
-  assert.equal(own.canPay, false);
+  assert.equal(own.preview, false);
   assert.ok(!own.months.some((m) => m.status === 'compare'));
   const d = await inv.investorCabinetData({ staffId: igor.id, role: 'investor', investorPercent: 60 }, new URL('http://x/?month=2026-11'), NOW);
   assert.deepEqual([d.totals.rent, d.totals.share, d.totals.costs, d.totals.net], [20000, 12000, 2300, 9700]);
-  assert.deepEqual(d.rows.find((r) => r.plate === '7001').costItems.map((x) => x.cat).sort(), ['repair', 'wash']);
-  assert.doesNotMatch(JSON.stringify(d), /fuel|delivery|Топливо|1500|contact/);
+  const r = d.rows.find((x) => x.plate === '7001');
+  assert.deepEqual(r.lines.map((x) => [x.day, x.type, x.cat || '', x.investor]), [['2026-11-05', 'rent', '', 12000], ['2026-11-06', 'cost', 'repair', -2000], ['2026-11-08', 'cost', 'wash', -300]]);
+  assert.ok(r.lines.every((x) => !('ours' in x) && !('text' in x) && !('cardId' in x)), 'наших денег, комментариев и карточек в ответе нет');
+  assert.ok(r.spans.every((x) => !('id' in x)));
+  assert.doesNotMatch(JSON.stringify(d), /fuel|delivery|Топливо|1500|contact|"ours"/);
   await assert.rejects(inv.investorCabinetData({ staffId: 999, role: 'manager', investorPercent: null }, new URL('http://x/'), NOW), { status: 403 });
 });
 
@@ -145,11 +150,71 @@ test('Клиент оплатил повреждение — ремонт не �
   assert.equal(account(olga).openAmount, 6500 - 500);
 });
 
-test('Загрузка: день выдачи и день возврата считаются, пересечения — один раз, закрытая без даты — один день', () => {
-  const list = [{ from: '2026-12-01', to: '2026-12-10' }, { from: '2026-12-08', to: '2026-12-12' }, { from: '2026-12-20', to: null }, { from: '2026-11-25', to: '2026-11-30' }];
-  assert.equal(rentedDays(list, '2026-12-01', '2026-12-31', '2026-12-24'), 13);
-  assert.equal(rentedDays([{ from: '2026-12-22', to: null, active: true }], '2026-12-01', '2026-12-31', '2026-12-24'), 3);
+test('Загрузка: день выдачи и день возврата считаются, пересечения — один раз, брони и ремонты — не аренда', () => {
+  const rent = (from, to) => ({ kind: 'rent', from, to });
+  const list = [rent('2026-12-01', '2026-12-10'), rent('2026-12-08', '2026-12-12'), rent('2026-11-25', '2026-11-30'), { kind: 'booking', from: '2026-12-14', to: '2026-12-20' }, { kind: 'service', from: '2026-12-21', to: '2026-12-22' }];
+  assert.equal(rentedDays(list, '2026-12-01', '2026-12-31'), 12);
   assert.equal(rentedDays(null, '2026-12-01', '2026-12-31'), 0);
+});
+
+test('Календарь машины — из карточек; из Автопроката — только аренды, которых в карточках нет', async () => {
+  const v = listVehicles().find((x) => x.plate === '7001');
+  const wsCols = db.raw.prepare('PRAGMA table_info(ws_rent_history)').all().filter((c) => c.notnull && c.dflt_value === null).map((c) => c.name);
+  const ws = (from, to) => {
+    const row = { plate_key: '7001', seg_from: `${from}T05:00:00.000Z`, seg_to: `${to}T05:00:00.000Z` };
+    for (const c of wsCols) row[c] ??= `t${++n}`;
+    run(`INSERT INTO ws_rent_history (${Object.keys(row).join(', ')}) VALUES (${Object.keys(row).map(() => '?').join(', ')})`, ...Object.values(row));
+  };
+  ws('2026-08-01', '2026-08-03'); // карточки нет — берём
+  ws('2026-09-20', '2026-10-12'); // началась задолго до карточки — берём дни до неё
+  ws('2026-11-03', '2026-11-14'); // та же аренда, разошлись на два дня — верим карточке
+  invalidateStatuses(); invalidateDeals();
+  const spans = await (await vehicleCalendars(NOW))({ id: v.id, plate: v.plate });
+  assert.deepEqual(spans.filter((x) => x.ws).map((x) => [x.from, x.to]), [['2026-08-01', '2026-08-03'], ['2026-09-20', '2026-10-09']]);
+  const own = spans.filter((x) => !x.ws && x.kind === 'rent');
+  assert.deepEqual(own.map((x) => x.from), ['2026-10-10', '2026-11-05', '2026-12-01']);
+  assert.ok(own.every((x) => x.id), 'у карточки есть номер');
+  // Оплата привязывается к аренде рядом — и ведёт в её карточку
+  assert.deepEqual(rentalOf({ day: '2026-11-04', from: null }, spans), { from: '2026-11-05', to: own[1].to, id: own[1].id });
+  assert.equal(rentalOf({ day: '2026-12-01', from: '2026-12-01', to: '2026-12-10' }, spans).id, own[2].id);
+  run("DELETE FROM ws_rent_history WHERE plate_key = '7001'");
+});
+
+test('«Финансы»: каждое движение — сколько инвестору и сколько нам; суммы строк сходятся с расчётом и с отчётом по машине', async () => {
+  let d = null;
+  const res = { writeHead() {}, setHeader() {}, end(b) { d = JSON.parse(b); } };
+  await inv.investorsSummary(OWNER, {}, res, new URL(`http://x/?from=2026-10-01&to=2026-12-31`), NOW);
+  let rows = 0;
+  for (const p of d.investors) {
+    for (const r of p.rows) {
+      const rep = await inv.vehicleReport(r.plate, '2026-10-01', '2026-12-31', NOW);
+      assert.equal(r.lines.reduce((s, x) => s + x.investor, 0), r.net, `${r.plate}: инвестору`);
+      assert.equal(r.lines.reduce((s, x) => s + x.ours, 0), r.ours, `${r.plate}: нам`);
+      assert.deepEqual([rep.profit, rep.investor.net, rep.rentedDays], [r.ours, r.net, r.rentedDays], `${r.plate}: отчёт по машине`);
+      rows += 1;
+    }
+  }
+  assert.ok(rows >= 3);
+  const r = d.investors.find((p) => p.id === igor.id).rows.find((x) => x.plate === '7001');
+  const day = r.lines.filter((x) => x.day === '2026-11-05').map((x) => [x.type, x.investor, x.ours]);
+  assert.deepEqual(day, [['rent', 12000, 8000], ['extras', 0, 1500]]);
+  assert.deepEqual(r.lines.filter((x) => x.cat === 'fuel').map((x) => [x.investor, x.ours]), [[0, -500]], 'топливо — наше');
+  // Ремонт, часть которого оплатил клиент: инвестору — остаток, клиентское прошло через нас
+  const fix = d.investors.find((p) => p.id === olga.id).rows[0].lines;
+  assert.deepEqual(fix.filter((x) => x.type === 'damage' || x.cat === 'repair').map((x) => [x.type, x.investor, x.ours]), [['damage', 0, 3000], ['cost', -500, -3000]]);
+});
+
+test('Минус обнуляем (условие) — он наш: «нам» меньше на эту сумму', async () => {
+  const z = investor('Test Zero', 50);
+  run("UPDATE access_staff SET investor_negative = 'zero' WHERE id = ?", z.id);
+  car('7401', z.id);
+  expense('2026-12-04', 700, 'wash', '7401');
+  let d = null;
+  await inv.investorsSummary(OWNER, {}, { writeHead() {}, setHeader() {}, end(b) { d = JSON.parse(b); } }, new URL('http://x/?month=2026-12'), NOW);
+  const r = d.investors.find((p) => p.id === z.id).rows[0];
+  assert.deepEqual([r.net, r.amount, r.ours], [-700, 0, -700]);
+  assert.equal((await inv.vehicleReport('7401', '2026-12-01', '2026-12-31', NOW)).profit, -700);
+  run('UPDATE fleet_vehicles SET investor_id = NULL WHERE plate = ?', '7401');
 });
 
 test('Прибыль компании: доля инвестора вычтена, расходы инвестора — не наши; остальным — без этой строки', () => {
@@ -317,14 +382,39 @@ test('Два номера одного инвестора — ему; с чуж�
   assert.deepEqual(hyps.filter((h) => h.data.pay.thb === 8900).map((h) => h.data.best), [String(vera.id)]);
 });
 
-test('Кабинет инвестора: текста расхода нет, владельцу он виден', async () => {
+test('Комментарий расхода: в «Финансах» виден, инвестору — нет; «Глазами инвестора» — ровно его кабинет', async () => {
   expense('2026-12-12', 900, 'repair', '7102', null, 'Client John +66000000000');
   const url = new URL('http://x/?month=2026-12');
   const mine = await inv.investorCabinetData({ staffId: vera.id, role: 'investor', investorPercent: 70 }, url, NOW);
   assert.equal(mine.totals.costs, 900);
   assert.doesNotMatch(JSON.stringify(mine), /John|66000000000/);
-  const boss = await inv.investorCabinetData({ ...OWNER, staffId: 1 }, new URL(`http://x/?month=2026-12&staff=${vera.id}`), NOW);
-  assert.match(JSON.stringify(boss), /John/);
+  const eye = await inv.investorCabinetData({ ...OWNER, staffId: 1 }, new URL(`http://x/?month=2026-12&staff=${vera.id}`), NOW);
+  assert.equal(eye.preview, true);
+  assert.deepEqual({ ...eye, preview: false }, mine);
+  let d = null;
+  await inv.investorsSummary(OWNER, {}, { writeHead() {}, setHeader() {}, end(b) { d = JSON.parse(b); } }, url, NOW);
+  assert.match(JSON.stringify(d.investors.find((p) => p.id === vera.id)), /John/);
+});
+
+test('Разовая правка: аренда 744 в ноябре — по брони, забрали 21.11; второй запуск и чужая правка ничего не меняют', async () => {
+  const id = 'x:94d6eb2faccf69188a5032b1';
+  const v = listVehicles().find((x) => x.plate === '744') || car('744');
+  run("INSERT INTO wa_messages (id, source, ts, author, author_name, text, kind, status, data) VALUES (?, 'test', '2026-11-21T03:36:53.000Z', 'm@c.us', 'Tester', 'To pick up the car', 'pickup_task', 'ok', ?)", id, JSON.stringify({ plates: [{ plate: '744', role: 'main' }], fields: { contact: '+66000000001' } }));
+  run("INSERT INTO wa_message_plates (message_id, plate, role) VALUES (?, '744', 'main')", id);
+  issue('744', '2026-11-30T11:01:00.000Z', { rent: 10780 }, '2026-11-30', '2026-12-11');
+  const rents = async () => {
+    invalidateStatuses(); invalidateDeals();
+    return (await (await vehicleCalendars(NOW))({ id: v.id, plate: '744' })).filter((x) => x.kind === 'rent').map((x) => [x.from, x.to]);
+  };
+  const income = JSON.stringify(vehicleEvents('744'));
+  assert.deepEqual((await rents())[0], ['2026-11-21', '2026-11-30'], 'задание забрать машину стало началом аренды');
+  await fixes.rent744November525();
+  assert.deepEqual((await rents()).slice(0, 2), [['2026-11-08', '2026-11-21'], ['2026-11-30', (await rents())[1][1]]]);
+  assert.equal(JSON.stringify(vehicleEvents('744')), income, 'деньги те же');
+  const events = () => db.raw.prepare("SELECT count(*) n FROM vehicle_events WHERE plate = '744'").get().n;
+  const was = events();
+  await fixes.rent744November525();
+  assert.equal(events(), was);
 });
 
 test('Остаток аренды — в день доплаты и один раз; не доплатили — не считается; возврат уменьшает аренду', () => {

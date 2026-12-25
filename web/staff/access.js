@@ -378,7 +378,7 @@
         if (ai && ai.perms[aiBtn.dataset.acAi] !== aiBtn.dataset.acLevel) call('/access/role', { id: ai.id, perms: { ...ai.perms, [aiBtn.dataset.acAi]: aiBtn.dataset.acLevel } });
         return true;
       }
-      // Кабинет инвестора — посмотреть, как его видит инвестор, и записать выплату
+      // «👁 Глазами инвестора» — его кабинет ровно таким, каким он его видит
       const invest = el.closest('[data-ac-invest]');
       if (invest) { ctx.openInvestor?.(Number(invest.dataset.acInvest)); return true; }
       if (el.closest('[data-ac-cancel]')) { st.editing = null; ctx.rerender(); return true; }

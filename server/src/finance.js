@@ -253,8 +253,20 @@ const plainKey = (item) => (item.key === 'other' && PLAIN_KEYS.find(([, re]) => 
 
 const IN_LABEL = { delivery: /deliver/i, pickup_fee: /pick/i, helmet_fee: /helmet/i, box: /\bbox/i, child_seat: /seat/i };
 
-/** Строки денег одного заказа отчёта: по каждой статье — наибольшая сумма (итог), в батах; долг — что осталось заплатить */
-function orderMoney(items, rates) {
+/**
+ * Деньги обещаны, а не получены: «Total: 7,430 thb + 200 usd (customer will pay in cash)», «(to collect)», «will transfer»,
+ * «No booking payments received». Слова cash и transfer в таком итоге — чем заплатят, а не приход
+ */
+const PROMISED = /\bwill (?:pay|transfer|be paid|give)\b|(?<!need )\bto collect\b|\bto be (?:paid|received|collected)\b|\bnot (?:yet )?(?:been )?(?:paid|received)\b|\bno (?:booking )?payments? received\b/i;
+const ALL_PAID = /\ball (?:booking )?payments? (?:already )?received\b/i;
+/** Итог отчёта ещё не оплачен: в самой строке, а у брони — и ниже в отчёте */
+const totalPromised = (item, booking, text) => PROMISED.test(item.text) || (booking && PROMISED.test(text) && !ALL_PAID.test(text));
+
+/**
+ * Строки денег одного заказа отчёта: по каждой статье — наибольшая сумма (итог), в батах; долг — что осталось заплатить.
+ * booking — отчёт о брони, text — весь отчёт: строка об оплате бывает отдельно от итога
+ */
+function orderMoney(items, rates, { booking = false, text = '' } = {}) {
   const byKey = {};
   // Итог только в чужой валюте, а в строках есть баты — баты из отчёта
   for (const item of items) {
@@ -285,9 +297,9 @@ function orderMoney(items, rates) {
   const label = /^[^:\d]*/.exec((byKey.rent_delivery?.thb || 0) >= (byKey.rent?.thb || 0) ? byKey.rent_delivery?.text || '' : byKey.rent?.text || '')?.[0] || '';
   const inRent = (k) => (k === 'delivery' && Boolean(byKey.rent_delivery)) || (label.includes('+') && Boolean(IN_LABEL[k]?.test(label)));
   const extras = sum(['delivery', 'pickup_fee', 'helmet_fee', 'box', 'child_seat', 'overtime', 'fuel_fee'].filter((k) => !inRent(k)));
-  // Получено: «received / booking received / extra»; если их нет — «Total: … (received …)»
+  // Получено: «received / booking received / extra»; если их нет — «Total: … (received …)», но не «(will pay in cash)»
   let inItems = IN_KEYS.map((k) => byKey[k]).filter(Boolean);
-  if (!sum(IN_KEYS) && byKey.total && /received|cash|transfer|paid/i.test(byKey.total.text)) inItems = [byKey.total];
+  if (!sum(IN_KEYS) && byKey.total && /received|cash|transfer|paid/i.test(byKey.total.text) && !totalPromised(byKey.total, booking, text)) inItems = [byKey.total];
   // Остаток получен в своей строке — тоже приход (если эти деньги не названы ещё раз строкой «Received» ниже)
   if (settled && !inItems.includes(byKey.total) && paidAfterOf(byKey.left) < byKey.left.thb * 0.95) inItems = [...inItems, byKey.left];
   return { byKey, debtBase, debt, rent, extras, inItems, leftPaid: settled ? byKey.left.thb : 0 };
@@ -367,7 +379,7 @@ export function moneyOf(row, rates) {
   const hasRevenue = REVENUE_KINDS.has(row.kind);
   const tomorrow = row.ts || row.at ? bangkokIso((row.ts ? Date.parse(row.ts) : row.at) + DAY_MS) : null;
   const orders = ordersOf(fields, items).map((o) => {
-    const x = { ...o, ...orderMoney(o.items, rates) };
+    const x = { ...o, ...orderMoney(o.items, rates, { booking: row.kind === 'booking', text: row.text || '' }) };
     x.moneyIn = x.inItems.reduce((s, i) => s + i.thb, 0);
     if (['issue', 'booking', 'changed', 'extension', 'payment'].includes(row.kind) && x.byKey.deposit_received) {
       x.moneyIn += x.byKey.deposit_received.thb;

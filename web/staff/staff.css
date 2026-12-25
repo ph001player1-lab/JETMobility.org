@@ -1999,6 +1999,7 @@ button.fin-cl__v:disabled { cursor: default; }
 .iv-tile--debt b { color: var(--warn); }
 .iv-list, .iv-cars { display: grid; gap: 12px; min-width: 0; }
 @media (min-width: 900px) { .iv-list, .inv .iv-cars { grid-template-columns: repeat(auto-fit, minmax(360px, 1fr)); align-items: start; } }
+.iv-card--open { grid-column: 1 / -1; }
 .iv-card { padding: 14px 16px; display: grid; gap: 8px; min-width: 0; }
 .iv-card h3, .iv-card h4 { margin: 0; font-size: 16px; overflow-wrap: anywhere; }
 .iv-card h3 { font-size: 17px; }
@@ -2019,6 +2020,80 @@ button.fin-cl__v:disabled { cursor: default; }
 .iv-line--total { padding-top: 8px; border-top: 1px solid var(--line); font-weight: 700; font-size: 15px; }
 .iv-line--total small { font-weight: 400; }
 .iv-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.iv-eye { border-color: var(--brand); color: var(--brand); }
+.iv-months { display: grid; gap: 6px; }
+.iv-card p > small { display: block; margin-top: 2px; font-size: 12px; }
+.iv-bar-row { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px 16px; }
+.iv-legend { display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: 12px; color: var(--muted); }
+.iv-legend span { white-space: nowrap; }
+.iv-legend i { display: inline-block; width: 14px; height: 10px; margin-right: 5px; border-radius: 3px; background: var(--free-bg); }
+.iv-legend .is-free { border: 1px solid var(--free); }
+.iv-legend .is-rent { background: var(--rent); }
+.iv-legend .is-booking { background: var(--reserve-bg); border: 1.5px dashed var(--reserve); }
+.iv-legend .is-service { background: var(--service); }
+.is-ours { opacity: .55; }
+/* Машина: календарь и движения */
+.iv-car { display: grid; gap: 10px; min-width: 0; padding: 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); }
+.iv-car header { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 2px 14px; }
+.iv-car h4 { margin: 0; font-size: 16px; overflow-wrap: anywhere; }
+@media (min-width: 700px) { .iv-car { padding: 14px 16px; } }
+.iv-car .iv-line i { font-style: normal; color: var(--muted); font-variant-numeric: tabular-nums; }
+.iv-deal { padding: 0; font: inherit; text-align: left; }
+.iv-n { font-weight: 600; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.iv-n--bad { color: var(--rent); }
+.iv-n--good { color: var(--free); }
+/* Календарь: сколько чисел и подписей показать, решает его собственная ширина */
+.iv-cal { container-type: inline-size; display: grid; gap: 12px; min-width: 0; }
+.iv-cal__m { display: grid; gap: 3px; }
+.iv-cal__m > b { font-size: 13px; }
+.iv-cal__d { display: grid; }
+.iv-cal__d i { display: flex; justify-content: center; min-width: 0; font-style: normal; font-size: 11px; line-height: 18px; white-space: nowrap; color: var(--muted); font-variant-numeric: tabular-nums; }
+.iv-cal__d .is-off { background: var(--surface-2); }
+.iv-cal__d .is-out { opacity: .35; }
+.iv-cal__d .is-odd { font-size: 0; }
+.iv-cal__d .is-now { font-size: 11px; font-weight: 700; color: #fff; background: var(--brand); border-radius: 5px; margin: 0 -3px; z-index: 1; }
+.iv-cal__b { position: relative; height: 30px; border-radius: 8px; background: var(--free-bg); }
+.iv-cal__b em { position: absolute; top: -3px; bottom: -3px; width: 2px; margin-left: -1px; background: var(--brand); pointer-events: none; }
+.iv-bar { position: absolute; top: 0; bottom: 0; display: flex; align-items: center; justify-content: center; overflow: hidden; min-width: 0; padding: 0 2px; border: 1px solid var(--surface); border-radius: 8px; font: 700 11px/1 inherit; font-family: inherit; font-size: 11px; font-weight: 700; white-space: nowrap; color: #fff; }
+button.iv-bar { cursor: pointer; }
+button.iv-bar:hover { filter: brightness(.94); }
+.iv-bar--rent { background: var(--rent); }
+.iv-bar--past { background: #eeb3a8; color: #5b1d12; }
+.iv-bar--late { background: repeating-linear-gradient(135deg, var(--rent) 0 8px, #b93a26 8px 14px); }
+.iv-bar--booking { background: var(--reserve-bg); color: #6d4700; border: 1.5px dashed var(--reserve); }
+.iv-bar--service { background: var(--service); }
+.iv-bar--low { top: 66%; border-radius: 4px; }
+.iv-bar--l { border-top-left-radius: 0; border-bottom-left-radius: 0; }
+.iv-bar--r { border-top-right-radius: 0; border-bottom-right-radius: 0; }
+.iv-bar__w { display: none; }
+.iv-cal__i { position: relative; font-size: 13px; line-height: 20px; }
+.iv-cal__i > span { position: absolute; transform: translateX(-50%); white-space: nowrap; }
+@container (min-width: 620px) {
+  .iv-cal__d .is-odd { font-size: 11px; }
+  .iv-cal__d .is-now { margin: 0; }
+  .iv-bar { font-size: 12px; }
+  .iv-bar__w { display: inline; }
+  .iv-bar__n { display: none; }
+  .iv-cal__i { font-size: 14px; }
+}
+.iv-table { width: 100%; border-collapse: collapse; font-size: 14px; font-variant-numeric: tabular-nums; }
+.iv-table th { padding: 4px 6px; border-bottom: 1px solid var(--line); font-size: 12px; text-align: right; color: var(--muted); }
+.iv-table td { padding: 6px; border-bottom: 1px solid var(--line); text-align: right; vertical-align: top; white-space: nowrap; }
+.iv-table td:nth-child(2) { width: 100%; text-align: left; white-space: normal; overflow-wrap: anywhere; }
+.iv-table th:nth-child(-n+2), .iv-table td:first-child { text-align: left; }
+.iv-table td:first-child { color: var(--muted); }
+.iv-table small { display: block; font-size: 12px; font-weight: 400; color: var(--muted); }
+.iv-table tfoot td { padding-top: 9px; border: 0; font-weight: 700; }
+.iv-table__cat td { padding-top: 10px; border-bottom: 0; }
+.iv-table__item td { padding: 3px 6px; border-bottom: 0; }
+.iv-table__item .iv-n { font-weight: 400; }
+.iv-table__item + .iv-table__cat td { border-top: 1px solid var(--line); }
+@media (max-width: 560px) {
+  .iv-table { font-size: 13px; }
+  .iv-table td, .iv-table th { padding-left: 3px; padding-right: 3px; }
+  /* «Финансы» на телефоне: машина — без рамки внутри карточки инвестора, чтобы таблице хватило места */
+  .iv-card .iv-car { padding: 12px 0 0; border: 0; border-top: 1px solid var(--line); border-radius: 0; }
+}
 .sheet.iv-sheet { width: min(640px, calc(100% - 16px)); }
 .iv-sheet .sheet__body { max-height: calc(100dvh - 16px); overflow-y: auto; overscroll-behavior: contain; }
 .iv-sheet .sheet__head p { margin: 0; }

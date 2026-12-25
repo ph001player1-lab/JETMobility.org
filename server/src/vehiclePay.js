@@ -22,9 +22,6 @@ let expenseRows = null;
 // Таблица расходов создаётся в operations.js — запрос готовим при первом вызове
 const expenseStmt = () => expenseRows || (expenseRows = db.raw.prepare('SELECT * FROM expenses WHERE deleted_at IS NULL AND (vehicle_id = ? OR plate = ?) ORDER BY id DESC LIMIT 200'));
 
-/** Деньги по брони ещё не пришли: клиент заплатит при получении */
-const PROMISED = /\bwill pay\b|\bto collect\s*[,)]|\(to collect|\bno (?:booking )?payments? received/i;
-
 /**
  * Все деньги по технике (новые сверху): { at, src: portal|group|expense, kind, category, thb (+ пришло, − ушло),
  * method, who, note, moveId?, opId?, eventId?, messageId?, expenseId? }
@@ -62,9 +59,7 @@ export function vehiclePayments(v) {
       // Отчёт о выдаче другой машины этой же аренды (на эту клиент пересел позже): карточку ищем по нему (deals.js)
       ...(r.role === 'later' ? { later: true } : {}),
       // Оплачено за аренду по отчёту: выручка без долга клиента (залог сюда не входит)
-      rentPaid: Math.max(0, Math.round((m.revenue || 0) - (m.debt || 0))),
-      // Бронь: «Total … (will pay in cash)», «No booking payments received» — деньги обещаны, предоплаты ещё нет
-      ...(r.kind === 'booking' && !m.keys?.booking_received && !m.keys?.received && PROMISED.test(r.text || '') && !/\ball payments? received/i.test(r.text || '') ? { promised: true } : {}) });
+      rentPaid: Math.max(0, Math.round((m.revenue || 0) - (m.debt || 0))) });
   }
   items.sort((a, b) => String(b.at).localeCompare(String(a.at)));
   return items;

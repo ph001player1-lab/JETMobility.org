@@ -813,6 +813,37 @@ export function dealsOfVehicle(vehicleId, { contacts = false, money = false, now
   return { vehicleId: v.id, plate: v.plate, now: iso(now), cards, plan, wsOnly, deleted: deletesOfPlate(plateKey(v.plate)), stats };
 }
 
+/**
+ * Чем занята техника по дням — для календаря инвестора и «📊 Отчёта по машине» (investor.js): аренды, брони, ремонты,
+ * как на ленте в её карточке (выданная бронь — внутри аренды; отменённые и невыданные не показываем).
+ * [{ id, kind, from, to, active, overdue, noReturn }] — дни по Бангкоку включительно, без клиентов; null — карточек у техники
+ * нет (продана). noReturn — день возврата никто не отметил.
+ */
+export function vehicleSpans(vehicleId, now = Date.now()) {
+  const v = getVehicle(vehicleId);
+  if (!v || isSold(v.plate)) return null;
+  const out = [];
+  for (const c of build(now).byVehicle.get(v.id) || []) {
+    if (c.kind === 'booking' && !['planned', 'waiting'].includes(c.state)) continue;
+    const segments = segmentsOf(c.parts);
+    for (const [i, x] of segments.entries()) {
+      if (x.vehicleId !== v.id) continue;
+      // Идёт сейчас: открытая аренда или ремонт, и техника в ней — последняя (не заменили)
+      const last = i === segments.length - 1;
+      const active = c.kind !== 'booking' && c.open && last;
+      const from = dayOf(Date.parse(x.from));
+      let to = dayOf(Date.parse(x.to) - 1);
+      // Возврат не отметили: аренду закрыла следующая выдача, замена на эту технику или сверка с Автопрокатом —
+      // день возврата неизвестен, считаем до даты по договору
+      const by = c.parts[c.parts.length - 1].closedBy;
+      const noReturn = c.kind === 'rent' && last && !c.open && (c.noReturn || (by?.kind === 'changed' && by.role === 'to') || (by?.kind === 'p_free' && /^Верно: Автопрокат/.test(by.note || '')));
+      if (noReturn && c.until && c.until >= from && c.until < to) to = c.until;
+      out.push({ id: c.id, kind: c.kind, from, to, active, overdue: active && c.overdueDays > 0, noReturn: Boolean(noReturn) });
+    }
+  }
+  return out.sort((a, b) => a.from.localeCompare(b.from) || a.to.localeCompare(b.to));
+}
+
 /** Почему карточку нельзя удалить кнопкой «Удалить» (null — можно): бронь из «＋ Операция» — «✖ Отменить» */
 export function deleteBlock(c) {
   const last = c.parts[c.parts.length - 1];
@@ -841,8 +872,8 @@ export function bookingPaidThb(c, now = Date.now()) {
   const last = c.parts[c.parts.length - 1];
   const v = getVehicle(last.v.id);
   if (!v) return 0;
-  // Обещанное («will pay in cash») — не предоплата
-  const got = (moneyByCard(v, build(now).byVehicle.get(v.id) || [], now).get(c.id) || []).filter((x) => !x.promised);
+  // Обещанное («will pay in cash») сюда не попадает: moneyOf не считает его приходом
+  const got = moneyByCard(v, build(now).byVehicle.get(v.id) || [], now).get(c.id) || [];
   const m = moneySum(c, got, null, null);
   return Math.max(0, m.in - m.out);
 }

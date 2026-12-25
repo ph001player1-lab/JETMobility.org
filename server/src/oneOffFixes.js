@@ -25,7 +25,7 @@ import { forgetBotQuestions, glueOldRepeats, reparseBlocks, restoreContacts, set
 import { parseMessage } from './journal/parse.js';
 import { digits } from './util.js';
 import fs from 'node:fs';
-import { invalidateStatuses, statusHistories, closeHiddenRent, clearStatusFix } from './vehicleStatus.js';
+import { invalidateStatuses, statusHistories, closeHiddenRent, clearStatusFix, setStatusFix } from './vehicleStatus.js';
 import { checkoutTime } from './rentRules.js';
 import { getVehicle, listVehicles } from './fleetStore.js';
 import { changePlate } from './plateAlias.js';
@@ -1336,9 +1336,33 @@ export async function booking1788Note519() {
   console.log(`One-off: booking report of 19.12 — ${note}`);
 }
 
+/**
+ * Разово (решение владельца 25.12, #525): аренда MG ZS 744 с 08.11 по 21.11 — бронь и оплата есть, отчёта о выдаче нет,
+ * а задание курьеру «To pick up the car» 21.11 портал принял за начало аренды. Правим эту аренду: 08–21.11, забрали 21.11
+ * в 18:30. Деньги не трогаем. Если даты уже исправили в карточке — ничего не меняем
+ */
+export async function rent744November525() {
+  const FLAG = 'fix:rent-744-november-525';
+  if (db.getSetting(FLAG)) return;
+  const id = 'x:94d6eb2faccf69188a5032b1';
+  const ref = `group:${id}`;
+  const row = db.raw.prepare("SELECT id FROM wa_messages WHERE id = ? AND kind = 'pickup_task' AND status = 'ok'").get(id);
+  let note = 'left';
+  if (row && !db.raw.prepare('SELECT 1 FROM status_fixes WHERE ref = ?').get(ref)) {
+    setStatusFix(ref, { from: '2026-11-08', to: '2026-11-21' }, FIXER);
+    closeHiddenRent({ plate: '744' }, FIXER, Date.parse('2026-11-21T18:30:00+07:00'), 'Аренда 08–21.11 по брони и оплате, машину забрали 21.11 в 18:30 (исправление)');
+    (await import('./deals.js')).invalidateDeals();
+    (await import('./fleet.js')).invalidateFleet();
+    (await import('./dashboard.js')).resetProblemsCache();
+    note = '08–21.11, returned 21.11';
+  }
+  db.setSetting(FLAG, `done ${new Date().toISOString()}: ${note}`);
+  console.log(`One-off: rent of 744 in November — ${note}`);
+}
+
 const FIXES = [fixRequest47, mergeRequests48to50, presetAvatars, markRequest83Staff, glueRepeats, fixAnalystIssued, closeTestRequest82, fixPlate9534,
   fixBooking4039Parts, fixJolionPeak, rereadMultiBlockReports, adsAgentSource, agentCommission10, markRent198Agent, mergeAgentDuplicates75,
-  fixAgentAdvance5257, markPartners434, linkAgentMarks437, reapplyBookingAnswers440, fixBooking3961Moved, restoreContacts475, fixTwoOrders479, fixOldTwoOrders483, archiveMoneyRequests484, fixSwap486, rereadReports488, forgetBotQuestions489, provenReports494, investorsFromNovember499, delivery1367Euro499, rental3961ToRequest107, reportQuestions514, aiLimit100, booking1788Note519];
+  fixAgentAdvance5257, markPartners434, linkAgentMarks437, reapplyBookingAnswers440, fixBooking3961Moved, restoreContacts475, fixTwoOrders479, fixOldTwoOrders483, archiveMoneyRequests484, fixSwap486, rereadReports488, forgetBotQuestions489, provenReports494, investorsFromNovember499, delivery1367Euro499, rental3961ToRequest107, reportQuestions514, aiLimit100, booking1788Note519, rent744November525];
 export const _oneOffFixes = FIXES;
 
 export function startOneOffFixes() {

@@ -1939,6 +1939,7 @@
     // «Сверка аренд»: номер и окно карточки аренды (deals — ниже, к моменту нажатия уже есть)
     openDeal: (id) => deals.open(Number(id)),
     dealNo: (d) => deals.noOf(d),
+    openInvestor: (id) => openInvestor(id),
     rerender: () => { if (state.tab === 'finance') $('#view').innerHTML = finance.render(); }
   });
 
@@ -2056,12 +2057,21 @@
     locale: () => LOCALES[lang],
     statusName: (status) => STATUS[status] || status,
     today: () => new Date(Date.now() + TZ_OFFSET_MS).toISOString().slice(0, 10),
-    closePreview: () => { state.investorPreview = null; investor.reset(); setTab(state.user?.investor ? 'invest' : 'access'); },
+    // «👁 Глазами инвестора»: закрыли — туда, откуда открыли («Финансы», к инвесторам, или «Доступы»)
+    backTo: () => state.investorFrom,
+    closePreview: () => {
+      const back = state.investorFrom || 'access';
+      state.investorPreview = null;
+      investor.reset();
+      setTab(back);
+      if (back === 'finance') requestAnimationFrame(() => document.getElementById('fin-investors')?.scrollIntoView({ block: 'start' }));
+    },
     rerender: () => { if (state.tab === 'invest') $('#view').innerHTML = investor.render(); }
   });
 
-  /** Из «Доступов» или «Парка»: открыть кабинет инвестора (как его видит инвестор) */
+  /** Из «Финансов» или «Доступов»: открыть кабинет инвестора (как его видит инвестор) */
   function openInvestor(staffId) {
+    if (state.tab !== 'invest') state.investorFrom = state.tab;
     state.investorPreview = staffId;
     investor.reset();
     setTab('invest');
@@ -3117,7 +3127,7 @@
   /* ------------------------- Карточки техники в портале: правка и архив (vehicles.js) */
 
   const bkkToday = () => new Date(Date.now() + 7 * 3600000).toISOString().slice(0, 10);
-  const vehicleReport = window.STAFF_INVESTOR.report({ api, esc, lang: () => lang });
+  const vehicleReport = window.STAFF_INVESTOR.report({ api, esc, lang: () => lang, openDeal: (id) => deals.open(Number(id)) });
   const vehicles = window.STAFF_VEHICLES.create({
     // «📊 Отчёт по машине» (investor.js)
     openReport: (plate) => vehicleReport.open(plate, state.fleet?.cars?.find((c) => c.plate === plate)?.model || ''),
