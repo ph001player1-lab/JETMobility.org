@@ -103,7 +103,7 @@ const ME = new RegExp(`\\b(?:me|mine|i (?:took|have|got|received))\\b|${ru('я|�
 const ALL = new RegExp(`\\b(?:all|both|everything)\\b|${ru('вс[её]|оба|обе')}|ทั้งหมด`, 'i');
 
 /** Кто назван в ответе: имя или @номер сотрудника из «Доступов» (роль — чтобы узнать бухгалтера и владельца) */
-function personIn(text, staff) {
+export function personIn(text, staff) {
   const nums = [...String(text).matchAll(/@\s?\+?(\d{8,15})/g)].map((m) => m[1]);
   for (const n of nums) { const s = staff.find((x) => (x.phones || []).includes(n)); if (s) return s; }
   const words = low(text).replace(/[^\p{L}\p{N}\s@]/gu, ' ').split(/[\s@]+/).filter(Boolean);

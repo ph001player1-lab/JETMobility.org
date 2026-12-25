@@ -666,7 +666,7 @@ export const PURPOSE_CATEGORY = {
   'car wash': 'wash', Fuel: 'fuel', TAXI: 'delivery', 'Workshop expences': 'repair', 'Workshop Tuning expences': 'repair',
   'payment to the owner': 'owners', 'Vehicle buy/deposit': 'vehicles', 'Indevidual Alex Money': 'personal', 'Возврат за аренду': 'refunds'
 };
-const categoryOfText = (text) => CATEGORIES.find(([, , re]) => re.test(text))[0];
+export const categoryOfText = (text) => CATEGORIES.find(([, , re]) => re.test(text))[0];
 const isoOf = (ms) => new Date(ms).toISOString();
 
 const REPEAT_MS = 6 * 3600000;

@@ -2,7 +2,8 @@
  * «💼 Баланс и денежный поток» («💰 Финансы», владелец и админ).
  *
  * Баланс на день:
- *   ДЕНЬГИ    — касса ฿ и валюта в сейфе (отчёт бухгалтера), счёт компании, наличные у сотрудников (не сдали);
+ *   ДЕНЬГИ    — касса ฿ и валюта в сейфе (отчёт бухгалтера), счёт компании и счета Алексея (accounts.js), наличные у
+ *               сотрудников (не сдали);
  *   ДЕБИТОРКА — клиенты (аренда идёт, просрочено ≤ 30 дн, > 30 дн — «под вопросом»), агенты (наличные − комиссия);
  *   ТЕХНИКА   — рыночная оценка (vehicleValues.js);
  *   ПАССИВЫ   — залоги клиентов, предоплаты броней, комиссии агентам к выплате, долг инвесторам за закрытые
@@ -31,6 +32,7 @@ import { soldList, isSold } from './sold.js';
 import { reportsBetween } from './finbot.js';
 import { todayIso } from './dates.js';
 import { portalExpensesBetween, portalMoneyRows } from './operations.js';
+import { accountsMoney, alexeySince, personalByDay } from './accounts.js';
 
 const round = (n) => Math.round(Number(n) || 0);
 const sum = (xs, f = (x) => x) => xs.reduce((s, x) => s + (Number(f(x)) || 0), 0);
@@ -88,14 +90,17 @@ export async function computeBalance(day, now = Date.now(), { current = true } =
   const people = (current ? (ledger?.ready ? ledger.staff : []) : ledger?.staff || [])
     .filter((p) => p.thb > 0 && !isOwnerName(p.name) && !agentNames.has(lc(p.name)))
     .map((p) => ({ name: p.name, thb: round(p.thb) })).sort((a, b) => b.thb - a.thb);
+  // Счета — последний названный остаток плюс движения после него. Остаток ещё не называли: счёт компании — из отчёта
+  // бухгалтера, счетов Алексея в балансе нет
+  const acc = accountsMoney(current ? now : Math.min(now, dayStart(day) + DAY_MS - 1));
   const money = {
     cash: round(cash?.total), cashDay: cash?.day || null, safe, safeThb: sum(safe, (x) => x.thb),
-    account: round(cash?.account), staff: people, staffThb: sum(people, (p) => p.thb),
+    account: acc.company === null ? round(cash?.account) : acc.company, alexey: acc.alexey, alexeyReady: acc.ready, accounts: acc.list, staff: people, staffThb: sum(people, (p) => p.thb),
     // Из чего складывается: кто, сколько, за какую машину и с какого дня (cashOnHand.js)
     staffList: (ledger?.items || []).filter((x) => people.some((p) => p.name === x.name)).map(itemView),
     staffSince: ledger?.sinceDay || null
   };
-  money.total = money.cash + money.safeThb + money.account + money.staffThb;
+  money.total = money.cash + money.safeThb + money.account + money.alexey + money.staffThb;
 
   // ДЕБИТОРКА
   const rep = await reportOf(current ? todayIso(new Date(now)) : day, now);
@@ -160,10 +165,15 @@ export function cashFlow(from, to, now = Date.now(), rates = currentRates().rate
     const day = todayIso(new Date(n.at));
     outByDay.set(day, (outByDay.get(day) || 0) + n.thb);
   }
+  // «Алексей взял себе» со своих счетов («🏦 Счета»)
+  for (const [day, thb] of personalByDay(from, to)) outByDay.set(day, (outByDay.get(day) || 0) + thb);
   const inByDay = new Map();
+  // Счета Алексея уже в учёте — его «внёс в кассу» — перевод между деньгами компании, а не взнос
+  const since = alexeySince();
   for (const r of reportsBetween(from, to)) {
     for (const x of r.data?.income || []) {
       if (x.item !== 'handover' || !isOwnerName(x.text) || x.currency === 'other') continue;
+      if (since && r.day >= since) continue;
       const v = x.currency === 'THB' ? x.amount : x.amount * (Number(rates[x.currency]) || 0);
       inByDay.set(r.day, (inByDay.get(r.day) || 0) + (Number(v) || 0));
     }

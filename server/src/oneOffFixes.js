@@ -24,7 +24,7 @@ import { gameRole } from './game.js';
 import { cleanAvatar } from './avatars.js';
 import { setRequestSender } from './staffSender.js';
 import { forgetBotQuestions, glueOldRepeats, reparseBlocks, restoreContacts, setContactData, setRecord } from './journal/journal.js';
-import { parseMessage, PORTAL_TAG } from './journal/parse.js';
+import { parseMessage, PORTAL_TAG, fixExtraZero } from './journal/parse.js';
 import { digits } from './util.js';
 import fs from 'node:fs';
 import { invalidateStatuses, statusHistories, closeHiddenRent, clearStatusFix, setStatusFix, setEventWa, addCheck, addStatusEvent, addPastRent } from './vehicleStatus.js';
@@ -1762,9 +1762,31 @@ export function linkMoney575() {
   console.log(`One-off: money entries linked to group reports — ${done.join(', ') || 'nothing'}`);
 }
 
+/**
+ * Опечатка в отчётах 4198 от 19.11: «Rent: 14,3000 thb» при 1 430 ฿ × 10 дней портал прочитал как 143 000 ฿, и ноябрь
+ * завышен на 128 700 ฿. Верно — 14 300 ฿ (решение владельца 25.12). Правим бронь и выдачу (и её повтор) тем же правилом,
+ * каким теперь читаются новые отчёты; остальное в отчёте не трогаем
+ */
+export async function rent4198Zero581() {
+  const FLAG = 'fix:rent-4198-zero-581';
+  if (db.getSetting(FLAG)) return;
+  const get = db.raw.prepare('SELECT * FROM wa_messages WHERE id = ?');
+  const done = [];
+  for (const id of ['x:c8bfa90cd5db9c82efe25b11', 'x:667593b8540486adf44dba59', 'x:98e02f9a252cc956e4e593ee']) {
+    const row = get.get(id);
+    const data = row ? JSON.parse(row.data || '{}') : null;
+    if (!data || !fixExtraZero(data.fields)) continue;
+    setRecord(id, { kind: row.kind, status: row.status, data, editedBy: row.edited_by, editedAt: row.edited_at });
+    done.push(row.kind);
+  }
+  if (done.length) await resetAll();
+  db.setSetting(FLAG, `done ${new Date().toISOString()}: ${done.join(', ') || 'nothing'}`);
+  console.log(`One-off: rent of #4198 is 14 300 THB — fixed ${done.length} report(s)`);
+}
+
 const FIXES = [fixRequest47, mergeRequests48to50, presetAvatars, markRequest83Staff, glueRepeats, fixAnalystIssued, closeTestRequest82, fixPlate9534,
   fixBooking4039Parts, fixJolionPeak, rereadMultiBlockReports, adsAgentSource, agentCommission10, markRent198Agent, mergeAgentDuplicates75,
-  fixAgentAdvance5257, markPartners434, linkAgentMarks437, reapplyBookingAnswers440, fixBooking3961Moved, restoreContacts475, fixTwoOrders479, fixOldTwoOrders483, archiveMoneyRequests484, fixSwap486, rereadReports488, forgetBotQuestions489, provenReports494, investorsFromNovember499, delivery1367Euro499, rental3961ToRequest107, reportQuestions514, aiLimit100, booking1788Note519, rent744November525, splitRent276On527, returnFiveRents528, sharedCabinet544, investorStart546, inventoryQuestion550, stockCheck554, swapBookings558, portalTagPlates568, linkMoney575];
+  fixAgentAdvance5257, markPartners434, linkAgentMarks437, reapplyBookingAnswers440, fixBooking3961Moved, restoreContacts475, fixTwoOrders479, fixOldTwoOrders483, archiveMoneyRequests484, fixSwap486, rereadReports488, forgetBotQuestions489, provenReports494, investorsFromNovember499, delivery1367Euro499, rental3961ToRequest107, reportQuestions514, aiLimit100, booking1788Note519, rent744November525, splitRent276On527, returnFiveRents528, sharedCabinet544, investorStart546, inventoryQuestion550, stockCheck554, swapBookings558, portalTagPlates568, linkMoney575, rent4198Zero581];
 export const _oneOffFixes = FIXES;
 
 export function startOneOffFixes() {

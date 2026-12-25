@@ -13,6 +13,7 @@ import { collectBurst, flushBurst } from '../burst.js';
 import { inChatOrder } from '../chatQueue.js';
 import { logClientIn, logOut, heldBy, noteTranscript, attachImageLater } from '../botChats.js';
 import { clientWaits } from '../leadRoute.js';
+import { accountsTelegram } from '../accounts.js';
 import { guardIntake, guardStops } from '../botGuard.js';
 import { gReport as g } from '../groupTexts.js';
 
@@ -133,6 +134,9 @@ export async function handleTelegramPrivateMessage(msg) {
     await reports.sendReport(reportCmd[1] ? 'week' : 'day', { only: { ...reporter, telegramId: String(msg.chat.id) }, group: false });
     return undefined;
   }
+  // Владелец или админ пишет о деньгах на счетах одной фразой («передал в кассу 20 000») или отвечает на вопрос об остатках.
+  // В режиме «тест» он — клиент
+  if (msg.text && !clientTestOf({ channel: 'telegram', chatId: msg.chat.id }) && await accountsTelegram(msg)) return undefined;
   const chat = telegramChat(msg.chat.id, msg.from);
   refreshNick(chat);
   // Telegram присылает номер контакта без «+»: 66944688871 → +66944688871

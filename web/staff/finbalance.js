@@ -22,6 +22,8 @@
       cur: read(CUR_KEY, 'thb') === 'usd' ? 'usd' : 'thb',
       data: null, values: null, loading: false, failed: false, open: null, flowOpen: null, msg: null, ownFor: null, seq: 0
     };
+    const ACC_NAMES = { alexey_usdt: tr('Алексей USDT'), alexey_rub: tr('Алексей рубли'), alexey_thb: tr('Алексей баты') };
+    const ACC_SIGN = { THB: '฿', RUB: '₽' };
     const fmtNum = new Intl.NumberFormat(window.STAFF_LOCALE || 'ru-RU', { maximumFractionDigits: 0 });
     const fmtTime = new Intl.DateTimeFormat(window.STAFF_LOCALE || 'ru-RU', { timeZone: 'Asia/Bangkok', hour: '2-digit', minute: '2-digit' });
     const num = (n) => fmtNum.format(Math.round(n || 0));
@@ -84,7 +86,8 @@
       switch (key) {
         case 'cash': return `<p class="muted jr-small">${m.cashDay ? tr('По отчёту бухгалтера за {d} (наличные баты в кассе).', { d: ddmm(m.cashDay) }) : tr('Отчёта бухгалтера ещё нет.')}</p>`;
         case 'safe': return list(m.safe.map((x) => li(`${esc(num(x.amount))} ${esc(x.cur)}`, esc(thb(x.thb)))), tr('Валюты в сейфе нет.'));
-        case 'account': return `<p class="muted jr-small">${tr('Счёт компании — из отчёта бухгалтера (Jet account).')}</p>`;
+        case 'account': return `<p class="muted jr-small">${m.accounts ? tr('Последняя сверка и движения после неё. Подробно — в блоке «🏦 Счета».') : tr('Счёт компании — из отчёта бухгалтера (Jet account).')}</p>`;
+        case 'alexey': return `${list((m.accounts || []).filter((a) => a.key !== 'company' && a.amount !== null).map((a) => li(`${esc(ACC_NAMES[a.key])} <span class="muted jr-small">${tr('сверено')} ${esc(ddmm(a.day))}</span>`, `${esc(num(a.amount))} ${esc(ACC_SIGN[a.cur] || a.cur)}`)), tr('Остатки ещё не внесены: «🏦 Счета» → «Внести остатки».'))}`;
         case 'staff': return m.staffList && window.CashHand ? window.CashHand.render(m.staffList, { esc, tr, money: main, since: m.staffSince })
           : list(m.staff.map((p) => li(esc(p.name), esc(main(p.thb)))), tr('У сотрудников денег компании нет.'));
         case 'running': return list(r.debts.filter((d) => !d.overdue).map((d) => li(`${plates(d.plates)} ${tr('до')} ${esc(ddmm(d.due))}`, esc(main(d.amount)))));
@@ -189,6 +192,7 @@
       const grid = `<div class="fin-bal__grid">
         <div class="fin-bal__group"><h3>${tr('Деньги')}</h3>
           ${row('cash', tr('Касса ฿'), m.cash)}${row('safe', tr('Валюта в сейфе'), m.safeThb)}${row('account', tr('Счёт компании'), m.account)}
+          ${m.accounts ? row('alexey', tr('Счета Алексея'), m.alexey, { note: m.alexeyReady ? '' : tr('остаток не задан') }) : ''}
           ${row('staff', tr('У сотрудников (не сдали)'), m.staffThb)}${total(tr('Итого'), m.total)}</div>
         <div class="fin-bal__group"><h3>${tr('Дебиторка')}</h3>
           ${row('running', tr('Клиенты, аренда идёт'), r.running)}${row('late30', tr('Клиенты, просрочено ≤ 30 дн'), r.late30)}

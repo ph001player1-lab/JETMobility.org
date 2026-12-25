@@ -58,6 +58,7 @@ import { startGroupFinance } from './groupFinance.js';
 import { startFinBot } from './finbot.js';
 import { startFinDaily } from './finDaily.js';
 import { startBalance } from './balance.js';
+import { startAccounts } from './accounts.js';
 import { startVehicleValues } from './vehicleValues.js';
 import { startVehicleCare } from './vehicleCare.js';
 import { startServiceJobs } from './serviceJobs.js';
@@ -247,6 +248,8 @@ server.listen(config.port, () => {
   startFinBot();
   startFinDaily();
   startBalance();
+  // 🏦 Счета: по понедельникам спросить владельца об остатках
+  startAccounts();
   startVehicleValues();
   startVehicleCare();
   startServiceJobs();

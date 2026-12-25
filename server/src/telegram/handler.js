@@ -6,6 +6,7 @@
 import { handleTelegramPrivateMessage, handleTelegramClientCallback } from '../channels/telegram.js';
 import { handleGroupMessage, handleStaffCallback, handleMyChatMember } from '../staff.js';
 import { answerCallback } from './api.js';
+import { accountsCallback } from '../accounts.js';
 
 export async function handleUpdate(update) {
   if (update.callback_query) return handleCallbackQuery(update.callback_query);
@@ -26,6 +27,9 @@ async function handleCallbackQuery(query) {
 
   if (['lang', 'type', 'model', 'heard', 'back', 'pick', 'when', 'confirm', 'fu'].includes(action)) return handleTelegramClientCallback(query, action, value);
   if (action === 'take' || action === 'decline') return handleStaffCallback(query, action, Number(value));
+
+  // «↩ Отменить» под записью о счетах
+  if (action === 'acc') return accountsCallback(query, value);
 
   return answerCallback(query);
 }

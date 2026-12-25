@@ -69,6 +69,7 @@ import { oldMatter, sameQuestion, wantsToSee, weekOf, booksList, booksText, book
 import { obsQuestion, stillReading } from './groupReader.js';
 import { needOf, needThai, needSent, followNeeds, needReply } from './moneyNeeds.js';
 import { followCash, cashFinReply } from './cashAsk.js';
+import { followAccounts } from './accountAsk.js';
 import { groupOptions, statusWords, fieldWords, valueWords, sourceWords, isDocField, readAnswer, applyAnswer, tagOf, accountantTag, moneyOf, accQuestionThai, accOptionsThai, ACC_KINDS, APPLY_PCT } from './analystAsk.js';
 
 // Свежий отчёт — спрашиваем, пока ему меньше 2 часов (потом — уже не «только что написал»)
@@ -1665,6 +1666,16 @@ async function followCashHand(now) {
   return sent.work + sent.fin;
 }
 
+/** «Кому перевели?»: перевод без получателя в отчёте (accountAsk.js) — рабочая группа, тот же перерыв */
+async function followTransfers(now) {
+  const group = await groupOf();
+  if (!group) return 0;
+  const sent = await followAccounts({ work: isWorkTime(now), free: now - (Date.parse(db.getSetting(LAST_KEY) || '') || 0) >= PAUSE_MS,
+    post: (text, quoted, tag) => post(group, text, quoted, tag ? [tag.id] : []) }, now);
+  if (sent) db.setSetting(LAST_KEY, new Date(now).toISOString());
+  return sent;
+}
+
 /** День денег догадки (её отчёт бухгалтера) */
 function moneyDay(kind, d = {}) {
   if (kind === 'pay') return d.pay?.day;
@@ -2116,6 +2127,8 @@ export async function scanQuestions(now = Date.now()) {
     asked += await followMoney(now).catch((err) => { console.error('Analyst: money needs failed:', err.message); return 0; });
     // Наличные, которых бухгалтер не нашла: спросить того, кто их принял
     asked += await followCashHand(now).catch((err) => { console.error('Analyst: cash questions failed:', err.message); return 0; });
+    // Перевод, а кому — в отчёте не написано: спросить автора («🏦 Счета»)
+    asked += await followTransfers(now).catch((err) => { console.error('Analyst: account questions failed:', err.message); return 0; });
     // 5. Новый вопрос о прошлой сделке отвлекает менеджера: только в рабочее время и не чаще одного сообщения
     //    в 2 часа — напоминания тоже считаются (решение 22.12). Рабочая и финансовая группы — каждая своё
     if (!isWorkTime(now)) return { asked };

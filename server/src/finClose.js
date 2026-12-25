@@ -32,6 +32,7 @@ import { currentRates, moneyOf, withPaidEarlier, newPrepaid, moneyPlates, shareO
 import { refundParts, sameDeposit, twinMap } from './moneyTwins.js';
 import { reportOfDay, reportsBetween } from './finbot.js';
 import { portalExpensesBetween } from './operations.js';
+import { offDesk } from './accounts.js';
 import { opsBetween } from './opsRegistry.js';
 import { itPaymentsBetween } from './itSettings.js';
 import { ledgerAt } from './groupFinance.js';
@@ -196,6 +197,8 @@ function expenseFigures(a, b, rates) {
     if (!n.inCash && TRANSFER_RE.test(n.text || '')) g.trOut += n.thb;
   }
   for (const e of portalExpensesBetween(a, b)) {
+    // Со счёта Алексея («🏦 Счета») — бухгалтер этих денег не видит
+    if (offDesk(e)) continue;
     if (e.category === 'personal') { owner.p += e.thb; owner.items.push({ src: 'p', at: new Date(e.at).toISOString(), thb: e.thb, text: e.text }); continue; }
     p.total += e.thb;
     p.n++;

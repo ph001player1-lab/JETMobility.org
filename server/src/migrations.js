@@ -1913,7 +1913,8 @@ export const MIGRATIONS = [
   { version: 82, name: '📋 Инвентаризация парка по фото: проверки и фотографии', up: inventoryTables },
   { version: 83, name: 'Ещё один вход в тот же кабинет: своя почта, имя и WhatsApp', up: secondLogins },
   { version: 84, name: 'Наличные, которых бухгалтер не нашла: вопросы сотрудникам', up: cashAsks },
-  { version: 85, name: 'Журнал ошибок, выученные правила чтения отчётов', up: learningTables }
+  { version: 85, name: 'Журнал ошибок, выученные правила чтения отчётов', up: learningTables },
+  { version: 86, name: 'Учёт счетов: Алексей USDT, рубли, баты и счёт компании', up: accountTables }
 ];
 
 /**
@@ -3241,6 +3242,66 @@ function learningTables(db) {
       examples   TEXT,
       created_at TEXT NOT NULL,
       changed_at TEXT NOT NULL
+    );
+  `);
+}
+
+/**
+ * Миграция 86 (решение владельца 25.12): учёт четырёх счетов — accounts.js.
+ *  - account_moves — движения, которые записал человек: to_cash (в кассу), personal (Алексей взял себе), exchange (обмен или
+ *    перевод на другой свой счёт). Расход на компанию — обычный расход портала с колонкой expenses.account;
+ *  - account_checks — остаток, который назвали: первый — начальный; amount — в валюте счёта, at — на какой момент;
+ *  - account_marks — на какой счёт пришёл перевод из отчёта (accountMarks.js); account_asks — вопросы об этом в группе (accountAsk.js).
+ */
+function accountTables(db) {
+  addColumns(db, 'expenses', [['account', 'TEXT']]);
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS account_moves (
+      id         INTEGER PRIMARY KEY AUTOINCREMENT,
+      at         TEXT NOT NULL,
+      day        TEXT NOT NULL,
+      type       TEXT NOT NULL,
+      account    TEXT NOT NULL,
+      amount     REAL NOT NULL,
+      to_account TEXT,
+      to_amount  REAL,
+      thb        REAL NOT NULL,
+      note       TEXT,
+      src        TEXT NOT NULL DEFAULT 'portal',
+      by_email   TEXT,
+      by_name    TEXT,
+      created_at TEXT NOT NULL,
+      deleted_at TEXT,
+      deleted_by TEXT
+    );
+    CREATE TABLE IF NOT EXISTS account_checks (
+      id         INTEGER PRIMARY KEY AUTOINCREMENT,
+      account    TEXT NOT NULL,
+      at         TEXT NOT NULL,
+      day        TEXT NOT NULL,
+      amount     REAL NOT NULL,
+      src        TEXT NOT NULL DEFAULT 'portal',
+      by_email   TEXT,
+      by_name    TEXT,
+      created_at TEXT NOT NULL,
+      deleted_at TEXT,
+      deleted_by TEXT
+    );
+    CREATE INDEX IF NOT EXISTS account_checks_at ON account_checks (account, at);
+    CREATE TABLE IF NOT EXISTS account_marks (
+      key      TEXT PRIMARY KEY,
+      account  TEXT NOT NULL,
+      who      TEXT,
+      currency TEXT,
+      by_name  TEXT,
+      how      TEXT NOT NULL,
+      at       TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS account_asks (
+      id    INTEGER PRIMARY KEY AUTOINCREMENT,
+      at    TEXT NOT NULL,
+      state TEXT NOT NULL DEFAULT 'asked',
+      data  TEXT NOT NULL
     );
   `);
 }

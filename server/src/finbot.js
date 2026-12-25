@@ -28,6 +28,7 @@ import { askStructured, AiError } from './ai/claude.js';
 import { obj, str } from './ai/recognize.js';
 import { moneyByDay, currentRates, cashNotesBetween } from './finance.js';
 import { portalExpensesBetween } from './operations.js';
+import { offDesk } from './accounts.js';
 import { listVehicles } from './fleetStore.js';
 import { reportItem } from './incomeNature.js';
 import { readFirstSheet } from './xlsx.js';
@@ -430,6 +431,11 @@ export function reconcile({ from, to }, now = Date.now()) {
   const portal = new Map(moneyByDay({ from: addDays(from, -1), to: addDays(to, LATE_DAYS) }, now, { ways: true }).map((d) => [d.day, d]));
   const { cash, off } = cashByDay([...portal.values()].flatMap((d) => d.ops));
   const sumOf = (list, k) => (list || []).reduce((s, x) => s + x[k], 0);
+  // Расходы со счетов Алексея («🏦 Счета») — мимо кассы бухгалтера, с её отчётом не сравниваем
+  const aside = new Map();
+  for (const e of portalExpensesBetween(Date.parse(`${from}T00:00:00+07:00`), Date.parse(`${to}T00:00:00+07:00`) + 86400000)) {
+    if (offDesk(e)) { const d = bangkokDay(e.at); aside.set(d, (aside.get(d) || 0) + e.thb); }
+  }
   const names = new Map(listVehicles().map((v) => [digits(v.plate), v.clientModel || `${v.brand} ${v.model}`.trim()]));
   const accOf = (day) => { const r = byDay.get(day); return r ? accountantFigures(JSON.parse(r.data || '{}'), rates).plates : new Map(); };
   const firstReport = q.firstDay.get()?.d || null;
@@ -451,7 +457,7 @@ export function reconcile({ from, to }, now = Date.now()) {
       ['prepaid', sum.prepaid, sumOf(ops, 'prepaid')],
       ['depositsIn', sum.depositsIn, sumOf(ops, 'deposit')],
       ['depositsOut', sum.depositsOut, p.depositsOut],
-      ['expenses', sum.expenses, p.expensesAll]
+      ['expenses', sum.expenses, p.expensesAll - (aside.get(d) || 0)]
     ].map(([key, acc, por]) => ({ key, accountant: round(acc), portal: round(por), diff: round(acc - por), ok: close(acc, por) }));
     const vehicles = compareVehicles(plates, ops, {
       nearOps: [...(cash.get(addDays(d, -1)) || []), ...(cash.get(addDays(d, 1)) || [])],
@@ -528,9 +534,9 @@ export function moneyJournal(day, now = Date.now()) {
   }
   for (const e of portalExpensesBetween(a, b)) {
     const it = { src: 'group', at: new Date(e.at).toISOString(), id: null, type: 'expense', title: 'Чек (＋ Операция)', portal: true, plates: e.plate ? [digits(e.plate)] : [],
-      author: e.by, email: e.email || null, text: e.text, category: String(e.text || '').split(' — ')[0] || null, thb: round(e.thb), status: null };
+      author: e.by, email: e.email || null, text: e.text, category: String(e.text || '').split(' — ')[0] || null, thb: round(e.thb), status: offDesk(e) ? 'off_cash' : null };
     group.push(it);
-    groupExpenses.push(it);
+    if (!offDesk(e)) groupExpenses.push(it);
   }
 
   // Отчёт бухгалтера
@@ -596,7 +602,7 @@ export function moneyJournal(day, now = Date.now()) {
   const aside = (type, title, list) => { if (list.length) rows.push({ type, key: type, status: type === 'off' ? 'off_cash' : 'other_day', title, plates: [], group: list.filter((x) => x.src === 'group'), acc: list.filter((x) => x.src === 'acc') }); };
   const cars = rec ? [...group, ...acc].filter((x) => x.type === 'vehicle') : [];
   aside('other', 'В кассе другим днём', cars.filter((x) => x.status === 'other_day' && x.src === 'group' && !rows.some((r2) => r2.group.includes(x))));
-  aside('off', 'Не через кассу', cars.filter((x) => x.status === 'off_cash'));
+  aside('off', 'Не через кассу', [...cars, ...group.filter((x) => x.type === 'expense')].filter((x) => x.status === 'off_cash'));
   rows.push(...pairs);
   const info = [...group, ...acc].filter((x) => x.type === 'handover' || (x.status === 'info' && x.type !== 'expense'));
   if (info.length) rows.push({ type: 'info', key: 'info', status: 'info', title: 'Внесено в кассу и сдача кассы', group: info.filter((x) => x.src === 'group'), acc: info.filter((x) => x.src === 'acc') });

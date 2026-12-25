@@ -62,6 +62,7 @@ import { guestMay, guestCar, guestCalendar, guestTariffs } from './guestView.js'
 import { accessOverview, saveRole, deleteRole, saveStaff, deleteStaff, saveLogin, deleteLogin, importStaffList, AccessError, staffEmailsWithRole, activePeople } from './access.js';
 import { financeReport, saveLoans, loanDetails, currentRates } from './finance.js';
 import { balancePortal, balanceShortCached } from './balance.js';
+import { accountsGet, accountsPost } from './accounts.js';
 import { linkTwin, splitTwin, clearTwin, twinDecision } from './moneyTwins.js';
 import { fleetValue, valuesSummary, setOwnValue, estimateNow } from './vehicleValues.js';
 import { soldList, markSold, unmarkSold, markSoldList, isSold, SoldError } from './sold.js';
@@ -2295,6 +2296,8 @@ const ROUTES = {
   'POST /api/staff/finance/loans': signedIn(financeLoans),
   'POST /api/staff/finance/twins': signedIn(financeTwins),
   'GET /api/staff/finance/balance': signedIn(balancePortal),
+  'GET /api/staff/finance/accounts': signedIn(accountsGet),
+  'POST /api/staff/finance/accounts': signedIn(accountsPost),
   'GET /api/staff/finance/values': signedIn(financeValues),
   'POST /api/staff/finance/values/own': signedIn(financeValueOwn),
   'POST /api/staff/finance/values/run': signedIn(financeValuesRun),

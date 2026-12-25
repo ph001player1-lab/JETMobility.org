@@ -99,6 +99,27 @@ export function amountsIn(line) {
   return found;
 }
 
+/**
+ * Лишний ноль после запятой: «Rent: 14,3000 thb» при 1 430 ฿ × 10 дней — это 14 300, а не 143 000 (отчёт 4198, 19.11).
+ * По самому числу не понять («2,9000 rub» — это и 2 900, и 29 000), поэтому правим, только если сходится цена в сутки × дни.
+ * Меняет строку аренды в fields.money (исходная — в typed); true — поправили
+ */
+export function fixExtraZero(fields) {
+  const total = (fields?.perDay?.amount || 0) * (fields?.days || 0);
+  if (!(total > 0) || fields.blocks?.length) return false;
+  const near = (n) => Math.abs(n - total) <= total * 0.02;
+  let fixed = false;
+  for (const m of fields.money || []) {
+    if (m.key !== 'rent' || m.typed) continue;
+    const bad = /(?<![\d.,])(\d{1,3}),(\d{3})0(?![\d.,]*\d)/.exec(m.text || '');
+    if (!bad || !near(Number(bad[1] + bad[2])) || amountsIn(m.text)[0]?.currency !== (fields.perDay.currency || 'THB')) continue;
+    const text = m.text.replace(bad[0], `${bad[1]},${bad[2]}`);
+    Object.assign(m, { typed: m.text, text, amounts: amountsIn(text) });
+    fixed = true;
+  }
+  return fixed;
+}
+
 /** «1.780 * 2 = 3.560» — верный пример с итогом → { amount, currency } (валюты нет — баты), иначе null */
 export function productOf(line) {
   const m = /(\d[\d.,]*)[^\d\n*x×х=]*[*x×х]\s*(\d[\d.,]*)[^\d\n=]*=\s*(\d[\d.,]*)/i.exec(String(line || ''));
@@ -723,6 +744,7 @@ export function parsePlain(text, ref = new Date(), knownKind = null) {
     fields.blocks = fields.blocks.map((b) => Object.fromEntries(Object.entries(b).filter(([, v]) => v !== null)));
     markBlocks(kind, fields, plates, ref);
   }
+  fixExtraZero(fields);
   if (!fields.money.length) delete fields.money;
   if (!fields.notes.length) delete fields.notes;
   if (!fields.assignees.length) delete fields.assignees;

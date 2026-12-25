@@ -18,6 +18,7 @@ import { amountsIn } from './journal/parse.js';
 import { lidPhones } from './journal/journal.js';
 import { allStaff } from './access.js';
 import { bangkokDay, digits } from './util.js';
+import { markWays } from './accountMarks.js';
 
 const OWNER = /alex|алекс|boss|босс|kokon/i;
 const COMPANY = /company|jet ?mobility|счёт компании|счет компании/i;
@@ -39,7 +40,7 @@ function nameOf(num, people) {
 }
 
 /** Счёт перевода: alexey — счета Алексея (по валютам), company — счёт компании, unknown — получатель не назван */
-function accountOf(line, currency, people) {
+export function accountOf(line, currency, people) {
   const cur = /rus\w*\s+(?:card|bank)|rub\s+bank/i.test(line) ? 'RUB' : /usdt/i.test(line) ? 'USDT' : /thai\s+card/i.test(line) ? 'THB' : currency;
   if (COMPANY.test(line)) return { account: 'company', currency: cur };
   const named = /@\D{0,3}(\d{8,})/.exec(line);
@@ -92,7 +93,7 @@ const namedIn = (text, money) => Boolean(money) && money.currency !== 'THB'
   && String(text || '').split('\n').some((l) => amountsIn(l).some((a) => a.currency === money.currency && Math.abs(a.amount - money.amount) < 0.5));
 
 /**
- * Деньги операции по частям: [{ way, key, thb, day, plates, account?, currency?, amount?, moveId? }].
+ * Деньги операции по частям: [{ way, key, thb, day, plates, account?, currency?, amount?, moveId?, src? }].
  * row — строка «Финансов» (отчёт группы или запись портала), m — её посчитанные деньги, prepaid — новая предоплата,
  * twins — записи бухгалтера, склеенные с этим отчётом.
  */
@@ -115,8 +116,9 @@ export function waysOf(row, m, { prepaid = 0, twins = [], rates, people }) {
     // Предоплата вошла в выручку при выдаче или осталась после отмены: денег в этот день не было
     if (m.prepaidUsed) spread('early', m.prepaidUsed);
     const c = m.inCur?.[0];
-    spread(way, Infinity, way === 'transfer' ? { account: 'unknown', currency: c?.currency || 'THB', amount: c?.amount || null } : {});
-    return out;
+    // Бухгалтер видит только счёт компании: её «перевод» — туда (владелец поправит, если нет)
+    spread(way, Infinity, way === 'transfer' ? { account: 'company', currency: c?.currency || 'THB', amount: c?.amount || null } : {});
+    return markWays(out, row.id);
   }
 
   // «Total: 108,800 rub (transferred…)» и ниже «Received: 108,800 rub» — одна оплата: равные суммы один раз.
@@ -154,7 +156,7 @@ export function waysOf(row, m, { prepaid = 0, twins = [], rates, people }) {
   // если строка похожа на неё («Received: 19,500 thb» повторили при выдаче) — только на непокрытую аренду, не на залог
   const later = row.kind !== 'booking' && m.prepaidUsed > 0;
   const uniq = lines.filter((x) => !(later && x.booking));
-  const extra = (x) => ({ account: x.account, currency: x.currency, amount: x.amount, paid: x.paid, ...(x.who ? { who: x.who } : {}) });
+  const extra = (x) => ({ account: x.account, currency: x.currency, amount: x.amount, paid: x.paid, line: lines.indexOf(x), lineThb: x.thb, ...(x.who ? { who: x.who } : {}) });
   const fresh = [];
   for (const x of uniq) {
     if (later && near(x.thb, m.prepaidUsed, SAME_MONEY)) put('transfer', 'revenue', x.thb, extra(x));
@@ -165,5 +167,5 @@ export function waysOf(row, m, { prepaid = 0, twins = [], rates, people }) {
   if (!uniq.length && m.transferLike && !m.cashLike && !m.prepaidUsed) spread('transfer', Infinity, { account: 'unknown', currency: m.inCur?.[0]?.currency || 'THB' });
   // 5. Остальное — наличные
   spread('cash', Infinity);
-  return out;
+  return markWays(out, row.id);
 }

@@ -39,7 +39,7 @@
     other_day: [trRu('↔ другим днём'), 'fin-ok'], typo: [trRu('≈ опечатка в номере?'), 'fin-less'], info: [trRu('ℹ не выручка'), 'fin-ok'], off_cash: [trRu('↗ не через кассу'), 'fin-ok'], no_report: [trRu('отчёта бухгалтера нет'), 'fin-ok']
   };
   // Деньги мимо кассы бухгалтера: счёт, на который пришёл перевод (server/src/moneyWays.js)
-  const WAY_ACCOUNT = { alexey: trRu('Счёт Алексея'), company: trRu('Счёт компании'), unknown: trRu('Перевод, кому — не указано') };
+  const WAY_ACCOUNT = { alexey: trRu('Счёт Алексея'), company: trRu('Счёт компании'), other: trRu('Получил другой человек'), unknown: trRu('Перевод, кому — не указано') };
   const J_BAD = new Set(['diff', 'only_group', 'only_acc', 'typo']);
   const RECON_SELF = {
     income_sum: (x) => `${trRu('Приход в отчёте не сходится: касса на начало + строки')} = ${x.expected}, ${trRu('в итоговой строке')} ${x.actual}.`,
@@ -78,6 +78,8 @@
     const rent = window.STAFF_FIN_RENT ? window.STAFF_FIN_RENT.create(ctx) : null;
     // «💼 Баланс и денежный поток» — владелец и админ (finbalance.js)
     const bal = window.STAFF_FIN_BALANCE ? window.STAFF_FIN_BALANCE.create(ctx) : null; // сам решает по роли при каждом показе
+    // «🏦 Счета» — владелец и админ; бухгалтеру — только приходы (finaccounts.js)
+    const acc = window.STAFF_FIN_ACCOUNTS ? window.STAFF_FIN_ACCOUNTS.create({ ...ctx, onSaved: () => { bal?.load(); loadNow(); } }) : null;
     // «📈 Инвесторы» — владелец и админ (investor.js)
     const inv = window.STAFF_INVESTOR ? window.STAFF_INVESTOR.finance(ctx) : null;
 
@@ -138,6 +140,7 @@
       daily?.load();
       rent?.load();
       bal?.load();
+      acc?.load();
       inv?.load();
       loadNow();
       loadAgentPay();
@@ -1714,7 +1717,7 @@
       // Сверху — всегда: 4 цифры, валюта в кассе, сверка с бухгалтером (у неё свой период)
       // 🎯 Цель — 0: неуверенность данных и «не нашли оплату» — владелец, админ и бухгалтер (решение 14.12)
       const unc = ctx.unc && ctx.seesUnc?.() ? ctx.unc.render('finance') : '';
-      const top = `${daily ? daily.render() : ''}${renderAgentPay()}${renderNow()}${bal ? bal.render() : ''}${inv ? inv.render() : ''}${unc}${renderVault()}${d ? renderDuplicates(d) : ''}${renderRecon()}
+      const top = `${daily ? daily.render() : ''}${renderAgentPay()}${renderNow()}${bal ? bal.render() : ''}${acc ? acc.render() : ''}${inv ? inv.render() : ''}${unc}${renderVault()}${d ? renderDuplicates(d) : ''}${renderRecon()}
         <h2 class="fin-rest__title">${trRu('Разделы за период')}</h2><div class="chips">${presets}</div>`;
       if (st.failed) return `<div class="fin">${top}<div class="empty">${esc(st.failed)}</div></div>`;
       if (!d) return `<div class="fin">${top}<div class="empty">${trRu('Загружаем…')}</div></div>`;
@@ -1748,6 +1751,7 @@
       if (daily && daily.onClick(event)) return true;
       if (rent && rent.onClick(event)) return true;
       if (bal && bal.onClick(event)) return true;
+      if (acc && acc.onClick(event)) return true;
       if (inv && inv.onClick(event)) return true;
       if (ctx.unc && ctx.unc.onClick(event)) return true;
       const preset = el.closest('[data-fin-preset]');
@@ -1899,6 +1903,7 @@
     function onChange(event) {
       if (daily && daily.onChange(event)) return true;
       if (rent && rent.onChange(event)) return true;
+      if (acc && acc.onChange(event)) return true;
       // Выплата агенту: фото чека — сжатое JPEG; поля формы — в черновик (переживут перерисовку)
       const apPhoto = event.target.closest?.('[data-fin-apphoto]');
       if (apPhoto) {
@@ -1936,6 +1941,7 @@
     function onSubmit(event) {
       if (rent && rent.onSubmit(event)) return true;
       if (bal && bal.onSubmit(event)) return true;
+      if (acc && acc.onSubmit(event)) return true;
       if (inv && inv.onSubmit(event)) return true;
       const apf = event.target.closest?.('[data-fin-ap]');
       if (apf) { event.preventDefault(); if (!st.apBusy) saveAgentPay(apf); return true; }
@@ -1948,7 +1954,7 @@
       return true;
     }
 
-    const onInput = (event) => Boolean(daily && daily.onInput(event));
+    const onInput = (event) => Boolean((daily && daily.onInput(event)) || (acc && acc.onInput(event)));
 
     return { load, tick, render, onClick, onChange, onSubmit, onInput };
   }

@@ -4967,6 +4967,25 @@ body.gm-incity .as-dockbar { display: none; }
 .fin-bal__flow .fin-bal__hl { background: color-mix(in srgb, var(--brand) 8%, transparent); }
 .fin-bal__sum th, .fin-bal__sum td { font-weight: 700; }
 .fin-bal__frow.is-open th button.link { color: var(--brand); }
+
+/* 🏦 Счета */
+.fin-acc__tiles { margin: 8px 0 12px; }
+.fin-acc__tiles .stat__value { font-size: 20px; overflow-wrap: anywhere; }
+.fin-acc__none { font-size: 15px; font-weight: 600; color: var(--muted); }
+.fin-acc__phrase { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 4px; }
+.fin-acc__phrase .search { flex: 1 1 260px; min-width: 0; }
+.fin-acc__acts { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0; }
+.fin-acc__form { border: 1px solid var(--line); border-radius: 12px; padding: 12px; margin: 8px 0 12px; }
+.fin-acc__fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 10px; margin: 10px 0; }
+.fin-acc__fields .field { min-width: 0; margin: 0; }
+.fin-acc__fields .search { width: 100%; min-width: 0; }
+.fin-acc__list { margin: 8px 0 0; border-top: 1px solid var(--line); padding: 8px 0 0; }
+.fin-acc__list > summary { cursor: pointer; padding: 4px 0; }
+.fin-acc__list li { padding: 5px 0; border-bottom: 1px dashed var(--line); }
+.fin-acc__list li:last-child { border-bottom: 0; }
+.fin-acc__right { display: inline-flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 6px 10px; margin-left: auto; }
+.fin-acc__right b { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.fin-acc__pick { width: auto; max-width: 190px; min-height: 36px; padding: 4px 8px; font-size: 13px; }
 /* Плитки владельца и админа вместо двух касс (кратко, как в Telegram) */
 .fin-tile--link { border: 0; font: inherit; color: inherit; text-align: left; cursor: pointer; }
 .fin-tile--link:hover .stat__label { color: var(--brand); }

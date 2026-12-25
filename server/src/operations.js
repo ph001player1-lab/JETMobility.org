@@ -98,8 +98,8 @@ const REPLAY_MS = 10 * 60000;
 const SYSTEM = { email: 'system', name: 'Система' };
 
 const q = {
-  insert: db.raw.prepare(`INSERT INTO expenses (date, amount, currency, thb, category, plate, vehicle_id, method, vendor, note, by_email, by_name, created_at, op_id, staff_id, owner_money)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`),
+  insert: db.raw.prepare(`INSERT INTO expenses (date, amount, currency, thb, category, plate, vehicle_id, method, vendor, note, by_email, by_name, created_at, op_id, staff_id, owner_money, account)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`),
   markDone: db.raw.prepare('UPDATE op_drafts SET done_at = ?, staff_name = ? WHERE id = ?'),
   setReceipt: db.raw.prepare('UPDATE expenses SET receipt = ? WHERE id = ?'),
   byId: db.raw.prepare('SELECT * FROM expenses WHERE id = ?'),
@@ -924,7 +924,7 @@ export async function addExpense(e, staff, receipt = null) {
   const ownerMoney = Boolean(e.ownerMoney) && method === 'cash';
   const id = Number(q.insert.run(date, amount, currency, thb, category, vehicle?.plate || null, vehicle?.id || null, method,
     payee ? payee.name : (text(e.vendor, 80) || null), text(e.note, 300) || null, staff.email, staff.name || staff.email, new Date().toISOString(), currentOpId(),
-    payee ? payee.id : null, ownerMoney ? 1 : 0).lastInsertRowid);
+    payee ? payee.id : null, ownerMoney ? 1 : 0, method !== 'cash' && e.account ? String(e.account) : null).lastInsertRowid);
   if (receipt) {
     fs.mkdirSync(EXPENSES_DIR, { recursive: true });
     fs.writeFileSync(path.join(EXPENSES_DIR, `${id}.jpg`), receipt);
@@ -934,7 +934,8 @@ export async function addExpense(e, staff, receipt = null) {
   const ddmm = date === todayIso() ? null : `for ${date.slice(8, 10)}.${date.slice(5, 7)}`;
   const line = [`Expense: ${fmt} ${currency}`, CATEGORY_EN[category], payee ? payee.name : null, vehicle ? `${vehicle.clientModel || vehicleName(vehicle)} #${vehicle.plate}` : null, ddmm]
     .filter(Boolean).join(' — ') + ` (${method}${ownerMoney ? ', owner’s own money' : ''})`;
-  const wa = await postMoneyEvent([line, text(e.note, 200) || null, `[portal expense #${id} · ${staff.name || staff.email}]`].filter(Boolean).join('\n'), receipt ? [receipt] : []);
+  // Расход со счёта Алексея («🏦 Счета») — мимо кассы бухгалтера: в её группу не пишем
+  const wa = e.quiet ? { status: 'quiet' } : await postMoneyEvent([line, text(e.note, 200) || null, `[portal expense #${id} · ${staff.name || staff.email}]`].filter(Boolean).join('\n'), receipt ? [receipt] : []);
   if (vehicle && receipt) archivePhotos(vehicle, [{ buffer: receipt, caption: 'receipt' }], { kind: 'expense', ref: `${fmt} ${currency}`, staff });
   console.log(`Expense #${id}: ${fmt} ${currency} (${thb} THB) ${category}${payee ? ` to staff #${payee.id}` : ''}${vehicle ? ` #${vehicle.plate}` : ''} by ${staff.email}`);
   return { type: 'expense', id, thb, category, ...(payee ? { payee: payee.name } : {}), wa: wa.status };
@@ -1731,7 +1732,7 @@ export function portalExpensesBetween(fromMs, toMs) {
   return q.between.all(day(fromMs), day(toMs - 1)).map((r) => ({
     id: r.id, note: [r.vendor, r.note].filter(Boolean).join(' — '),
     at: Date.parse(`${r.date}T05:00:00Z`), thb: r.thb, category: r.category, plate: r.plate, method: r.method, by: r.by_name || r.by_email, email: r.by_email || null,
-    ownerMoney: Boolean(r.owner_money), text: [CATEGORY_RU[r.category], r.vendor, r.note].filter(Boolean).join(' — ')
+    ownerMoney: Boolean(r.owner_money), account: r.account || null, text: [CATEGORY_RU[r.category], r.vendor, r.note].filter(Boolean).join(' — ')
   })).filter((e) => e.at >= fromMs && e.at < toMs);
 }
 
