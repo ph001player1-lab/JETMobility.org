@@ -91,14 +91,21 @@ const nameOfContact = (s) => String(s || '').replace(/@\w+/g, ' ').replace(/\+?\
 export async function candidates(sinceMs, now = Date.now()) {
   const since = new Date(sinceMs).toISOString();
   let models = new Map();
-  try { models = new Map((await getFleet()).units.map((u) => [plateKey(u.plate), u.model])); } catch { models = new Map(); }
+  let types = new Map();
+  try {
+    const { units } = await getFleet();
+    models = new Map(units.map((u) => [plateKey(u.plate), u.model]));
+    // Машина или мото: по госномеру, без номера — по модели (отчёт о брони бывает без госномера)
+    types = new Map([...units.map((u) => [modelKey(u.model), u.type]), ...units.map((u) => [plateKey(u.plate), u.type])]);
+  } catch { models = new Map(); }
+  const typeOf = (plate, model) => types.get(plateKey(plate)) || types.get(modelKey(model)) || null;
   const out = [];
   for (const row of q.reports.all(since)) {
     if (String(row.text || '').includes('[portal ')) continue;
     const info = infoOfReport(row);
     const plate = info.plates[0] || '';
     out.push({ ref: info.ref, kind: info.kind === 'issue' ? 'rent' : 'booking', plate, model: info.model || models.get(plateKey(plate)) || '',
-      from: day(info.from), to: day(info.to), name: nameOfContact(info.contact), phone: tail9(info.contact) || '', nick: nickOf(info.contact),
+      type: typeOf(plate, info.model), from: day(info.from), to: day(info.to), name: nameOfContact(info.contact), phone: tail9(info.contact) || '', nick: nickOf(info.contact),
       at: row.ts, by: row.author_name || null, owner: null });
   }
   for (const e of q.events.all(since)) {
@@ -106,7 +113,7 @@ export async function candidates(sinceMs, now = Date.now()) {
     if (e.op_id) owner = Number(parse(q.opForm.get(e.op_id)?.form, {})?.requestId) || null;
     if (!owner && e.doc_id) owner = Number(parse(q.docData.get(e.doc_id)?.data, {})?.requestId) || null;
     out.push({ ref: `portal:${e.id}`, kind: e.kind === 'rent' ? 'rent' : 'booking', plate: e.plate || e.plate_key || '', model: models.get(plateKey(e.plate || e.plate_key)) || '',
-      from: day(e.date_from), to: day(e.date_to), name: String(e.client_name || '').trim().slice(0, 80), phone: tail9(e.client_phone) || '', nick: nickOf(e.client_name),
+      type: typeOf(e.plate || e.plate_key, ''), from: day(e.date_from), to: day(e.date_to), name: String(e.client_name || '').trim().slice(0, 80), phone: tail9(e.client_phone) || '', nick: nickOf(e.client_name),
       at: e.at, by: e.by_name || null, owner });
   }
   return out.filter((c) => Date.parse(c.at) <= now).sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
@@ -146,6 +153,42 @@ export function matchOf(c, r) {
   // Имя — только если телефоны не противоречат (у обоих есть и разные — другой человек)
   if (c.phone && phones.length) return null;
   return c.name && sameName(c.name, r.client_name) ? 'name' : null;
+}
+
+/* ---------------------------------- Какой из заявок клиента подходит сделка */
+
+/** Машина или мото: 'car' | 'bike' | null (вопрос без модели). Скутер и мотоцикл — одно и то же */
+export const wheels = (type) => (!type ? null : type === 'car' ? 'car' : 'bike');
+
+/**
+ * Те же даты: дни пересекаются и начало не дальше 3 дней (клиент сдвинул выдачу или взял на день позже).
+ * null — у заявки или сделки дат нет
+ */
+export function sameTrip(c, r) {
+  const rf = day(r.date_from);
+  if (!rf || !c.from) return null;
+  const rt = day(r.date_to) || rf;
+  return rf <= (c.to || c.from) && rt >= c.from && Math.abs(Date.parse(rf) - Date.parse(c.from)) <= 3 * DAY_MS;
+}
+
+// «Xmax300» = «XMAX 300»: слова модели, буквы отдельно от цифр
+const modelWords = (m) => modelKey(m).replace(/([a-zа-яё])(\d)/gi, '$1 $2').replace(/[^\p{L}\p{N}]+/gu, ' ').trim().split(' ').filter(Boolean);
+function likeModel(a, b) {
+  const x = modelWords(a);
+  const y = modelWords(b);
+  const [short, long] = x.length <= y.length ? [x, y] : [y, x];
+  return short.length >= 2 && short.every((w) => long.includes(w));
+}
+
+/**
+ * Насколько бронь или аренда клиента подходит именно этой его заявке (когда заявок несколько):
+ * те же даты важнее модели, модель — важнее «машина или мото». Другие даты — минус
+ */
+export function fitScore(c, r) {
+  const trip = sameTrip(c, r);
+  const a = wheels(c.type);
+  const b = wheels(r.vehicle_type);
+  return (trip ? 4 : trip === false ? -4 : 0) + (likeModel(c.model, r.model) ? 2 : 0) + (a && b ? (a === b ? 1 : -3) : 0);
 }
 
 const view = (l) => ({ ref: l.ref, kind: l.kind, plate: l.plate || '', vehicle: l.model || '', from: l.date_from, to: l.date_to, client: l.client || '', how: l.how || null, by: l.by_name || null, at: l.at });
@@ -300,7 +343,9 @@ export async function recheckRequest(requestId, now = Date.now()) {
     return { linked: view({ ...c, date_from: c.from, date_to: c.to, client: c.name, how, by_name: null, at: nowIso() }), how };
   };
   // Телефон или ник: последняя такая бронь или аренда (аренда главнее брони)
-  const sure = free.filter((c) => ['phone', 'nick'].includes(matchOf(c, r)));
+  // У клиента есть ещё заявка, и сделка подходит ей больше (другие даты, машина вместо мото) — не забираем
+  const hers = (c) => open.some((x) => x.id !== r.id && ['phone', 'nick'].includes(matchOf(c, x)) && fitScore(c, x) > fitScore(c, r));
+  const sure = free.filter((c) => ['phone', 'nick'].includes(matchOf(c, r)) && !hers(c));
   if (sure.length) {
     const best = sure.filter((c) => c.kind === 'rent').at(-1) || sure.at(-1);
     return pick(best, matchOf(best, r));
@@ -318,7 +363,9 @@ export async function recheckRequest(requestId, now = Date.now()) {
 let timer = null;
 export function startRequestLinks() {
   if (timer) return;
-  const run = () => scanRequestLinks().catch((err) => console.error('Request links scan failed:', err.message));
+  // Нашлась аренда — другие заявки клиента на те же даты объединяем с этой (clientRequests.js)
+  const run = () => scanRequestLinks().then(() => import('./clientRequests.js')).then((m) => m.mergeClientRequests())
+    .catch((err) => console.error('Request links scan failed:', err.message));
   setTimeout(run, 100 * 1000).unref();
   timer = setInterval(run, 2 * 60 * 1000);
   timer.unref();

@@ -22,6 +22,8 @@
  * решает менеджер (autoSend.js: там же лимит 5 в час и 15 в день). «Не пишите мне» — одно «больше не будем» и тишина.
  * Клиент написал после такого архива — заявка снова «В работе», ведущему push.
  * Даты прошли, брони нет (Аналитик проверил ещё раз) — тихо в архив с пометкой.
+ * У клиента после этой заявки была бронь или аренда, пусть и по другой его заявке (clientRequests.js, решение
+ * 25.12) — не спрашиваем и «не ответил» не ставим; аренда на те же даты — заявки объединяет Аналитик.
  *
  * Кому НЕ пишем: агентам, B2B, сотрудникам; заявкам без переписки (только телефон с сайта — первыми с
  * номера компании не пишем, CLAUDE.md); заявкам с «📱 Ведут с личного номера»; когда разговор держит
@@ -46,6 +48,7 @@ import { guardStops } from './botGuard.js';
 import { directOf, setDirect } from './requestDirect.js';
 import { lightDeals, notClient } from './requestDeals.js';
 import { recheckRequest } from './requestLinks.js';
+import { clientContext, dealAfter, mergeClientRequests } from './clientRequests.js';
 import { offerChoices, clearChoicesOf } from './channels/wabot.js';
 import { allowedPhone, reminderSettings } from './botReminders.js';
 import { pushFollowup } from './push.js';
@@ -166,9 +169,10 @@ function archiveSilent(r, chat, now) {
 }
 
 /** Даты прошли, брони нет: Аналитик проверил ещё раз — тихо в архив */
-async function closePassed(r, now) {
+async function closePassed(r, ctx, now) {
   const found = await recheckRequest(r.id, now).catch(() => ({ linked: null }));
-  if (found.linked) return false;
+  // Бронь на эти даты есть у другой заявки клиента — это не отказ
+  if (found.linked || dealAfter(r, ctx)?.trip) return false;
   setStage(r.id, 'lost', 'other', '🤖 даты прошли, брони нет', now);
   q.archive.run(iso(now), ARCHIVED_DATES, r.id);
   note(r.id, 'fu_dates', r.date_from || null, now);
@@ -186,8 +190,10 @@ export async function followupTick(now = Date.now(), { force = false } = {}) {
   if (running || !reminderSettings().followup) return out;
   running = true;
   try {
+    await mergeClientRequests(now);
     const list = db.listActiveRequests().filter(forClient);
     if (!list.length) return out;
+    const ctx = await clientContext(now);
     const deals = lightDeals(list, now);
     const hour = bkkHour(now);
     const open = force || (hour >= FROM_HOUR && hour < TO_HOUR);
@@ -200,12 +206,12 @@ export async function followupTick(now = Date.now(), { force = false } = {}) {
       const moved = movedAt(r, chat, notes);
       // Даты прошли, а брони нет — заявка больше не нужна (и сутки по ней тихо)
       if (r.date_from && r.date_from < today && now - moved >= QUIET_MS) {
-        if (await closePassed(r, now)) out.passed += 1;
+        if (await closePassed(r, ctx, now)) out.passed += 1;
         continue;
       }
       if (directOf(r.id)) continue;
       let step = nextStep(notes, moved, now, { single: chat?.channel === 'whatsapp' });
-      if (!step) continue;
+      if (!step || dealAfter(r, ctx)) continue;
       // WhatsApp: другой вопрос бота («вариант заняли», «ещё выбираете?») остался без ответа — второй раз не пишем
       const silent = step === 'ask1' ? unanswered(chat) : null;
       if (silent) {
@@ -375,8 +381,10 @@ export async function followupText(chat, text) {
     if (TOOK.test(v)) {
       clearChoicesOf(chat.key, 'fu');
       const found = await recheckRequest(r.id, now).catch(() => ({ linked: null }));
-      note(r.id, 'fu_took', `${v.slice(0, 200)}${found.linked ? ` → ${found.linked.ref}` : ''}`, now);
-      if (!found.linked) {
+      // Его бронь или аренда может быть у другой его заявки — тогда группу не спрашиваем
+      const deal = found.linked || dealAfter(r, await clientContext(now));
+      note(r.id, 'fu_took', `${v.slice(0, 200)}${deal ? ` → ${deal.ref}` : ''}`, now);
+      if (!deal) {
         const line = g('fu.took', { id: r.id, text: v.slice(0, 160) });
         await noteInWaGroup(r, line).catch((err) => console.error(`Follow-up: WhatsApp group note #${r.id} failed:`, err.message));
         await noteInTgGroup(r, line).catch((err) => console.error(`Follow-up: Telegram group note #${r.id} failed:`, err.message));

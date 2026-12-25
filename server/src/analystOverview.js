@@ -61,7 +61,7 @@ const TEXTS = {
     'w.ovSwap': '{car}: брони поменялись машинами — бронь {x} перенесена на {to}, как в Автопрокате', 'w.ovTo': '{car}: бронь {x} перенесена на {to} по ответу в группе', 'w.ovDropped': '{car}: бронь {x} отменена — клиент отменил (ответ в группе)', 'w.ovNoShow': '{car}: бронь {x} снята — клиент не пришёл',
     'w.bookMove': '{car}: бронь перенесена на {x}', 'w.bookPortal': '{car}: бронь {x} — даты верные', 'w.bookCancel': '{car}: бронь {x} снята — клиент отменил',
     from: 'с {x}', until: 'до {x}',
-    'w.link': 'бронь {car} → заявка #{req}', 'w.linkNone': 'бронь {car} — к какой заявке?', 'w.merge': 'объединить заявки {list} в #{main}',
+    'w.link': 'бронь {car} → заявка #{req}', 'w.linkNone': 'бронь {car} — к какой заявке?', 'w.merge': 'объединить заявки {list} в #{main}', 'w.merged': 'заявки {list} → #{main}, одна аренда',
     'w.field': '{car}: {field} = {value}', 'w.fieldAsk': '{car}: какое значение {field}?',
     'w.pay': 'деньги {what} → аренда {car}', 'w.payAsk': 'деньги {what} — к какой аренде?', 'w.expense': 'расход {what} → {car}', 'w.expenseAsk': 'расход {what} — на какую машину?',
     'w.invpay': 'выплата инвестору {what} → {name}', 'w.invpayAsk': 'выплата инвестору {what} — кому?',
@@ -132,7 +132,7 @@ const TEXTS = {
     'w.ovSwap': '{car}: the bookings swapped vehicles — booking {x} moved to {to}, as in Avtoprokat', 'w.ovTo': '{car}: booking {x} moved to {to} by the answer in the group', 'w.ovDropped': '{car}: booking {x} cancelled — the client cancelled (answer in the group)', 'w.ovNoShow': '{car}: booking {x} removed — the client did not come',
     'w.bookMove': '{car}: booking moved to {x}', 'w.bookPortal': '{car}: booking {x} — the dates are right', 'w.bookCancel': '{car}: booking {x} removed — the client cancelled',
     from: 'since {x}', until: 'until {x}',
-    'w.link': 'booking {car} → request #{req}', 'w.linkNone': 'booking {car} — which request?', 'w.merge': 'merge requests {list} into #{main}',
+    'w.link': 'booking {car} → request #{req}', 'w.linkNone': 'booking {car} — which request?', 'w.merge': 'merge requests {list} into #{main}', 'w.merged': 'requests {list} → #{main}, one rental',
     'w.field': '{car}: {field} = {value}', 'w.fieldAsk': '{car}: which {field}?',
     'w.pay': 'money {what} → rental {car}', 'w.payAsk': 'money {what} — which rental?', 'w.expense': 'expense {what} → {car}', 'w.expenseAsk': 'expense {what} — which vehicle?',
     'w.invpay': 'payout to investor {what} → {name}', 'w.invpayAsk': 'payout to an investor {what} — to whom?',
@@ -203,7 +203,7 @@ const TEXTS = {
     'w.ovSwap': '{car}: การจองสลับรถกัน — การจอง {x} ย้ายไป {to} ตาม Avtoprokat', 'w.ovTo': '{car}: ย้ายการจอง {x} ไป {to} ตามคำตอบในกลุ่ม', 'w.ovDropped': '{car}: ยกเลิกการจอง {x} — ลูกค้ายกเลิก (คำตอบในกลุ่ม)', 'w.ovNoShow': '{car}: ยกเลิกการจอง {x} — ลูกค้าไม่มา',
     'w.bookMove': '{car}: ย้ายการจองเป็น {x}', 'w.bookPortal': '{car}: การจอง {x} — วันที่ถูกต้อง', 'w.bookCancel': '{car}: ยกเลิกการจอง {x} — ลูกค้ายกเลิก',
     from: 'ตั้งแต่ {x}', until: 'ถึง {x}',
-    'w.link': 'การจอง {car} → คำขอ #{req}', 'w.linkNone': 'การจอง {car} — คำขอไหน?', 'w.merge': 'รวมคำขอ {list} เข้า #{main}',
+    'w.link': 'การจอง {car} → คำขอ #{req}', 'w.linkNone': 'การจอง {car} — คำขอไหน?', 'w.merge': 'รวมคำขอ {list} เข้า #{main}', 'w.merged': 'คำขอ {list} → #{main} การเช่าเดียวกัน',
     'w.field': '{car}: {field} = {value}', 'w.fieldAsk': '{car}: {field} ค่าไหน?',
     'w.pay': 'เงิน {what} → การเช่า {car}', 'w.payAsk': 'เงิน {what} — การเช่าไหน?', 'w.expense': 'ค่าใช้จ่าย {what} → {car}', 'w.expenseAsk': 'ค่าใช้จ่าย {what} — รถคันไหน?',
     'w.invpay': 'จ่ายให้นักลงทุน {what} → {name}', 'w.invpayAsk': 'จ่ายให้นักลงทุน {what} — ให้ใคร?',
@@ -382,6 +382,7 @@ function actionWhat(kind, d, tx) {
   if (kind === 'status' && d.mode === 'rent_nodate') return tx.t('w.rentUntil', { car: carOf(d), date: d.wsUntil ? `${d.wsUntil.slice(8, 10)}.${d.wsUntil.slice(5, 7)}.${d.wsUntil.slice(0, 4)}` : '—' });
   if (kind === 'status') return d.mode === 'service_done' ? tx.t(d.why === 'rent' ? 'w.svcDoneRent' : 'w.svcDone', { car: carOf(d), at: tx.at(d.msgAt) }) : tx.t('w.portal', { car: carOf(d) });
   if (kind === 'link') return tx.t('w.link', { car: carOf(d.c || {}), req: d.requestId });
+  if (kind === 'merge') return tx.t('w.merged', { list: (d.requests || []).map((r) => `#${r.id}`).join(', '), main: d.mainId });
   if (kind === 'field') return tx.t('w.field', { car: carOf(d), field: tx.field(d.field), value: valueOf(d.field, d.value) });
   if (kind === 'pay') return tx.t('w.pay', { what: moneyWhat('pay', d), car: carOf(d.rental || {}) });
   if (kind === 'expense') return tx.t('w.expense', { what: moneyWhat('expense', d), car: carOf(d) });

@@ -151,6 +151,12 @@ function goneOf(l, ctx) {
   return null;
 }
 
+/** Бронь по ссылке ({ kind, ref, plate }) отменили или удалили? Проверка для списка сделок (clientRequests.js) */
+export function cancelledDeal(now = Date.now()) {
+  const ctx = { gone: goneRefs(now) };
+  return (c) => Boolean(goneOf(c, ctx));
+}
+
 /* ------------------------------------------- Ведущий взял заявку и молчит */
 
 export const SILENT_MIN = 60;          // ведущему — через 1 рабочий час (10:00–19:00)

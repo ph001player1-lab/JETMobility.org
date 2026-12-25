@@ -48,6 +48,10 @@ const q = {
   handover: db.raw.prepare('UPDATE requests SET handover = COALESCE(?, handover), handover_time = COALESCE(?, handover_time) WHERE id = ?'),
   moveNotes: db.raw.prepare('UPDATE request_notes SET request_id = ? WHERE request_id = ?'),
   mergedInto: db.raw.prepare('UPDATE requests SET merged_into = ?, archived_at = ?, archived_by = ? WHERE id = ?'),
+  split: db.raw.prepare('UPDATE requests SET merged_into = NULL, archived_at = ?, archived_by = ? WHERE id = ?'),
+  noteIds: db.raw.prepare('SELECT id FROM request_notes WHERE request_id = ?'),
+  noteBack: db.raw.prepare('UPDATE request_notes SET request_id = ? WHERE id = ? AND request_id = ?'),
+  takeOver: db.raw.prepare("UPDATE requests SET status = 'taken', taken_by_id = ?, taken_by_name = ?, taken_at = ? WHERE id = ? AND status = 'new'"),
   fill: db.raw.prepare(`UPDATE requests SET
       kind = CASE WHEN kind = 'question' AND ? IS NULL AND ? IS NOT NULL THEN NULL ELSE kind END,
       vehicle_type = COALESCE(vehicle_type, ?), date_from = COALESCE(date_from, ?), date_to = COALESCE(date_to, ?),
@@ -66,6 +70,10 @@ const q = {
   // Клиент ответил боту, к какому времени привезти: время — первым, условия доставки с сайта — после
   siteTime: db.raw.prepare("UPDATE requests SET handover = COALESCE(handover, 'delivery'), handover_time = ? WHERE id = ?")
 };
+
+// Что объединение меняет в главной заявке — чтобы «↩ Отменить» вернуло как было
+const UNDO_COLS = ['kind', 'vehicle_type', 'date_from', 'date_to', 'model', 'estimate_thb', 'free_units', 'client_phone', 'client_username',
+  'heard_from', 'source_ref', 'comment', 'handover', 'handover_time', 'client_stay', 'status', 'taken_by_id', 'taken_by_name', 'taken_at'];
 
 export class MergeError extends Error {
   constructor(code) { super(code); this.code = code; }
@@ -355,8 +363,11 @@ export async function mergeCandidates(id) {
  * Присоединить заявку otherId к mainId: пустые поля главной — из дубля, комментарии
  * переезжают, дубль — в архив «объединена в #main». У дубля бронь или договор — нельзя
  * (тогда главной надо выбрать его).
+ * auto — Аналитик объединил сам после найденной аренды (clientRequests.js): в группы не пишем, карточки
+ * Telegram обновляем молча; главную никто не брал, а дубль взяли — ведущий переходит к главной.
+ * onUndo получает снимок для «↩ Отменить» (unmergeRequest)
  */
-export async function mergeRequests(mainId, otherId, staff) {
+export async function mergeRequests(mainId, otherId, staff, { auto = false, onUndo = null } = {}) {
   const main = db.getRequest(Number(mainId));
   const other = db.getRequest(Number(otherId));
   if (!main || !other || main.channel === 'test' || other.channel === 'test') throw new MergeError('not_found');
@@ -367,8 +378,10 @@ export async function mergeRequests(mainId, otherId, staff) {
 
   const otherBooking = other.kind !== 'question' && (other.model || other.date_from);
   const comment = [main.comment, other.comment && other.comment !== main.comment ? `#${other.id}: ${other.comment}` : null].filter(Boolean).join('\n') || null;
+  const moved = onUndo ? q.noteIds.all(other.id).map((n) => n.id) : [];
   db.raw.exec('BEGIN');
   try {
+    if (auto && main.status === 'new' && other.status === 'taken') q.takeOver.run(other.taken_by_id, other.taken_by_name, other.taken_at, main.id);
     q.fill.run(main.model || main.date_from ? main.model || 'x' : null, otherBooking ? 1 : null,
       other.vehicle_type, other.date_from, other.date_to, other.model, other.estimate_thb, other.free_units,
       other.client_phone, other.client_username, other.heard_from, other.source_ref, comment, other.handover, other.handover_time, other.client_stay, main.id);
@@ -384,10 +397,45 @@ export async function mergeRequests(mainId, otherId, staff) {
   }
   console.log(`Request #${other.id} merged into #${main.id} by ${staff.email || staff.name}`);
   const fresh = db.getRequest(main.id);
+  if (onUndo) {
+    const pick = (r) => Object.fromEntries(UNDO_COLS.map((k) => [k, r[k] ?? null]));
+    onUndo({ mainId: main.id, otherId: other.id, before: pick(main), after: pick(fresh), notes: moved, archivedAt: other.archived_at, archivedBy: other.archived_by });
+  }
+  if (auto) {
+    for (const r of [db.getRequest(other.id), fresh]) await refreshStaffMessage(r).catch((err) => console.error(`Request #${r.id}: Telegram card refresh failed:`, err.message));
+    return fresh;
+  }
   const by = String(staff.name || staff.email || '').slice(0, 80);
   await announce(db.getRequest(other.id), g('merge.otherGroup', { id: other.id, mainId: main.id, name: by }), { withCard: false });
   await announce(fresh, g('merge.mainGroup', { id: main.id, otherId: other.id, name: by }));
   return fresh;
+}
+
+/**
+ * Разъединить (отмена объединения Аналитика): дубль снова отдельной заявкой — как был (открыт или в архиве),
+ * его записи — обратно к нему; поля главной — прежние, если их с тех пор не меняли
+ */
+export function unmergeRequest(undo, staff) {
+  const other = db.getRequest(Number(undo?.otherId));
+  const main = db.getRequest(Number(undo?.mainId));
+  if (!main || !other || Number(other.merged_into) !== main.id) return false;
+  db.raw.exec('BEGIN');
+  try {
+    q.split.run(undo.archivedAt || null, undo.archivedBy || null, other.id);
+    for (const id of undo.notes || []) q.noteBack.run(other.id, Number(id), main.id);
+    for (const k of UNDO_COLS) {
+      const [was, set] = [undo.before?.[k] ?? null, undo.after?.[k] ?? null];
+      if (was !== set && (main[k] ?? null) === set) db.raw.prepare(`UPDATE requests SET ${k} = ? WHERE id = ?`).run(was, main.id);
+    }
+    addNote(main.id, staff, 'merge', g('merge.splitMain', { id: other.id }));
+    addNote(other.id, staff, 'merge', g('merge.splitOther', { id: main.id }));
+    db.raw.exec('COMMIT');
+  } catch (err) {
+    db.raw.exec('ROLLBACK');
+    throw err;
+  }
+  console.log(`Request #${other.id} split from #${main.id} by ${staff.email || staff.name}`);
+  return true;
 }
 
 export { BOT as _BOT };

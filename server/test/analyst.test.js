@@ -116,6 +116,18 @@ test('две заявки подходят к одной брони — гипо
   await assert.rejects(an.decideHypothesis(h.id, String(a), admin), /already_decided/);
 });
 
+test('две заявки одного клиента: аренда — к той, что подходит по модели, а не к последней; «Объединить?» не спрашивает', async () => {
+  reset();
+  const who = { clientName: 'Test Egor', clientPhone: '+66 81 333 0055' };
+  const first = request({ ...who, model: 'MG HS', vehicleType: 'car', dateFrom: '2026-12-12', dateTo: '2026-12-15' });
+  const last = request({ ...who, model: 'Honda Forza 300', vehicleType: 'scooter', dateFrom: '2026-12-12', dateTo: '2026-12-15' });
+  const msg = report(RENT('MG HS', '9718', '12.12.26', '15.12.26', '+66 81 333 0055'));
+  await an.scanAnalyst(now);
+  assert.equal(linkOf(first)?.ref, `group:${msg}`);
+  assert.equal(linkOf(last), null);
+  assert.equal(db.raw.prepare("SELECT COUNT(*) AS n FROM analyst_hypotheses WHERE kind = 'merge'").get().n, 0);
+});
+
 test('порог выше уверенности правила — не делает сам, а спрашивает', async () => {
   reset();
   db.setSetting('analyst.threshold', '96');

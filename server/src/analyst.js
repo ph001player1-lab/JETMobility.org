@@ -42,7 +42,8 @@ import { HttpError, sendJson, readJson } from './http.js';
 import { isOwnerOrAdmin } from './opPerms.js';
 import { aiBotSettings } from './itSettings.js';
 import { aiRolePerms, AI_ANALYST_ROLE } from './access.js';
-import { allCandidates, scanSince, matchOf, modelKey, linkRequest, unlinkRequest, linkState, allLinks, openRequests } from './requestLinks.js';
+import { allCandidates, scanSince, matchOf, modelKey, linkRequest, unlinkRequest, linkState, allLinks, openRequests, sameTrip, fitScore, wheels } from './requestLinks.js';
+import { unmergeRequest } from './requestMerge.js';
 import { getPortalSnapshot, portalSnapshotNow, invalidateFleet, plateKey } from './fleet.js';
 import { addCheck, lastCheckOf, checksAfter, removeCheck, getEvent, setEventWa, statusChangeText } from './vehicleStatus.js';
 import { postFleetEvent } from './wabot.js';
@@ -101,7 +102,7 @@ const DEMOTE = 15;
 
 // Базовая уверенность правил (без поправки на точность)
 export const RULES = {
-  link_model_dates: 95, link_plate_dates: 96, link_name_plus: 94, link_latest: 93,
+  link_model_dates: 95, link_plate_dates: 96, link_name_plus: 94, link_latest: 93, merge_rent: 95,
   group_over_ws: 93, portal_over_ws: 92,
   fill_vin: 95, fill_color: 93, fill_mileage: 95, fill_year: 92,
   ...STATUS_RULES,
@@ -118,7 +119,7 @@ export const RULES = {
   // Бронь отменена или перенесена по ответу сотрудника на вопрос Аналитика (analystBookingAnswer.js)
   book_answer: 95
 };
-const TASK_OF_RULE = (rule) => (rule.startsWith('link_') || rule === 'agent_detect' ? 'links'
+const TASK_OF_RULE = (rule) => (rule.startsWith('link_') || rule === 'merge_rent' || rule === 'agent_detect' ? 'links'
   : rule in MONEY_RULES || rule === 'cash_msg' ? 'money'
     : rule.endsWith('_over_ws') || rule in STATUS_RULES || rule in OBS_RULES || rule in ACT_RULES || rule in DATE_RULES || rule === 'ws_import' || rule === 'book_answer' ? 'status' : 'fields');
 
@@ -277,18 +278,22 @@ async function linkProposals(now, out, hyps) {
     byRef.get(p.c.ref).push(p);
   }
 
-  // 1) Тот же телефон или ник у нескольких заявок одного клиента — к последней, остальные — «объединить?»
+  // 1) Тот же телефон или ник у нескольких заявок одного клиента — к той, что подходит по датам и модели
+  //    (одинаково подходят — к последней). Аренда: остальные на те же даты объединит clientRequests.js; бронь — «объединить?»
   for (const [ref, ps] of byRef) {
     const sure = ps.filter((p) => p.who === 'phone' || p.who === 'nick');
     if (sure.length < 2) continue;
     const phones = new Set(sure.map((p) => tail9(p.r.client_phone) || p.r.client_username || p.r.client_chat_id));
     if (phones.size !== 1) continue;
-    const latest = sure.reduce((a, b) => (b.r.id > a.r.id ? b : a));
+    const latest = sure.reduce((a, b) => ((fitScore(b.c, b.r) - fitScore(a.c, a.r) || b.r.id - a.r.id) > 0 ? b : a));
     out.push(linkProp('link_latest', latest, RULES.link_latest));
-    const others = sure.filter((p) => p !== latest).map((p) => p.r.id).sort((a, b) => a - b);
-    hyps.push({ key: `merge:${latest.r.id}:${others.join(',')}`, rule: 'link_latest', kind: 'merge', target: `req:${latest.r.id}`,
-      data: { mainId: latest.r.id, others, name: latest.r.client_name || '', requests: sure.map((p) => reqBrief(p.r)) }, confidence: 70 });
     byRef.delete(ref);
+    // Заявка на другие даты или машина вместо мото — это другая аренда, про неё не спрашиваем
+    const twins = sure.filter((p) => p !== latest && sameTrip(p.c, p.r) !== false && !(wheels(p.r.vehicle_type) && wheels(p.c.type) && wheels(p.r.vehicle_type) !== wheels(p.c.type)));
+    const others = twins.map((p) => p.r.id).sort((a, b) => a - b);
+    if (!others.length || (latest.c.kind === 'rent' && mayMerge())) continue;
+    hyps.push({ key: `merge:${latest.r.id}:${others.join(',')}`, rule: 'link_latest', kind: 'merge', target: `req:${latest.r.id}`,
+      data: { mainId: latest.r.id, others, name: latest.r.client_name || '', requests: [latest, ...twins].map((p) => reqBrief(p.r)) }, confidence: 70 });
   }
 
   // 2) Без телефона и ника: модель, даты, госномер, имя
@@ -595,6 +600,27 @@ export function recordBookingAnswer(questionId, data) {
     confidenceOf('book_answer'), 'applied');
 }
 
+/** Аналитик сейчас объединяет заявки сам: включён, не пробный режим, задача «привязки» и правило не часто поправляют */
+export const mayMerge = () => analystOn() && !isDry() && analystTasks().links && confidenceOf('merge_rent') >= threshold();
+
+const mergeKey = (mainId, otherId) => `clientmerge:${mainId}:${otherId}`;
+/** Эти заявки уже объединяли (и разъединили) или на «Объединить?» ответили «нет» — сам больше не объединяет */
+export function mergeSeen(mainId, otherId) {
+  if (q.actionByKey.get(mergeKey(mainId, otherId)) || q.actionByKey.get(mergeKey(otherId, mainId))) return true;
+  return [mainId, otherId].some((id) => q.hypsOfTarget.all('merge', `req:${id}`).some((h) => {
+    const d = parse(h.data, {});
+    const ids = [d.mainId, ...(d.others || [])].map(Number);
+    return h.state === 'no' && ids.includes(Number(mainId)) && ids.includes(Number(otherId));
+  }));
+}
+
+/** Нашлась аренда — заявку клиента на те же даты объединил с той, у которой аренда (clientRequests.js) */
+export function recordMerge({ main, other, rent, undo }) {
+  return saveAction({ key: mergeKey(main.id, other.id), rule: 'merge_rent', kind: 'merge', target: `req:${main.id}`,
+    data: { mainId: main.id, others: [other.id], name: main.client_name || other.client_name || '', requests: [reqBrief(other)], c: brief(rent), undo } },
+  confidenceOf('merge_rent'), 'applied');
+}
+
 /** Отменить своё действие (владелец, админ). Сам больше не повторит: ссылка помечена «нет», ключ занят */
 export function undoAction(id, staff) {
   const a = q.action.get(Number(id) || 0);
@@ -603,6 +629,7 @@ export function undoAction(id, staff) {
   const d = parse(a.data, {});
   const by = { email: staff.email, name: staff.name || staff.email };
   if (a.kind === 'link') unlinkRequest(d.requestId, d.ref, by);
+  else if (a.kind === 'merge') { if (!unmergeRequest(d.undo, staff)) throw new HttpError(409, 'not_applied'); }
   else if (a.kind === 'status') {
     if (isBookingMode(d)) undoBooking(d, staff);
     if (d.eventId || d.logId) undoEndService(d, staff);
@@ -935,6 +962,9 @@ export async function recheckAnalyst(now = Date.now()) {
     } else if (a.kind === 'link') {
       if (linkState(d.requestId, d.ref) === 'no') verdict = 'wrong';
       else if (age > LINK_OK_MS) verdict = 'ok';
+    } else if (a.kind === 'merge') {
+      // Объединение не отменили за 3 дня — подтвердилось («↩ Отменить» сам ставит «ошибся»)
+      if (age > LINK_OK_MS) verdict = 'ok';
     } else if (a.kind === 'status' && isBookingMode(d)) {
       // Даты брони: человек не отменил за неделю — подтвердилось
       if (age > FIELD_OK_MS) verdict = 'ok';

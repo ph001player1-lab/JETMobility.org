@@ -697,9 +697,20 @@ const zero = () => ({ visits: 0, refVisits: 0, views: 0, visitors: 0, dialogs: 0
 
 /**
  * Без ответа: заявку никто не взял. «Ждёт ответа» — ещё в работе; «потеряли» — так и ушла
- * в архив без ответа (даты прошли, клиента упустили)
+ * в архив без ответа (даты прошли, клиента упустили). saved — заявки из архива, где клиента не потеряли
+ * (savedOf): взял технику, отказался сам или ему ответили в другой его заявке
  */
-export const answerState = (r) => (r.status !== 'new' ? 'answered' : r.archived_at ? 'lost' : 'waiting');
+export const answerState = (r, saved = null) => (r.status !== 'new' || saved?.has(r.id) ? 'answered' : r.archived_at ? 'lost' : 'waiting');
+
+/** Какие заявки, ушедшие в архив без ответа, — не потеря (clientRequests.js → notLost) */
+async function savedOf(rows, now) {
+  const ids = rows.filter((r) => answerState(r) === 'lost').map((r) => r.id);
+  if (!ids.length) return null;
+  try { return await (await import('./clientRequests.js')).notLost(ids, now); } catch (err) {
+    console.error('Marketing: client requests failed:', err.message);
+    return null;
+  }
+}
 
 /**
  * Просмотры сайтов по дням: подробная статистика (только открытые страницы, без
@@ -766,11 +777,12 @@ export async function marketingReport(period = 'month', now = Date.now()) {
   const unattributed = { leads: 0, answers: {} };
   // Заявки без ответа за период — номерами, для «Заданий» (нажатием — карточка или переписка)
   const queue = { waiting: [], lost: [] };
+  const saved = await savedOf(requests, now);
   for (const r of requests) {
     const at = Date.parse(r.created_at);
     const s = attribute(r, byCode, byHost);
     const o = outcomes.get(r.id) || { booked: false, paid: false, revenue: 0 };
-    const state = answerState(r);
+    const state = answerState(r, saved);
     if (state !== 'answered' && at >= range.from && at <= range.to) queue[state].push({ id: r.id, sourceId: s ? s.id : null });
     if (!s) {
       if (at >= range.from && at <= range.to) {
@@ -793,7 +805,7 @@ export async function marketingReport(period = 'month', now = Date.now()) {
     }
     if (at >= today.from) x.today.leads++;
     if (at >= month.from) { x.month.leads++; x.month.revenue += o.revenue; if (o.paid) x.month.paid++; }
-    if (at >= now - 7 * DAY_MS) { x.week.leads++; if (r.status !== 'new') x.week.answered++; }
+    if (at >= now - 7 * DAY_MS) { x.week.leads++; if (state === 'answered') x.week.answered++; }
     if (o.paid && at >= now - 90 * DAY_MS) x.sales90++;
   }
   // Посетители: переходы по реферальным ссылкам; у сайтов — ещё люди на сайте
@@ -897,7 +909,13 @@ function kokonBlock(range, out) {
 /* ------------------------------------------------- Подробности по блокам */
 
 const STATUS = { new: 'ждёт ответа', taken: 'взята в работу', declined: 'отклонена' };
-const statusText = (r) => (answerState(r) === 'lost' ? 'без ответа, ушла в архив' : STATUS[r.status] || r.status);
+const SAVED = { rent: 'взял в аренду', no: 'клиент отказался', answered: 'ответили в' };
+/** Статус словами; statusReq — номер другой заявки клиента («ответили в #44») */
+function statusOf(r, saved) {
+  const s = saved?.get(r.id);
+  if (s) return { status: SAVED[s.how], statusReq: s.req || null };
+  return { status: answerState(r) === 'lost' ? 'без ответа, ушла в архив' : STATUS[r.status] || r.status, statusReq: null };
+}
 
 /**
  * Подробности для верхних блоков вкладки: visits — переходы и сайты;
@@ -940,13 +958,15 @@ export async function marketingDetails(metric, period = 'month', now = Date.now(
   try {
     outcomes = await requestOutcomes(now);
   } catch { /* без CRM — без продаж */ }
-  const rows = leadRows(q.requestsFull.all(new Date(range.from).toISOString(), new Date(range.to).toISOString())).map((r) => {
+  const found = leadRows(q.requestsFull.all(new Date(range.from).toISOString(), new Date(range.to).toISOString()));
+  const saved = await savedOf(found, now);
+  const rows = found.map((r) => {
     const s = attribute(r, byCode, byHost);
     const o = outcomes.get(r.id) || { booked: false, paid: false, revenue: 0 };
     return {
       id: r.id, at: r.created_at, client: r.client_name || '—', channel: r.channel, model: r.model || null, question: r.kind === 'question',
       source: s ? s.name : r.heard_from ? `без источника: ${r.heard_from}` : 'без источника',
-      sourceId: s ? s.id : null, status: statusText(r), state: answerState(r), from: r.date_from || null, to: r.date_to || null,
+      sourceId: s ? s.id : null, ...statusOf(r, saved), state: answerState(r, saved), from: r.date_from || null, to: r.date_to || null,
       answerMin: r.taken_at ? Math.max(0, Math.round((Date.parse(r.taken_at) - Date.parse(r.created_at)) / 60000)) : null,
       booked: o.booked, paid: o.paid, revenue: Math.round(o.revenue)
     };
@@ -983,6 +1003,7 @@ export async function marketingSource(id, period = 'month', now = Date.now()) {
   const byHost = new Map(sources.filter((s) => s.kind === 'site' && s.host).map((s) => [s.host, s]));
   const rows = leadRows(q.requestsFull.all(new Date(range.from).toISOString(), new Date(range.to).toISOString()))
     .filter((r) => attribute(r, byCode, byHost)?.id === source.id);
+  const saved = await savedOf(rows, now);
   let rentals = new Map();
   let cardFor = () => null;
   try {
@@ -1025,7 +1046,7 @@ export async function marketingSource(id, period = 'month', now = Date.now()) {
     // Отметка агента без машины и дат — бронь есть, но показать нечего
     const markedOnly = x.booked && !x.bookings.length && !x.rentals.length;
     total.leads++;
-    total[answerState(r)]++;
+    total[answerState(r, saved)]++;
     if (books.length || rents.length || markedOnly) total.booked++;
     if (rents.length) total.paid++;
     total.bookings += books.length;
@@ -1033,7 +1054,7 @@ export async function marketingSource(id, period = 'month', now = Date.now()) {
     for (const rt of rents) { total.revenue += rt.sum || 0; total.rent += rt.rent || 0; }
     return {
       id: r.id, at: r.created_at, client: r.client_name || '—', channel: r.channel, model: r.model || null, question: r.kind === 'question',
-      status: statusText(r), state: answerState(r), from: r.date_from || null, to: r.date_to || null,
+      ...statusOf(r, saved), state: answerState(r, saved), from: r.date_from || null, to: r.date_to || null,
       answerMin: r.taken_at ? Math.max(0, Math.round((Date.parse(r.taken_at) - Date.parse(r.created_at)) / 60000)) : null,
       bookings: books, rentals: rents
     };

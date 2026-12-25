@@ -308,6 +308,7 @@
         const old = oldText(d);
         return t('an.do.field', { car: car(d), field: fieldName(d.field), value: fieldValue(d.field, d.value), from: fromName(d.from) }) + (old ? ` · ${old}` : '');
       }
+      if (kind === 'merge' && d.undo) return t('an.do.merged', { list: (d.requests || []).map((r) => `#${r.id}`).join(', '), main: `#${d.mainId}`, what: cLine(d.c || {}) });
       if (kind === 'merge') return t('an.do.merge', { list: (d.requests || []).map((r) => `#${r.id}`).join(', '), main: `#${d.mainId}` });
       if (kind === 'pay') return t('an.do.pay', { money: payLine(d.pay || {}), rental: rentLine(d.rental || {}) });
       if (kind === 'expense') {
@@ -387,7 +388,7 @@
         return { plate: d.plate || '', msg: d.messageId ? String(d.messageId) : '', docs: '', cal: false,
           acc: d.day ? { from: addDay(d.day, -1), to: addDay(d.day, 1), kind: d.dir === 'in' ? 'income' : 'expense' } : null };
       }
-      if (kind === 'link') {
+      if (kind === 'link' || (kind === 'merge' && d.c)) {
         const c = d.c || {};
         const ref = String(c.ref || '');
         return { plate: c.plate || '', msg: ref.startsWith('group:') ? ref.slice(6) : '', docs: '', cal: Boolean(c.plate),
@@ -1411,6 +1412,7 @@
     function autoWhy(a) {
       const d = a.data || {};
       if (a.kind === 'link') return d.why?.length ? t('an.rs.auto.match', { list: whyText(d.why) }) : '';
+      if (a.kind === 'merge') return t('an.rs.auto.merge', { main: `#${d.mainId}` });
       if (a.kind === 'status' && d.mode === 'service_done' && d.why === 'rent') {
         const src = t(`an.end.${d.endSrc}`) + (d.text ? ` — ${quote(d.text)}` : d.endSrc === 'job' && d.jobId ? ` S-${d.jobId}` : '');
         return t('an.rs.auto.svcRent', { num: d.rent?.num ? `№ ${d.rent.num}` : '', rent: atText(d.rent?.from), sum: thb(d.rent?.paid), src });

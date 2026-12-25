@@ -1067,12 +1067,14 @@
 
     /** «#43» — карточка заявки в «Заявках», 💬 — переписка в портале */
     const reqNo = (id) => `<span class="mk-reqno"><button type="button" class="mk-reqbtn" data-mk-req="${id}" title="${trRu('Открыть карточку заявки')}">#${id}</button>${ctx.canChats?.() ? `<button type="button" class="mk-reqbtn" data-mk-chat="${id}" title="${trRu('Открыть переписку')}" aria-label="${trRu('Открыть переписку')}">💬</button>` : ''}</span>`;
+    /** «взята в работу», «ответили в #44» (statusReq — другая заявка этого клиента) */
+    const statusName = (r) => trRu(r.status) + (r.statusReq ? ` #${r.statusReq}` : '');
     const reqActs = (id) => `<div class="mk-sreq__acts"><button type="button" class="btn btn--small btn--ghost" data-mk-req="${id}">📋 ${trRu('Карточка')}</button>${ctx.canChats?.() ? `<button type="button" class="btn btn--small btn--ghost" data-mk-chat="${id}">💬 ${trRu('Переписка')}</button>` : ''}</div>`;
     const stateCls = (r) => (r.state === 'lost' ? ' mk-bad' : r.state === 'waiting' ? ' mk-warn' : '');
     function requestRows(rows) {
       return rows.map((r) => ({
         pick: r.sourceId,
-        c: [reqNo(r.id), when(r.at), esc(r.client), esc(chName(r.channel)), esc(r.source), r.question ? `❓ ${esc(trRu('вопрос'))}` : esc(r.model || '—'), `<span class="${stateCls(r).trim()}">${esc(trRu(r.status))}</span>`, minText(r.answerMin),
+        c: [reqNo(r.id), when(r.at), esc(r.client), esc(chName(r.channel)), esc(r.source), r.question ? `❓ ${esc(trRu('вопрос'))}` : esc(r.model || '—'), `<span class="${stateCls(r).trim()}">${esc(statusName(r))}</span>`, minText(r.answerMin),
           r.booked ? trRu('да') : '—', r.paid ? trRu('да') : '—', r.revenue ? baht(r.revenue) : '—']
       }));
     }
@@ -1275,7 +1277,7 @@
       const ids = f.ids ? new Set(f.ids) : null;
       const rows = d.data.rows.filter((r) => (ids ? ids.has(r.id) : true) && (f.state ? r.state === f.state : true) && ('sourceId' in f ? r.sourceId === f.sourceId : true));
       const items = rows.map((r) => `<li class="mk-sreq">
-          <div class="mk-sreq__head"><button type="button" class="mk-reqbtn mk-reqbtn--big" data-mk-req="${r.id}" title="${trRu('Открыть карточку заявки')}">#${r.id}</button><span class="mk-dim">${when(r.at)}</span><span>${esc(chName(r.channel))}</span><span class="mk-sreq__st${stateCls(r)}">${esc(trRu(r.status))}</span></div>
+          <div class="mk-sreq__head"><button type="button" class="mk-reqbtn mk-reqbtn--big" data-mk-req="${r.id}" title="${trRu('Открыть карточку заявки')}">#${r.id}</button><span class="mk-dim">${when(r.at)}</span><span>${esc(chName(r.channel))}</span><span class="mk-sreq__st${stateCls(r)}">${esc(statusName(r))}</span></div>
           <div class="mk-sreq__who">${esc(r.client)} · ${r.question ? `❓ ${esc(trRu('вопрос'))}` : esc(r.model || '—')}${reqDates(r)} · <span class="mk-dim">${esc(r.source)}</span></div>
           ${reqActs(r.id)}
         </li>`).join('');
@@ -1323,7 +1325,7 @@
       const rows = d.rows.map((r) => {
         const out = [...r.rentals.map((x) => dealBtn('rent', x)), ...r.bookings.map((x) => dealBtn('booking', x))];
         return `<li class="mk-sreq">
-          <div class="mk-sreq__head"><button type="button" class="mk-reqbtn mk-reqbtn--big" data-mk-req="${r.id}" title="${trRu('Открыть карточку заявки')}">#${r.id}</button><span class="mk-dim">${when(r.at)}</span><span>${esc(chName(r.channel))}</span><span class="mk-sreq__st${stateCls(r)}">${esc(trRu(r.status))}</span></div>
+          <div class="mk-sreq__head"><button type="button" class="mk-reqbtn mk-reqbtn--big" data-mk-req="${r.id}" title="${trRu('Открыть карточку заявки')}">#${r.id}</button><span class="mk-dim">${when(r.at)}</span><span>${esc(chName(r.channel))}</span><span class="mk-sreq__st${stateCls(r)}">${esc(statusName(r))}</span></div>
           <div class="mk-sreq__who">${esc(r.client)} · ${r.question ? `❓ ${esc(trRu('вопрос'))}` : esc(r.model || '—')}${reqDates(r)}${r.answerMin !== null ? ` · <span class="mk-dim">${trRu('ответили через')} ${minText(r.answerMin)}</span>` : ''}</div>
           <div class="mk-sreq__deals">${out.length ? out.join('') : `<span class="mk-dim">${trRu('Ни брони, ни аренды')}</span>`}</div>
           ${reqActs(r.id)}
