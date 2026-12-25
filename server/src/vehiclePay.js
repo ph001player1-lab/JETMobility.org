@@ -24,22 +24,27 @@ const expenseStmt = () => expenseRows || (expenseRows = db.raw.prepare('SELECT *
 
 /**
  * Все деньги по технике (новые сверху): { at, src: portal|group|expense, kind, category, thb (+ пришло, − ушло),
- * method, who, note, moveId?, opId?, eventId?, messageId?, expenseId? }
+ * method, who, note, moveId?, opId?, eventId?, messageId?, expenseId?, dealAt? — время операции сотрудника, к которой
+ * относится запись бухгалтера: по нему ищем карточку сделки }
  */
 export function vehiclePayments(v) {
   const key = plateKey(v.plate);
   const items = [];
   const { byPortal, deskByIssue, issueByDesk } = twinMap();
-  for (const m of activeMoves()) {
+  const moves = activeMoves();
+  for (const m of moves) {
     if (m.vehicle_id !== v.id && plateKey(m.plate) !== key) continue;
     // Запись бухгалтера, которую подтверждает отчёт группы: показываем отметкой, в суммы не идёт (twin.counted)
     const t = byPortal.get(m.id);
-    // Выдача в портале, деньги которой внесла бухгалтер: в суммы идут её записи
+    // Операция сотрудника в портале, деньги которой внесла бухгалтер: в суммы идут её записи
     const paid = deskByIssue.get(m.id);
-    items.push({ at: m.at, src: 'portal', kind: m.kind, category: m.category, thb: m.dir === 'in' ? m.thb : -m.thb, method: m.method, who: m.by_name || m.by_email, note: m.note || '',
-      moveId: m.id, opId: m.op_id || null, eventId: m.event_id || null, contractId: m.contract_id || null,
+    // …а её запись относится к той же сделке: предоплата — к брони, а не к аренде, которая идёт на машине сейчас
+    const via = issueByDesk.get(m.id);
+    const own = via && moves.find((x) => `pm${x.id}` === via.groupId);
+    items.push({ at: m.at, src: 'portal', kind: own && own.kind !== 'issue' ? own.kind : m.kind, category: own?.kind === 'booking' ? 'rent' : m.category, thb: m.dir === 'in' ? m.thb : -m.thb, method: m.method, who: m.by_name || m.by_email, note: m.note || '',
+      moveId: m.id, opId: own?.op_id || m.op_id || null, eventId: own?.event_id || m.event_id || null, contractId: own?.contract_id || m.contract_id || null,
       ...(t ? { twin: { groupId: t.groupId, part: t.part, src: t.src, counted: Boolean(t.cover.moneyIn) } } : {}),
-      ...(paid ? { twin: { portalId: paid[0].portalId, part: 'issue', src: paid[0].src, counted: true } } : {}), ...(issueByDesk.has(m.id) ? { viaIssue: true } : {}) });
+      ...(paid ? { twin: { portalId: paid[0].portalId, part: 'issue', src: paid[0].src, counted: true } } : {}), ...(via ? { viaIssue: true, dealAt: own?.at || null } : {}) });
   }
   for (const e of expenseStmt().all(v.id, v.plate)) {
     items.push({ at: e.created_at, day: e.date, src: 'expense', kind: 'expense', category: e.category, thb: -e.thb, method: e.method, who: e.by_name || e.by_email, note: [e.vendor, e.note].filter(Boolean).join(' — '), expenseId: e.id });

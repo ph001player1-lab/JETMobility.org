@@ -1,5 +1,5 @@
-// Выдачу оформил сотрудник в портале, а бухгалтер внесла те же деньги своим приходом: считаем один раз, по её
-// записям. Не склеиваются: другая сумма, другой день, другая машина, продление. «Это разные деньги» действует.
+// Выдачу, бронь или продление оформил сотрудник в портале, а бухгалтер внесла те же деньги своим приходом: считаем
+// один раз, по её записям. Не склеиваются: другая сумма, другой день, другая машина, другая услуга. «Это разные деньги» действует.
 // Номер операции портала в метке «[portal #51 · …]» — не госномер. Данные выдуманные.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -46,6 +46,21 @@ const b = { rent: issue(at('2026-12-03', '18:00'), '7302', 4000, { contract: 2 }
 const c = { rent: issue(at('2026-12-06', '18:00'), '7303', 10000), d1: income(at('2026-12-06', '12:00'), '7303', 4000), d2: income(at('2026-12-06', '12:00'), '7304', 10000), d3: income(at('2026-12-09', '12:00'), '7303', 10000) };
 // 11: продление тем же днём — отдельные деньги, к выдаче не относится
 const e = { rent: issue(at('2026-12-11', '10:00'), '7305', 3000), d1: income(at('2026-12-11', '12:00'), '7305', 3000), d2: income(at('2026-12-11', '19:00'), '7305', 1800) };
+// Бронь и продление в портале
+const op = (kind) => (ts, plate, amount, x = {}) => move(ts, kind, plate, amount, x);
+const booking = op('booking');
+const extension = op('extension');
+const note = (id, text) => { run('UPDATE cash_moves SET note = ? WHERE id = ?', text, id); return id; };
+// 14: предоплата у бухгалтера — в «Прочем» с пометкой Booking, на следующий день; в тот же день за машину платит её нынешний клиент
+const g = { book: booking(at('2026-12-14', '18:00'), '7310', 5000), d1: note(income(at('2026-12-15', '12:00'), '7310', 5000, { category: 'other' }), 'Booking'), d2: income(at('2026-12-14', '12:00'), '7310', 4600) };
+run('UPDATE cash_moves SET op_id = 901 WHERE id = ?', g.book);
+// 16: предоплата близкая, но не та же; доставка и шлем той же суммы — не предоплата
+const h = { b1: booking(at('2026-12-16', '10:00'), '7311', 3000), d1: income(at('2026-12-16', '12:00'), '7311', 3200), b2: booking(at('2026-12-16', '10:00'), '7312', 500),
+  d2: income(at('2026-12-16', '12:00'), '7312', 500, { category: 'delivery' }), d3: note(income(at('2026-12-16', '13:00'), '7312', 500, { category: 'other' }), 'Helmet') };
+// 17: продление: у бухгалтера статья «Продление», сумма чуть меньше
+const x = { ext: extension(at('2026-12-17', '18:00'), '7313', 4600), d1: income(at('2026-12-18', '12:00'), '7313', 4500, { category: 'extension' }) };
+// 19: выдача и продление одной машины в соседние дни — у каждой своя запись бухгалтера
+const y = { rent: issue(at('2026-12-18', '10:00'), '7314', 6000), ext: extension(at('2026-12-19', '10:00'), '7314', 6000), d1: income(at('2026-12-18', '12:00'), '7314', 6000), d2: income(at('2026-12-19', '12:00'), '7314', 6000, { category: 'extension' }) };
 // 13: выдачу оформила сама бухгалтер — второй записи нет
 const f = issue(at('2026-12-13', '10:00'), '7306', 5000, { desk: true });
 
@@ -78,6 +93,38 @@ test('продление в тот же день не трогаем; выдач
   assert.equal(Math.round(day('2026-12-11').revenue), 4800);
   assert.equal(Math.round(day('2026-12-13').revenue), 5000);
   assert.equal(tw.twinMap().deskByIssue.has(f), false);
+});
+
+test('предоплата брони: точная сумма, «Прочее» с пометкой Booking — один раз и остаётся предоплатой аренды', () => {
+  assert.equal(of(g.d1), `pm${g.book}`);
+  assert.equal(of(g.d2), null);
+  assert.equal(Math.round(day('2026-12-14').revenue), 4600);
+  assert.equal(Math.round(day('2026-12-15').revenue), 5000);
+  const row = tw.countedPortalRows().find((r) => r.id === `pm${g.d1}`);
+  assert.deepEqual([row.category, row.m.rent, row.m.extras], ['rent', 5000, 0]);
+  // В карточке деньги бухгалтера относятся к той же брони
+  const item = pay.vehiclePayments({ id: -1, plate: '7310' }).find((i) => i.moveId === g.d1);
+  assert.deepEqual([item.kind, item.category, item.opId, item.viaIssue, item.dealAt], ['booking', 'rent', 901, true, at('2026-12-14', '18:00')]);
+});
+
+test('предоплата другой суммы, доставка и шлем — разные деньги', () => {
+  for (const id of [h.d1, h.d2, h.d3]) assert.equal(of(id), null);
+  assert.equal(Math.round(day('2026-12-16').revenue), 7700);
+});
+
+test('оплата продления — один раз; выдача и продление рядом не путаются', () => {
+  assert.equal(of(x.d1), `pm${x.ext}`);
+  assert.equal(day('2026-12-17')?.revenue || 0, 0);
+  assert.equal(of(y.d1), `pm${y.rent}`);
+  assert.equal(of(y.d2), `pm${y.ext}`);
+  assert.equal(Math.round(day('2026-12-18').revenue), 10500);
+  assert.equal(Math.round(day('2026-12-19').revenue), 6000);
+  assert.equal(pay.vehiclePayments({ id: -1, plate: '7313' }).find((i) => i.moveId === x.d1).kind, 'extension');
+});
+
+test('списки «Финансов» называют операцию: бронь, продление, выдача', () => {
+  const ops = Object.fromEntries([...tw.twinMap().issueByDesk.values()].map((t) => [t.portalId, t.op]));
+  assert.deepEqual([ops[a.d1], ops[g.d1], ops[x.d1]], ['issue', 'booking', 'extension']);
 });
 
 test('деньги машины и строки «Закрытия дня» — те же суммы', () => {

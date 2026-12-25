@@ -330,7 +330,7 @@ function build(rates, fromIso) {
   }
   receipts.sort((a, b) => a.at - b.at);
   payouts.sort((a, b) => a.at - b.at);
-  // Выдачу оформили в портале, бухгалтер внесла те же деньги — уже сопоставлено (issueTwins)
+  // Выдачу, бронь или продление оформили в портале, бухгалтер внесла те же деньги — уже сопоставлено (issueTwins)
   match(receipts, desk.filter((e) => e.dir === 'in'), new Map([...byPortal, ...issueByDesk]));
   match(payouts, desk.filter((e) => e.dir === 'out' && (e.category === 'deposit' || ['deposit_refund', 'booking_refund'].includes(e.kind))), null);
   // Предоплата вошла в сумму выдачи («Received 910 usd» — вся аренда вместе с ней): это те же деньги

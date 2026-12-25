@@ -874,7 +874,7 @@ async function fleetPayments(staff, req, res, url) {
   if (!can(staff, 'finance.view') && !can(staff, 'fleet.edit')) throw new HttpError(403, 'no_section_access');
   const v = getVehicle(url.searchParams.get('vehicleId'));
   if (!v) throw new HttpError(404, 'not_found');
-  const items = vehiclePayments(v).map(({ moveId, opId, eventId, contractId, expenseId, ...x }) => x);
+  const items = vehiclePayments(v).map(({ moveId, opId, eventId, contractId, expenseId, dealAt, ...x }) => x);
   // Запись бухгалтера, подтверждающая отчёт группы, — те же деньги: в итог один раз
   const sum = (f) => Math.round(items.filter((x) => !x.twin?.counted).filter(f).reduce((s2, x) => s2 + x.thb, 0));
   sendJson(res, 200, { items: items.slice(0, 200), total: items.length, in: sum((x) => x.thb > 0), out: sum((x) => x.thb < 0) });

@@ -1166,7 +1166,7 @@ export async function financeReport({ from, to }, now = Date.now(), { clientsVis
         if (tAt >= start && tAt < end) h.handed += x;
       }
     }
-    // Выдачу оформил сотрудник в портале, а бухгалтер внесла эти деньги в кассу: у сотрудника они сданы
+    // Выдачу, бронь или продление оформил сотрудник в портале, а бухгалтер внесла эти деньги в кассу: у сотрудника они сданы
     const deskPaid = row.portal ? twins.deskByIssue.get(Number(String(row.id).slice(2))) : null;
     if (deskPaid?.some((t) => t.cash) && m.cashIn && !isOwner(cashHolder) && !sameName(deskPaid[0].by, cashHolder)) {
       const tAt = Math.max(at, ...deskPaid.map((t) => Date.parse(t.at)));
@@ -1204,7 +1204,7 @@ export async function financeReport({ from, to }, now = Date.now(), { clientsVis
     }
     const refunds = twins.outByGroup.get(String(row.id));
     const byIssue = row.portal ? twins.issueByDesk.get(Number(String(row.id).slice(2))) : null;
-    // Выдача в портале, деньги которой внесла бухгалтер: сумма — в её записях
+    // Операция в портале, деньги которой внесла бухгалтер: сумма — в её записях
     const twinOut = row.twin?.part === 'issue' ? { twin: row.twin }
       : row.twin ? { twin: { groupId: row.twin.groupId, part: row.twin.part, src: row.twin.src, thb: row.twin.thb } }
       // Отчёт о возврате, залог из которого записала бухгалтер: сумма — в её записи
@@ -1350,7 +1350,7 @@ export async function financeReport({ from, to }, now = Date.now(), { clientsVis
     const pAt = Date.parse(t.at);
     const gAt = Date.parse(t.groupAt);
     if (!((pAt >= start && pAt < end) || (gAt >= start && gAt < end))) continue;
-    glued.push({ portalId: t.portalId, groupId: t.groupId, plate: t.plate, thb: t.thb, part: t.part, src: t.src, approx: t.approx ?? Math.abs(t.thb - t.groupThb) > 1, method: t.method,
+    glued.push({ portalId: t.portalId, groupId: t.groupId, plate: t.plate, thb: t.thb, part: t.part, op: t.op, src: t.src, approx: t.approx ?? Math.abs(t.thb - t.groupThb) > 1, method: t.method,
       portalAt: t.at, portalBy: t.by, at: t.groupAt, groupKind: t.groupKind, author: who(t.groupBy), partThb: t.groupThb, viaPortal: t.groupId.startsWith('pm') || undefined });
   }
   glued.sort((a, b) => String(b.at).localeCompare(String(a.at)));

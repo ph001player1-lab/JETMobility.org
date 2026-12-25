@@ -268,7 +268,7 @@ function collectSales(win, requests, ops) {
   const moneyIn = new Map();
   let deposits = 0;
   let refunds = 0;
-  // Выдачу или возврат оформил сотрудник, а бухгалтер внесла те же деньги — один раз, по её записи (moneyTwins.js)
+  // Выдачу, бронь, продление или возврат оформил сотрудник, а бухгалтер внесла те же деньги — один раз, по её записи (moneyTwins.js)
   const { deskByIssue, outLeft } = twinMap();
   for (const m of q.money.all(fromIso, toIso)) {
     if (deskByIssue.has(m.id)) continue;

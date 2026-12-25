@@ -20,8 +20,8 @@
  * Залог бывает записан частями: отчёт о выдаче двух машин — один, а бухгалтер вносит залог за каждую
  * («500 usd + 40,000 rub» → четыре записи). Части сравниваем по валютам (depositParts).
  *
- * Выдача, оформленная в портале: деньги записал сотрудник, а бухгалтер внесла их ещё раз своим приходом.
- * Считаем записи бухгалтера (решение владельца 25.12), выдача их подтверждает: deskByIssue, issueByDesk (issueTwins).
+ * Выдача, бронь или продление, оформленные в портале: деньги записал сотрудник, а бухгалтер внесла их ещё раз своим
+ * приходом. Считаем записи бухгалтера (решение владельца 25.12), операция их подтверждает: deskByIssue, issueByDesk (issueTwins).
  *
  * Возврат залога — наоборот: считаем запись бухгалтера (решение владельца 25.12), а отчёт группы
  * о том же возврате её подтверждает. Один и тот же залог 200 $ в группе и у бухгалтера выходил разной
@@ -304,13 +304,18 @@ function depositParts({ portal, portalById, rows, apart, byPortal, byGroup, used
   }
 }
 
-/* ------------------------------------------------------------ Выдача в портале и приход бухгалтера */
+/* ------------------------------------------- Выдача, бронь, продление в портале и приход бухгалтера */
 
 const NO_ISSUES = { deskByIssue: new Map(), issueByDesk: new Map() };
+// Операции сотрудника, деньги которых бухгалтер вносит ещё раз
+const STAFF_OPS = new Set(['issue', 'booking', 'extension']);
 // Аренда в договоре и у бухгалтера расходится не больше чем на столько (13 470 и 12 630 + 500) — это одни деньги
 const ISSUE_TOL = 0.15;
 // Сколько записей бухгалтера перебираем для одной выдачи (аренда, доставка, шлемы…)
 const ISSUE_ROWS = 6;
+// Предоплату бухгалтер пишет в «Прочее» с пометкой Booking; «Прочее» без пояснения тоже подходит, а «Helmet» — нет
+const BOOKING_NOTE = /book|pre-?pa|จอง|มัดจำ|брон|предоплат/i;
+const fitsBooking = (e) => e.m.rent > 0 || (e.category === 'other' && (!String(e.note || '').trim() || BOOKING_NOTE.test(e.note)));
 
 /** Почта бухгалтеров: их записи — касса */
 const deskEmails = () => new Set(q().finance.all().map((x) => x.email));
@@ -319,19 +324,22 @@ const deskEmails = () => new Set(q().finance.all().map((x) => x.email));
  * Выдача по договору в портале (аренда 13 470, залог 15 000) и приход, который о ней же внесла
  * бухгалтер (аренда 12 630 + доставка 500). Та же машина, ±1 день; аренда с услугами — сочетание её записей,
  * ближайшее по сумме (до 15 %), залог — та же сумма в той же валюте (или разница только в курсе).
- * → { deskByIssue: Map(id строки выдачи → [twin]), issueByDesk: Map(id записи бухгалтера → twin) }
+ * Оплата продления — как аренда при выдаче. Предоплата брони — только точная сумма: в те же дни за эту
+ * машину может платить другой клиент, у которого она сейчас. У бухгалтера она часто в «Прочем» — считаем её арендой.
+ * → { deskByIssue: Map(id строки сотрудника → [twin]), issueByDesk: Map(id записи бухгалтера → twin) }
  */
 function issueTwins(portal, apart, byPortal) {
   const free = portal.filter((r) => !byPortal.has(pmId(r)));
-  const issues = free.filter((r) => r.op === 'issue');
+  const issues = free.filter((r) => STAFF_OPS.has(r.op));
   if (!issues.length) return NO_ISSUES;
   const finance = deskEmails();
   const desk = free.filter((r) => r.op === 'income' && finance.has(String(r.email || '').toLowerCase()));
   if (!desk.length) return NO_ISSUES;
-  // Одна выдача — одна или несколько строк: аренда с услугами вместе, залог отдельно
+  // Одна выдача — одна или несколько строк: аренда с услугами вместе, залог отдельно. Бронь и продление — по одной
   const packs = new Map();
   for (const r of issues) {
-    const key = [r.contractId || '', r.eventId || '', digits(r.m.plates[0].plate), r.m.deposit > 0 ? `deposit:${pmId(r)}` : 'rent'].join('|');
+    const own = r.op !== 'issue' || r.m.deposit > 0;
+    const key = [r.contractId || '', r.eventId || '', digits(r.m.plates[0].plate), own ? `${r.op}:${pmId(r)}` : 'rent'].join('|');
     (packs.get(key) || packs.set(key, []).get(key)).push(r);
   }
   const cands = [];
@@ -339,17 +347,18 @@ function issueTwins(portal, apart, byPortal) {
     const [first] = rows;
     const plate = digits(first.m.plates[0].plate);
     const deposit = first.m.deposit > 0;
+    const exact = deposit || first.op === 'booking';
     const sum = rows.reduce((s, r) => s + r.m.moneyIn, 0);
     const days = (e) => Math.abs(dayNum(first.at) - dayNum(e.at));
     const near = desk.filter((e) => digits(e.m.plates[0].plate) === plate && e.m.deposit > 0 === deposit && days(e) <= NEAR_DAYS
       && !rows.some((r) => apart.has(`${pmId(e)}|pm${pmId(r)}`)))
       .sort((a, b) => days(a) - days(b) || Math.abs(a.at - first.at) - Math.abs(b.at - first.at)).slice(0, ISSUE_ROWS);
     const push = (list, diff) => cands.push({ rows, list, sum, diff, dd: Math.max(...list.map(days)) });
-    if (deposit) {
+    if (exact) {
       const mine = first.m.inCur[0];
       for (const e of near) {
         const [c] = e.m.inCur;
-        if (!c || !mine) continue;
+        if (!c || !mine || (!deposit && !fitsBooking(e))) continue;
         if (c.currency === mine.currency ? Math.abs(c.amount - mine.amount) <= 1 : sameDeposit(sum, e.m.moneyIn)) push([e], Math.abs(e.m.moneyIn - sum));
       }
       continue;
@@ -368,8 +377,8 @@ function issueTwins(portal, apart, byPortal) {
     if (deskByIssue.has(pmId(rows[0])) || list.some((e) => issueByDesk.has(pmId(e)))) continue;
     const [first] = rows;
     const twins = list.map((e) => ({
-      portalId: pmId(e), groupId: `pm${pmId(first)}`, part: 'issue', thb: round(e.m.moneyIn), groupThb: round(sum), approx: diff > 1, src: 'rule', by: e.author || null,
-      at: e.ts, groupAt: first.ts, groupKind: 'issue', groupBy: { author: first.author, author_name: first.author_name || null },
+      portalId: pmId(e), groupId: `pm${pmId(first)}`, part: 'issue', thb: round(e.m.moneyIn), groupThb: round(sum), op: first.op, approx: diff > 1, src: 'rule', by: e.author || null,
+      at: e.ts, groupAt: first.ts, groupKind: first.op, groupBy: { author: first.author, author_name: first.author_name || null },
       plate: e.m.plates[0].plate, cash: e.m.cashIn > 0, method: e.m.cashLike ? 'cash' : 'transfer'
     }));
     for (const r of rows) deskByIssue.set(pmId(r), twins);
@@ -379,14 +388,19 @@ function issueTwins(portal, apart, byPortal) {
 }
 
 /**
- * Строка выдачи, деньги которой внесла и бухгалтер: из сумм убираем, считаем по её записям. Наличные (cashIn)
- * остаются у того, кто их взял, — пока не сдал. Остальные строки — без изменений.
+ * Строка выдачи, брони или продления, деньги которой внесла и бухгалтер: из сумм убираем, считаем по её записям. Наличные (cashIn)
+ * остаются у того, кто их взял, — пока не сдал. Предоплата, внесённая бухгалтером в «Прочее», — аренда, как в брони
+ * (доля инвестора, комиссия). Остальные строки — без изменений.
  */
 export function withoutDeskIssue(r) {
-  const paid = r.op === 'issue' && twinMap().deskByIssue.get(pmId(r));
-  if (!paid) return r;
+  const { deskByIssue, issueByDesk } = twinMap();
+  const paid = STAFF_OPS.has(r.op) && deskByIssue.get(pmId(r));
+  if (!paid) {
+    return issueByDesk.get(pmId(r))?.op === 'booking' && r.m.extras > 0
+      ? { ...r, category: 'rent', m: { ...r.m, rent: r.m.rent + r.m.extras, extras: 0 } } : r;
+  }
   return { ...r, m: { ...r.m, moneyIn: 0, revenue: 0, rent: 0, extras: 0, deposit: 0 },
-    twin: { portalId: paid[0].portalId, part: 'issue', src: paid[0].src, by: paid[0].by, thb: paid.reduce((s, t) => s + t.thb, 0), own: round(r.m.moneyIn) } };
+    twin: { portalId: paid[0].portalId, part: 'issue', op: r.op, src: paid[0].src, by: paid[0].by, thb: paid.reduce((s, t) => s + t.thb, 0), own: round(r.m.moneyIn) } };
 }
 
 /* ------------------------------------------------------------ Возврат залога */

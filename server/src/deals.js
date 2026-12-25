@@ -548,7 +548,8 @@ function moneyByCard(vehicle, cards, now) {
   const out = new Map(cards.map((c) => [c.id, []]));
   const inSteps = (p, f) => (p.steps || []).some(f) || (p.closedBy && f(p.closedBy));
   for (const item of vehiclePayments(vehicle)) {
-    const t = Date.parse(item.at);
+    // Бухгалтер могла внести деньги раньше или позже, чем сотрудник оформил бронь, — смотрим на время операции
+    const t = Date.parse(item.dealAt || item.at);
     let hit = null;
     if (item.src === 'expense') {
       hit = parts.find(({ c, p }) => c.kind === 'service' && t >= (p.span.from - DAY_MS) && t <= (p.end ?? now) + 2 * DAY_MS);
@@ -613,7 +614,7 @@ function moneySum(c, items, contract, bookingTotal) {
     // Долг по договору: сумма минус оплаты аренды по договору и предоплата брони (если её платили не по договору).
     // Договор из отчёта группы (выдан не в портале): деньги записаны отчётами группы, а не по договору — долг не считаем
     if (m.total && !(d.source === 'group' && !contract.issued)) {
-      // Приход бухгалтера о той же выдаче (viaIssue) — не вторая оплата
+      // Приход бухгалтера о той же выдаче, брони или продлении (viaIssue) — не вторая оплата
       const byContract = items.filter((x) => x.src === 'portal' && x.contractId === contract.id && x.category === 'rent' && x.thb > 0 && !x.viaIssue);
       const prepaidOutside = byContract.some((x) => x.kind === 'booking') ? 0 : Number(d.prepaid) || 0;
       const paid = byContract.reduce((s, x) => s + x.thb, 0) + prepaidOutside;
