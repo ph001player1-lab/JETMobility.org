@@ -51,6 +51,9 @@
     // «2026-12-07» — день в Бангкоке; ISO со временем — момент
     const dateOf = (v) => (v ? new Date(/^\d{4}-\d{2}-\d{2}$/.test(v) ? `${v}T12:00:00+07:00` : v) : null);
     const d = (v) => { const x = dateOf(v); return x ? (yearOf(x.getTime()) === thisYear ? fmtD : fmtDY).format(x) : '?'; };
+    // Части аренды: «04.01–10.01»; конец части — полночь после последнего дня, показываем сам день
+    const fmtDm = new Intl.DateTimeFormat('ru-RU', { day: '2-digit', month: '2-digit', timeZone });
+    const lastDay = (v) => new Date(dateOf(v).getTime() - 1);
     const money = (n) => ctx.money(Math.round(n || 0));
     const isWide = () => window.matchMedia('(min-width: 900px)').matches;
 
@@ -779,7 +782,7 @@
     function cardHtml(c) {
       const client = c.client ? [c.client.name, c.client.phone].filter(Boolean).join(' · ') : '';
       const crm = c.crmId && ctx.canCrm() ? ` <button type="button" class="link" data-dl-client="${c.crmId}">${esc(tr('карточка клиента'))} ›</button>` : '';
-      const vehicles = c.vehicles.map((v) => `<button type="button" class="link" data-dl-vehicle="${esc(v.plate)}">${esc(v.plate)}</button>${c.vehicles.length > 1 && v.from && v.to ? ` <span class="muted">(${esc(`${d(v.from)}–${d(v.to)}`)})</span>` : ''}`).join(' → ');
+      const vehicles = c.vehicles.map((v) => `<button type="button" class="link" data-dl-vehicle="${esc(v.plate)}">${esc(v.plate)}</button>${c.vehicles.length > 1 && v.from && v.to ? ` <span class="muted">(${esc(`${fmtDm.format(dateOf(v.from))}–${fmtDm.format(lastDay(v.to))}`)})</span>` : ''}`).join(' → ');
       const rows = [
         [tr('Клиент'), client ? `${esc(client)}${crm}` : `<span class="muted">—</span>`],
         [tr('Техника'), `${esc(c.model)} · ${vehicles}`],
