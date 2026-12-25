@@ -361,6 +361,8 @@ For each message compare its text with the Observer's record:
 - chat — just talk («ok», «thanks», questions between staff), nothing for the portal.
 Fill kind, plates, dates, deposit/rent/delivery, km, fuel as the TEXT says (empty when the text has none).
 Rules: values come from the message text. Never invent plates, dates or sums: if the text has no plate, plate is empty.
+A vehicle named only in a side note is not the vehicle of the report («you can deliver this one first, and then pick up the Hypermotard #1788»,
+«deposit was moved to MG #744»): compare it with the model in the header; when they differ and the header has no plate, plate is empty.
 «Date: 25.12, Day: 2» without an end date: give the end date those days lead to. «Price: 1.780 * 2 = 3.560»: rent is 3560.
 Staff write with typos: «3.01.217» is 3 January 2027, «20.20.26» with «8 days» is the date those 8 days give, «Reservation» is
 a booking, «Depositv» is the deposit. Read what they meant.

@@ -24,6 +24,9 @@
  *  - obs_fix           — запись Наблюдателя (вид, госномер, даты) расходится с текстом сообщения группы:
  *                        уверенность — от ИИ; 4 раза в день, сообщения за 2 дня (analystObserver.js).
  *  - obs_text          — то же, но новая запись прямо написана в отчёте («Delivery: 900 thb»): 97 (reportProof.js);
+ *  - booking_unissued  — бронь так и не выдали: закрывает сам, 95 (analystStale.js, решение 25.12);
+ *  - money_return / rent_stale — аренда закончилась, а возврата нет: вернули залог — 92, просрочка больше
+ *                        двух недель и в Автопрокате свободна — 92 (analystStatus.js, решение 25.12);
  * Учится: по каждому правилу считает сделано / отменено / подтвердилось / не подтвердилось.
  * Правило, которое часто поправляют (больше 20 % из 5 и больше), теряет 15 пунктов — дальше спрашивает.
  * Перепроверка раз в час: привязку не отвязали за 3 дня — подтвердилась; Автопрокат догнал портал —
@@ -32,7 +35,8 @@
  * портал и бухгалтер сходятся? (не сходятся — вопрос; не хватает в портале — просьба бухгалтеру внести). Суммы не меняет.
  * Пробный режим (analyst.dry): только план, «Применить» нажимает владелец или админ. С 13.12 выключен: при
  * первом обходе после обновления план применяется один раз (analyst.dry_exit), дальше Аналитик работает сам.
- * Никогда: не удаляет, не меняет суммы и то, что ввели люди, не отменяет брони, не пишет клиентам.
+ * Никогда: не удаляет, не меняет суммы и то, что ввели люди, не пишет клиентам. Брони отменяет только по ответу
+ * сотрудника (решение 22.12) и те, что так и не выдали (решение 25.12), — всегда с «↩ Отменить».
  * Таблицы: analyst_actions, analyst_hypotheses, analyst_rules (миграция 53).
  * ============================================================================
  */
@@ -53,6 +57,8 @@ import { tail9 } from './agentClients.js';
 import * as ws from './ws/api.js';
 import { STATUS_RULES, statusRuleProposals, statusOptions, statusView, optionOf, bestKey, applyStatusOption, undoEndService, undoRentUntil, statusRuleValid, doneMsgApplied, MONEY_MODES } from './analystStatus.js';
 import { isBookingMode, undoBooking } from './analystBookings.js';
+import { oldMatter } from './analystQuiet.js';
+import { staleProposals, staleOpen, closeStale, issuedAfterClose } from './analystStale.js';
 import { repairCostOpen } from './repairCosts.js';
 import { MONEY_RULES, MONEY_KINDS, FIN_KINDS, isAccountant, mayAnswerKind, moneyProposals, moneyStillValid, moneyApply, moneyUndo, MONEY_ANSWERS, moneyDecide, moneyVerdict, moneyWhat } from './analystMoney.js';
 import { DOC_RULES, docProposals, renewalValid, writeDoc, undoDoc } from './analystDocs.js';
@@ -82,6 +88,7 @@ async function groupStatusUpdate(eventId, vehicle, before, reason, who = 'Analys
 
 /** Причина возврата по деньгам — для группы, по-английски */
 function moneyReason(d) {
+  if (d.mode === 'rent_stale') return `rental ended ${String(d.until).slice(8, 10)}.${String(d.until).slice(5, 7)}, no extension and no return report for ${d.days} days, free in Avtoprokat — closed by the Analyst`;
   const r = d.refund;
   const when = r?.at ? ` ${String(r.at).slice(8, 10)}.${String(r.at).slice(5, 7)}` : '';
   return `deposit returned${when}${r ? ` (${r.amount} ${String(r.currency || '').toLowerCase()})` : ''}, no return report in the group — found by the Analyst`;
@@ -117,11 +124,12 @@ export const RULES = {
   // Перенос брони из Автопроката по скриншоту (wsImport.js): совпали госномер и даты, есть имя и телефон
   ws_import: 95,
   // Бронь отменена или перенесена по ответу сотрудника на вопрос Аналитика (analystBookingAnswer.js)
-  book_answer: 95
+  book_answer: 95,
+  booking_unissued: 95
 };
 const TASK_OF_RULE = (rule) => (rule.startsWith('link_') || rule === 'merge_rent' || rule === 'agent_detect' ? 'links'
   : rule in MONEY_RULES || rule === 'cash_msg' ? 'money'
-    : rule.endsWith('_over_ws') || rule in STATUS_RULES || rule in OBS_RULES || rule in ACT_RULES || rule in DATE_RULES || rule === 'ws_import' || rule === 'book_answer' ? 'status' : 'fields');
+    : rule.endsWith('_over_ws') || rule in STATUS_RULES || rule in OBS_RULES || rule in ACT_RULES || rule in DATE_RULES || rule === 'ws_import' || rule === 'book_answer' || rule === 'booking_unissued' ? 'status' : 'fields');
 
 // Пустые поля карточки, которые показываем в «Чего не хватает» (часть Аналитик заполняет сам)
 export const MISSING_FIELDS = ['vin', 'mileage', 'year', 'color', 'taxUntil', 'cascoUntil', 'serviceDate'];
@@ -135,6 +143,8 @@ const q = {
   setActionData: db.raw.prepare('UPDATE analyst_actions SET data = ? WHERE id = ?'),
   undoAction: db.raw.prepare("UPDATE analyst_actions SET state = 'undone', undone_at = ?, undone_by = ?, verdict = 'wrong', checked_at = ? WHERE id = ?"),
   verdict: db.raw.prepare('UPDATE analyst_actions SET verdict = ?, checked_at = ? WHERE id = ?'),
+  // Сам снял своё закрытие брони: не ошибка правила
+  reopened: db.raw.prepare("UPDATE analyst_actions SET state = 'undone', undone_at = ?, undone_by = ? WHERE id = ? AND state = 'applied'"),
   planned: db.raw.prepare("SELECT * FROM analyst_actions WHERE state = 'planned' ORDER BY id"),
   unchecked: db.raw.prepare("SELECT * FROM analyst_actions WHERE state = 'applied' AND verdict IS NULL ORDER BY id"),
   journal: db.raw.prepare("SELECT * FROM analyst_actions WHERE state != 'planned' ORDER BY id DESC LIMIT ?"),
@@ -143,7 +153,7 @@ const q = {
   yesActHyps: db.raw.prepare("SELECT id, data FROM analyst_hypotheses WHERE kind = 'act' AND state = 'yes' AND decided_at > ?"),
   between: db.raw.prepare("SELECT id, at, applied_at, kind, rule, target, state FROM analyst_actions WHERE state IN ('applied', 'undone') AND applied_at > ? AND applied_at <= ? ORDER BY applied_at DESC LIMIT ?"),
   hyp: db.raw.prepare('SELECT * FROM analyst_hypotheses WHERE id = ?'),
-  hypByKey: db.raw.prepare('SELECT id FROM analyst_hypotheses WHERE key = ?'),
+  hypByKey: db.raw.prepare('SELECT id, state FROM analyst_hypotheses WHERE key = ?'),
   actionDataByKey: db.raw.prepare('SELECT data FROM analyst_actions WHERE key = ?'),
   hypsOfTarget: db.raw.prepare('SELECT key, state, answer, data FROM analyst_hypotheses WHERE kind = ? AND target = ? ORDER BY id DESC LIMIT 20'),
   hypDataByKey: db.raw.prepare('SELECT data FROM analyst_hypotheses WHERE key = ?'),
@@ -481,6 +491,8 @@ function stillValid(p, snap) {
     if (!v) return false;
     return p.data.field === 'mileage' ? v.mileage === null || v.mileage === undefined : !v[p.data.field];
   }
+  // Невыданная бронь: ещё открыта (не выдана, не отменена)
+  if (p.kind === 'bookans') return p.data.mode === 'stale' && staleOpen(p.data);
   if (p.kind === 'fleet') return fleetStillValid(p.data);
   if (p.kind === 'obs') return obsStillValid(p.data);
   if (p.kind === 'act') return actStillValid(p.data, snap);
@@ -499,6 +511,8 @@ async function apply(p, snap) {
   if (!stillValid(p, snap)) return false;
   const d = p.data;
   if (MONEY_KINDS.has(p.kind)) return moneyApply(p, BY);
+  // Бронь так и не выдали — «отменена: не выдана», техника свободна, деньги как есть (analystStale.js)
+  if (p.kind === 'bookans') return closeStale(d, BY);
   // Запись Наблюдателя: исправить (что было — в data.before для «Отменить»)
   if (p.kind === 'obs') return obsApply(d, BY);
   // Ремонт, сервисная книжка, поломка, доставка, агент — analystActs.js (деньги сам никогда не вносит)
@@ -598,6 +612,28 @@ export function recordBookingAnswer(questionId, data) {
   if (old) return old.id;
   return saveAction({ key, rule: 'book_answer', kind: 'bookans', target: data.plate ? `car:${plateKey(data.plate)}` : null, data: { ...data, questionId } },
     confidenceOf('book_answer'), 'applied');
+}
+
+/**
+ * Бронь закрыли «не выдана», а отчёт о выдаче пришёл позже — закрытие снимается само, бронь станет «выдана».
+ * Точность правила не страдает: закрыли по сроку, как договорились. Возвращает, сколько вернул
+ */
+export async function reopenIssued(now = Date.now()) {
+  let n = 0;
+  for (const { action, data } of issuedAfterClose(now)) if (await reopenStale(action, data, 'пришёл отчёт о выдаче')) n += 1;
+  return n;
+}
+
+/** Снять своё закрытие брони (строка analyst_actions и её data): бронь снова открыта. why — для журнала */
+export async function reopenStale(a, d, why) {
+  try {
+    const { undoCancelByAnswer } = await import('./analystBookingAnswer.js');
+    await undoCancelByAnswer(d.undo, BY);
+  } catch (err) { console.error(`Analyst: booking #${d.plate} ${d.from} not reopened:`, err.message); return false; }
+  q.reopened.run(nowIso(), `${BY.name}: ${why}`, a.id);
+  await freshProblems();
+  console.log(`Analyst: booking #${d.plate} ${d.from} is open again (${why})`);
+  return true;
 }
 
 /** Аналитик сейчас объединяет заявки сам: включён, не пробный режим, задача «привязки» и правило не часто поправляют */
@@ -795,6 +831,8 @@ function tidyHypotheses(snap) {
       valid = !allLinks().some((l) => l.ref === h.data.c.ref && l.state === 'linked')
         && openRequests().some((r) => h.data.requests.some((x) => x.id === r.id));
     } else valid = stillValid(h, snap) && !(h.kind === 'obs' && doneMsgApplied(h.data));
+    // Делу больше двух недель: никого не спрашиваем, остаётся как записано (решение 25.12)
+    if (valid && oldMatter(h)) valid = false;
     if (!valid) {
       q.gone.run(nowIso(), h.id);
       if (h.kind === 'obs') obsGone(h.data);
@@ -806,6 +844,8 @@ function tidyHypotheses(snap) {
 
 let running = false;
 const aiSeen = new Map();
+// Факты портала, а не прочитанное сообщение: мнение ИИ не нужно
+const FACT_RULES = new Set(['rent_ends_repair', 'money_return', 'rent_stale']);
 
 /** Обход: найти, сделать (или запланировать), спросить. { applied, planned, asked } */
 export async function scanAnalyst(now = Date.now()) {
@@ -816,7 +856,20 @@ export async function scanAnalyst(now = Date.now()) {
     const props = [];
     const hyps = [];
     if (tasks.links) await linkProposals(now, props, hyps).catch((err) => console.error('Analyst links:', err.message));
+    // Брони, которые так и не выдали: закрыть сам (и вернуть, если отчёт о выдаче всё-таки пришёл) — решение 25.12
+    const stale = [];
+    if (tasks.status) {
+      try {
+        if (!isDry()) await reopenIssued(now);
+        const { isComboBooking } = await import('./analystBookingAnswer.js');
+        staleProposals(await getPortalSnapshot().catch(() => null), now, stale, isComboBooking);
+      } catch (err) { console.error('Analyst unissued bookings:', err.message); }
+    }
     if (tasks.status) await statusProposals(now, props, hyps).catch((err) => console.error('Analyst status:', err.message));
+    // Ту же бронь снимает точнее: «перенесли на другую машину», «тот же клиент — выполнена»
+    const exact = new Set(props.filter((p) => ['booking_moved', 'booking_same_client'].includes(p.rule) && p.data?.auto && confidenceOf(p.rule, p.confidence) >= threshold())
+      .map((p) => `${plateKey(p.data.plate)}:${p.data.b?.from}`));
+    props.push(...stale.filter((p) => !exact.has(`${plateKey(p.data.plate)}:${p.data.from}`)));
     // Ошибка в месяце в датах отчёта («To: 04.11» вместо 04.12): сверка с днями, суммой, прошлой арендой, Автопрокатом
     if (tasks.status) { try { dateTypoProposals(now, props, hyps); } catch (err) { console.error('Analyst date typos:', err.message); } }
     // Шаг 3: ремонт без даты — дата из сообщений группы; ремонт поперёк брони — вопрос
@@ -852,8 +905,11 @@ export async function scanAnalyst(now = Date.now()) {
     let asked = 0;
     let statusDone = false;
     for (const p of props) {
-      if (q.actionByKey.get(p.key) || q.hypByKey.get(p.key) || sameUnderOldKey(p)) continue;
       const conf = confidenceOf(p.rule, p.confidence);
+      // Спрашивали, а фактов стало больше (в Автопрокате освободилась, срок вышел) — ответ уже не нужен, делает сам
+      const was = q.hypByKey.get(p.key);
+      const sure = was?.state === 'open' && FACT_RULES.has(p.rule) && conf >= thr && !dry;
+      if (q.actionByKey.get(p.key) || (was && !sure) || sameUnderOldKey(p)) continue;
       if (conf < thr) {
         // Не уверен — спросить: варианты «да» (то, что он нашёл) и «нет»
         const h = toHypothesis(p, conf);
@@ -862,7 +918,8 @@ export async function scanAnalyst(now = Date.now()) {
       }
       // В: статус сам меняет, только если ИИ согласен (ИИ выключен — по правилам). Не согласен — вопрос с обоими ответами
       // Выдали клиенту и получили деньги — это факт, а не прочитанное сообщение: мнение ИИ не нужно
-      if (p.kind === 'status' && p.data.why !== 'rent') {
+      // Так же возврат залога и просрочка больше двух недель, когда в Автопрокате свободна (решение 25.12)
+      if (p.kind === 'status' && !FACT_RULES.has(p.rule)) {
         const { aiSecondOpinion } = await import('./analystReason.js');
         // Один вопрос ИИ на одно предложение за 6 часов (не сделалось — не спрашиваем ИИ каждые 5 минут)
         const seen = aiSeen.get(p.key);
@@ -879,9 +936,12 @@ export async function scanAnalyst(now = Date.now()) {
       if (dry) { saveAction(p, conf, 'planned'); planned += 1; continue; }
       let ok = false;
       try { ok = await apply(p, snap); } catch (err) { console.error(`Analyst ${p.rule} ${p.key}:`, err.message); }
-      if (ok) { saveAction(p, conf, 'applied'); applied += 1; if (p.kind === 'status') statusDone = true; }
+      if (ok) { saveAction(p, conf, 'applied'); applied += 1; if (p.kind === 'status' || p.kind === 'bookans') statusDone = true; }
     }
+    // Бронь закрывает сам — «клиент не пришёл?» о ней не спрашиваем
+    const closing = new Set(stale.map((p) => `${plateKey(p.data.plate)}:${p.data.from}`));
     for (const h of hyps) {
+      if (h.data?.case === 'noshow' && closing.has(`${plateKey(h.data.plate)}:${h.data.b?.from}`)) continue;
       if (q.actionByKey.get(h.key) || q.hypByKey.get(h.key) || sameUnderOldKey(h)) continue;
       if (q.addHyp.run(nowIso(), h.key, h.rule, h.kind, h.target, JSON.stringify(h.data), h.confidence).changes) asked += 1;
     }

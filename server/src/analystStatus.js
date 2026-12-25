@@ -24,8 +24,12 @@
  *  - даты брони в портале, Автопрокате и рабочей группе разные, бронь пересекается с арендой или другой
  *    бронью — analystBookings.js;
  *  - деньги как факты (решение владельца 16.12): аренда в портале открыта, срок прошёл, а залог уже вернули —
- *    «вернули» (money_return: сам — 92, если и Автопрокат «свободна»; иначе спрашивает — 85); оплатили
+ *    «вернули» (money_return: сам — 92, если залог вернули в конце аренды, после этого её не продлевали, и
+ *    Автопрокат не показывает аренду дальше; иначе спрашивает — 85; решение 25.12); оплатили
  *    продление, а в Автопрокате срок позже — «продлили до даты Автопроката» (money_extend, сам — 90);
+ *  - rent_stale — аренда кончилась две недели назад и больше, продления нет ни в отчётах, ни в деньгах, а в
+ *    Автопрокате техника свободна: возврат просто не отметили — закрывает сам последним днём аренды (92,
+ *    решение 25.12);
  *  - rent_nodate — аренда в портале без даты возврата, а в Автопрокате у неё срок (решение владельца 18.12):
  *    «внести дату из Автопроката?» (вопрос — 85). Дата ложится исправлением отчёта группы, открывшего аренду
  *    (как «Изменить» в карточке аренды); в группу не пишем, «Отменить» возвращает как было.
@@ -42,10 +46,11 @@ import { getVehicle, vehicleByPlate, setRepair, restoreRepair } from './fleetSto
 import { addStatusEvent, undoEvent, addCheck, lastCheckOf, repairStarts, statusHistories, ignoreWsBooking, getStatusFix, setStatusFix, clearStatusFix } from './vehicleStatus.js';
 import { BOOKING_RULES, isBookingMode, bookingRuleProposals, bookingOptions, applyBookingOption, bookingRuleValid, bookingOptionOf } from './analystBookings.js';
 
-export const STATUS_RULES = { rent_ends_repair: 95, group_service_done: 95, ws_only_booking: 60, ws_only_rent: 70, money_return: 85, money_extend: 90, rent_nodate: 85, ...BOOKING_RULES };
+export const STATUS_RULES = { rent_ends_repair: 95, group_service_done: 95, ws_only_booking: 60, ws_only_rent: 70, money_return: 85, money_extend: 90, rent_stale: 92, rent_nodate: 85, ...BOOKING_RULES };
 const WAIT_MIN = 180;          // рабочих минут: бронь только в Автопрокате — ждём, вдруг её внесут в портал сами
 const WS_BUSY_CONF = 92;       // «ремонт закончен» в группе, а в Автопрокате машина ещё не свободна — всё равно сам
 const TEXT_MAX = 200;
+const STALE_RENT_DAYS = 14;    // просрочка дольше, продления нет, в Автопрокате свободна — закрыть (решение 25.12)
 const DAY_MS = 24 * 3600000;
 
 const q = {
@@ -76,6 +81,8 @@ const clip = (s, n = TEXT_MAX) => String(s || '').replace(/\s+/g, ' ').trim().sl
 const iso = (ms) => (Number.isFinite(ms) ? new Date(ms).toISOString() : null);
 const BANGKOK_MS = 7 * 3600000;
 const dayOf = (ms) => new Date(ms + BANGKOK_MS).toISOString().slice(0, 10);
+const addDay = (day, n) => new Date(Date.parse(day) + n * DAY_MS).toISOString().slice(0, 10);
+const dm = (day) => `${String(day || '').slice(8, 10)}.${String(day || '').slice(5, 7)}`;
 
 /** Когда в Автопрокате последний раз менялась машина (мс) */
 function wsChangedMs(plate) {
@@ -129,7 +136,7 @@ function wsRentEnd(plate, sinceMs, now) {
 
 const moneyBrief = (m) => (m ? { id: m.id, at: m.at, amount: m.amount, currency: m.currency, thb: m.thb, by: m.by_name || null } : null);
 
-export const MONEY_MODES = new Set(['money_return', 'money_extend']);
+export const MONEY_MODES = new Set(['money_return', 'money_extend', 'rent_stale']);
 
 /**
  * Деньги как факты по машине из снимка портала: { key, rule, confidence, data } или null.
@@ -154,8 +161,21 @@ export function moneyFact(car, now = Date.now(), wsOn = wsCompareOn()) {
     const wsEnd = wsFree ? wsRentEnd(car.plate, start, now) : null;
     const refundAt = Date.parse(refund.at);
     const at = Math.min(wsEnd ? Math.min(wsEnd, refundAt) : refundAt, now);
-    return { key: `moneyret:${key}:${refund.id}`, rule: 'money_return', confidence: wsFree ? 92 : STATUS_RULES.money_return,
+    // Залог вернули в конце аренды, после этого её не продлевали, и в Автопрокате она не идёт дальше — это возврат
+    const atEnd = car.until && dayOf(refundAt) >= addDay(car.until, -1);
+    const longer = (wsOn && car.wsStatus === 'rent') || extendedAt(car.plate) > refundAt;
+    return { key: `moneyret:${key}:${refund.id}`, rule: 'money_return', confidence: !longer && (wsFree || atEnd) ? 92 : STATUS_RULES.money_return,
       data: { mode: 'money_return', ...base, wsEnd: iso(wsEnd), returnAt: iso(at), best: 'free' } };
+  }
+  // Две недели после срока: ни возврата, ни продления, ни денег за него, а в Автопрокате свободна — вернули,
+  // отметить забыли. Возврат — последним днём аренды
+  const days = car.overdue && car.until ? Math.round((Date.parse(dayOf(now)) - Date.parse(car.until)) / DAY_MS) : 0;
+  if (days > STALE_RENT_DAYS && !ext && wsOn && car.wsStatus === 'free') {
+    const wsEnd = wsRentEnd(car.plate, start, now);
+    const planned = Date.parse(`${car.until}T16:00:00+07:00`);
+    const at = Math.max(start + 3600000, wsEnd && Math.abs(wsEnd - planned) < 2 * DAY_MS ? wsEnd : planned);
+    return { key: `rentstale:${key}:${car.until}`, rule: 'rent_stale', confidence: STATUS_RULES.rent_stale,
+      data: { mode: 'rent_stale', ...base, days, wsEnd: iso(wsEnd), returnAt: iso(at), best: 'free' } };
   }
   const dc = car.dateCheck;
   if (ext && wsOn && car.needsCheck && dc?.kind === 'ws_longer' && dc.wsUntil) {
@@ -165,10 +185,17 @@ export function moneyFact(car, now = Date.now(), wsOn = wsCompareOn()) {
   return null;
 }
 
-/** Залог по машине уже вернули — Аналитик решает по деньгам (вопрос «вернули?» в группу не нужен) */
+/** Когда последний раз продлевали идущую аренду (отчёт или портал), мс; 0 — не продлевали */
+function extendedAt(plate) {
+  const r = statusHistories().get(plateKey(plate))?.rent;
+  const steps = (r?.steps || []).filter((s) => s.kind === 'extension' || (s.kind === 'p_rent' && /^Extension\b/.test(String(s.note || ''))));
+  return Math.max(0, ...steps.map((s) => s.ts || 0));
+}
+
+/** Залог по машине уже вернули (или просрочка больше двух недель) — решает Аналитик, «вернули?» в группе не нужен */
 export const moneyReturnKey = (car, now = Date.now()) => {
   const f = moneyFact(car, now);
-  return f?.rule === 'money_return' ? f.key : null;
+  return f?.rule === 'money_return' || f?.rule === 'rent_stale' ? f.key : null;
 };
 
 /* ------------------------------------------------------------ «Ремонт закончен» */
@@ -370,6 +397,12 @@ const STATUS_ORDER = ['free', 'service', 'rent', 'reserve'];
  */
 export function statusOptions(d, car, now = Date.now()) {
   if (isBookingMode(d)) return bookingOptions(d);
+  if (d.mode === 'rent_stale') {
+    return [
+      { key: 'free', status: 'free', from: d.returnAt, to: null, srcs: ['ws'], act: 'return' },
+      { key: 'rent', status: 'rent', from: d.rentFrom || null, to: d.until || null, srcs: ['portal'], act: 'keep' }
+    ];
+  }
   if (d.mode === 'money_return') {
     // «Вернули» — по возврату залога (и Автопрокату, если там свободна); «Ещё в аренде» — как в портале
     return [
@@ -529,6 +562,7 @@ export function applyStatusOption(o, { car, d, by, note }) {
 
 /** Заметка к возврату по деньгам */
 function moneyNote(d) {
+  if (d.mode === 'rent_stale') return `🔎 Аналитик: аренда кончилась ${dm(d.until)}, ${d.days} дн. ни продления, ни возврата, в Автопрокате свободна`;
   const r = d.refund;
   return `🔎 Аналитик: залог вернули${r ? ` ${String(r.at).slice(0, 10)} (${r.amount} ${r.currency}${r.by ? `, ${r.by}` : ''})` : ''}${d.wsStatus === 'free' ? ', в Автопрокате свободна' : ''}`;
 }
@@ -570,6 +604,7 @@ export function statusRuleValid(d, car) {
   if (d.mode === 'money_return') {
     return Boolean(car && car.portalStatus === 'rent' && car.overdue && (car.until || null) === (d.until || null) && moveAlive(d.refund?.id));
   }
+  if (d.mode === 'rent_stale') return Boolean(car && car.portalStatus === 'rent' && car.overdue && (car.until || null) === (d.until || null) && car.wsStatus === 'free');
   if (d.mode === 'money_extend') {
     return Boolean(car && car.needsCheck && car.dateCheck?.kind === 'ws_longer' && car.dateCheck.wsUntil === d.wsUntil && moveAlive(d.extension?.id));
   }

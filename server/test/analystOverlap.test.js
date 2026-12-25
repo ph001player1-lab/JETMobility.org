@@ -16,6 +16,7 @@ const { saveVehicle } = await import('../src/fleetStore.js');
 const { invalidateFleet, getPortalSnapshot } = await import('../src/fleet.js');
 const { addStatusEvent, invalidateStatuses } = await import('../src/vehicleStatus.js');
 const { _setWsSnapshot } = await import('../src/ws/sync.js');
+const { addCashMove } = await import('../src/cashMoves.js');
 const { collectProblems, resetProblemsCache } = await import('../src/dashboard.js');
 const { hypQuestionText } = await import('../src/analystQuestions.js');
 const { bangkokDay } = await import('../src/util.js');
@@ -69,10 +70,29 @@ test('тот же клиент: телефон, имя; разные; не по�
   assert.equal(bk.sameClientOf({ phone: '+66800001201' }, {}), null, 'у брони нет клиента');
 });
 
-test('разные клиенты, день выдачи брони прошёл, клиента брони нигде нет — вопрос «не пришёл»; ответ снимает бронь, «Отменить» возвращает', async () => {
+test('разные клиенты, день выдачи прошёл, технику взял другой, предоплаты не было — закрывает сам без вопроса (решение 25.12); «Отменить» возвращает', async () => {
+  reset();
+  const v = car('7380');
+  pair(v, { bookFrom: dayIso(-3), bookTo: dayIso(5), rentTo: dayIso(9) });
+  await an.scanAnalyst(now);
+  assert.equal(db.raw.prepare("SELECT COUNT(*) AS n FROM analyst_hypotheses WHERE target = 'car:7380' AND rule = 'booking_noshow'").get().n, 0, 'вопроса нет');
+  const a = db.raw.prepare("SELECT * FROM analyst_actions WHERE target = 'car:7380'").get();
+  assert.deepEqual([a.rule, a.state, JSON.parse(a.data).why], ['booking_unissued', 'applied', 'other']);
+  let c = await snapOf('7380');
+  assert.equal(c.conflicts.length, 0);
+  assert.equal(c.status, 'rent', 'аренда как была');
+  await an.undoAction(a.id, admin);
+  c = await snapOf('7380');
+  assert.equal(c.conflicts.length, 1, '«Отменить» вернул бронь');
+  run("DELETE FROM vehicle_events WHERE plate_key = '7380'");
+  fresh();
+});
+
+test('то же, но за бронь платили — вопрос «не пришёл»; ответ снимает бронь, «Отменить» возвращает', async () => {
   reset();
   const v = car('7381');
-  pair(v, { bookFrom: dayIso(-3), bookTo: dayIso(5), rentTo: dayIso(9) });
+  const { book } = pair(v, { bookFrom: dayIso(-3), bookTo: dayIso(5), rentTo: dayIso(9) });
+  addCashMove({ at: iso(now - 9 * DAY), dir: 'in', kind: 'booking', category: 'rent', amount: 2000, currency: 'THB', method: 'cash', vehicleId: v.id, eventId: book.id }, admin);
   let c = await snapOf('7381');
   assert.equal(c.conflicts.length, 1, 'бронь и аренда пересекаются');
   const pr = (await collectProblems(now, 'ru')).find((p) => p.code === 'booking_overlap' && p.plate === '7381');

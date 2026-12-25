@@ -37,7 +37,51 @@ function overdueCar(plate) {
 }
 const carOf = async (plate) => (await getPortalSnapshot()).cars.find((c) => plateKey(c.plate) === plateKey(plate));
 
-test('залог вернули, Автопрокат не сверяется — вопрос владельцу «свободна с …» (💰), «Да» закрывает аренду; группу не спрашивает', async () => {
+test('залог вернули в конце аренды — закрывает сам и без сверки с Автопрокатом (решение 25.12); продлили после этого — вопрос', async () => {
+  reset();
+  _setWsSnapshot(null);
+  const v = overdueCar('3557');
+  const refundAt = now - DAY;
+  const m = addCashMove({ at: iso(refundAt), dir: 'out', kind: 'deposit_refund', category: 'deposit', amount: 4000, currency: 'THB', method: 'cash', vehicleId: v.id }, admin);
+  const f = st.moneyFact(await carOf('3557'), now);
+  assert.deepEqual([f.rule, f.confidence, f.data.returnAt], ['money_return', 92, iso(refundAt)]);
+  await an.scanAnalyst(now);
+  fresh();
+  assert.notEqual((await carOf('3557')).portalStatus, 'rent', 'аренда закрыта сама');
+  assert.equal(db.raw.prepare("SELECT state FROM analyst_actions WHERE rule = 'money_return'").get().state, 'applied');
+  cancelMove(m.id, admin);
+});
+
+test('просрочка больше двух недель, продления нет, в Автопрокате свободна — закрывает сам последним днём аренды; «Отменить» возвращает', async () => {
+  reset();
+  const v = saveVehicle({ plate: '3558', type: 'car', brand: 'Test', model: 'Car 3558', clientModel: 'Test Car 3558' }, admin.email);
+  addStatusEvent(v, { kind: 'rent', to: dayIso(-15), clientName: 'Test Client' }, admin, now - 20 * DAY);
+  fresh();
+  const ws = (status) => _setWsSnapshot({ updatedAt: iso(now), windowFrom: iso(now - 20 * DAY), windowTo: iso(now + 30 * DAY),
+    cars: [{ id: 'w3558', plate: '3558', model: 'Test', status, segments: [] }] });
+  ws('rent');
+  fresh();
+  assert.equal(st.moneyFact(await carOf('3558'), now), null, 'в Автопрокате ещё в аренде — не трогаем');
+  ws('free');
+  fresh();
+  const f = st.moneyFact(await carOf('3558'), now);
+  assert.deepEqual([f.rule, f.confidence, f.data.days], ['rent_stale', 92, 15]);
+  assert.equal(f.data.returnAt.slice(0, 10), dayIso(-15), 'возврат — последним днём аренды');
+  await an.scanAnalyst(now);
+  fresh();
+  const after = await carOf('3558');
+  assert.notEqual(after.portalStatus, 'rent');
+  const a = db.raw.prepare("SELECT * FROM analyst_actions WHERE rule = 'rent_stale'").get();
+  assert.equal(a.state, 'applied');
+  an.undoAction(a.id, admin);
+  fresh();
+  assert.equal((await carOf('3558')).portalStatus, 'rent', '«Отменить» — снова аренда');
+  addStatusEvent(v, { kind: 'free' }, admin, now - HOUR);
+  fresh();
+  _setWsSnapshot(null);
+});
+
+test('залог вернули в начале аренды — это ещё не возврат техники: вопрос «свободна с …» (💰), «Да» закрывает аренду; группу не спрашивает', async () => {
   reset();
   _setWsSnapshot(null);
   const v = overdueCar('3551');
@@ -45,7 +89,7 @@ test('залог вернули, Автопрокат не сверяется �
   assert.equal(car0.portalStatus, 'rent');
   assert.equal(car0.overdue, true);
   assert.equal(st.moneyFact(car0, now), null, 'без денег — фактов нет');
-  const refundAt = now - DAY;
+  const refundAt = now - 5 * DAY;
   const m = addCashMove({ at: iso(refundAt), dir: 'out', kind: 'deposit_refund', category: 'deposit', amount: 4000, currency: 'THB', method: 'cash', vehicleId: v.id }, admin);
   const car = await carOf('3551');
   const f = st.moneyFact(car, now);

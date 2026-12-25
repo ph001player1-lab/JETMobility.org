@@ -289,6 +289,9 @@
       return `<ul class="an-ovp">${line('🔑', 'an.ov.rent', x.a)}${line('📅', 'an.ov.book', x.b)}<li>👥 ${esc(t(cmp))}</li>${moved}${doc}</ul>`;
     }
 
+    /** Почему закрыл невыданную бронь: клиент взял другую, выдали другому, отметили свободной, вышел срок */
+    const staleWhy = (d) => t(`an.stale.${d.why || 'time'}`, { car: d.other?.plate ? `#${d.other.plate}` : '—', n: d.days ?? '—' });
+
     /** Что Аналитик сделал или предлагает — одной строкой */
     function actionText(kind, d) {
       if (kind === 'link') return t('an.do.link', { what: cLine(d.c || {}), req: d.requestId ? reqLine(d.request || { id: d.requestId }) : '' });
@@ -309,6 +312,10 @@
         if (d.case === 'ahead' && d.cancelId) return t('an.do.ovDropped', { car: car(d), x: dates(bkDay(d.b?.from), bkDay(d.b?.to)), by: d.by || '' });
         const key = k === 'done' ? 'an.do.ovDone' : k === 'moved' ? 'an.do.ovMoved' : k === 'noshow' ? 'an.do.ovNoShow' : 'an.do.ovOther';
         return t(key, { car: car(d), x: dates(bkDay(d.b?.from), bkDay(d.b?.to)), rent: dates(bkDay(d.a?.from), bkDay(d.a?.to)), to: d.elsewhere?.plate ? `#${d.elsewhere.plate}` : '—' });
+      }
+      // Аренда закончилась, возврат не отметили: залог вернули или просрочка больше двух недель
+      if (kind === 'status' && (d.mode === 'money_return' || d.mode === 'rent_stale')) {
+        return t(d.mode === 'rent_stale' ? 'an.do.rentStale' : 'an.do.moneyReturn', { car: car(d), x: dates(bkDay(d.rentFrom), bkDay(d.until)), at: dShort(bkDay(d.returnAt || d.until)) });
       }
       if (kind === 'status') {
         return t(d.src === 'group' ? 'an.do.statusGroup' : 'an.do.statusPortal', { car: car(d), portal: statusName(d.portalStatus), ws: statusName(d.wsStatus) });
@@ -336,6 +343,9 @@
           + (asks ? ` · ❓ ${asks}` : '');
       }
       // Бронь отменена или перенесена по ответу сотрудника на вопрос «выдали?»
+      if (kind === 'bookans' && d.mode === 'stale') {
+        return t('an.do.bookStale', { car: car(d), x: dates(bkDay(d.from), bkDay(d.to)), why: staleWhy(d) }) + (d.prepaid ? ` · ${t('an.do.bookStalePaid', { sum: thb(d.prepaid) })}` : '');
+      }
       if (kind === 'bookans') {
         const who = { who: d.by || '—', where: t(d.where === 'portal' ? 'an.ov.portal' : 'an.ov.group') };
         if (d.mode === 'move') return t('an.do.bookAnsMove', { car: car(d), was: dates(bkDay(d.wasFrom), bkDay(d.wasTo)), x: dates(bkDay(d.from), bkDay(d.to)), ...who });
@@ -926,6 +936,7 @@
           : x.kind === 'wsext' ? t('an.q.ctx.wsext', { ws: dShort(x.wsUntil), p: dShort(x.portalUntil) })
             : x.kind === 'tax' ? t('an.q.ctx.tax', { d: x.until ? `${dShort(x.until)}.${String(x.until).slice(0, 4)}` : '…' })
               : x.kind === 'regbook' ? t('an.q.ctx.regbook', { x: missing || '—' })
+              : x.kind === 'regbooks' ? t('an.q.ctx.regbooks', { n: x.books?.items.length || 0, total: x.books?.total || 0, read: x.books?.read || 0, none: x.books?.none || 0 })
               : x.kind === 'noplate' ? t('an.q.ctx.noplate', { d: `${dShort(x.from)}–${dShort(x.to || x.from)}` })
               : x.kind === 'repair_date' ? t('an.q.ctx.repairDate', { d: dShort(x.from) })
                 : x.kind === 'repair_late' ? t('an.q.ctx.repairLate', { d: dShort(x.until) })
@@ -990,6 +1001,8 @@
         const chips = (x.free?.free || []).map((p) => `<button type="button" class="btn btn--small" data-an-qans="${id}" data-act="plate" data-plate="${esc(p)}"${dis}>🚗 #${esc(p)}</button>`).join('');
         body = `<div class="an-q__row">${chips}<input type="text" inputmode="numeric" maxlength="8" placeholder="#1234" data-an-keep="qp:${id}" value="${kept(`qp:${id}`)}" aria-label="${esc(t('ov.pickOther'))}">${b('plate', `✅ ${t('ov.pickOk')}`, 'plate', 'btn btn--small btn--primary')}</div>
           <p class="muted jr-small">${esc(t('an.q.noPlateHint'))}</p>`;
+      } else if (x.kind === 'regbooks') {
+        return `<p class="muted jr-small">${esc(t('an.q.regbooksHint'))}</p>`;
       } else if (x.kind === 'regbook') {
         body = `<div class="an-q__row">${b('none', `🚫 ${t('an.q.noBook')}`)}</div>
           <p class="muted jr-small">${esc(t('an.q.regbookHint'))}</p>`;
@@ -1426,6 +1439,8 @@
         const src = t(`an.end.${d.endSrc}`) + (d.text ? ` — ${quote(d.text)}` : d.endSrc === 'job' && d.jobId ? ` S-${d.jobId}` : '');
         return t('an.rs.auto.svcRent', { num: d.rent?.num ? `№ ${d.rent.num}` : '', rent: atText(d.rent?.from), sum: thb(d.rent?.paid), src });
       }
+      if (a.kind === 'status' && d.mode === 'rent_stale') return t('an.rs.auto.rentStale', { d: dShort(d.until), n: d.days ?? '—' });
+      if (a.kind === 'status' && d.mode === 'money_return') return t('an.rs.auto.moneyReturn', { at: atText(d.refund?.at), sum: d.refund ? money(d.refund.amount, d.refund.currency) : '—' });
       if (a.kind === 'status' && d.mode === 'service_done') return t('an.rs.auto.svcDone', { text: quote(d.text) });
       if (a.kind === 'status' && d.mode === 'booking_dates') {
         return d.group ? t(d.moved ? 'an.rs.auto.bookWs' : 'an.rs.auto.bookPortal', { text: quote(d.group.text), at: atText(d.group.at) }) : '';
@@ -1436,6 +1451,7 @@
       if (a.kind === 'act' && d.mode === 'agent') return d.reasons?.length ? t('an.rs.auto.agent', { list: d.reasons.map((r) => tOr(`an.agw.${r.replace(/:.*/, '')}`, r)).join(', ') }) : '';
       if (a.kind === 'act' && d.src === 'group_date') return t('an.rs.auto.repairGroup', { text: quote(d.text) });
       if (a.kind === 'wsimport') return t(d.kind === 'rent' ? 'an.rs.auto.wsimportRent' : 'an.rs.auto.wsimport');
+      if (a.kind === 'bookans' && d.mode === 'stale') return t(`an.rs.auto.stale.${d.why}`, { car: d.other?.plate ? `#${d.other.plate}` : '—', at: d.other?.from ? dShort(d.other.from) : atText(d.freedAt), who: d.freedBy || '—', n: d.days ?? '—' });
       if (a.kind === 'bookans') return t(d.mode === 'move' ? 'an.rs.auto.bookAnsMove' : 'an.rs.auto.bookAnsCancel', { who: d.by || '—', text: quote(d.answer) });
       if (a.kind === 'act') return t('an.rs.auto.act', { text: quote(d.text), why: d.aiWhy || '', pct: d.aiConf ?? a.confidence });
       const list = d.why || d.rental?.why;

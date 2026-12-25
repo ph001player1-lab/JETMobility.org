@@ -105,8 +105,17 @@ export async function cancelByAnswer(q, answer, { by, where }, now = Date.now())
     return any ? { done: true, already: true } : null;
   }
   const why = cancelReasonOf(answer);
-  const staff = answerStaff(by, where);
-  const quiet = where !== 'portal';
+  const res = await closeBooking(c, why, { staff: answerStaff(by, where), quiet: where !== 'portal' }, now);
+  console.log(`Analyst: booking #${c.parts[c.parts.length - 1].v.plate} ${c.from} cancelled by the answer (${where}, ${why.code})`);
+  return { done: true, undo: res.undo, code: why.code, comment: why.comment, refund: why.refund.mode, no: res.no, from: c.from, to: c.to };
+}
+
+/**
+ * Отменить бронь c (карточка сделки) от имени Аналитика: из отчётов группы — записью об отмене, портала — как
+ * «✖ Отменить» в «Операциях» (деньги — фактом: остаются компании или возврат). why — { code, comment, refund };
+ * quiet — второй «Cancelled» в группу не писать. { undo, no } — undo для undoCancelByAnswer
+ */
+export async function closeBooking(c, why, { staff, quiet = true }, now = Date.now()) {
   const refs = refsOf(c);
   const portal = refs.filter((r) => r.src === 'portal');
   const group = refs.filter((r) => r.src === 'group');
@@ -148,9 +157,11 @@ export async function cancelByAnswer(q, answer, { by, where }, now = Date.now())
   invalidateFleet();
   const { resetProblemsCache } = await import('./dashboard.js');
   resetProblemsCache();
-  console.log(`Analyst: booking #${last.v.plate} ${c.from} cancelled by the answer (${where}, ${why.code})`);
-  return { done: true, undo, code: why.code, comment: why.comment, refund: why.refund.mode, no, from: c.from, to: c.to };
+  return { undo, no };
 }
+
+/** Бронь-комбо (куски на нескольких машинах): отменяется только целиком — сам Аналитик её не закрывает */
+export const isComboBooking = (c) => refsOf(c).some((r) => r.src === 'portal' && comboOpOf(r.ref));
 
 /** «↩ Отменить» в «Сделал сам»: бронь снова в силе */
 export async function undoCancelByAnswer(undo, staff) {

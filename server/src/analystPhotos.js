@@ -35,6 +35,7 @@ import { mediaFile } from './journal/journal.js';
 import { samePlate } from './analystMoney.js';
 import { chromiumPath, inChromium } from './docs/pdf.js';
 import { kmWriteCheck } from './inspector.js';
+import { bookLists } from './analystQuiet.js';
 import { PHOTO_RULES } from './analystPhotoRules.js';
 
 // Базовая уверенность правил (analyst.js добавляет их к RULES)
@@ -94,7 +95,7 @@ const q = {
   msgMedia: db.raw.prepare("SELECT id, message_id, mime FROM wa_media WHERE message_id = ? AND mime LIKE 'image/%' ORDER BY id LIMIT 6"),
   usd: db.raw.prepare(`SELECT COALESCE(SUM(usd), 0) AS usd, COUNT(*) AS n FROM ai_usage
     WHERE at >= ? AND purpose IN ('analyst_photo_sort', 'analyst_photo_read')`),
-  regAnswered: db.raw.prepare(`SELECT 1 FROM analyst_questions WHERE key LIKE ? AND state IN ('answered', 'gone') AND at >= ? LIMIT 1`),
+  regAnswered: db.raw.prepare(`SELECT 1 FROM analyst_questions WHERE key LIKE ? AND (state = 'answered' OR (state = 'gone' AND instr(data, '"dropped"') > 0)) AND at >= ? LIMIT 1`),
   openPhotoHyp: db.raw.prepare(`SELECT 1 FROM analyst_hypotheses WHERE state = 'open' AND key LIKE ? LIMIT 1`)
 };
 
@@ -503,6 +504,7 @@ export async function rereadMessagePhotos(messageId, { ai = {} } = {}) {
 /**
  * Ответ на просьбу «пришлите фото техпаспорта»: прочитать фото ответа сразу (без сортировки, они про эту
  * машину). Машина — та, о которой спрашивали, если на техпаспорте не другой госномер из парка.
+ * vehicleId нет (просили списком) — машина по госномеру на самом техпаспорте.
  */
 export async function readReplyBooks(messageId, vehicleId, { ai = {} } = {}) {
   const out = [];
@@ -517,7 +519,7 @@ export async function readReplyBooks(messageId, vehicleId, { ai = {} } = {}) {
     });
     if (!r?.isBook) continue;
     const other = r.plate ? fleet().find((v) => samePlate(v.plate, r.plate)) : null;
-    if (!other || other.id === Number(vehicleId)) q.setVehicle.run(Number(vehicleId), m.id);
+    if (vehicleId && (!other || other.id === Number(vehicleId))) q.setVehicle.run(Number(vehicleId), m.id);
     out.push({ mediaId: m.id, read: r });
   }
   marksCache = null;
@@ -753,10 +755,11 @@ export function regbookAskList(now = Date.now()) {
   if (!backfillState(now).finished) return [];
   const withBook = new Set(resolved(now).filter((it) => it.row.kind === 'book' && it.vehicle).map((it) => it.vehicle.id));
   const since = new Date(now - 180 * DAY_MS).toISOString();
+  const { none } = bookLists(now);
   const out = [];
   for (const v of fleet()) {
     if (String(v.vin || '').trim() && String(v.year || '').trim()) continue;
-    if (withBook.has(v.id)) continue;
+    if (withBook.has(v.id) || none.has(v.id)) continue;
     if (q.openPhotoHyp.get(`photo:${v.id}:%`)) continue;
     // Ответили «техпаспорта нет» (или прислали) за полгода — не спрашиваем снова
     if (q.regAnswered.get(`regbook:${plateKeyOf(v)}:%`, since)) continue;

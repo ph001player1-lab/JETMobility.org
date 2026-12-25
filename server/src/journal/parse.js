@@ -156,6 +156,24 @@ const plateOf = (line) => line.match(/#\s?(\d{2,5})\b/)?.[1] || null;
 const modelOf = (line) => line.replace(/#\s?\d{2,5}\b.*$/, '').replace(/^\s*\d+\.\s*/, '')
   .replace(/^(from|to|fron)\s*:/i, '').replace(/[\p{Extended_Pictographic}️]/gu, '').trim() || null;
 
+// Предложение, а не строка «Модель #1234»: «…and then you can pick up the Hypermotard #1788»
+const SENTENCE = /\b(you|we|he|she|they|i|customers?|clients?|needs?|can|will|has|have|was|were|is|are|pls|please|then|pick|deliver|collect|transferred|used|changed?|booked|wants?|give)\b/i;
+const wordsOf = (s) => String(s || '').toLowerCase().match(/[a-z]+|\d+/g) || [];
+/**
+ * Машина названа в записке («потом забери Hypermotard #1788», «залог перенесли на MG #744»), а машина отчёта уже
+ * известна — это не ещё одна машина отчёта (решение 25.12). model — модель из шапки, когда госномера в ней нет:
+ * «Customer wants the ADV350 #284» под «Honda ADV350» — та самая машина
+ */
+function onlyMentioned(line, plates, model) {
+  const said = modelOf(line);
+  if (!said || !SENTENCE.test(said)) return false;
+  if (plates.length) return true;
+  if (!model) return false;
+  const mine = new Set(wordsOf(model).filter((w) => w.length > 2));
+  const last = wordsOf(said).slice(-3);
+  return !last.some((w) => mine.has(w) || [...mine].some((m) => m.length > 3 && w.length > 3 && (m.startsWith(w) || w.startsWith(m))));
+}
+
 // Слова шаблона, в которых ошибаются: «Boking», «Depositv», «Recieved», «Extention», «Delivary»
 const TEMPLATE_WORDS = ['booking', 'rented', 'accepted', 'extension', 'changed', 'payment', 'deposit', 'delivery', 'received', 'returned', 'mileage', 'contact', 'location', 'amount'];
 // Похожие настоящие слова — не опечатка
@@ -431,6 +449,7 @@ export function parseMessage(text, ref = new Date()) {
       continue;
     }
 
+    if (plate && !lv && onlyMentioned(line, plates, fields.model)) { fields.notes.push(line); continue; }
     // Машины: строки «Модель #1234» до полей, «From: X #1» / «To: Y #2» при замене, «1. 🏍️ ADV 350 #1124»
     if (plate && (!lv || /^(from|to|fron)$/.test(lv.label))) {
       const role = lv?.label === 'to' ? 'to' : lv && /^(from|fron)$/.test(lv.label) ? 'from' : 'main';

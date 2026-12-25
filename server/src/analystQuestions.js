@@ -14,7 +14,8 @@
  *  Старые дела — один вопрос на сделку; новый вопрос о прошлой сделке отвлекает менеджера, поэтому только
  *  с 10:00 до 19:00 и не чаще раза в 2 часа (решение владельца 13.12):
  *   - аренда просрочена, возврата нет: «returned / extended to DD.MM»;
- *   - бронь не выдана 3 часа после начала: «issued / cancelled / new date DD.MM»;
+ *   - бронь не выдана: сначала Аналитик ищет ответ сам, не нашёл — один вопрос на второй день в 12:00,
+ *     без напоминаний; потом бронь закрывается как «не выдана» (analystStale.js, решение 25.12);
  *   - в Автопрокате продлили, в группе ничего (только когда сверка с Автопрокатом включена): «yes / no»;
  *   - налог и страховка (พ.ร.บ.) истекли или осталось ≤ 7 дней, а продления Аналитик не нашёл: «новая дата
  *     или фото документа» (не больше 3 таких вопросов в день; разбор ответа — analystDocs.js);
@@ -23,6 +24,8 @@
  *  Сообщение группы, в котором не хватает данных (нашёл Аналитик на проверке Наблюдателя, analystObserver.js):
  *  вопрос автору ответом на его сообщение — как свежий отчёт (сразу, без перерыва), до 4 уточнений, потом
  *  задача админу. Ответ дописывается в сообщение, и Аналитик проверяет его заново.
+ *  По одной машине — один вопрос; о делах старше двух недель не спрашиваем; техпаспорта — одним списком в неделю;
+ *  «покажите бронь» — бот показывает сам отчёт (analystQuiet.js, решение 25.12).
  *  Нет ответа — напоминание ответом на свой вопрос с отметкой @ автора отчёта (или того, кто менял машину в портале):
  *  через 2 рабочих часа, ещё через 2, потом в 12:00 следующего дня; после 3 напоминаний — «без ответа» в «Обзоре»
  *  (решение 22.12). Напоминание — тоже сообщение: не чаще одного в 2 часа вместе с новыми вопросами.
@@ -36,7 +39,7 @@
  *  потом где больше денег, потом самое старое. Деньги — бухгалтеру в финансовую группу по-тайски с отметкой @,
  *  и только когда её отчёт за тот день уже есть (или прошло 2 дня): сначала Аналитик сверяет с ним сам.
  *
- * Никогда: не отменяет брони (только строка в ⚠ «отмените в карточке»), не меняет суммы, не пишет клиентам.
+ * Никогда: не меняет суммы, не пишет клиентам.
  * Пробный режим Аналитика: вопросы только копятся в списке вкладки «🔎 Аналитик», в группу не уходят.
  * Таблица analyst_questions (миграция 53).
  * ============================================================================
@@ -57,6 +60,8 @@ import { todayIso } from './dates.js';
 import { HttpError, sendJson, readJson } from './http.js';
 import { isOwnerOrAdmin } from './opPerms.js';
 import { regbookAskList, regbookOpen, readReplyBooks } from './analystPhotos.js';
+import { staleQuestions, staleOpen, closedActionOf, STALE_ASK_DAYS } from './analystStale.js';
+import { oldMatter, sameQuestion, wantsToSee, weekOf, booksList, booksText, booksNamed } from './analystQuiet.js';
 import { obsQuestion, stillReading } from './groupReader.js';
 import { needOf, needThai, needSent, followNeeds, needReply } from './moneyNeeds.js';
 import { groupOptions, statusWords, fieldWords, valueWords, sourceWords, isDocField, readAnswer, applyAnswer, tagOf, accountantTag, moneyOf, accQuestionThai, accOptionsThai, ACC_KINDS, APPLY_PCT } from './analystAsk.js';
@@ -65,8 +70,8 @@ import { groupOptions, statusWords, fieldWords, valueWords, sourceWords, isDocFi
 const FRESH_MS = 2 * 3600000;
 const MAX_TRIES = 4;                  // уточнений по одной операции
 const PAUSE_MS = 2 * 60 * 60000;      // новый вопрос о прошлой сделке («отвлекает менеджера») — не чаще раза в 2 часа (решение владельца 13.12)
-// «Выдана?» и «Вернули?» — не в тот же день: на выдачу и возврат есть весь день. Спрашиваем не раньше
-// 12:00 следующего дня после дня выдачи (возврата) — решение владельца 13.12
+// «Вернули?» — не в тот же день: на возврат есть весь день. Спрашиваем не раньше 12:00 следующего дня
+// (решение владельца 13.12). «Выдана?» — на второй день и один раз, без напоминаний (решение 25.12, analystStale.js)
 const NEXT_DAY_HOUR = 12;
 const UNCLEAR_SHOW_MS = 2 * DAY_MS;   // «Не понял ответ» — в ⚠ два дня
 const LAST_KEY = 'analyst.q_last';
@@ -76,7 +81,9 @@ const PING_WORK_MIN = 120;            // между напоминаниями �
 const REASKS = 2;                     // «не понял, ответьте номером» — не больше 2 раз
 const VERIFY_MS = 10 * 60000;         // после внесения ответа: через 10 минут — ушло ли предупреждение
 const ACC_WAIT_MS = 2 * DAY_MS;       // денежный вопрос — после отчёта бухгалтера за тот день или через 2 дня
-const REG_PER_DAY = 2;                // просьб «пришлите фото техпаспорта» в день (решение владельца 14.12)
+const NOT_ISSUED_WAIT_MS = 7 * DAY_MS;   // «выдана?» без ответа, а бронь сама не закрылась — вопрос закрыт
+const LATE_MS = 10 * DAY_MS;           // поздний ответ «issued» на закрытый вопрос: бронь вернуть и записать выдачу
+const SHOWS = 2;                       // «покажите бронь»: отчёт показываем не больше 2 раз на вопрос
 const NO_BOOK = /\bno book\b|\bno\b.*\bbook\b|don'?t have|do not have|not here|\bbank\b|leasing|finance company|нет техпаспорта|техпаспорта нет|в банке|лизинг|ไม่มี|อยู่ที่ไฟแนนซ์|ไฟแนนซ์/i;
 const MARK = (id) => `[portal #an${id}]`;
 // Вопрос автору по сообщению группы: само сообщение — не старше 3 дней (дальше уже не вспомнят)
@@ -115,7 +122,10 @@ const q = {
   hypState: db.raw.prepare('SELECT state FROM analyst_hypotheses WHERE id = ?'),
   hypKeyNo: db.raw.prepare("SELECT 1 FROM analyst_hypotheses WHERE key = ? AND state = 'no' LIMIT 1"),
   taxAsked: db.raw.prepare("SELECT COUNT(*) AS n FROM analyst_questions WHERE key LIKE 'tax:%' AND asked_at >= ?"),
-  regAsked: db.raw.prepare("SELECT COUNT(*) AS n FROM analyst_questions WHERE key LIKE 'regbook:%' AND asked_at >= ?"),
+  booksAsked: db.raw.prepare("SELECT * FROM analyst_questions WHERE key LIKE 'regbooks:%' AND state IN ('queued', 'asked') AND id != ?"),
+  // Машины, о которых в рабочей группе уже спрашивали сегодня
+  platesAsked: db.raw.prepare("SELECT plate FROM analyst_questions WHERE asked_at >= ? AND COALESCE(plate, '') != '' AND instr(data, '\"fin\":true') = 0"),
+  lateIssued: db.raw.prepare("SELECT * FROM analyst_questions WHERE key LIKE 'notissued:%' AND state IN ('gone', 'expired') AND sent_id IS NOT NULL AND asked_at >= ? ORDER BY id"),
   msgAnswered: db.raw.prepare('UPDATE analyst_questions SET state = ?, question = ?, data = ? WHERE id = ?'),
   // Брони из отчётов группы (без пометки портала, не повторы) — искать среди них брони без госномера
   bookings: db.raw.prepare(`SELECT id, ts, author, author_name, text, data FROM wa_messages
@@ -139,7 +149,7 @@ const clip = (s, n = 300) => String(s || '').replace(/\s+/g, ' ').trim().slice(0
 /** 12:00 по Бангкоку следующего дня после дня day (YYYY-MM-DD) */
 export const nextDayNoon = (day) => Date.parse(`${day}T${String(NEXT_DAY_HOUR).padStart(2, '0')}:00:00+07:00`) + DAY_MS;
 const isWorkTime = (now) => { const h = new Date(now + BANGKOK_MS).getUTCHours(); return h >= WORK_FROM_H && h < WORK_TO_H; };
-const carName = (car) => [car.model || car.wsModel, car.plate].filter(Boolean).join(' ');
+const carName = (car) => [car.model || car.wsModel, car.plate ? `#${String(car.plate).replace(/^#/, '')}` : ''].filter(Boolean).join(' ');
 
 /* ------------------------------------------------------------ Чего не хватает в отчёте */
 
@@ -368,7 +378,11 @@ function oldText(row, d) {
     return `🔎 Booking ${d.what || ''} ${dm(d.from)}–${dm(d.to || d.from)}${need} has no plate number — which vehicle is it?\n${free}Reply with the plate (#1234).\n${MARK(row.id)}`;
   }
   if (d.kind === 'overdue') return `🔎 ${d.what}: rent ended ${dm(d.until)}${d.why ? ` (${d.why})` : ''}. Returned?\nReply: «returned» or «extended to DD.MM».\n${MARK(row.id)}`;
-  if (d.kind === 'notissued') return `🔎 ${d.what}: booking from ${dm(d.from)} — issued?\nReply: «issued», «cancelled» or «new date DD.MM».\n${MARK(row.id)}`;
+  if (d.kind === 'notissued') {
+    // Бронь с предоплатой — с отметкой @ автору; иначе закроется сама, об этом и предупреждаем (решение 25.12)
+    const pay = d.paid > 0 ? `, prepayment ${Number(d.paid).toLocaleString('en-US')} THB` : '';
+    return `🔎 ${d.tag ? `@${d.tag.at} ` : ''}${d.what}: booking ${dm(d.from)}${d.to ? `–${dm(d.to)}` : ''}${pay} — issued?\nReply: «issued», «cancelled» or «new date DD.MM». No answer — I'll close this booking as not issued.\n${MARK(row.id)}`;
+  }
   if (d.kind === 'repair_date') return `🔎 ${d.what}: in repair since ${dm(d.from)}. Until when?\nReply: «until DD.MM» or «ready» if it is already fixed.\n${MARK(row.id)}`;
   if (d.kind === 'repair_ready') return `🔧 ${d.tag ? `@${d.tag.at} ` : ''}${d.what}: the repair job S-${d.jobId} was closed on ${dm(d.doneDay)}, but the vehicle is still marked «in repair». Is it ready for rent?\nReply: «ready» or a new date «until DD.MM».\n${MARK(row.id)}`;
   if (d.kind === 'repair_late') return `🔎 ${d.what}: repair was planned until ${dm(d.until)}. Is it ready?\nReply: «ready» or a new date «until DD.MM».\n${MARK(row.id)}`;
@@ -376,6 +390,7 @@ function oldText(row, d) {
     const dmy = `${dm(d.until)}.${String(d.until || '').slice(0, 4)}`;
     return `🔎 ${d.what}: tax & insurance (พ.ร.บ.) ${d.days < 0 ? 'expired' : 'expires'} ${dmy}. Renewed?\nReply with the new date (DD.MM.YYYY) or send a photo of the new document. «not yet» — if not renewed yet.\n${MARK(row.id)}`;
   }
+  if (d.kind === 'regbooks') return `${booksText(d)}\n${MARK(row.id)}`;
   if (d.kind === 'regbook') {
     return `🔎 ${d.what}: please send a photo of the registration book (เล่มทะเบียน) — the page with the frame number and the year.\nReply to this message with the photo. «no book» — if we don't have it here.\n${MARK(row.id)}`;
   }
@@ -799,14 +814,10 @@ async function oldCandidates(now) {
     }
     const cur = (car.segments || []).find((s) => Date.parse(s.from) <= now && now < Date.parse(s.to));
     if (cur?.kind === 'reserve') {
-      // День выдачи — день начала брони (или расчётный час выдачи, если он позже)
+      // День выдачи — день начала брони (или расчётный час выдачи, если он позже). «Выдана?» — ниже, на второй день;
+      // пока бронь не выдали, про сроки и ремонт этой машины не спрашиваем
       const pickup = Math.max(Date.parse(cur.from), Date.parse(car.pickupAt) || 0);
-      if (now >= nextDayNoon(todayIso(new Date(pickup)))) {
-        const from = todayIso(new Date(Date.parse(cur.from)));
-        const to = todayIso(new Date(Date.parse(cur.to) - 1));
-        out.push({ key: `notissued:${pk}:${from}`, prio: from === todayIso(new Date(now)) ? 1 : 2, data: { ...base, kind: 'notissued', from, to, client: cur.client?.name || null, phone: cur.client?.phone || null, pickupAt: car.pickupAt || null } });
-        continue;
-      }
+      if (now >= nextDayNoon(todayIso(new Date(pickup)))) continue;
     }
     if (ws && car.needsCheck && car.dateCheck?.kind === 'ws_longer') {
       out.push({ key: `wsext:${pk}:${car.dateCheck.wsUntil}`, prio: 3, data: { ...base, kind: 'wsext', wsUntil: car.dateCheck.wsUntil, portalUntil: car.dateCheck.portalUntil } });
@@ -832,6 +843,15 @@ async function oldCandidates(now) {
       }
     }
   }
+  // Бронь так и не выдали, и сам ответа не нашёл: один вопрос на второй день (analystStale.js, решение 25.12)
+  for (const s of staleQuestions(snap, now)) {
+    const car = (snap.cars || []).find((c) => c.vehicleId === s.vehicleId);
+    const pk = plateKey(s.plate);
+    if (!car || !pk) continue;
+    out.push({ key: `notissued:${pk}:${s.from}${s.paid > 0 ? ':pay' : ''}`, prio: 1, msgId: s.msgId,
+      data: { what: carName(car), plate: s.plate, vehicleId: s.vehicleId, kind: 'notissued', dealId: s.dealId, from: s.from, to: s.to, paid: s.paid, msg: s.msgId,
+        client: s.client?.name || null, phone: s.client?.phone || null, pickupAt: car.pickupAt || null } });
+  }
   // Бронь из группы без госномера (ещё впереди): «какая это машина?» — ответом на сам отчёт. Свежий отчёт уже уточняется
   // сразу (fresh); сюда — те, что старше 2 часов и без открытого вопроса. Ближайшие брони — первыми
   const today = todayIso(new Date(now));
@@ -847,10 +867,11 @@ async function oldCandidates(now) {
   for (const x of docAskList(todayIso(new Date(now)))) {
     out.push({ key: `tax:${plateKey(x.plate) || x.vehicleId}:${x.until}`, prio: 4, data: { kind: 'tax', what: x.what, plate: x.plate, vehicleId: x.vehicleId, until: x.until, days: x.days } });
   }
-  // VIN или года нет, техпаспорта на фото нет — попросить фото (после того, как просмотрены старые фото)
-  for (const x of analystTasks().fields ? regbookAskList(now) : []) {
-    out.push({ key: `regbook:${plateKey(x.plate) || x.vehicleId}:${todayIso(new Date(now)).slice(0, 7)}`, prio: 5,
-      data: { kind: 'regbook', what: x.what, plate: x.plate, vehicleId: x.vehicleId, missing: x.missing } });
+  // VIN или года нет, техпаспорта на фото нет — попросить фото одним списком в неделю (решение 25.12)
+  const booksKey = `regbooks:${weekOf(now)}`;
+  if (analystTasks().fields && !q.byKey.get(booksKey)) {
+    const books = booksList(regbookAskList(now), now);
+    if (books.items.length) out.push({ key: booksKey, deal: 'regbooks', prio: 5, data: { kind: 'regbooks', what: 'Registration books', plate: null, ...books } });
   }
   return { list: out.sort((a, b) => a.prio - b.prio), snap };
 }
@@ -904,6 +925,7 @@ function stillOpen(d, snap, now, docAskOpen = null) {
   if (d.kind === 'hyp') return q.hypState.get(Number(d.hypId) || 0)?.state === 'open';
   if (d.kind === 'tax') return docAskOpen ? docAskOpen(d) : true;
   if (d.kind === 'regbook') return regbookOpen(d, now);
+  if (d.kind === 'regbooks') return (d.items || []).some((x) => !(d.none || []).includes(x.vehicleId) && regbookOpen(x, now));
   if (d.kind === 'noplate') return platelessBookings(now, snap).some((b) => String(b.id) === String(d.msgId));
   const car = (snap?.cars || []).find((c) => plateKey(c.plate) === plateKey(d.plate));
   if (!car) return false;
@@ -913,6 +935,7 @@ function stillOpen(d, snap, now, docAskOpen = null) {
   // Ремонт сняли или продлили после закрытия заявки — спрашивать нечего
   if (d.kind === 'repair_ready') return Boolean(car.repair) && closedJobOf(d, now) === d.jobId;
   if (d.kind === 'notissued') {
+    if (d.dealId) return staleOpen(d, now);
     const cur = (car.segments || []).find((s) => Date.parse(s.from) <= now && now < Date.parse(s.to));
     return cur?.kind === 'reserve';
   }
@@ -941,6 +964,22 @@ async function askOld(row, d0, now) {
   }
   // Налог — не по сделке: отдельным сообщением
   if (d.kind === 'tax' || d.kind === 'regbook') return send(row, oldText(row, d), null, { ...d }, now);
+  if (d.kind === 'regbooks') {
+    // Список новой недели: прошлый больше не ждёт
+    if (!(await send(row, oldText(row, d), null, { ...d }, now))) return false;
+    for (const old of q.booksAsked.all(row.id)) {
+      const x = parse(old.data, {});
+      q.setState.run(x.books || x.none?.length ? 'answered' : 'gone', JSON.stringify(x), old.id);
+    }
+    return true;
+  }
+  // «Выдана?» — ответом на отчёт об этой брони (бронь портала — без отчёта); с предоплатой — с отметкой @ автору
+  if (d.kind === 'notissued' && d.dealId) {
+    const rep = d.msg ? q.report.get(d.msg) : null;
+    const tag = d.paid > 0 ? tagFor(row, { ...d, reportId: rep?.id || null }) : null;
+    const dd = { ...d, tag, reportId: rep?.id || null };
+    return send(row, oldText(row, dd), rep ? quoteOf(rep.id, rep.author, rep.text) : null, dd, now, { mentions: tag ? [tag.id] : [] });
+  }
   // Бронь без госномера — ответом на сам отчёт; дальше ответ дописывается в отчёт, как у свежего уточнения
   if (d.kind === 'noplate') {
     const rep = q.report.get(d.msgId);
@@ -1117,6 +1156,9 @@ async function oldAnswer(row, d, replies, snap, now) {
     console.log(`Analyst question ${row.key}: registration book → ${d.result}`);
     return;
   }
+  if (d.kind === 'regbooks') return booksAnswer(row, d, replies);
+  // Просят показать бронь или отчёт — показать, а не считать ответом (решение 25.12)
+  if (await showAsked(row, d, replies, now)) return;
   // Ответ на вопрос по догадке: понят на 90% и больше — Аналитик вносит сам (решение 22.12)
   if (d.kind === 'hyp') return hypAnswer(row, d, replies, now);
   for (const r of replies) {
@@ -1150,10 +1192,101 @@ async function oldAnswer(row, d, replies, snap, now) {
   }
 }
 
+/**
+ * Ответ на список техпаспортов: фото читаются сразу, машина — по госномеру на фото (или в подписи); «1234 no book» —
+ * полгода не просим. Список ждёт до следующей недели: фото присылают по одному
+ */
+async function booksAnswer(row, d, replies) {
+  const last = replies[replies.length - 1];
+  const said = [];
+  let hint = null;
+  for (const r of replies) {
+    const text = String(r.text || '').trim();
+    const named = booksNamed(text, d.items || []);
+    said.push(text || (r.media_count ? '📷' : ''));
+    let got = 0;
+    if (r.media_count > 0) got = (await readReplyBooks(r.id, named.length === 1 ? named[0].vehicleId : null)).length;
+    d.books = (d.books || 0) + got;
+    if (NO_BOOK.test(text)) {
+      const all = !named.length && /\b(all|any|none|every)\b|все|ни одн/i.test(text);
+      if (named.length || all) d.none = [...new Set([...(d.none || []), ...(all ? d.items : named).map((x) => x.vehicleId)])];
+      else hint = { r, text: '🤔 Which vehicle? Please write the plate, for example: «1234 no book».' };
+    } else if (r.media_count > 0 && !got) hint = { r, text: "🤔 I can't read this photo. Please send a clear photo of the page with the frame number and the plate." };
+  }
+  d.answers = [...(d.answers || []), { at: last.ts, by: last.author_name || (last.author ? `+${last.author}` : ''), text: clip(said.join('\n'), 300) }].slice(-20);
+  const left = (d.items || []).some((x) => !(d.none || []).includes(x.vehicleId));
+  q.answered.run(left ? 'asked' : 'answered', clip(said.join('\n'), 300), last.id, last.ts, JSON.stringify(d), row.id);
+  if (hint) await post(await groupOf(), `${hint.text}\n${MARK(row.id)}`, quoteOf(hint.r.id, hint.r.author, hint.r.text));
+  console.log(`Analyst question ${row.key}: registration books read ${d.books || 0}, no book ${(d.none || []).length}`);
+}
+
+/**
+ * «Can you show me the booking 19.12–01.01?» — ответить самим отчётом (цитатой, с автором и датой); бронь из
+ * портала — кто и когда её внёс. Вопрос ждёт дальше, переспросом это не считается. true — показали
+ */
+async function showAsked(row, d, replies, now) {
+  if (d.fin || !row.sent_id || isDry() || (d.shown || 0) >= SHOWS || !['hyp', 'notissued', 'overdue', 'wsext'].includes(d.kind)) return false;
+  const last = replies[replies.length - 1];
+  const text = replies.map((r) => String(r.text || '').trim()).filter(Boolean).join('\n');
+  if (!wantsToSee(text)) return false;
+  const h = d.kind === 'hyp' ? q.hypRow.get(Number(d.hypId) || 0) : null;
+  const hd = h ? parse(h.data, {}) : {};
+  // Две записи в вопросе (аренда и бронь): спросили про бронь — показываем бронь
+  const pair = [hd.b, hd.a].filter((x) => x?.ref);
+  const item = pair.find((x) => (/rent/i.test(text) ? x.kind === 'rent' : x.kind === 'reserve')) || pair[0] || null;
+  const rep = q.report.get(String(item ? (item.src === 'group' ? item.ref : '') : d.msg || d.reportId || ''));
+  const when = (at) => { const x = new Date(Date.parse(at) + BANGKOK_MS).toISOString(); return `${dm(x)} at ${x.slice(11, 16)}`; };
+  const span = item ? `${dm(item.from)}–${dm(item.to)}` : d.from ? `${dm(d.from)}–${dm(d.to)}` : '';
+  const what = `${item?.kind === 'rent' || rep?.kind === 'issue' ? 'rental' : rep && rep.kind !== 'booking' ? rep.kind : 'booking'}${row.plate ? ` #${row.plate}` : ''}${span ? ` ${span}` : ''}`;
+  let body;
+  if (rep) body = `📄 Here it is, quoted above: ${what}, sent on ${when(rep.ts)}${rep.author_name ? ` by ${clip(rep.author_name, 40)}` : ''}.`;
+  else {
+    const { getEvent } = await import('./vehicleStatus.js');
+    const { dealById } = await import('./deals.js');
+    const part = !item && d.dealId ? dealById(d.dealId, now)?.parts.at(-1) : null;
+    const src = item || (part ? { src: part.src, ref: part.ref } : null);
+    const ev = src?.src === 'portal' ? getEvent(Number(src.ref)) : null;
+    body = ev ? `📄 This ${what} was entered in the portal on ${when(ev.at)}${ev.by_name ? ` by ${clip(ev.by_name, 40)}` : ''}. There is no report in the group.`
+      : `📄 I have no report for it in the group, only the dates in the portal: ${what}.`;
+  }
+  const id = await post(await groupOf(), `${body}\nPlease answer my question above: the number or your own words.\n${MARK(row.id)}`,
+    rep ? quoteOf(rep.id, rep.author, rep.text) : quoteOf(last.id, last.author, last.text));
+  if (!id) return false;
+  d.shown = (d.shown || 0) + 1;
+  d.answers = [...(d.answers || []), { at: last.ts, by: last.author_name || (last.author ? `+${last.author}` : ''), text: clip(text, 300) }];
+  d.pingIds = [...(d.pingIds || []), id];
+  d.pingAt = new Date(now).toISOString();
+  q.answered.run('asked', clip(text, 300), last.id, last.ts, JSON.stringify(d), row.id);
+  console.log(`Analyst question ${row.key}: asked to see the report, shown`);
+  return true;
+}
+
+/**
+ * На «выдана?» ответили, когда бронь уже закрылась как «не выдана»: «issued» или «new date» — бронь вернуть и
+ * записать ответ (решение 25.12). Остальные сообщения к старому вопросу — не ответ
+ */
+async function lateAnswers(snap, now) {
+  for (const row of q.lateIssued.all(new Date(now - LATE_MS).toISOString())) {
+    const d = parse(row.data, {});
+    if (d.kind !== 'notissued' || d.portalBy) continue;
+    const replies = repliesOf(row, d, d.reportId, d.seenTs || row.asked_at).filter((r) => String(r.text || '').trim() && !String(r.text).includes('[portal '));
+    const hit = replies.find((r) => ['issued', 'new_date'].includes(ruleAnswer('notissued', r.text, now)?.action));
+    if (!hit) continue;
+    const a = closedActionOf(d.plate, d.from, now);
+    if (!a && !(d.dealId && staleOpen(d, now))) continue;
+    if (a) {
+      const { reopenStale } = await import('./analyst.js');
+      if (!(await reopenStale(a, parse(a.data, {}), 'ответили в группе, что выдали или перенесли'))) continue;
+    }
+    d.seenTs = hit.ts;
+    await oldAnswer(row, d, [hit], a ? await getPortalSnapshot().catch(() => snap) : snap, now);
+  }
+}
+
 /* ------------------------------------------------------------ Догадки: ответ, напоминания, проверка (решение 22.12) */
 
 // Заданный вопрос, дело которого решили без ответа в группе, — больше не напоминать (машинным — нужен снимок парка)
-const GONE_KINDS = new Set(['hyp', 'overdue', 'repair_late', 'repair_date', 'repair_ready', 'notissued', 'wsext', 'tax', 'regbook']);
+const GONE_KINDS = new Set(['hyp', 'overdue', 'repair_late', 'repair_date', 'repair_ready', 'notissued', 'wsext', 'tax', 'regbook', 'regbooks']);
 const CAR_KINDS = new Set(['overdue', 'repair_late', 'repair_date', 'repair_ready', 'notissued', 'wsext']);
 
 // Догадки, у которых есть предупреждение в «Обзоре» (после внесения — проверить, ушло ли оно)
@@ -1204,6 +1337,7 @@ async function hypAnswer(row, d, replies, now) {
     d.result = res;
     const label = opts.find((o) => o.key === ans.key)?.label || (String(ans.key).startsWith('to:') ? `the booking moved to #${ans.key.slice(3)}` : ans.key);
     if (res === 'applied') {
+      await answerSame(d, label, by, text);
       if (WARN_KINDS.has(h.kind)) d.verifyAt = new Date(now).toISOString();
       // В портале не хватает денег — сразу, что внести (решение 24.12): вопрос закрыт, заявки нет
       const lack = d.fin && h.kind === 'money' ? needOf(h.id) : null;
@@ -1248,6 +1382,17 @@ async function hypAnswer(row, d, replies, now) {
   console.log(`Analyst question ${row.key}: answer not clear`);
 }
 
+/** Тот же вопрос был и по другому отчёту — записать ответ и туда (решение 25.12) */
+async function answerSame(d, label, by, text) {
+  for (const id of d.also || []) {
+    const r = q.hypRow.get(Number(id) || 0);
+    if (r?.state !== 'open') continue;
+    const h = { ...r, data: parse(r.data, {}) };
+    const o = (await groupOptions(h).catch(() => [])).find((x) => x.label === label);
+    if (o) console.log(`Analyst question: same answer for hypothesis #${id} → ${await applyAnswer(h, o.key, by, text)}`);
+  }
+}
+
 const isAhead = (h) => h?.kind === 'status' && h.data?.mode === 'book_overlap' && h.data?.case === 'ahead';
 
 // «Клиент отменил, на 1891 не нужно» — это не «перенести на 1891»: такой ответ читает общий разбор
@@ -1289,6 +1434,9 @@ function repliesOf(row, d, reportId, seen) {
 
 /** Пора напоминать? 'ping' | 'expire' (3 напоминания без ответа) | null */
 export function pingDue(row, d, now) {
+  // Список техпаспортов ждёт до следующего; «выдана?» — без напоминаний: бронь закроется сама (решение 25.12)
+  if (d.kind === 'regbooks') return null;
+  if (d.kind === 'notissued') return now - (Date.parse(row.asked_at || '') || now) > NOT_ISSUED_WAIT_MS ? 'expire' : null;
   const n = d.pings || 0;
   const since = Date.parse(d.pingAt || row.asked_at || '');
   if (!since) return null;
@@ -1447,17 +1595,31 @@ export function _urgentHyp(d, now) {
 async function hypCandidates(now) {
   const out = [];
   const finOk = Boolean(await finGroupOf()) && Boolean(accountantTag());
+  // Вопросы, которые уже ждут: такой же по другому отчёту второй раз не задаём
+  const live = ['queued', 'asked'].flatMap((s) => q.inState.all(s)).map((row) => ({ row, d: parse(row.data, {}) })).filter((x) => x.d.kind === 'hyp' && !x.d.fin);
+  const joined = new Set(live.flatMap((x) => x.d.also || []));
   for (const r of q.openHyps.all()) {
     const deal = `hyp:${r.id}`;
     // Уже спрашивали (сам или по кнопке во вкладке) — второй раз сам не ставит
-    if (q.hypCount.get(deal).n) continue;
+    if (q.hypCount.get(deal).n || joined.has(r.id)) continue;
     const h = { ...r, data: parse(r.data, {}) };
+    if (oldMatter(h, now)) continue;
     const money = ACC_KINDS.has(h.kind);
     // Деньги — только бухгалтеру и только после её отчёта за тот день
     if (money && (!finOk || !accReady(h, now))) continue;
     const data = await hypData(h, { fin: money });
     // Выбирать не из чего — догадка остаётся во вкладке
     if (data.opts.length < 2) continue;
+    if (!money) {
+      const mine = out.find((x) => !x.data.fin && sameQuestion(x.data, data));
+      if (mine) { mine.data.also = [...(mine.data.also || []), r.id]; continue; }
+      const same = live.find((x) => sameQuestion(x.d, data));
+      if (same) {
+        same.d.also = [...(same.d.also || []), r.id];
+        q.setState.run(same.row.state, JSON.stringify(same.d), same.row.id);
+        continue;
+      }
+    }
     out.push({ key: `${deal}:1`, deal, data });
   }
   return out;
@@ -1544,6 +1706,7 @@ const PORTAL_ACTIONS = {
   wsext: ['yes', 'no'],
   tax: ['date', 'not_yet'],
   regbook: ['none'],
+  regbooks: [],
   repair_date: ['until', 'done'],
   repair_late: ['until', 'done'],
   repair_ready: ['until', 'done'],
@@ -1662,7 +1825,7 @@ export async function scanQuestions(now = Date.now()) {
         const reportId = asFresh ? row.msg_id || d.msgId : d.reportId;
         // Ответ фото (без подписи) — только на вопрос о налоге: фото нового документа
         const replies = repliesOf(row, d, reportId, seen)
-          .filter((r) => (String(r.text || '').trim() || ((d.kind === 'tax' || d.kind === 'regbook') && r.media_count > 0)) && !String(r.text || '').includes('[portal '));
+          .filter((r) => (String(r.text || '').trim() || (['tax', 'regbook', 'regbooks'].includes(d.kind) && r.media_count > 0)) && !String(r.text || '').includes('[portal '));
         if (replies.length) {
           d.seenTs = replies[replies.length - 1].ts;
           if (asFresh) await freshAnswer(row.msg_id ? row : { ...row, msg_id: d.msgId }, d, replies, now);
@@ -1686,16 +1849,22 @@ export async function scanQuestions(now = Date.now()) {
       // 2. Нет ответа: напоминание с @ (до 3, решение 22.12), потом «без ответа» — строкой в «Обзоре»
       const due = pingDue(row, d, now);
       if (due === 'expire') {
-        d.noAnswer = true;
+        if (d.kind !== 'notissued') d.noAnswer = true;
         q.setState.run('expired', JSON.stringify(d), row.id);
-        console.log(`Analyst question ${row.key}: no answer after ${PINGS} reminders`);
+        console.log(`Analyst question ${row.key}: no answer${d.noAnswer ? ` after ${PINGS} reminders` : ''}`);
       } else if (due === 'ping') pings.push({ row, d });
     }
+    await lateAnswers(snap, now).catch((err) => console.error('Analyst: late answers failed:', err.message));
     await verifyApplied(now, problemsNow).catch((err) => console.error('Analyst: check after answer failed:', err.message));
     // 3. Новые дела в очередь
     freshCandidates(now);
     for (const c of old.list || []) {
-      if (q.byKey.get(c.key)) continue;
+      const was = q.byKey.get(c.key);
+      if (was) {
+        // «Выдана?», поставленный в очередь раньше: теперь — ответом на отчёт об этой самой брони
+        if (c.data.kind === 'notissued' && was.state === 'queued' && !parse(was.data, {}).dealId) q.setText.run(oldText({ id: 0 }, c.data), JSON.stringify({ ...c.data, prio: c.prio }), was.id);
+        continue;
+      }
       q.add.run(nowIsoStr, c.key, c.deal || `car:${plateKey(c.data.plate)}`, c.msgId || null, c.data.plate, 0, oldText({ id: 0 }, c.data), JSON.stringify({ ...c.data, prio: c.prio }));
     }
     // Догадки — сами вопросом в группу (решение 22.12)
@@ -1714,7 +1883,9 @@ export async function scanQuestions(now = Date.now()) {
       })() : row.fresh ? (() => {
         const r = q.report.get(row.msg_id);
         return !r || now - Date.parse(r.ts) > (d.next ? DAY_MS : FRESH_MS) || !missingOf(r.kind, parse(r.data, {}), r.text).length;
-      })() : !stillOpen(d, snap, now, docAskOpen);
+      })()
+        // Техпаспорта — списком, а не по одной машине; «выдана?» с предоплатой — отдельным вопросом с @
+        : d.kind === 'regbook' || (d.kind === 'notissued' && !d.dealId && Boolean(q.byKey.get(`${row.key}:pay`))) || !stillOpen(d, snap, now, docAskOpen);
       if (stale) q.setState.run('gone', JSON.stringify(d), row.id);
     }
     if (isDry()) return { asked: 0, dry: true };
@@ -1733,23 +1904,33 @@ export async function scanQuestions(now = Date.now()) {
     // Налог — не больше 3 вопросов в день
     const dayStart = new Date(Date.parse(`${todayIso(new Date(now))}T00:00:00+07:00`)).toISOString();
     const taxFull = q.taxAsked.get(dayStart).n >= TAX_PER_DAY;
-    const regFull = q.regAsked.get(dayStart).n >= REG_PER_DAY;
+    // По одной машине — один вопрос: ждём ответа или уже спрашивали сегодня (решение 25.12)
+    const busy = new Set([...q.platesAsked.all(dayStart).map((r) => r.plate), ...q.inState.all('asked').filter((r) => { const d = parse(r.data, {}); return !d.fin && d.kind !== 'regbook'; }).map((r) => r.plate)].map((p) => plateKey(p || '')).filter(Boolean));
+    const canAsk = (x) => {
+      if (x.d.fin || x.d.prio === -1) return true;   // бухгалтеру; «спросить в группе» по кнопке во вкладке
+      if (x.d.kind === 'notissued' && now < nextDayNoon(x.d.from) + (STALE_ASK_DAYS - 1) * DAY_MS) return false;
+      return !busy.has(plateKey(x.row.plate || x.d.plate || '') || '-');
+    };
     let pause = false;
     for (const fin of [false, true]) {
       const last = Date.parse(db.getSetting(fin ? FIN_LAST_KEY : LAST_KEY) || '') || 0;
       if (now - last < PAUSE_MS) { pause = true; continue; }
       // Напоминание — раньше нового вопроса: тот вопрос старше
       const ping = pings.filter((x) => Boolean(x.d.fin) === fin).sort((a, b) => String(a.row.asked_at).localeCompare(String(b.row.asked_at)))[0];
-      const list = q.inState.all('queued').filter((row) => !row.fresh).map((row) => ({ row, d: parse(row.data, {}) }))
-        .filter((x) => Boolean(x.d.fin) === fin && !x.d.now && !(taxFull && x.d.kind === 'tax') && !(regFull && x.d.kind === 'regbook'));
+      let list = q.inState.all('queued').filter((row) => !row.fresh).map((row) => ({ row, d: parse(row.data, {}) }))
+        .filter((x) => Boolean(x.d.fin) === fin && !x.d.now && !(taxFull && x.d.kind === 'tax'));
       // Клиент скоро приедет, а машина занята — такой вопрос важнее напоминания
       const urgent = list.map((x) => ({ ...x, day: _urgentHyp(x.d, now) })).filter((x) => x.day)
         .sort((a, b) => a.day.localeCompare(b.day) || a.row.id - b.row.id)[0];
       if (urgent && await askOld(urgent.row, urgent.d, now)) { asked += 1; continue; }
+      // «Выдана?» — один раз и до срока, когда бронь закроется сама: раньше напоминаний, с предоплатой — первой
+      const last1 = list.filter((x) => x.d.kind === 'notissued' && canAsk(x)).sort((a, b) => ((b.d.paid || 0) - (a.d.paid || 0)) || (a.row.id - b.row.id))[0];
+      if (last1 && await askOld(last1.row, last1.d, now)) { asked += 1; continue; }
       if (ping) {
         if (await sendPing(ping.row, ping.d, now)) asked += 1;
         continue;
       }
+      list = list.filter(canAsk);
       if (!list.length) continue;
       // Очередь: сначала то, что убирает предупреждения «Обзора», потом где больше денег, потом самое старое
       // (вопросы не по догадкам — сами из предупреждений)
@@ -1947,6 +2128,7 @@ function questionRow(r) {
     kind, what: d.what || null, missing: d.missing || [], until: d.until || null, doneDay: d.doneDay || null, jobId: d.jobId || null, from: d.from || null, to: d.to || null,
     wsUntil: d.wsUntil || null, portalUntil: d.portalUntil || null, hypId: d.hypId || null, vehicleId: d.vehicleId || null,
     msgId: r.fresh ? r.msg_id : d.reportId || d.msgId || d.msg || null, result: d.result || null,
+    books: d.items ? { items: d.items.map((x) => x.what), total: d.total || d.items.length, none: (d.none || []).length, read: d.books || 0 } : null, paid: d.paid || 0,
     opts: d.opts || null, fin: Boolean(d.fin), pings: d.pings || 0, noAnswer: Boolean(d.noAnswer), picked: d.picked || null, verified: d.verified || null,
     free: d.free ? { model: d.free.model, free: (d.free.free || []).slice(0, 8) } : null,
     answers: (d.answers || []).slice(-6).map((a) => ({ at: a.at, by: a.by || '', text: a.text || '', portal: Boolean(a.portal) })),

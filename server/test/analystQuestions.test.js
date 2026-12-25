@@ -254,6 +254,8 @@ test('после 19:00 свежий отчёт уточняет сразу; от
 
 test('просрочка: «Returned?» → «returned» вносит возврат от имени Аналитика; непонятный ответ — строка в ⚠', async () => {
   reset();
+  // Бронь 9707 из отчёта прошлого теста: иначе раньше спросит «выдана?» (один вопрос на машину)
+  run('DELETE FROM wa_message_plates'); run('DELETE FROM wa_messages');
   const unit = saveVehicle({ plate: '9707', model: 'Test Scooter', type: 'scooter', status: 'Free' }, 'test');
   const yesterday = todayIso(new Date(Date.now() - 86400e3));
   addStatusEvent(unit, { kind: 'rent', to: yesterday }, { email: 'm@test.dev', name: 'Test Manager' }, Date.now() - 3 * 86400e3);
@@ -287,27 +289,28 @@ test('просрочка: «Returned?» → «returned» вносит возвр
   assert.match(p.detail, /maybe tomorrow/);
 });
 
-test('«Выдана?» — не в день выдачи: только с 12:00 следующего дня', async () => {
+test('«Выдана?» — один вопрос на второй день в 12:00 (решение 25.12)', async () => {
   reset();
   db.setSetting('analyst.dry', '1');
   const by = { email: 'm@test.dev', name: 'Test Manager' };
   const today = todayIso();
   const yesterday = todayIso(new Date(NOON - 86400e3));
+  const before = todayIso(new Date(NOON - 2 * 86400e3));
   const tomorrow = todayIso(new Date(NOON + 86400e3));
   const a = saveVehicle({ plate: '9708', model: 'Test Scooter', type: 'scooter', status: 'Free' }, 'test');
   const b = saveVehicle({ plate: '9709', model: 'Test Scooter', type: 'scooter', status: 'Free' }, 'test');
-  addStatusEvent(a, { kind: 'reserve', from: today, to: tomorrow }, by, NOON - 3 * 86400e3);
-  addStatusEvent(b, { kind: 'reserve', from: yesterday, to: tomorrow }, by, NOON - 3 * 86400e3);
+  addStatusEvent(a, { kind: 'reserve', from: yesterday, to: tomorrow }, by, NOON - 4 * 86400e3);
+  addStatusEvent(b, { kind: 'reserve', from: before, to: tomorrow }, by, NOON - 4 * 86400e3);
   invalidateStatuses();
   invalidateFleet();
   const keys = () => rows().map((r) => r.key);
-  // Бронь со вчера: до 12:00 — нет, после — в очереди; бронь с сегодня — не спрашиваем и вечером
+  // Бронь с позавчера: до 12:00 — нет, после — в очереди; бронь со вчера — не спрашиваем и вечером
   await aq.scanQuestions(Date.parse(`${today}T11:00:00+07:00`));
-  assert.ok(!keys().some((k) => k.startsWith('notissued:')), 'до 12:00 следующего дня — нет');
+  assert.ok(!keys().some((k) => k.startsWith('notissued:')), 'до 12:00 второго дня — нет');
   await aq.scanQuestions(Date.parse(`${today}T12:30:00+07:00`));
-  assert.ok(keys().some((k) => k.startsWith('notissued:9709')), 'с 12:00 следующего дня — спрашиваем');
+  assert.ok(keys().some((k) => k.startsWith('notissued:9709')), 'с 12:00 второго дня — спрашиваем');
   await aq.scanQuestions(Date.parse(`${today}T18:30:00+07:00`));
-  assert.ok(!keys().some((k) => k.startsWith('notissued:9708')), 'бронь с сегодня — не спрашиваем сегодня');
+  assert.ok(!keys().some((k) => k.startsWith('notissued:9708')), 'бронь со вчера — сегодня не спрашиваем');
   assert.equal(aq.nextDayNoon('2026-12-12'), Date.parse('2026-12-13T12:00:00+07:00'));
   db.setSetting('analyst.dry', '0');
 });

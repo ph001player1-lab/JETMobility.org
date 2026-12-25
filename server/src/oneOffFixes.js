@@ -1312,9 +1312,33 @@ export function aiLimit100() {
   console.log(`One-off: AI limit per month ${was ?? 'default'} → 100 USD`);
 }
 
+/**
+ * Разово (решение владельца 25.12, #519): отчёт о брони Forza 300 от 19.12 записали на #1788 — номер стоял в записке
+ * курьеру («…and then you can pick up the Hypermotard #1788»), а не в брони. Перечитать: брони на 1788 больше нет.
+ * Настоящую бронь 1788 и остальные отчёты не трогаем; деньги отчёта — как были
+ */
+export async function booking1788Note519() {
+  const FLAG = 'fix:booking-1788-note-519';
+  if (db.getSetting(FLAG)) return;
+  const row = db.raw.prepare('SELECT * FROM wa_messages WHERE id = ?').get('ACF2DD1032A9830BBBF81179D79B8A3B');
+  const parsed = row && !row.edited_by && row.kind === 'booking' ? parseMessage(row.text, new Date(row.ts)) : null;
+  let note = 'left';
+  if (parsed && !parsed.plates.length) {
+    const data = JSON.parse(row.data || '{}');
+    setRecord(row.id, { kind: row.kind, status: row.status, data: { ...data, plates: [], fields: { ...data.fields, notes: parsed.fields.notes } }, editedBy: 'ai:analyst', editedAt: new Date().toISOString() });
+    invalidateStatuses();
+    (await import('./deals.js')).invalidateDeals();
+    (await import('./fleet.js')).invalidateFleet();
+    (await import('./dashboard.js')).resetProblemsCache();
+    note = 're-read, not for 1788';
+  }
+  db.setSetting(FLAG, `done ${new Date().toISOString()}: ${note}`);
+  console.log(`One-off: booking report of 19.12 — ${note}`);
+}
+
 const FIXES = [fixRequest47, mergeRequests48to50, presetAvatars, markRequest83Staff, glueRepeats, fixAnalystIssued, closeTestRequest82, fixPlate9534,
   fixBooking4039Parts, fixJolionPeak, rereadMultiBlockReports, adsAgentSource, agentCommission10, markRent198Agent, mergeAgentDuplicates75,
-  fixAgentAdvance5257, markPartners434, linkAgentMarks437, reapplyBookingAnswers440, fixBooking3961Moved, restoreContacts475, fixTwoOrders479, fixOldTwoOrders483, archiveMoneyRequests484, fixSwap486, rereadReports488, forgetBotQuestions489, provenReports494, investorsFromNovember499, delivery1367Euro499, rental3961ToRequest107, reportQuestions514, aiLimit100];
+  fixAgentAdvance5257, markPartners434, linkAgentMarks437, reapplyBookingAnswers440, fixBooking3961Moved, restoreContacts475, fixTwoOrders479, fixOldTwoOrders483, archiveMoneyRequests484, fixSwap486, rereadReports488, forgetBotQuestions489, provenReports494, investorsFromNovember499, delivery1367Euro499, rental3961ToRequest107, reportQuestions514, aiLimit100, booking1788Note519];
 export const _oneOffFixes = FIXES;
 
 export function startOneOffFixes() {

@@ -298,7 +298,9 @@ function rentOverlap(car, x, now, cars) {
       return { ...base, key: movedKey(key, b), rule: 'booking_moved', confidence: BOOKING_RULES.booking_moved, ...(op ? { ask: true } : {}),
         data: { ...data, case: 'moved', elsewhere: moved, best: 'moved', ...(op ? {} : { auto: 'moved' }) } };
     }
-    // День выдачи брони прошёл, клиента брони нигде нет — не пришёл (решает владелец или админ)
+    // День выдачи брони прошёл, клиента брони нигде нет — не пришёл. Обычно такую бронь Аналитик закрывает сам
+    // (analystStale.js, решение 25.12); вопрос остаётся, когда за неё платили. Раньше 12:00 следующего дня — рано
+    if (data.late && now < Date.parse(`${b.from}T12:00:00+07:00`) + 86400000) return null;
     if (data.late) return { ...base, rule: 'booking_noshow', confidence: BOOKING_RULES.booking_noshow, ask: true, data: { ...data, case: 'noshow', best: 'noshow' } };
     // Выдача впереди: брони нужна другая машина. Сам не решает (решение 22.12) — вопрос в рабочую группу
     // «куда переносим?» со свободными машинами (ключ свой: прежние «нужна другая машина» тоже станут вопросом)
@@ -436,6 +438,7 @@ export function bookingRuleProposals(car, now, out, hyps, cars = [], repeats = [
     const last = Math.max(msOf(x.a.at), msOf(x.b.at));
     if (last && workingMinutes(last, now) < WAIT_MIN) continue;
     const p = overlapProposal(car, x, now, cars, wsOn);
+    if (!p) continue;
     // Снятие брони «перенесена»: повторы её предоплаты — в данные, чтобы «↩ Отменить» вернул им деньги
     if (p.data?.case === 'moved' && p.data.b?.src === 'group') {
       const ids = (repeats || []).filter((r) => String(r.of) === String(p.data.b.ref)).map((r) => r.id);

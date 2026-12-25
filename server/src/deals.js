@@ -830,6 +830,23 @@ export function rentCardsBetween(fromMs, toMs, now = Date.now()) {
     .sort((a, b) => a.start - b.start);
 }
 
+/** Брони, день выдачи которых настал или прошёл, а отчёта о выдаче нет: «ждёт выдачи» и «не выдана» (analystStale.js) */
+export function unissuedBookings(now = Date.now()) {
+  return [...build(now).cards.values()].filter((c) => c.kind === 'booking' && ['waiting', 'missed'].includes(c.state))
+    .sort((a, b) => a.due.localeCompare(b.due) || a.id - b.id);
+}
+
+/** Сколько денег пришло по брони, ฿ (предоплата — как в карточке брони) */
+export function bookingPaidThb(c, now = Date.now()) {
+  const last = c.parts[c.parts.length - 1];
+  const v = getVehicle(last.v.id);
+  if (!v) return 0;
+  // Обещанное («will pay in cash») — не предоплата
+  const got = (moneyByCard(v, build(now).byVehicle.get(v.id) || [], now).get(c.id) || []).filter((x) => !x.promised);
+  const m = moneySum(c, got, null, null);
+  return Math.max(0, m.in - m.out);
+}
+
 /**
  * Факты аренды для сверки: строка, договор, деньги этой аренды и её броней (как в карточке),
  * сумма брони из «＋ Операция», отчёты группы самой аренды (выдача, продления, оплаты, возврат).
