@@ -28,7 +28,6 @@ import path from 'node:path';
 import { spawn } from 'node:child_process';
 import * as db from './db.js';
 import { DAY_MS, nowIso } from './util.js';
-import { HAIKU } from './itSettings.js';
 import { todayIso } from './dates.js';
 import { listVehicles, getVehicle, fillVehicleField, clearFilledField, updateVehicleStats, setVehicleField } from './fleetStore.js';
 import { isSold } from './sold.js';
@@ -314,7 +313,7 @@ async function aiSort(images, sheet) {
       { type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: sheet } }, { type: 'text', text: 'Sort every photo number.' }]
     : photoContent(images, `Sort photos 0–${images.length - 1}. Use the photo number as n.`);
   const { result } = await askStructured({ system: SORT_SYSTEM, content, schema: SORT_SCHEMA, purpose: 'analyst_photo_sort',
-    bot: 'analyst', model: HAIKU, effort: 'low', staff: null });
+    bot: 'analyst', helper: true, effort: 'low', staff: null });
   return Array.isArray(result?.photos) ? result.photos : [];
 }
 

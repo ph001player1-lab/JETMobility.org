@@ -12,7 +12,7 @@
  */
 
 import { askStructured, AiError } from './ai/claude.js';
-import { aiBotModel, HAIKU } from './itSettings.js';
+import { aiBotModel, SONNET } from './itSettings.js';
 import { opSchemas } from './ai/operation.js';
 import { CONTRACT_SCHEMA } from './ai/recognize.js';
 import { FINBOT_SCHEMA } from './finbot.js';
@@ -41,14 +41,14 @@ function checks() {
     { id: 'ledger', label: 'Финансы: деньги в рабочей группе', schema: LEDGER_SCHEMA, model: money, bot: 'ledger' },
     { id: 'ledger_batch', label: 'Финансы: сообщения группы пачкой', schema: LEDGER_BATCH_SCHEMA, model: money, bot: 'ledger' },
     { id: 'bot', label: 'Бот клиентов: ответ ИИ', schema: BOT_SCHEMA, model: aiBotModel('client'), bot: 'client' },
-    { id: 'body', label: 'Игра: тип кузова по модели', schema: BODY_SCHEMA, model: HAIKU }
+    { id: 'body', label: 'Игра: тип кузова по модели', schema: BODY_SCHEMA, model: SONNET, helper: true }
   ];
 }
 
 async function one(c, staff) {
   const started = Date.now();
   try {
-    await askStructured({ system: SYSTEM, content: [{ type: 'text', text: 'Check.' }], schema: c.schema, purpose: 'ai_check', staff, model: c.model, effort: 'low', bot: c.bot || 'docs' });
+    await askStructured({ system: SYSTEM, content: [{ type: 'text', text: 'Check.' }], schema: c.schema, purpose: 'ai_check', staff, model: c.model, helper: Boolean(c.helper), effort: 'low', bot: c.bot || 'docs' });
     return { id: c.id, label: c.label, model: c.model, ok: true, ms: Date.now() - started };
   } catch (err) {
     const code = err instanceof AiError ? err.code : 'failed';

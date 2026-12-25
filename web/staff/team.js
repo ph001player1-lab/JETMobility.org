@@ -5,7 +5,7 @@
  * сделал — люди, ИИ и скрипт), Показатели (продуктивность и стоимость каждого за период),
  * ИИ-агенты (шесть руководителей отделов), 🏛 Совет ИИ-агентов (council.js, ctx.council).
  * Карточка сотрудника: статус (работает / приостановлен / уволен — действует сразу), у ИИ —
- * модель (Haiku / Sonnet / Opus), глубина, лимит в месяц и расход. Ниже — настройки самого бота
+ * модель (Sonnet / Opus), глубина, лимит в месяц и расход. Ниже — настройки самого бота
  * (права, стиль Консультанта, пороги Охранника и т. п.): модуль botpanels.js (ctx.panels).
  * Тексты — i18n (tm.*).
  */
@@ -176,7 +176,7 @@
     const nameOf = (x) => (x.kind === 'person' ? x.name : `${x.n ? `${N_MARK[x.n]} ` : ''}${t(`tm.ai.${x.id}`)}`);
     const deptName = (id) => t(`tm.dept.${id}`);
     const deptIcon = (id) => st.data?.depts.find((d) => d.id === id)?.icon || '';
-    const modelShort = (id) => (/haiku/.test(id || '') ? 'haiku' : /sonnet/.test(id || '') ? 'sonnet' : /opus/.test(id || '') ? 'opus' : '');
+    const modelShort = (id) => (/sonnet/.test(id || '') ? 'sonnet' : /opus/.test(id || '') ? 'opus' : '');
     // Метка модели: полная «Sonnet (средняя)» или короткая «Sonnet» (в структуре, где мало места)
     const modelBadge = (id, short = false) => {
       const m = modelShort(id);

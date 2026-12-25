@@ -48,15 +48,15 @@ test('recordAiUsage: цена Claude за миллион токенов (вхо�
   assert.equal(recordAiUsage({ model: 'claude-opus-5-5', inputTokens: 1e6, outputTokens: 0, purpose: 'op' }), 4);
   assert.equal(recordAiUsage({ model: 'claude-opus-5-5', inputTokens: 0, outputTokens: 1e6, purpose: 'op' }), 20);
   assert.equal(recordAiUsage({ model: 'claude-sonnet-5-6', inputTokens: 1e6, outputTokens: 1e6, purpose: 'client_bot' }), 12);
-  assert.equal(recordAiUsage({ model: 'claude-haiku-5-5', inputTokens: 1e6, outputTokens: 1e6, purpose: 'client_bot' }), 0.6);
+  assert.equal(recordAiUsage({ model: 'claude-sonnet-5-5', inputTokens: 1e5, outputTokens: 1e5, purpose: 'client_bot' }), 1.2);
   // Неизвестная модель — считаем по самой дорогой
   assert.equal(recordAiUsage({ model: 'claude-x', inputTokens: 1e6, outputTokens: 0, purpose: 'assistant' }), 4);
 });
 
 test('aiMonth / aiMonthOf: расход за месяц всего и по задаче', () => {
-  assert.equal(aiMonth().usd, 40.6);
+  assert.equal(aiMonth().usd, 41.2);
   assert.equal(aiMonth().requests, 5);
-  assert.equal(aiMonthOf('client_bot').usd, 12.6);
+  assert.equal(aiMonthOf('client_bot').usd, 13.2);
   assert.equal(aiMonthOf('op').usd, 24);
   assert.equal(aiMonthOf('nothing').usd, 0);
 });

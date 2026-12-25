@@ -37,7 +37,7 @@ const q = {
 };
 
 // Основа проверки словами (сама — в ai/replyCheck.js); агент объясняет по ней, а предлагает только дополнения
-const BASE_RULES = `Base rules (in the program, not editable): the check runs when the person leading the request has not answered for 30 working minutes. It reads the end of the chat (Haiku model).
+const BASE_RULES = `Base rules (in the program, not editable): the check runs when the person leading the request has not answered for 30 working minutes. It reads the end of the chat (a short Sonnet check).
 • No reply needed ONLY if the client clearly closes the talk for now: thanks, agreement, "I'll write when we decide", "I'll think", goodbye.
 • Reply needed if the client asks anything, asks for an action (book, send, hold, confirm, call), gives new details staff must act on, complains — or the check is not sure.
 • If staff moved the talk to another messenger, a personal number or a call, the request gets the 📱 mark and the group is not told.

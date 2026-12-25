@@ -19,7 +19,7 @@ const ask = await import('../src/analystAsk.js');
 const rp = await import('../src/reportProof.js');
 const dt = await import('../src/analystDateTypos.js');
 const fin = await import('../src/finance.js');
-const { provenReports494 } = await import('../src/oneOffFixes.js');
+const { provenReports494, reportQuestions514, aiLimit100 } = await import('../src/oneOffFixes.js');
 const { saveVehicle } = await import('../src/fleetStore.js');
 const { invalidateFleet, getPortalSnapshot } = await import('../src/fleet.js');
 const { invalidateStatuses } = await import('../src/vehicleStatus.js');
@@ -168,4 +168,92 @@ test('вопросы в группу — словами, без кодов', asy
   assert.match(list[3], /1\. rented from 22\.12 until 30\.12\n2\. not rented now/);
   assert.match(list[4], /says #8811, but we have no such plate\. Is it #8801\?\n1\. #8801\n2\. #8811/);
   for (const t of list) assert.doesNotMatch(t, /r_none|cascoUntil|expense:|card\)|dash:|portal is right|AI version|Test$/m);
+});
+
+/* ------------------------------------------------------------ Решение 25.12 (#514): возвраты, дни, цена, вопросы */
+
+const check = (id) => db.raw.prepare('SELECT verdict FROM analyst_obs_checks WHERE message_id = ?').get(id)?.verdict;
+const about = (id) => hyps().filter((x) => x.data.messageId === id);
+
+test('возврат: залог — «Returned», забор — «Pick up» или «Received … (pick up)»; всё записано — вопроса нет', async () => {
+  const id = msg(`Accepted\nHonda CR-V #8801\nMileage: 4704\n\nReceived: 2,500 thb\n1 day extra: 1,800 thb\nPick up: 500 thb\nFuel: 200 thb\nReturned: 15,000 thb`);
+  assert.equal(row(id).kind, 'return');
+  const rec = ob.recordOf(row(id));
+  assert.deepEqual([rec.deposit?.amount, rec.delivery?.amount, rec.rent], [15000, 500, null]);
+  await read(id, { verdict: 'fix', kind: 'return', plate: '8801', deposit: '15000', rent: '1800', delivery: '500', to: day(-5) });
+  assert.deepEqual([check(id), about(id).length], ['ok', 0]);
+  const two = msg(`Accepted\nHonda CR-V #8801\nReceived: 500 thb (pick up)\nReturned: 6,000 thb`);
+  await read(two, { verdict: 'fix', kind: 'return', plate: '8801', deposit: '6000', delivery: '500' });
+  assert.deepEqual([check(two), about(two).length], ['ok', 0]);
+});
+
+test('«Price: 1.780 * 2 = 3.560» — аренда 3 560 ฿; пример не сходится или дальше нет итога — не аренда', () => {
+  const rent = (t) => parseMessage(`Booking Kawasaki Vulcan S 650 #8803\nDate: ${dot(day(5))}\n${t}`).fields.money?.find((m) => m.key === 'rent')?.amounts;
+  assert.deepEqual(rent('Price: 1.780 * 2 = 3.560'), [{ amount: 3560, currency: 'THB' }]);
+  assert.equal(rent('Price: 1.780 * 2 = 5.000'), undefined);
+  assert.equal(rent('Price: 1.780 * 2'), undefined);
+  assert.deepEqual(rp.rentByFormula(3560, 'Price: 1.780 * 2 = 3.560'), { amount: 3560, currency: 'THB' });
+  assert.equal(rp.rentByFormula(1780, 'Price: 1.780 * 2 = 3.560'), null);
+});
+
+test('«Date + Day: 2» без даты возврата: автор считает сутками — дату пишет сам; неизвестно — вопрос простыми словами', async () => {
+  const text = `Booking\nKawasaki Vulcan S 650 #8803\nDate: ${dot(day(5))}\nDay: 2\nPrice: 1.780 * 2 = 3.560\nDeposit: 15.000 thb`;
+  const first = msg(text);
+  await read(first, { verdict: 'fix', kind: 'booking', plate: '8803', from: day(5), to: day(7), rent: '3560' });
+  const h = about(first)[0];
+  assert.deepEqual([h?.rule, h?.data.diff], ['obs_fix', ['dTo']]);
+  const q = aq.hypQuestionText(h);
+  assert.match(q, /#8803: I can't clearly see the return date in this report\. Is it /);
+  assert.doesNotMatch(q, /not given|deposit/);
+  const opts = await ask.groupOptions(h);
+  assert.match(JSON.stringify(ask.ruleAnswer(h, opts, 'yes')), /fix/);
+  assert.match(JSON.stringify(ask.ruleAnswer(h, opts, 'no')), /keep/);
+  // Четыре отчёта того же автора: «N дней» = начало + N
+  for (let k = 1; k <= 4; k += 1) msg(`Booking\nHonda CR-V #8801\nFrom: ${dot(day(20 * k))}\nTo: ${dot(day(20 * k + 3))}\nDays: 3`);
+  const second = msg(text.replace(dot(day(5)), dot(day(15))));
+  // ИИ посчитал день начала первым — берём так, как считает автор
+  await read(second, { verdict: 'fix', kind: 'booking', plate: '8803', from: day(15), to: day(16), rent: '3560' });
+  assert.equal(JSON.parse(row(second).data).fields.to, day(17));
+  assert.deepEqual([acts().at(-1).rule, about(second).length], ['obs_text', 0]);
+});
+
+test('вопрос о записи: только о пустом или спорном, без «not given»', async () => {
+  const gr = await import('../src/groupReader.js');
+  const rec = { kind: 'booking', main: ['8803'], from: null, to: null, dFrom: day(5), dTo: null, rent: null, deposit: null, delivery: null };
+  const d = { record: rec, fix: { ...rec, dTo: day(7), rent: { amount: 3560, currency: 'THB' } }, diff: ['dTo', 'rent'], model: 'Kawasaki VULCAN', sense: [] };
+  assert.equal(gr.obsQuestion(d), `Kawasaki VULCAN #8803: I can't clearly see the return date and the rent in this report. Is it ${dot(day(5))}–${dot(day(7))} · rent 3,560 ฿?`);
+  assert.deepEqual(gr.obsOptions(d).map((o) => o.key), ['fix', 'keep']);
+  const note = { ...d, record: { ...rec, kind: 'note', main: [] }, fix: { ...rec, kind: 'service' }, diff: ['kind', 'plate'], plate: '8803' };
+  assert.equal(gr.obsQuestion(note), 'Is this message a repair report for Kawasaki VULCAN #8803?');
+  const back = { record: { ...rec, kind: 'return', deposit: { amount: 5000, currency: 'THB' } }, fix: { ...rec, kind: 'return', deposit: { amount: 15000, currency: 'THB' } }, diff: ['deposit'], model: 'Honda CR-V', sense: [] };
+  assert.equal(gr.obsQuestion(back), "Honda CR-V #8803: I'm not sure about the deposit returned in this report. Which is right?");
+  assert.deepEqual(gr.obsOptions(back).map((o) => o.label), ['deposit returned 15,000 ฿', 'deposit returned 5,000 ฿']);
+});
+
+test('разовая правка 25.12: спрашивать не о чем — снять, ответ в тексте — записать, в группу ничего; лимит ИИ 100 $ — один раз', async () => {
+  const ins = db.raw.prepare("INSERT INTO analyst_hypotheses (at, key, rule, kind, target, data, confidence, state) VALUES (?, ?, 'obs_fix', 'obs', ?, ?, 70, 'open')");
+  const open = (id, fix, diff) => {
+    const r = ob.recordOf(row(id));
+    ins.run(iso(now), `obs:${id}`, `msg:${id}`, JSON.stringify({ messageId: id, record: r, fix: { ...r, ...fix }, diff, sig: ob.sigOf(r), aiConf: 80, text: row(id).text, ts: row(id).ts }));
+    db.raw.prepare("INSERT INTO analyst_obs_checks (message_id, at, ts, verdict) VALUES (?, ?, ?, 'asked')").run(id, iso(now), row(id).ts);
+    return db.raw.prepare('SELECT max(id) id FROM analyst_hypotheses').get().id;
+  };
+  const back = msg(`Accepted\nHonda CR-V #8801\nPick up: 500 thb\nReturned: 15,000 thb`);
+  const none = open(back, { deposit: { amount: 15000, currency: 'THB' }, delivery: { amount: 500, currency: 'THB' } }, ['deposit', 'delivery']);
+  const days = msg(`Booking\nKawasaki Vulcan S 650 #8803\nDate: ${dot(day(25))}\nDay: 2`);
+  const text = open(days, { dTo: day(27) }, ['dTo']);
+  const asks = () => db.raw.prepare("SELECT COUNT(*) n FROM analyst_questions WHERE state = 'asked'").get().n;
+  const was = asks();
+  await reportQuestions514(now);
+  const state = (id) => db.raw.prepare('SELECT state FROM analyst_hypotheses WHERE id = ?').get(id).state;
+  assert.deepEqual([state(none), state(text)], ['gone', 'gone']);
+  assert.deepEqual([check(back), check(days)], ['ok', 'fixed']);
+  assert.equal(JSON.parse(row(days).data).fields.to, day(27));
+  assert.equal(asks(), was);
+  db.setSetting('ai_limit_usd', '90');
+  aiLimit100();
+  assert.equal(db.getSetting('ai_limit_usd'), '100');
+  db.setSetting('ai_limit_usd', '120');
+  aiLimit100();
+  assert.equal(db.getSetting('ai_limit_usd'), '120', 'дальше лимит меняет админ');
 });

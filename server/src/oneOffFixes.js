@@ -1252,9 +1252,69 @@ export async function rental3961ToRequest107() {
   console.log('One-off: rental of #3961 moved from request #108 to #107, no-show removed');
 }
 
+/**
+ * Разово (решение владельца 25.12, #514): открытые вопросы «как верно записать отчёт» — заново по новым правилам.
+ * Возврат Honda 715 (вопрос 411) записан верно — вопрос снять; бронь Kawasaki 6907 (вопрос 427): дата возврата и
+ * аренда следуют из отчёта — записать самому, с «Отменить». Так же и вопросы, которые ещё ждут очереди: спрашивать
+ * не о чем — снять, ответ есть в тексте — записать, остальным — простые слова. Другие уже заданные вопросы не
+ * трогаем. В группу — ничего
+ */
+export async function reportQuestions514(now = Date.now()) {
+  const FLAG = 'fix:report-questions-514';
+  if (db.getSetting(FLAG)) return;
+  db.setSetting(FLAG, `started ${new Date().toISOString()}`);
+  const ASKED = { 411: 'AC7AFCA6BAD85F84A51B109566AAE627', 427: '3AD80A5CD1E43B6E8137' };
+  const { askedAgain, markFixed, markRight } = await import('./analystObserver.js');
+  const { proposeNow } = await import('./analyst.js');
+  const { refreshQueued } = await import('./analystQuestions.js');
+  const setHyp = db.raw.prepare('UPDATE analyst_hypotheses SET state = ?, decided_at = ?, key = ? WHERE id = ?');
+  const close = db.raw.prepare("UPDATE analyst_questions SET state = 'gone' WHERE deal = ? AND state IN ('queued', 'asked')");
+  const asked = db.raw.prepare("SELECT id, msg_id FROM analyst_questions WHERE deal = ? AND state = 'asked'");
+  const list = { none: [], fixed: [], left: 0 };
+  for (const h of db.raw.prepare("SELECT id, key, data FROM analyst_hypotheses WHERE state = 'open' AND rule = 'obs_fix'").all()) {
+    if (asked.all(`hyp:${h.id}`).some((x) => ASKED[x.id] !== x.msg_id)) continue;
+    const d = JSON.parse(h.data || '{}');
+    const p = await askedAgain(d, now);
+    if (!p) continue;
+    const name = `#${d.plate || '?'} ${(d.diff || []).join('+')}`;
+    const at = new Date().toISOString();
+    if (p.none) {
+      setHyp.run('gone', at, h.key, h.id);
+      close.run(`hyp:${h.id}`);
+      markRight(d.messageId);
+      list.none.push(name);
+    } else if (p.rule === 'obs_text') {
+      // Ключ освобождаем: иначе исправление сочли бы повтором вопроса
+      setHyp.run('gone', at, `${h.key}:old${h.id}`, h.id);
+      if (await proposeNow({ ...p, key: h.key }) !== 'applied') { setHyp.run('open', null, h.key, h.id); continue; }
+      close.run(`hyp:${h.id}`);
+      markFixed(d.messageId);
+      list.fixed.push(name);
+    } else {
+      if (!asked.get(`hyp:${h.id}`)) db.raw.prepare('UPDATE analyst_hypotheses SET data = ? WHERE id = ?').run(JSON.stringify({ ...d, ...p.data }), h.id);
+      list.left += 1;
+    }
+  }
+  await resetAll();
+  const texts = await refreshQueued(now);
+  const text = `nothing to ask ${list.none.length} (${list.none.join(', ')}), written from the text ${list.fixed.length} (${list.fixed.join(', ')}), left ${list.left}, reworded ${texts}`;
+  db.setSetting(FLAG, `done ${new Date().toISOString()}: ${text}`);
+  console.log(`One-off: report questions by the new rules — ${text}`);
+}
+
+/** Разово (решение владельца 25.12, #515): общий лимит ИИ — 100 $ в месяц. Дальше админ меняет его в «Настройках» сам */
+export function aiLimit100() {
+  const FLAG = 'fix:ai-limit-100-515';
+  if (db.getSetting(FLAG)) return;
+  const was = db.getSetting('ai_limit_usd');
+  db.setSetting('ai_limit_usd', '100');
+  db.setSetting(FLAG, `done ${new Date().toISOString()}: ${was ?? 'default'} → 100`);
+  console.log(`One-off: AI limit per month ${was ?? 'default'} → 100 USD`);
+}
+
 const FIXES = [fixRequest47, mergeRequests48to50, presetAvatars, markRequest83Staff, glueRepeats, fixAnalystIssued, closeTestRequest82, fixPlate9534,
   fixBooking4039Parts, fixJolionPeak, rereadMultiBlockReports, adsAgentSource, agentCommission10, markRent198Agent, mergeAgentDuplicates75,
-  fixAgentAdvance5257, markPartners434, linkAgentMarks437, reapplyBookingAnswers440, fixBooking3961Moved, restoreContacts475, fixTwoOrders479, fixOldTwoOrders483, archiveMoneyRequests484, fixSwap486, rereadReports488, forgetBotQuestions489, provenReports494, investorsFromNovember499, delivery1367Euro499, rental3961ToRequest107];
+  fixAgentAdvance5257, markPartners434, linkAgentMarks437, reapplyBookingAnswers440, fixBooking3961Moved, restoreContacts475, fixTwoOrders479, fixOldTwoOrders483, archiveMoneyRequests484, fixSwap486, rereadReports488, forgetBotQuestions489, provenReports494, investorsFromNovember499, delivery1367Euro499, rental3961ToRequest107, reportQuestions514, aiLimit100];
 export const _oneOffFixes = FIXES;
 
 export function startOneOffFixes() {

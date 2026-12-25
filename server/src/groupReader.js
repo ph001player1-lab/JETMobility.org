@@ -22,6 +22,7 @@ import { canonKey } from './plateAlias.js';
 import { statusHistories, contactOf, sameModel, modelKey } from './vehicleStatus.js';
 import { portalSnapshotNow, getPortalSnapshot } from './fleet.js';
 import { recordOf, numberInText, checkObserver, recheckMessage } from './analystObserver.js';
+import { dateInText, isBack, onlyMissing } from './reportProof.js';
 
 /** Тишина после сообщения: люди шлют отчёт частями и сразу правят */
 export const READ_WAIT_MS = 15000;
@@ -138,15 +139,7 @@ export function contextOf(row, { now = Date.now(), snap = portalSnapshotNow() } 
 
 /* ------------------------------------------------------------ Здравый смысл */
 
-/** День и месяц даты стоят в тексте: «3.01», «03/01», «3 Jan» */
-const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
-export function dateInText(iso, text) {
-  const [, m, d] = String(iso).split('-').map(Number);
-  const s = String(text || '').toLowerCase();
-  return new RegExp(`(^|\\D)0?${d}\\s*[./\\-]\\s*0?${m}(\\D|$)`).test(s)
-    || new RegExp(`(^|\\D)0?${d}(st|nd|rd|th)?\\s*(of\\s+)?${MONTHS[m - 1]}`).test(s) || new RegExp(`${MONTHS[m - 1]}[a-z]*\\.?\\s*0?${d}(\\D|$)`).test(s)
-    || new RegExp(iso.replace(/-/g, '[-./]')).test(s);
-}
+export { dateInText };
 
 const spanOf = (r) => (isDay(r.dFrom) && isDay(r.dTo) ? dayNum(r.dTo) - dayNum(r.dFrom) : null);
 
@@ -221,50 +214,65 @@ const addDays = (d, n) => new Date(Date.parse(`${d}T00:00:00Z`) + n * DAY_MS).to
  * Отчёт прочитан верно, но сам себе противоречит: «10 days», а даты на 22 дня; «по» раньше «с». Что тогда верно —
  * знает только автор: { dTo } — дата по числу дней (вариант ответа), или null
  */
-export function selfDoubt(row, rec) {
+export function selfDoubt(row, rec, habit = null) {
   if (!['booking', 'issue', 'extension'].includes(rec.kind)) return null;
   const f = parse(row.data, {}).fields || {};
   const days = Number(f.days);
   if ((f.blocks || []).length || !(days > 0 && days <= 400)) return null;
   const span = spanOf(rec);
   if (span === null || Math.abs(span - days) <= 1 || span === days - 1) return null;
-  const to = addDays(rec.dFrom, days - 1);
+  // Сколько дней — столько и дат, если автор не считает сутками
+  const to = addDays(rec.dFrom, days + (habit ?? -1));
   return to < rec.dFrom ? null : { dTo: to, days, span };
 }
 
 /* ------------------------------------------------------------ Вопрос автору */
 
 const KIND_EN = { booking: 'booking', issue: 'rental start', extension: 'extension', return: 'return', changed: 'vehicle change', payment: 'payment',
-  service: 'repair', pickup_task: 'pick-up task', expense: 'expense', expense_report: 'expense report', income: 'income', note: 'not a report, nothing to record' };
+  service: 'repair', pickup_task: 'pick-up task', change_task: 'vehicle change task', reschedule: 'new date or time', expense: 'expense', expense_report: 'expense report', income: 'income',
+  note: 'not a report, nothing to record' };
 const CUR = { THB: '฿', USD: '$', EUR: '€', RUB: '₽' };
-const dmy = (d) => (isDay(d) ? `${d.slice(8)}.${d.slice(5, 7)}.${d.slice(2, 4)}` : '?');
-const moneyEn = (m) => (m ? `${Number(m.amount).toLocaleString('en-US')} ${CUR[m.currency] || m.currency || '฿'}` : 'not given');
+const dmy = (d) => `${d.slice(8)}.${d.slice(5, 7)}.${d.slice(2, 4)}`;
+const moneyEn = (m) => `${Number(m.amount).toLocaleString('en-US')} ${CUR[m.currency] || m.currency || '฿'}`;
+/** Как сотрудники называют эти деньги: при возврате залог отдают, а доставка — это забор */
+const moneyName = (k, kind) => (k === 'rent' ? 'rent' : isBack(kind) ? { deposit: 'deposit returned', delivery: 'pick-up fee' }[k] : k);
+const spanEn = (r) => (isDay(r.dFrom) && isDay(r.dTo) ? `${dmy(r.dFrom)}–${dmy(r.dTo)}` : isDay(r.dFrom) ? `from ${dmy(r.dFrom)}, no return date` : isDay(r.dTo) ? `until ${dmy(r.dTo)}` : '');
 
-/** Запись словами — только то, чем варианты отличаются: «booking · #181 · 03.01.27–07.01.27» */
-function recordWords(rec, diff) {
+/** Запись словами — только то, чем варианты отличаются и что в ней есть: «booking · #181 · 03.01.27–07.01.27» */
+function recordWords(rec, diff, kind = rec.kind) {
   const has = (...k) => k.some((x) => diff.includes(x));
+  if (rec.kind === 'note') return KIND_EN.note;
   const out = [];
-  if (has('kind')) out.push(KIND_EN[rec.kind] || rec.kind || 'not a report');
-  if (rec.kind === 'note') return out.join(' · ') || KIND_EN.note;
+  if (has('kind')) out.push(KIND_EN[rec.kind] || 'another report');
   if (has('plate', 'plateFrom', 'plateTo', 'kind')) {
-    if (rec.from || rec.to) out.push(`#${rec.from || '?'} → #${rec.to || '?'}`);
-    else out.push(rec.main.length ? rec.main.map((p) => `#${p}`).join(', ') : 'no plate');
+    if (rec.from || rec.to) out.push(`${rec.from ? `#${rec.from}` : 'old vehicle not named'} → ${rec.to ? `#${rec.to}` : 'new vehicle not named'}`);
+    else if (rec.main.length) out.push(rec.main.map((p) => `#${p}`).join(', '));
   }
-  if (has('dFrom', 'dTo') || (has('kind') && (rec.dFrom || rec.dTo))) out.push(`${dmy(rec.dFrom)}–${dmy(rec.dTo)}`);
-  if (has('rent')) out.push(`rent ${moneyEn(rec.rent)}`);
-  if (has('deposit')) out.push(`deposit ${moneyEn(rec.deposit)}`);
-  if (has('delivery')) out.push(`delivery ${moneyEn(rec.delivery)}`);
-  if (has('km')) out.push(`mileage ${rec.km || '?'} km`);
-  if (has('fuel')) out.push(`fuel ${rec.fuel ?? '?'}%`);
-  return out.join(' · ');
+  if (has('dFrom', 'dTo') || (has('kind') && (rec.dFrom || rec.dTo))) out.push(spanEn(rec));
+  for (const k of ['rent', 'deposit', 'delivery']) if (has(k) && rec[k]) out.push(`${moneyName(k, kind)} ${moneyEn(rec[k])}`);
+  if (has('km') && rec.km) out.push(`mileage ${Number(rec.km).toLocaleString('en-US')} km`);
+  if (has('fuel') && rec.fuel !== null && rec.fuel !== undefined) out.push(`fuel ${rec.fuel}%`);
+  return out.filter(Boolean).join(' · ');
+}
+
+/** «Is this message …?» — чем ИИ счёл сообщение, которое код принял за переписку */
+const ASK_NOTE = { booking: 'a booking', pickup_task: 'a pick-up task', change_task: 'a task to change a vehicle', reschedule: 'a new date or time' };
+const NAME_EN = { plate: 'the plate', plateFrom: 'the old vehicle', plateTo: 'the new vehicle', dFrom: 'the start date', dTo: 'the return date', km: 'the mileage', fuel: 'the fuel level' };
+/** «the return date and the rent» */
+function namesOf(d) {
+  const both = ['dFrom', 'dTo'].every((k) => (d.diff || []).includes(k));
+  const list = [...new Set((d.diff || []).map((k) => (k === 'kind' ? 'what this report is' : both && /^d(From|To)$/.test(k) ? 'the dates' : NAME_EN[k] || `the ${moneyName(k, d.fix?.kind)}`)))];
+  return list.length > 1 ? `${list.slice(0, -1).join(', ')} and ${list.at(-1)}` : list[0] || 'this report';
 }
 
 /** Варианты ответа: как прочитал ИИ и как записано сейчас. Одинаковые словами — выбирать не из чего */
 export function obsOptions(d) {
   const diff = d.diff || [];
   const fix = recordWords(d.fix, diff);
-  const keep = recordWords(d.record, diff);
-  return fix && keep && fix !== keep ? [{ key: 'fix', label: fix }, { key: 'keep', label: keep }] : [];
+  if (!fix) return [];
+  if (onlyMissing(d)) return [{ key: 'fix', label: `yes, ${fix}` }, { key: 'keep', label: d.record.kind === 'note' ? 'no, it is just a message' : 'no, leave it empty' }];
+  const keep = recordWords(d.record, diff, d.fix.kind);
+  return fix === keep ? [] : [{ key: 'fix', label: fix }, { key: 'keep', label: keep || 'leave it empty' }];
 }
 
 /** Что не сошлось — чтобы автор понял, почему спрашиваем */
@@ -280,11 +288,22 @@ function senseWords(d) {
   return '';
 }
 
-/** Текст вопроса — ответом на сам отчёт */
+/** Текст вопроса — ответом на сам отчёт: чего в нём нет или что не сходится (решение 25.12: простыми словами) */
 export function obsQuestion(d) {
-  const plate = d.record?.to || d.record?.main?.[0] || d.plate;
-  const what = [d.model && String(d.model).replace(/\s+/g, ' ').trim(), plate ? `#${plate}` : ''].filter(Boolean).join(' ');
-  return [`Please check this report${what ? ` (${what})` : ''}.`, senseWords(d), 'Which is right?'].filter(Boolean).join(' ');
+  const plate = digits(d.record?.to || d.record?.main?.[0] || d.plate);
+  // Модель автор не написал — берём из парка
+  const model = d.model || (plate && nameOf(listVehicles().find((v) => canonKey(v.plate) === canonKey(plate)))) || '';
+  const what = [String(model).replace(/\s+/g, ' ').trim(), plate ? `#${plate}` : ''].filter(Boolean).join(' ') || 'This report';
+  if (onlyMissing(d)) {
+    if (d.record.kind === 'note') return `Is this message ${ASK_NOTE[d.fix.kind] || `a ${KIND_EN[d.fix.kind] || ''} report`.replace(/ {2,}/, ' ')}${plate ? ` for ${what}` : ''}?`;
+    return `${what}: I can't clearly see ${namesOf(d)} in this report. Is it ${recordWords(d.fix, d.diff)}?`;
+  }
+  // Два срока в одном отчёте («From … To …» дважды): какой из них записать
+  const dates = [d.fix?.dFrom, d.fix?.dTo, d.record?.dFrom, d.record?.dTo];
+  if (!senseWords(d) && ['dFrom', 'dTo'].every((k) => d.diff.includes(k)) && d.diff.length === 2 && dates.every((x) => isDay(x) && dateInText(x, d.text))) {
+    return `${what}: this report has two rental periods. Which one is this report about?`;
+  }
+  return `${what}: ${senseWords(d) || `I'm not sure about ${namesOf(d)} in this report.`} Which is right?`;
 }
 
 /* ------------------------------------------------------------ Сразу после сообщения */

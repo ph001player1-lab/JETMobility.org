@@ -14,7 +14,9 @@
  *    (senseOf) — исправляет сам («Почему так», «Отменить»); в сообщении старше 2 дней — только даты и пробег.
  *    Новая запись доказана самим текстом («Delivery: 900 thb», «To: … 6907» — reportProof.js) — тоже сам, и в старом
  *    сообщении, и когда ИИ сомневается (правило obs_text); если от этого не меняются доходы и расходы в «Финансах».
- *    Иначе — вопрос автору отчёта в группе с готовыми вариантами (решение 24.12: владельцу такие не идут);
+ *    Иначе — вопрос автору отчёта в группе с готовыми вариантами (решение 24.12: владельцу такие не идут).
+ *    С 25.12 (#514): у возврата и забора залог — «Returned / To return», доставка — «Pick up»; спрашивает только
+ *    о том, чего в отчёте нет или что в нём не сходится. Отчёт верен сам по себе — догадка ИИ его не меняет;
  *  - непонятые (Наблюдатель «не понял» или счёл перепиской, а это работа): ИИ разбирает и вносит в портал
  *    (analystActs.js) — запись операции, ремонт до даты, конец ремонта, сервисная книжка, поломка у клиента
  *    (задача менеджеру, потом заявка механику), доставка (задача курьеру). Деньги — никогда сам: готовая
@@ -40,7 +42,7 @@ import { fromMessage, cashExists } from './analystActs.js';
 import { canonKey } from './plateAlias.js';
 import { listVehicles, keyOf } from './fleetStore.js';
 import { contextOf, previousOf, senseOf, selfDoubt, maskPhones, textOf } from './groupReader.js';
-import { provenByText, moneyInText } from './reportProof.js';
+import { provenByText, moneyInText, dateInText, dateStands, endByDays, isBack } from './reportProof.js';
 
 /** obs_fix — по прочтению ИИ; obs_text — новая запись доказана текстом отчёта (своя точность) */
 export const OBS_RULES = { obs_fix: 90, obs_text: 97 };
@@ -68,7 +70,14 @@ const ACTIONS = ['none', 'repair_until', 'repair_done', 'service', 'breakdown', 
 const WORKS = ['oil', 'oil_filter', 'air_filter', 'brakes', 'tires', 'other'];
 // Действия — для сообщений, которые Наблюдатель не понял, счёл перепиской или записал как «сервис»
 const ACT_KINDS = new Set(['note', 'service']);
+// Суммы записи: из каких строк отчёта. При возврате и заборе те же деньги названы иначе: залог — «Returned» /
+// «To return», доставка — «Pick up» (первый ключ — под ним записываем новую сумму)
 const MONEY = [['deposit', ['deposit', 'deposit_received']], ['rent', ['rent', 'rent_delivery']], ['delivery', ['delivery']]];
+const MONEY_BACK = [['deposit', ['returned', 'return_deposit', 'to_return', 'deposit', 'deposit_received']], ['rent', ['rent', 'rent_delivery', 'extension']], ['delivery', ['pickup_fee', 'delivery']]];
+const MONEY_PICKUP = [['deposit', ['to_return', 'return_deposit', 'returned', 'deposit', 'deposit_received']], ...MONEY_BACK.slice(1)];
+const moneyKeys = (kind) => (kind === 'return' ? MONEY_BACK : kind === 'pickup_task' ? MONEY_PICKUP : MONEY);
+// Та же сумма в другой строке возврата: «Received: 500 thb (pick up)», «1 day extra: 1,800»
+const SAME_SUM = { deposit: /depos|return|refund/i, delivery: /pick|deliv/i };
 
 // Сообщения группы, которые Аналитик ещё не проверял (исправленные человеком — не трогаем)
 const UNCHECKED = `SELECT m.id, m.ts, m.author, m.author_name, m.text, m.kind, m.status, m.data, m.edited_by, m.quoted_id, m.wa_edit_at,
@@ -83,6 +92,10 @@ const q = () => Q || (Q = {
   msgs: db.raw.prepare(`${UNCHECKED} AND m.ts > ? AND m.ts <= ? ORDER BY m.ts DESC LIMIT ?`),
   one: db.raw.prepare(`${UNCHECKED} AND m.id = ?`),
   msg: db.raw.prepare('SELECT id, ts, author, author_name, text, kind, status, data, edited_by, edited_at, wa_edit_at, quoted_id FROM wa_messages WHERE id = ?'),
+  // Как автор считает дни: его отчёты, где есть и обе даты, и число дней
+  habit: db.raw.prepare(`SELECT json_extract(data, '$.fields.from') f, json_extract(data, '$.fields.to') t, json_extract(data, '$.fields.days') n
+    FROM wa_messages WHERE author = ? AND id != ? AND source = 'live' AND repeat_of IS NULL AND kind IN ('booking', 'issue', 'extension')
+      AND json_extract(data, '$.fields.days') > 0 AND json_extract(data, '$.fields.to') IS NOT NULL ORDER BY ts DESC LIMIT 40`),
   hypByKey: db.raw.prepare("SELECT id FROM analyst_hypotheses WHERE key = ? AND state = 'open'"),
   addCheck: db.raw.prepare('INSERT OR IGNORE INTO analyst_obs_checks (message_id, at, ts, verdict, rec_status, conf) VALUES (?, ?, ?, ?, ?, ?)'),
   setCheck: db.raw.prepare('UPDATE analyst_obs_checks SET verdict = ? WHERE message_id = ?'),
@@ -123,14 +136,15 @@ export const worthChecking = (row) => row.kind !== 'note'
 /** Ответ на вопрос бота (на сообщение с меткой портала) — его разбирает analystQuestions.js */
 const isBotAnswer = (row) => String(row.quoted_text || '').includes('[portal ');
 
-const moneyOf = (f, keys) => {
-  const m = (f.money || []).find((x) => keys.includes(x.key));
-  const a = m?.amounts?.[0];
+const moneyRow = (f, keys, back) => (back ? keys.map((k) => (f.money || []).find((x) => x.key === k)).find(Boolean)
+  : (f.money || []).find((x) => keys.includes(x.key)));
+const moneyOf = (f, keys, back = false) => {
+  const a = moneyRow(f, keys, back)?.amounts?.[0];
   return a && Number(a.amount) > 0 ? { amount: Number(a.amount), currency: a.currency || 'THB' } : null;
 };
 
 /** Запись Наблюдателя: вид, машины, даты, суммы, пробег, топливо */
-export function recordOf(row) {
+export function recordOf(row, money = moneyKeys(row.kind)) {
   const data = parse(row.data, {});
   const plates = data.plates || [];
   const f = data.fields || {};
@@ -144,8 +158,27 @@ export function recordOf(row) {
     km: Number(f.mileage?.[0]?.km) || null,
     fuel: Number.isFinite(Number(f.fuel?.[0]?.percent)) && f.fuel?.length ? Number(f.fuel[0].percent) : null
   };
-  for (const [k, keys] of MONEY) rec[k] = moneyOf(f, keys);
+  for (const [k, keys] of money) rec[k] = moneyOf(f, keys, isBack(row.kind));
   return rec;
+}
+
+/**
+ * Как автор считает дни аренды: 0 — сутками (25.12, 2 дня → 27.12), -1 — вместе с первым днём (→ 26.12);
+ * null — отчётов мало или пишет по-разному
+ */
+function dayHabit(row) {
+  if (!row.author) return null;
+  const list = q().habit.all(row.author, row.id).filter((x) => isoDay(x.f) && isoDay(x.t))
+    .map((x) => Math.round((Date.parse(x.t) - Date.parse(x.f)) / DAY_MS) - Number(x.n)).filter((x) => Math.abs(x) <= 1);
+  if (list.length < 4) return null;
+  return [0, -1].find((k) => list.filter((x) => x === k).length >= list.length * 0.9) ?? null;
+}
+
+/** Что ещё известно об отчёте, кроме записи: строки денег, число дней и как их считает автор, день отчёта */
+function reportFacts(row) {
+  const f = parse(row.data, {}).fields || {};
+  const days = (f.blocks || []).length ? null : Number(f.days) || null;
+  return { money: f.money || [], days, habit: days ? dayHabit(row) : null, day: new Date(Date.parse(row.ts) + BKK_MS).toISOString().slice(0, 10) };
 }
 // Подпись записи: вид, машины, даты (как раньше — открытые вопросы со старой подписью остаются в силе) …
 export const sigOf = (r) => JSON.stringify([r.kind, [...(r.main || [])].sort(), r.from || null, r.to || null, r.dFrom || null, r.dTo || null]);
@@ -160,9 +193,11 @@ export function numberInText(n, text) {
 
 /**
  * Версия ИИ поверх записи: что отличается (вид, госномер, «откуда / куда», даты, суммы, пробег, топливо).
- * Сумму или пробег меняет, только если её нет в записи или записанного числа нет в тексте, а число ИИ в тексте есть
+ * Сумму или пробег меняет, только если её нет в записи или записанного числа нет в тексте, а число ИИ в тексте есть.
+ * Дату — только если записанная не верна сама по себе (dateStands) или другая дата есть в тексте.
+ * facts (reportFacts) — строки денег отчёта, число дней, день отчёта
  */
-export function aiFix(rec, a, text = '') {
+export function aiFix(rec, a, text = '', facts = {}) {
   const kind = AI_KINDS.includes(a.kind) ? a.kind : rec.kind;
   const fix = { ...rec, main: [...rec.main], kind };
   const diff = [];
@@ -183,18 +218,30 @@ export function aiFix(rec, a, text = '') {
       fix.to = null;
     }
   }
-  for (const [k, v] of [['dFrom', a.from], ['dTo', a.to]]) {
-    const d = isoDay(v);
-    if (d && d !== rec[k]) { fix[k] = d; diff.push(k); }
+  // Возврат и забор закрывают аренду днём отчёта: дата в них («Date: 04.12») ничего в портале не меняет
+  const back = isBack(kind);
+  for (const [k, v] of back ? [] : [['dFrom', a.from], ['dTo', a.to]]) {
+    let d = isoDay(v);
+    // «Day: 2» без даты возврата: считаем дни так, как их считает автор
+    const byDays = k === 'dTo' && !rec.dTo ? endByDays(fix.dFrom, facts, text) : null;
+    if (byDays && (!d || Math.abs(Date.parse(d) - Date.parse(byDays)) <= DAY_MS)) d = byDays;
+    if (!d || d === rec[k]) continue;
+    if (rec[k] && !dateInText(d, text) && dateStands(k, rec, facts, text)) continue;
+    fix[k] = d;
+    diff.push(k);
   }
   const trusted = (old) => old !== null && old !== undefined && numberInText(old, text);
-  for (const [k] of MONEY) {
+  for (const [k, keys] of moneyKeys(kind)) {
     const n = num(a[k]);
-    if (!n || (rec[k] && (rec[k].amount === n || trusted(rec[k].amount)))) continue;
+    // Вид стал другим («Accepted» прочитали как переписку) — сумма, может, уже записана в строке нового вида
+    const was = kind === rec.kind ? rec[k] : moneyOf({ money: facts.money }, keys, back) || rec[k];
+    fix[k] = was;
+    if (!n || (was && (was.amount === n || trusted(was.amount)))) continue;
+    if (back && (facts.money || []).some((x) => (k === 'rent' || (x.key !== 'other' && SAME_SUM[k].test(x.text || ''))) && (x.amounts || []).some((v) => v.amount === n))) continue;
     // Валюта — как в тексте («500 usdt»); доставка с опечаткой («1,00 thb») следует из итога отчёта
-    const said = moneyInText(k, n, text);
+    const said = moneyInText(k, n, text, kind);
     if (!said && !numberInText(n, text)) continue;
-    const cur = said?.currency || (k === 'deposit' && /^[A-Z]{3}$/.test(String(a.depositCur || '')) ? a.depositCur : rec[k]?.currency || 'THB');
+    const cur = said?.currency || (k === 'deposit' && /^[A-Z]{3}$/.test(String(a.depositCur || '')) ? a.depositCur : was?.currency || 'THB');
     fix[k] = { amount: n, currency: cur };
     diff.push(k);
   }
@@ -221,11 +268,13 @@ export function dataOf(row, fix) {
   const fields = { ...(data.fields || {}) };
   if (fix.dFrom) fields.from = fix.dFrom;
   if (fix.dTo) fields.to = fix.dTo;
-  for (const [k, keys] of MONEY) {
+  for (const [k, keys] of moneyKeys(fix.kind)) {
     const m = fix[k];
-    if (!m || (rec[k] && rec[k].amount === m.amount && rec[k].currency === m.currency)) continue;
+    const back = isBack(fix.kind);
+    const was = moneyOf(fields, keys, back);
+    if (!m || (was && was.amount === m.amount && was.currency === m.currency)) continue;
     const money = [...(fields.money || [])];
-    const i = money.findIndex((x) => keys.includes(x.key));
+    const i = money.indexOf(moneyRow(fields, keys, back));
     const entry = { key: i >= 0 ? money[i].key : keys[0], label: i >= 0 ? money[i].label : k, amounts: [{ amount: m.amount, currency: m.currency }],
       text: i >= 0 ? money[i].text : `${k}: ${m.amount} ${m.currency}`, analyst: true };
     if (i >= 0) money[i] = entry; else money.push(entry);
@@ -303,12 +352,16 @@ Staff write reports in English by templates; the first line is the kind:
 - service — «Need service / Service …» (repair);
 - note — ordinary chat, not an operation.
 Plates are 2–5 digits after «#». Dates are in the text (From / To / Date / Return …). Sums: «Deposit: 5000 THB», «Rent: 12000», «Delivery: 500».
+In return and pickup_task the client gives the vehicle back, so the same fields mean other lines: deposit is the deposit given
+back («Returned: 15,000», «To return: 6,000»), delivery is the pick-up fee («Pick up: 500», «Received: 500 (pick up)»), rent is
+empty, from and to are empty. Other lines of a return (extra days, fuel, overtime) have no field: they are recorded, not missing.
 
 For each message compare its text with the Observer's record:
 - ok — the record is right; fix — the record is wrong (give the right values); unclear — the text does not say enough;
 - chat — just talk («ok», «thanks», questions between staff), nothing for the portal.
 Fill kind, plates, dates, deposit/rent/delivery, km, fuel as the TEXT says (empty when the text has none).
 Rules: values come from the message text. Never invent plates, dates or sums: if the text has no plate, plate is empty.
+«Date: 25.12, Day: 2» without an end date: give the end date those days lead to. «Price: 1.780 * 2 = 3.560»: rent is 3560.
 Staff write with typos: «3.01.217» is 3 January 2027, «20.20.26» with «8 days» is the date those 8 days give, «Reservation» is
 a booking, «Depositv» is the deposit. Read what they meant.
 
@@ -458,14 +511,14 @@ async function handle(row, a, now, propose, ctx) {
   // 1. Запись Наблюдателя: вид, номер, даты, суммы, пробег, топливо
   const target = correctedOf(row, a);
   if (target) return mark(await handleCorrection(row, target, a, conf, now, run));
-  const { fix, diff } = aiFix(rec, a, textOf(row));
+  const { fix, diff } = aiFix(rec, a, textOf(row), reportFacts(row));
   if (a.verdict === 'fix' && diff.length) {
     if (old && ctx.oldAsked >= OLD_ASK_CAP) return null;   // подождёт: вопросов по старым и так много
     const r = await run(await fixProposal(row, rec, fix, diff, a, conf, now));
     verdict = r === 'applied' ? 'fixed' : r === 'asked' || r === 'planned' || r === 'exists' ? 'asked' : null;
   } else if (!old) {
     // Записано как в тексте, но текст сам себе противоречит («10 days», а даты на 22 дня) — знает только автор
-    const doubt = selfDoubt(row, rec);
+    const doubt = selfDoubt(row, rec, dayHabit(row));
     if (doubt) {
       const p = await fixProposal(row, rec, { ...rec, dTo: doubt.dTo }, ['dTo'], { why: `В отчёте ${doubt.days} дн., а даты — на ${doubt.span + 1} дн.` }, 60, now);
       p.data.sense = ['days'];
@@ -510,7 +563,7 @@ async function sameFinance(row, fix) {
 async function proven(row, rec, fix, diff) {
   const blocks = parse(row.data, {}).fields?.blocks || [];
   // В отчёте две машины со своими суммами — чья сумма, решает автор
-  if (blocks.length || !provenByText(rec, fix, diff, textOf(row))) return false;
+  if (blocks.length || !provenByText(rec, fix, diff, textOf(row), reportFacts(row))) return false;
   try { return await sameFinance(row, fix); } catch (err) {
     console.error(`Analyst ${row.id}: Finance check failed:`, err.message);
     return false;
@@ -549,6 +602,29 @@ export async function provenFix(d, now = Date.now()) {
 }
 /** Вопрос снят: запись исправил сам Аналитик */
 export const markFixed = (messageId) => q().setCheck.run('fixed', messageId);
+/** Вопрос снят: спрашивать не о чем, запись верна */
+export const markRight = (messageId) => q().setCheck.run('ok', messageId);
+
+/**
+ * Открытый вопрос «как верно записать отчёт» — заново по правилам 25.12 (#514): что из прочитанного ИИ всё ещё
+ * отличается от записи. null — вопрос не этого вида или запись уже поменяли; { none: true } — спрашивать не о чем;
+ * иначе предложение: rule 'obs_text' — ответ есть в тексте, 'obs_fix' — остаётся вопросом
+ */
+export async function askedAgain(d, now = Date.now()) {
+  if (d.dateTypo || d.typo || d.corrBy || (d.sense || []).includes('days')) return null;
+  const row = q().msg.get(d.messageId);
+  if (!row || (row.edited_by && row.edited_by !== ANALYST)) return null;
+  const rec = recordOf(row);
+  // Вид, машины и даты — те же, что при вопросе (суммы возврата теперь берутся из других строк)
+  if (sigOf(rec) !== d.sig) return null;
+  const f = d.fix || {};
+  const has = (...k) => k.some((x) => (d.diff || []).includes(x));
+  const said = { kind: f.kind, plate: has('plate') ? f.main?.[0] : '', plateFrom: f.from, plateTo: f.to, from: has('dFrom') ? f.dFrom : '', to: has('dTo') ? f.dTo : '',
+    depositCur: f.deposit?.currency, km: has('km') ? f.km : '', fuel: has('fuel') ? f.fuel : '', why: d.aiWhy };
+  for (const k of ['deposit', 'rent', 'delivery']) said[k] = has(k) ? f[k]?.amount : '';
+  const { fix, diff } = aiFix(rec, said, textOf(row), reportFacts(row));
+  return diff.length ? fixProposal(row, rec, fix, diff, said, d.aiConf || 0, now) : { none: true };
+}
 
 /** Поправка к прошлому отчёту («Correction …»): какой отчёт исправляют, или null */
 function correctedOf(row, a) {
@@ -563,7 +639,7 @@ function correctedOf(row, a) {
 async function handleCorrection(row, target, a, conf, now, run) {
   const rec = recordOf(target);
   const both = { ...target, text: `${textOf(target)}\n${textOf(row)}` };
-  const { fix, diff } = aiFix(rec, a, both.text);
+  const { fix, diff } = aiFix(rec, a, both.text, reportFacts(target));
   let verdict = 'ok';
   if (diff.length) {
     const p = await fixProposal(both, rec, fix, diff, a, conf, now);
@@ -615,7 +691,9 @@ export function obsStillValid(d) {
   if (!row || (row.edited_by && row.edited_by !== ANALYST)) return false;
   const rec = recordOf(row);
   // sig2 (суммы, пробег, топливо) — у вопросов с 13.12; у старых только sig
-  return sigOf(rec) === d.sig && (!d.sig2 || sig2Of(rec) === d.sig2);
+  if (sigOf(rec) !== d.sig) return false;
+  // У возврата до 25.12 суммы искали в строках выдачи: такой вопрос тоже ещё в силе
+  return !d.sig2 || sig2Of(rec) === d.sig2 || (isBack(row.kind) && sig2Of(recordOf(row, MONEY)) === d.sig2);
 }
 const fullSig = (r) => `${sigOf(r)}|${sig2Of(r)}`;
 

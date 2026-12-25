@@ -5,7 +5,7 @@
  */
 
 import Anthropic from '@anthropic-ai/sdk';
-import { aiAllowed, recordAiUsage, aiBotKey, aiBotModel, aiBotOf, aiBotSettings, inputTokensOf, HAIKU } from '../itSettings.js';
+import { aiAllowed, recordAiUsage, aiBotKey, aiBotModel, aiBotOf, aiBotSettings, inputTokensOf, SONNET } from '../itSettings.js';
 import { withAdditions } from '../teamJobs.js';
 import { timed } from '../metrics.js';
 
@@ -107,14 +107,14 @@ const MAX_TOKENS = 16000;
 const EXTRA_TOKENS = 64000;
 const EXTRA_TIMEOUT_MS = 600_000;
 
-async function askOnce({ system, content, schema, purpose, staff, model: wanted = null, effort = 'medium', bot: botId = null, webSearch = null }) {
-  // Модель — бота задачи («Настройки» → «🤖 ИИ-боты»; не выбрана — общая); задача может попросить свою
-  // (например, подешевле для перевода)
+async function askOnce({ system, content, schema, purpose, staff, model: wanted = null, effort = 'medium', bot: botId = null, webSearch = null, helper = false }) {
+  // Модель — бота задачи («Настройки» → «🤖 ИИ-боты»; не выбрана — общая); задача может попросить свою.
+  // helper — мелкая подсобная задача (перевод переписки, сортировка фото, «нужен ли ответ»): всегда Sonnet
   const bot = aiBotOf(botId || purpose || 'docs') || 'docs';
-  const model = wanted || aiBotModel(bot);
-  // «Глубина» бота из «Персонала» (не задана — как задумано для задачи). Подсобная задача на своей
-  // дешёвой модели (перевод переписки, сортировка фото) — всегда со своей глубиной
-  if (model === aiBotModel(bot)) effort = aiBotSettings(bot).depth || effort;
+  const model = wanted || (helper ? SONNET : aiBotModel(bot));
+  // «Глубина» бота из «Персонала» (не задана — как задумано для задачи). Подсобная задача — всегда со своей
+  // глубиной: на Low она стоит меньше, а думать там не о чем
+  if (!helper && model === aiBotModel(bot)) effort = aiBotSettings(bot).depth || effort;
   const extra = effort === 'xhigh';
   const api = () => (extra ? claude(bot).withOptions({ timeout: EXTRA_TIMEOUT_MS }) : claude(bot));
   const params = {
@@ -129,12 +129,11 @@ async function askOnce({ system, content, schema, purpose, staff, model: wanted 
   };
   // Поиск в интернете (например, объявления о продаже для рыночной оценки техники)
   if (webSearch) params.tools = [{ type: 'web_search_20260318', name: 'web_search', max_uses: webSearch.maxUses || 5 }];
-  // Opus и Sonnet: если фильтр безопасности ошибочно откажет — тот же запрос выполнит запасная модель
-  const withFallback = model !== HAIKU;
+  // Если фильтр безопасности ошибочно откажет — тот же запрос выполнит запасная модель
   const send = (fallback) => (fallback
     ? api().beta.messages.create({ ...params, betas: ['server-side-fallback-2026-07-01'], fallbacks: 'default' })
     : api().messages.create(params));
-  let useFallback = withFallback;
+  let useFallback = true;
   const sendOnce = async () => {
     try {
       return await send(useFallback);
@@ -160,7 +159,7 @@ async function askOnce({ system, content, schema, purpose, staff, model: wanted 
   for (;;) {
     response = await sendOnce();
     const u = response.usage || {};
-    inputTokens += inputTokensOf(u, model);
+    inputTokens += inputTokensOf(u);
     outputTokens += u.output_tokens || 0;
     searches += u.server_tool_use?.web_search_requests || 0;
     // Изредка ответ не сходится со схемой — такой выбрасываем и один раз спрашиваем заново

@@ -189,9 +189,9 @@ test('охранник (скрипт): статус — его выключат�
 });
 
 test('модель, глубина и лимит: бот — в его настройки, вакансия — заранее', () => {
-  team.saveTeamAi({ id: 'client', model: 'claude-haiku-5-5', depth: 'medium', budgetUsd: '12,5' });
+  team.saveTeamAi({ id: 'client', model: 'claude-opus-5-5', depth: 'medium', budgetUsd: '12,5' });
   const s = it.aiBotSettings('client');
-  assert.deepEqual([s.model, s.depth, s.budgetUsd], ['claude-haiku-5-5', 'medium', 12.5]);
+  assert.deepEqual([s.model, s.depth, s.budgetUsd], ['claude-opus-5-5', 'medium', 12.5]);
   // Помощник ③: глубина — его прежняя «Как глубоко думать»
   team.saveTeamAi({ id: 'assistant', depth: 'high' });
   assert.equal(it.aiBotSettings('assistant').effort, 'high');
@@ -208,19 +208,20 @@ test('модель, глубина и лимит: бот — в его наст�
   assert.throws(() => team.saveTeamAi({ id: 'client', depth: 'xhigh' }), (e) => e.message === 'bad_depth', 'боту Extra — нет');
   assert.throws(() => it.saveAiBot('client', { depth: 'xhigh' }), { code: 'bad_effort' });
   team.saveTeamAi({ id: 'head_fin', model: 'claude-sonnet-5-6', depth: 'medium', budgetUsd: 0 });
+  assert.throws(() => team.saveTeamAi({ id: 'client', model: 'claude-haiku-5-5' }), (e) => e.message === 'bad_model', 'Haiku больше не выбрать');
   assert.throws(() => team.saveTeamAi({ id: 'client', model: 'gpt-4' }), (e) => e.message === 'bad_model');
   assert.throws(() => team.saveTeamAi({ id: 'client', budgetUsd: -1 }), (e) => e.message === 'bad_limit');
-  assert.throws(() => team.saveTeamAi({ id: 'guard', model: 'claude-haiku-5-5' }), (e) => e.message === 'unknown_staff');
+  assert.throws(() => team.saveTeamAi({ id: 'guard', model: 'claude-sonnet-5-6' }), (e) => e.message === 'unknown_staff');
 });
 
 test('расход ИИ: за сегодня и за месяц по каждому боту', () => {
   it.recordAiUsage({ model: 'claude-sonnet-5-5', inputTokens: 1e6, outputTokens: 0, purpose: 'client_bot' });
-  it.recordAiUsage({ model: 'claude-haiku-5-5', inputTokens: 1e6, outputTokens: 0, purpose: 'contract_photos' });
+  it.recordAiUsage({ model: 'claude-sonnet-5-6', inputTokens: 1e5, outputTokens: 0, purpose: 'contract_photos' });
   const view = team.teamView(owner);
   assert.equal(ai(view, 'client').today.usd, 2);
   assert.equal(ai(view, 'client').month.usd, 2);
   assert.equal(ai(view, 'client').today.requests, 1);
-  assert.equal(ai(view, 'docs').month.usd, 0.1);
+  assert.equal(ai(view, 'docs').month.usd, 0.2);
   assert.equal(ai(view, 'assistant').month.usd, 0);
 });
 

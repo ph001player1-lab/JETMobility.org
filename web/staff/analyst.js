@@ -138,19 +138,28 @@
     }
     /** Что совпало у машины с отчётом: «та же модель, даты сходятся с арендой» */
     const whyWords = (list) => [].concat(list || []).map((k) => tOr(`an.fl.why.${k}`, k)).join(', ') || '—';
-    /** Запись Наблюдателя словами: «Выдача · #4077 · 10.12–19.12», замена — «#1 → #2» */
-    function recText(r) {
+    /**
+     * Запись Наблюдателя словами: «Выдача · #4077 · 10.12–19.12», замена — «#1 → #2». diff — чем записи
+     * отличаются: суммы, пробег и топливо показываем, только если дело в них («Аренда 3 560 ฿»)
+     */
+    function recText(r, diff = []) {
       if (!r) return '—';
+      const back = r.kind === 'return' || r.kind === 'pickup_task';
+      const sum = (m) => (m.currency && m.currency !== 'THB' ? `${num(m.amount)} ${m.currency}` : thb(m.amount));
+      const more = [['rent', 'jr.money.rent'], ['deposit', back ? 'jr.money.returned' : 'jr.money.deposit'], ['delivery', back ? 'jr.money.pickup_fee' : 'jr.money.delivery']]
+        .filter(([k]) => (diff || []).includes(k) && r[k]).map(([k, label]) => `${t(label)} ${sum(r[k])}`);
+      if ((diff || []).includes('km') && r.km) more.push(`${t('an.f.mileage')} ${num(r.km)}`);
+      if ((diff || []).includes('fuel') && r.fuel !== null && r.fuel !== undefined) more.push(`${t('jr.money.fuel_fee')} ${r.fuel}%`);
       const pl = (p) => (p ? `#${p}` : '?');
       return [tOr(`jr.kind.${r.kind}`, r.kind), (r.main || []).map(pl).join(', '), r.from || r.to ? `${pl(r.from)} → ${pl(r.to)}` : '',
-        dates(r.dFrom, r.dTo), r.status === 'review' ? t('an.obs.review') : ''].filter(Boolean).join(' · ');
+        dates(r.dFrom, r.dTo), ...more, r.status === 'review' ? t('an.obs.review') : ''].filter(Boolean).join(' · ');
     }
     /** Сообщение группы, запись Наблюдателя и как прочитал ИИ */
     function obsBlock(x) {
       const li = [
         `💬 ${[x.author, when(x.ts)].filter(Boolean).join(' · ')}: «${x.text || ''}»`,
-        `👁 ${t('an.obs.was', { rec: recText(x.record) })}`,
-        `🔎 ${t('an.obs.ai', { rec: recText(x.fix) })}${x.aiWhy ? ` — ${x.aiWhy}` : ''}`,
+        `👁 ${t('an.obs.was', { rec: recText(x.record, x.diff) })}`,
+        `🔎 ${t('an.obs.ai', { rec: recText(x.fix, x.diff) })}${x.aiWhy ? ` — ${x.aiWhy}` : ''}`,
         ...(x.typo ? [`🔁 ${t('an.obs.typo', { was: `#${x.typo.was}`, now: `#${x.typo.now}`, list: whyWords(x.typo.why) })}`] : []),
         ...(x.dateTypo ? [`📅 ${dateTypoText(x.dateTypo)}`] : [])
       ];
@@ -315,7 +324,7 @@
         return d.from ? t('an.do.expenseFlip', { exp: expLine(d.expense || {}), car: car(d), from: car(d.from) })
           : t('an.do.expense', { exp: expLine(d.expense || {}), car: car(d) });
       }
-      if (kind === 'obs') return t('an.do.obs', { was: recText(d.record), now: recText(d.fix) });
+      if (kind === 'obs') return t('an.do.obs', { was: recText(d.record, d.diff), now: recText(d.fix, d.diff) });
       if (kind === 'act' || kind === 'cash') return actText(kind, d);
       if (kind === 'twin') return t('an.do.twin', twinVars(d));
       if (kind === 'invpay') return t('an.do.invpay', { sum: thb(d.pay?.thb), day: day(d.pay?.day), name: d.name || '—' });
@@ -1044,7 +1053,7 @@
       if (f.k === 'count') return t('an.fl.msgs', { n30: f.n30, n90: f.n90 }) + (f.by === 'model' ? ` ${t('an.fl.byModel')}` : f.by === 'newplate' ? ` ${t('an.fl.byNewPlate')}` : '');
       if (f.k === 'twins') return t('an.fl.twins', { list: f.plates });
       if (f.k === 'said') return t('an.fl.said', { portal: f.model, p: f.portal, ws: f.wsModel, w: f.ws });
-      if (f.k === 'rec') return `${t(f.side === 'ai' ? 'an.obs.recAi' : 'an.obs.recObs')}: ${recText(f.rec)}${f.why ? ` — ${f.why}` : ''}`;
+      if (f.k === 'rec') return `${t(f.side === 'ai' ? 'an.obs.recAi' : 'an.obs.recObs')}: ${recText(f.rec, f.diff)}${f.why ? ` — ${f.why}` : ''}`;
       if (f.k === 'datecheck') return dateTypoText(f);
       // Как ИИ понял сообщение — словами из самого вопроса (у факта для ИИ — английский текст)
       if (f.k === 'act') return `${t('an.obs.recAi')}${f.why ? `: ${f.why}` : ''}`;
@@ -1149,7 +1158,7 @@
       }
       if (h.kind === 'obs') {
         q = t('an.q.obs', { at: when(x.ts) });
-        opts = [['fix', t('an.q.obsFix', { rec: recText(x.fix) }), true], ['keep', t('an.q.obsKeep', { rec: recText(x.record) }), false]];
+        opts = [['fix', t('an.q.obsFix', { rec: recText(x.fix, x.diff) }), true], ['keep', t('an.q.obsKeep', { rec: recText(x.record, x.diff) }), false]];
         sums = obsBlock(x);
       }
       if (h.kind === 'twin') {
@@ -1213,7 +1222,7 @@
         const key = String(pick || 'none').startsWith('same:') ? 'same' : String(pick || 'none');
         return t(`an.chg.fl.${key}`, { car: plateCar(x), model: x.card?.clientModel || x.model || '', plate: x.newPlate ? `#${x.newPlate}` : '' });
       }
-      if (h.kind === 'obs') return pick === 'keep' ? t('an.chg.obsKeep') : t('an.chg.obs', { rec: recText(x.fix) });
+      if (h.kind === 'obs') return pick === 'keep' ? t('an.chg.obsKeep') : t('an.chg.obs', { rec: recText(x.fix, x.diff) });
       if (x.mode === 'repair_cost') return t(pick === 'no' ? 'an.chg.repairCostNo' : 'an.chg.repairCost');
       if (h.kind === 'cash') return nothing ? t('an.chg.cashNo') : t('an.chg.cash');
       if (h.kind === 'twin') return pick === 'apart' ? t('an.chg.twinApart') : t('an.chg.twinSame', twinVars(x));
@@ -1396,7 +1405,7 @@
         return `${car(x)}: ${what}${x.applied?.form ? ` · ${t('an.st.viaForm')}` : ''}`;
       }
       if (h.kind === 'fleet') return `${plateCar(x)}: ${fleetOpt(x, a)}`;
-      if (h.kind === 'obs') return a === 'keep' ? t('an.q.obsKeep', { rec: recText(x.record) }) : t('an.q.obsFix', { rec: recText(x.fix) });
+      if (h.kind === 'obs') return a === 'keep' ? t('an.q.obsKeep', { rec: recText(x.record, x.diff) }) : t('an.q.obsFix', { rec: recText(x.fix, x.diff) });
       if (x.mode === 'repair_cost') return `${car(x)}: ${t(a === 'yes' ? 'an.q.repairCostYes' : 'an.q.repairCostNo')}`;
       if (h.kind === 'cash') return a === 'yes' ? t('an.q.cashDone', { x: actText('cash', x) }) : t('an.q.cashNo');
       if (h.kind === 'twin') return a === 'apart' ? t('an.q.twinApart') : t('an.q.twinSame');

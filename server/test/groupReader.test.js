@@ -103,14 +103,15 @@ test('всё сошлось и ИИ уверен — исправляет сам
 
 test('сомнение — вопрос автору сразу, ответом на его отчёт, без перерыва для других вопросов; «1» — внёс', async () => {
   sent.length = 0;
-  const id = msg(`Booking Honda Forza 300 #8703\nFrom: ${dot(day(20))}\nTo: ${dot(day(25))}\nContact: +7 900 000-55-66`);
-  // ИИ уверен, но такой даты в тексте нет
+  const id = msg(`Booking Honda Forza 300 #8703\nFrom: ${dot(day(20))}\nContact: +7 900 000-55-66`);
+  // Даты возврата в отчёте нет: ИИ уверен, но взять её неоткуда
   await read(id, { verdict: 'fix', kind: 'booking', plate: '8703', from: day(20), to: day(28) });
-  assert.equal(data(id).fields.to, day(25), 'сам не поправил');
+  assert.equal(data(id).fields.to ?? null, null, 'сам не поправил');
   assert.equal(sent.length, 1, 'вопрос ушёл сразу');
   assert.equal(sent[0].quoted?.id, id);
-  assert.match(sent[0].text, /Please check this report.*#8703/);
-  assert.match(sent[0].text, new RegExp(`1\\W+.*${dot(day(28)).replace(/\./g, '\\.')}`));
+  assert.match(sent[0].text, /Honda Forza 300 #8703: I can't clearly see the return date in this report\. Is it /);
+  assert.match(sent[0].text, new RegExp(`1\\W+yes, .*${dot(day(28)).replace(/\./g, '\\.')}`));
+  assert.doesNotMatch(sent[0].text, /not given|\?–|–\?/);
   assert.equal(db.getSetting('analyst.q_last') || '', '', 'перерыв 2 часа не начинается');
   assert.ok(!an.analystCounts().waiting, 'владельцу в «Ждут вас» не идёт');
   const q = db.raw.prepare("SELECT * FROM analyst_questions WHERE deal LIKE 'hyp:%' ORDER BY id DESC").get();
@@ -122,7 +123,7 @@ test('сомнение — вопрос автору сразу, ответом 
 
 test('ответ своими словами — дописан в отчёт, прежний вопрос закрыт, отчёт читается заново', async () => {
   sent.length = 0;
-  const id = msg(`Booking Honda Forza 300 #8703\nFrom: ${dot(day(40))}\nTo: ${dot(day(45))}\nContact: +7 900 000-77-88`);
+  const id = msg(`Booking Honda Forza 300 #8703\nFrom: ${dot(day(40))}\nContact: +7 900 000-77-88`);
   await read(id, { verdict: 'fix', kind: 'booking', plate: '8703', from: day(40), to: day(48) });
   assert.equal(sent.length, 1);
   let reread = null;
@@ -137,6 +138,15 @@ test('ответ своими словами — дописан в отчёт, �
   await new Promise((ok) => { setTimeout(ok, 200); });
   assert.equal(data(id).fields.to, day(50), 'дата из ответа — внесена');
   gr.setReader(null);
+});
+
+test('отчёт верен сам по себе, а ИИ назвал дату, которой в нём нет, — не меняем и не спрашиваем', async () => {
+  sent.length = 0;
+  const id = msg(`Booking Honda Forza 300 #8703\nFrom: ${dot(day(80))}\nTo: ${dot(day(85))}\nContact: +7 900 000-10-20`);
+  await read(id, { verdict: 'fix', kind: 'booking', plate: '8703', from: day(80), to: day(88) });
+  assert.equal(data(id).fields.to, day(85));
+  assert.equal(sent.length, 0);
+  assert.equal(check(id), 'ok');
 });
 
 test('«Correction …» правит прошлый отчёт автора, а сама не становится второй бронью', async () => {

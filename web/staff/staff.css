@@ -4132,7 +4132,6 @@ body.gm-incity .as-dockbar { display: none; }
 .tm-model { display: inline-block; padding: 1px 8px; border-radius: 999px; font-size: 12px; font-weight: 600; white-space: nowrap; background: var(--surface-2); }
 .tm-model--opus { background: #ede9fe; color: #5b21b6; }
 .tm-model--sonnet { background: #dbeafe; color: #1e40af; }
-.tm-model--haiku { background: var(--free-bg); color: #166534; }
 .tm-status, .tm-type { display: inline-block; padding: 1px 8px; border-radius: 999px; font-size: 12px; white-space: nowrap; background: var(--surface-2); }
 .tm-status--active { background: var(--free-bg); color: var(--free); }
 .tm-status--paused { background: var(--reserve-bg, var(--surface-2)); color: var(--reserve); }
@@ -4252,11 +4251,9 @@ body.gm-incity .as-dockbar { display: none; }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) .tm-model--opus { background: #3b2a63; color: #ddd6fe; }
   :root:not([data-theme="light"]) .tm-model--sonnet { background: #1e3358; color: #bfdbfe; }
-  :root:not([data-theme="light"]) .tm-model--haiku { background: #173826; color: #bbf7d0; }
 }
 :root[data-theme="dark"] .tm-model--opus { background: #3b2a63; color: #ddd6fe; }
 :root[data-theme="dark"] .tm-model--sonnet { background: #1e3358; color: #bfdbfe; }
-:root[data-theme="dark"] .tm-model--haiku { background: #173826; color: #bbf7d0; }
 
 /* «⚙ Правила» в «Персонале»: рабочий день и переработка */
 .tm-rules { display: grid; gap: 10px; min-width: 0; }

@@ -22,7 +22,7 @@ import * as db from './db.js';
 import { HttpError, sendJson, readJson, rateLimiter } from './http.js';
 import { can, roleOf } from './roles.js';
 import { claudeClient } from './ai/claude.js';
-import { AGENT_DEPTS, AGENT_DEPTHS, aiAllowed, aiBotModel, aiBotSettings, aiBotsView, recordAiUsage, inputTokensOf, HAIKU } from './itSettings.js';
+import { AGENT_DEPTS, AGENT_DEPTHS, aiAllowed, aiBotModel, aiBotSettings, aiBotsView, recordAiUsage, inputTokensOf } from './itSettings.js';
 import { toolsFor } from './assistant.js';
 import { collectPeriod } from './dailyReports.js';
 import { periodOf, dialogsView } from './dialogs.js';
@@ -551,9 +551,10 @@ async function askAgent(agent, person, { text, period, brief = false, batch = nu
     messages,
     max_iterations: brief ? 5 : 8,
     output_config: { effort: brief ? 'low' : depth },
-    thread: false
+    thread: false,
+    betas: ['server-side-fallback-2026-07-01'],
+    fallbacks: 'default'
   };
-  if (model !== HAIKU) Object.assign(params, { betas: ['server-side-fallback-2026-07-01'], fallbacks: 'default' });
   // Extra думает дольше обычного: даём запросу до 10 минут (у остальных — обычные 2)
   const client = claudeClient(agent.id);
   const runner = (!brief && depth === 'xhigh' ? client.withOptions({ timeout: 600_000 }) : client).beta.messages.toolRunner(params);
@@ -565,7 +566,7 @@ async function askAgent(agent, person, { text, period, brief = false, batch = nu
     for await (const message of runner) {
       last = message;
       const u = message.usage || {};
-      inTok += inputTokensOf(u, model);
+      inTok += inputTokensOf(u);
       outTok += u.output_tokens || 0;
     }
   } catch (err) {

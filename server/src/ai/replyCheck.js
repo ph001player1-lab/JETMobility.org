@@ -2,7 +2,7 @@
  * ============================================================================
  * Нужен ли клиенту ответ — ИИ перед страховкой «клиент ждёт ответа 30 мин»
  * ============================================================================
- * Ведущий заявки не ответил 30 минут рабочего времени — прежде чем написать в группу, ИИ (Haiku,
+ * Ведущий заявки не ответил 30 минут рабочего времени — прежде чем написать в группу, ИИ (Sonnet,
  * бот ① Консультант) читает конец переписки: клиент попрощался до следующего раза («спасибо, как
  * определимся — напишу») — ответ не нужен, в группу не пишем. Есть вопрос, просьба или ИИ сомневается —
  * ответ нужен (лучше лишний раз напомнить, чем потерять клиента). Телефоны и ники убираем заранее.
@@ -12,7 +12,6 @@
  */
 
 import { askStructured } from './claude.js';
-import { HAIKU } from '../itSettings.js';
 import { maskNote } from './inspector.js';
 
 const SYSTEM = `You check a chat between a vehicle rental company in Phuket (scooters, motorcycles, cars) and a client.
@@ -63,6 +62,6 @@ export async function checkReply(messages) {
   return askStructured({
     system: SYSTEM,
     content: [{ type: 'text', text: `Chat (oldest first):\n${chatTail(messages)}` }],
-    schema: SCHEMA, purpose: 'reply_check', bot: 'client', staff: null, model: HAIKU, effort: 'low'
+    schema: SCHEMA, purpose: 'reply_check', bot: 'client', staff: null, helper: true, effort: 'low'
   });
 }

@@ -114,7 +114,7 @@ test('30 минут без ответа: ИИ говорит «ответ не �
   await lead.leadScan(at('2026-12-11', '10:31'));
   assert.equal(claudeCalls.length, calls0 + 1, 'ИИ спросили один раз');
   const call = claudeCalls.at(-1);
-  assert.equal(call.model, 'claude-haiku-5-5', 'дешёвая модель');
+  assert.deepEqual([call.model, call.output_config.effort], ['claude-sonnet-5-6', 'low'], 'короткая проверка');
   const asked = JSON.stringify(call.messages);
   assert.match(asked, /depends on the weather/);
   assert.doesNotMatch(asked, /234 5678/, 'телефон в ИИ не уходит');

@@ -341,8 +341,8 @@ export async function factsOf(h, { deep = false, notes = [] } = {}) {
   }
   if (h.kind === 'obs') {
     // Две записи одного сообщения: как записал Наблюдатель и как прочитал ИИ (с его «почему»)
-    push({ src: 'portal', at: d.ts || null, k: 'rec', side: 'observer', rec: d.record || null });
-    push({ src: 'group', at: d.ts || null, k: 'rec', side: 'ai', rec: d.fix || null, why: d.aiWhy || null });
+    push({ src: 'portal', at: d.ts || null, k: 'rec', side: 'observer', rec: d.record || null, diff: d.diff || [] });
+    push({ src: 'group', at: d.ts || null, k: 'rec', side: 'ai', rec: d.fix || null, diff: d.diff || [], why: d.aiWhy || null });
     // Ошибка в месяце: с какими датами сверял и что сошлось
     if (d.dateTypo) push({ src: d.dateTypo.checks?.ws ? 'ws' : 'group', at: d.ts || null, k: 'datecheck', ...d.dateTypo });
   }

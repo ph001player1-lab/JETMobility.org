@@ -26,7 +26,7 @@ import { HttpError, sendJson, readJson, rateLimiter } from './http.js';
 import { can, roleNameOf } from './roles.js';
 import { isOwnerOrAdmin } from './opPerms.js';
 import { claudeClient } from './ai/claude.js';
-import { aiAllowed, recordAiUsage, aiBotModel, aiBotSettings, inputTokensOf, HAIKU } from './itSettings.js';
+import { aiAllowed, recordAiUsage, aiBotModel, aiBotSettings, inputTokensOf } from './itSettings.js';
 import { getPortalSnapshot, getFleet, findAvailableModels, botCatalog, plateKey } from './fleet.js';
 import { quotePlate } from './pricing.js';
 import { parkingMap } from './parkings.js';
@@ -449,10 +449,11 @@ async function ask(person, { text, files = [], tab }) {
     max_iterations: bot.steps || MAX_ITER,
     output_config: { effort: bot.effort || 'low' },
     // Каждый шаг — полным запросом (без «потока сообщений»): подсказка, инструменты и запасная модель — на каждом шаге
-    thread: false
+    thread: false,
+    // Если фильтр безопасности ошибочно откажет — тот же запрос выполнит запасная модель
+    betas: ['server-side-fallback-2026-07-01'],
+    fallbacks: 'default'
   };
-  // Opus и Sonnet: если фильтр безопасности ошибочно откажет — тот же запрос выполнит запасная модель
-  if (model !== HAIKU) Object.assign(params, { betas: ['server-side-fallback-2026-07-01'], fallbacks: 'default' });
   const runner = claudeClient('assistant').beta.messages.toolRunner(params);
   let last = null;
   let inTok = 0;
@@ -463,7 +464,7 @@ async function ask(person, { text, files = [], tab }) {
     for await (const message of runner) {
       last = message;
       const u = message.usage || {};
-      inTok += inputTokensOf(u, model);
+      inTok += inputTokensOf(u);
       outTok += u.output_tokens || 0;
     }
   } catch (err) {

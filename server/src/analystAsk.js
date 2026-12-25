@@ -12,6 +12,7 @@ import * as db from './db.js';
 import { DAY_MS } from './util.js';
 import { activeStaff } from './access.js';
 import { todayIso } from './dates.js';
+import { onlyMissing } from './reportProof.js';
 
 // Денежные догадки — бухгалтеру (финансовая группа), остальные — в рабочую группу
 export const ACC_KINDS = new Set(['pay', 'expense', 'money', 'twin', 'cash', 'invpay']);
@@ -160,7 +161,8 @@ function yesNoKeys(h, opts) {
   const pair = (yes, no) => (keys.includes(yes) && keys.includes(no) && keys.length === 2 ? { yes, no } : null);
   if (h.kind === 'twin') return pair('same', 'apart');
   // «Is it 03.01 (wrong month)?», «Is it #5257?» — на «Which is right?» «да» ничего не значит
-  if (h.kind === 'obs' && (h.data?.dateTypo || h.data?.typo)) return pair('fix', 'keep');
+  // «I can't see the return date. Is it until 27.12?» — тоже «да / нет»
+  if (h.kind === 'obs' && (h.data?.dateTypo || h.data?.typo || onlyMissing(h.data || {}))) return pair('fix', 'keep');
   return pair('yes', 'no');
 }
 

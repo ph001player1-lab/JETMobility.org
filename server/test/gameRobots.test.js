@@ -23,7 +23,7 @@ const run = (sql, ...args) => db.raw.prepare(sql).run(...args);
 
 run("INSERT INTO bot_messages (chat_key, at, who, text) VALUES ('wa:66000000001', ?, 'bot', 'hi')", ago(3));
 it.recordAiUsage({ model: 'claude-sonnet-5-5', inputTokens: 1000, outputTokens: 100, purpose: 'chat_translate', by: 'anna@test.dev' });
-it.recordAiUsage({ model: 'claude-haiku-5-5', inputTokens: 500, outputTokens: 50, purpose: 'ledger', by: null });
+it.recordAiUsage({ model: 'claude-sonnet-5-6', inputTokens: 500, outputTokens: 50, purpose: 'ledger', by: null });
 run("INSERT INTO bot_guard_log (chat_key, at, action, reason, detail, by_name) VALUES ('tg:111', ?, 'held', 'burst', '12', NULL)", ago(2));
 run("INSERT INTO fleet_log (at, \"by\", plate, action) VALUES (?, 'ai:inspector', 'TEST 5', 'mileage')", ago(4));
 run("INSERT INTO council_messages (agent, staff, at, role, text, batch) VALUES ('head_sales', 'owner@test.dev', ?, 'assistant', 'secret answer', 'b1')", ago(1));

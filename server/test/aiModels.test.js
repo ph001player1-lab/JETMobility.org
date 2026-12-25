@@ -4,6 +4,9 @@
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { tempDataDir } from './helpers.js';
 
 tempDataDir();
@@ -35,24 +38,32 @@ const SCHEMA = { type: 'object', properties: { ok: { type: 'boolean' } }, requir
 const ask = (over) => askStructured({ system: 'Test', content: [{ type: 'text', text: 'Hi' }], schema: SCHEMA, ...over });
 const text = (t) => ({ type: 'text', text: t });
 
-test('модель и глубина: рассуждения — Extra (места больше), обычные задачи — Medium, подсобные — Haiku со своей глубиной', async () => {
+test('модель и глубина: рассуждения — Extra (места больше), обычные задачи — Medium, подсобные — Sonnet со своей глубиной', async () => {
   assert.equal(it.aiSettings().model, 'claude-sonnet-5-6');
   requests.length = 0;
   await ask({ purpose: 'analyst_reason', bot: 'analyst', effort: 'xhigh' });
   await ask({ purpose: 'analyst_answer', bot: 'analyst', effort: 'medium' });
   await ask({ purpose: 'client_bot', effort: 'low' });
-  await ask({ purpose: 'analyst_photo_sort', bot: 'analyst', model: it.HAIKU, effort: 'low' });
+  await ask({ purpose: 'analyst_photo_sort', bot: 'analyst', helper: true, effort: 'low' });
   assert.deepEqual(requests.map((r) => [r.model, r.output_config.effort, r.max_tokens]), [
-    ['claude-sonnet-5-6', 'xhigh', 64000], ['claude-sonnet-5-6', 'medium', 16000], ['claude-sonnet-5-6', 'medium', 16000], ['claude-haiku-5-5', 'low', 16000]]);
-  // Запасная модель — у Sonnet, у Haiku её нет
-  assert.deepEqual(requests.map((r) => r.fallbacks || null), ['default', 'default', 'default', null]);
-  // Глубина бота из «Персонала» перевешивает задуманную, но не у подсобной задачи на другой модели
-  it.saveAiBot('analyst', { depth: 'high' });
+    ['claude-sonnet-5-6', 'xhigh', 64000], ['claude-sonnet-5-6', 'medium', 16000], ['claude-sonnet-5-6', 'medium', 16000], ['claude-sonnet-5-6', 'low', 16000]]);
+  assert.deepEqual(requests.map((r) => r.fallbacks || null), ['default', 'default', 'default', 'default'], 'запасная модель — у всех');
+  // Глубина и модель бота из «Персонала» перевешивают задуманные, но не у подсобной задачи: она на Sonnet и Low
+  it.saveAiBot('analyst', { depth: 'high', model: 'claude-opus-5-5' });
   requests.length = 0;
   await ask({ purpose: 'analyst_answer', bot: 'analyst', effort: 'medium' });
-  await ask({ purpose: 'analyst_photo_sort', bot: 'analyst', model: it.HAIKU, effort: 'low' });
-  assert.deepEqual(requests.map((r) => r.output_config.effort), ['high', 'low']);
-  it.saveAiBot('analyst', { depth: '' });
+  await ask({ purpose: 'analyst_photo_sort', bot: 'analyst', helper: true, effort: 'low' });
+  assert.deepEqual(requests.map((r) => [r.model, r.output_config.effort]), [['claude-opus-5-5', 'high'], ['claude-sonnet-5-6', 'low']]);
+  it.saveAiBot('analyst', { depth: '', model: '' });
+});
+
+test('Haiku не используем нигде: ни в выборе модели, ни в задачах (решение владельца 25.12)', () => {
+  assert.deepEqual(it.AI_MODELS.map((m) => m.id), ['claude-sonnet-5-6', 'claude-opus-5-5']);
+  const src = fileURLToPath(new URL('../src', import.meta.url));
+  const files = fs.readdirSync(src, { recursive: true }).filter((f) => String(f).endsWith('.js') && f !== 'migrations.js');
+  assert.deepEqual(files.filter((f) => /claude-haiku/.test(fs.readFileSync(path.join(src, f), 'utf8'))), []);
+  // Прежний выбор Haiku в настройках не ломает работу: берётся модель по умолчанию
+  assert.throws(() => it.saveAiBot('analyst', { model: 'claude-haiku-5-5' }));
 });
 
 test('ответ не по схеме — выбрасываем и спрашиваем ещё один раз; второй раз тоже — ошибка', async () => {
@@ -83,10 +94,9 @@ test('долгий поиск: прежние части ответа остаю
   assert.deepEqual(requests[2].messages.slice(1).map((m) => m.content[0].text), ['часть 1', 'часть 2']);
 });
 
-test('цена памяти инструкции: на 5 минут ×1,25, на час ×2, чтение ×0,05 (Haiku ×0,1)', () => {
+test('цена памяти инструкции: на 5 минут ×1,25, на час ×2, чтение ×0,05', () => {
   const u = { input_tokens: 100, cache_creation_input_tokens: 3000, cache_creation: { ephemeral_5m_input_tokens: 1000, ephemeral_1h_input_tokens: 2000 }, cache_read_input_tokens: 10000 };
-  assert.equal(it.inputTokensOf(u, 'claude-sonnet-5-6'), 100 + 1250 + 4000 + 500);
-  assert.equal(it.inputTokensOf(u, it.HAIKU), 100 + 1250 + 4000 + 1000);
-  assert.equal(it.inputTokensOf({ input_tokens: 5, cache_creation_input_tokens: 100 }, 'claude-sonnet-5-6'), 130);
-  assert.equal(it.inputTokensOf(null, 'claude-sonnet-5-6'), 0);
+  assert.equal(it.inputTokensOf(u), 100 + 1250 + 4000 + 500);
+  assert.equal(it.inputTokensOf({ input_tokens: 5, cache_creation_input_tokens: 100 }), 130);
+  assert.equal(it.inputTokensOf(null), 0);
 });

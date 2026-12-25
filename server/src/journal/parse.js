@@ -97,6 +97,15 @@ export function amountsIn(line) {
   return found;
 }
 
+/** «1.780 * 2 = 3.560» — верный пример с итогом → { amount, currency } (валюты нет — баты), иначе null */
+export function productOf(line) {
+  const m = /(\d[\d.,]*)[^\d\n*x×х=]*[*x×х]\s*(\d[\d.,]*)[^\d\n=]*=\s*(\d[\d.,]*)/i.exec(String(line || ''));
+  if (!m) return null;
+  const [a, b, sum] = m.slice(1).map((x) => parseNumber(x.replace(/[.,]+$/, '')));
+  if (!(sum > 0) || Math.abs(a * b - sum) > 1) return null;
+  return { amount: sum, currency: amountsIn(line)[0]?.currency || 'THB' };
+}
+
 /** '12.11.26' / '4.10.26' / '10.10 26' / '12.11.2026' → '2026-11-12'; без года — по ref */
 export function parseDate(raw, ref = new Date()) {
   const m = String(raw || '').match(/\b(\d{1,2})[./](\d{1,2})(?:[./\s](\d{2,4}))?\b/);
@@ -506,9 +515,11 @@ export function parseMessage(text, ref = new Date()) {
       continue;
     }
 
-    const amounts = amountsIn(value);
+    let amounts = amountsIn(value);
+    const key = MONEY_LABELS.find(([, re]) => re.test(label))?.[0] || 'other';
+    // «Price: 1.780 * 2 = 3.560» — без валюты: аренда в батах
+    if (!amounts.length && key === 'rent') amounts = [productOf(value)].filter(Boolean);
     if (amounts.length) {
-      const key = MONEY_LABELS.find(([, re]) => re.test(label))?.[0] || 'other';
       fields.money.push({
         key, label: label.slice(0, 40), amounts, text: line,
         cash: /\bcash\b/i.test(value) || undefined,
