@@ -405,7 +405,10 @@ async function runAi(chat, step, rules, content, schema, normalize) {
   const started = Date.now();
   const system = [
     { type: 'text', text: `${rules}\n\n# Sales technique (the owner's text: how to lead the client to a booking and when to involve a manager)\n\n${salesText()}\n\n# Owner's style guide\n\n${style()}` },
-    { type: 'text', text: `# Facts from the company system\n\n${contactFacts()}\n\n${kbBlock()}${await catalogFacts()}`, cache_control: { type: 'ephemeral' } }
+    { type: 'text', text: `# Facts from the company system\n\n${contactFacts()}\n\n${kbBlock()}${await catalogFacts()}`,
+      // Память инструкции — на час, а не 5 минут: клиенты пишут с перерывами, и каждый новый разговор
+      // заново оплачивал всю инструкцию (65% расхода бота, 25.12)
+      cache_control: { type: 'ephemeral', ttl: '1h' } }
   ];
   const model = aiBotModel('client');
   let timer = null;

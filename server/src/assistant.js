@@ -26,7 +26,7 @@ import { HttpError, sendJson, readJson, rateLimiter } from './http.js';
 import { can, roleNameOf } from './roles.js';
 import { isOwnerOrAdmin } from './opPerms.js';
 import { claudeClient } from './ai/claude.js';
-import { aiAllowed, recordAiUsage, aiBotModel, aiBotSettings } from './itSettings.js';
+import { aiAllowed, recordAiUsage, aiBotModel, aiBotSettings, inputTokensOf, HAIKU } from './itSettings.js';
 import { getPortalSnapshot, getFleet, findAvailableModels, botCatalog, plateKey } from './fleet.js';
 import { quotePlate } from './pricing.js';
 import { parkingMap } from './parkings.js';
@@ -452,7 +452,7 @@ async function ask(person, { text, files = [], tab }) {
     thread: false
   };
   // Opus и Sonnet: если фильтр безопасности ошибочно откажет — тот же запрос выполнит запасная модель
-  if (model !== 'claude-haiku-5-5') Object.assign(params, { betas: ['server-side-fallback-2026-07-01'], fallbacks: 'default' });
+  if (model !== HAIKU) Object.assign(params, { betas: ['server-side-fallback-2026-07-01'], fallbacks: 'default' });
   const runner = claudeClient('assistant').beta.messages.toolRunner(params);
   let last = null;
   let inTok = 0;
@@ -463,7 +463,7 @@ async function ask(person, { text, files = [], tab }) {
     for await (const message of runner) {
       last = message;
       const u = message.usage || {};
-      inTok += (u.input_tokens || 0) + Math.round((u.cache_creation_input_tokens || 0) * 1.25) + Math.round((u.cache_read_input_tokens || 0) * 0.1);
+      inTok += inputTokensOf(u, model);
       outTok += u.output_tokens || 0;
     }
   } catch (err) {

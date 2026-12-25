@@ -12,6 +12,7 @@
  */
 
 import { askStructured } from './claude.js';
+import { HAIKU } from '../itSettings.js';
 import { maskNote } from './inspector.js';
 
 const SYSTEM = `You check a chat between a vehicle rental company in Phuket (scooters, motorcycles, cars) and a client.
@@ -62,6 +63,6 @@ export async function checkReply(messages) {
   return askStructured({
     system: SYSTEM,
     content: [{ type: 'text', text: `Chat (oldest first):\n${chatTail(messages)}` }],
-    schema: SCHEMA, purpose: 'reply_check', bot: 'client', staff: null, model: 'claude-haiku-5-5', effort: 'low'
+    schema: SCHEMA, purpose: 'reply_check', bot: 'client', staff: null, model: HAIKU, effort: 'low'
   });
 }

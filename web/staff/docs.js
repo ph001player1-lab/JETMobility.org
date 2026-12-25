@@ -821,7 +821,7 @@
       // Если форму перерисуют — значения не потеряются
       const cur = readContract(form);
       st.form = { ...st.form, ...cur.data, lang: cur.lang };
-      const modelName = r.model === 'claude-opus-5-5' ? 'Claude Opus 5.5' : r.model === 'claude-sonnet-5-5' ? 'Claude Sonnet 5.5' : r.model === 'claude-haiku-5-5' ? 'Claude Haiku 5.5' : r.model;
+      const modelName = r.model === 'claude-opus-5-5' ? 'Claude Opus 5.5' : r.model === 'claude-sonnet-5-6' ? 'Claude Sonnet 5.6' : r.model === 'claude-haiku-5-5' ? 'Claude Haiku 5.5' : r.model;
       return {
         ...r, warnings: r.warnings || [], filledCount: filled.size, unsureCount: [...unsure].filter((n) => filled.has(n)).length,
         modelName, usd: (r.usd || 0).toFixed(2)

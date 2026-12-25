@@ -458,7 +458,7 @@ const FRESH_SCHEMA = {
 
 async function askAi(system, text, schema) {
   const { askStructured } = await import('./ai/claude.js');
-  const { result } = await askStructured({ system, content: [{ type: 'text', text }], schema, purpose: 'analyst_answer', bot: 'analyst', effort: 'low', staff: null });
+  const { result } = await askStructured({ system, content: [{ type: 'text', text }], schema, purpose: 'analyst_answer', bot: 'analyst', effort: 'medium', staff: null });
   return result;
 }
 

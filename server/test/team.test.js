@@ -48,13 +48,13 @@ const manager = { email: 'anna@test.dev', name: 'Test Anna', role: 'manager' };
 const person = (view, id) => view.people.find((p) => p.id === id);
 const ai = (view, id) => view.ai.find((x) => x.id === id);
 
-test('миграция 28: боты ①–③ по умолчанию на Sonnet, выбранную модель не трогает', () => {
-  for (const id of ['client', 'docs', 'assistant']) assert.equal(it.aiBotModel(id), 'claude-sonnet-5-5');
+test('боты ①–③ по умолчанию на Sonnet 5.6; миграция 28 выбранную модель не трогает', () => {
+  for (const id of ['client', 'docs', 'assistant']) assert.equal(it.aiBotModel(id), 'claude-sonnet-5-6');
   // Повторный прогон миграции не меняет модель, которую выбрал админ
   it.saveAiBot('client', { model: 'claude-opus-5-5' });
   db.raw.exec("INSERT INTO settings (key, value) VALUES ('bots.client.model', 'claude-sonnet-5-5') ON CONFLICT(key) DO UPDATE SET value = excluded.value WHERE settings.value = ''");
   assert.equal(it.aiBotModel('client'), 'claude-opus-5-5');
-  it.saveAiBot('client', { model: 'claude-sonnet-5-5' });
+  it.saveAiBot('client', { model: 'claude-sonnet-5-6' });
 });
 
 test('список: люди по отделам, ИИ и скрипт, модели по умолчанию', () => {
@@ -68,11 +68,12 @@ test('список: люди по отделам, ИИ и скрипт, моде
   assert.equal(person(view, anna.id).outside, false);
   assert.equal(person(view, anna.id).status, 'active');
   assert.deepEqual(view.depts.map((d) => d.id), ['mkt', 'sales', 'fin', 'hr', 'svc', 'log']);
-  // Opus — только у Продажника; Haiku — у Инспектора и Диспетчера; остальные — Sonnet
-  assert.equal(ai(view, 'head_sales').model, 'claude-opus-5-5');
-  assert.equal(ai(view, 'inspector').model, 'claude-haiku-5-5');
-  assert.equal(ai(view, 'dispatcher').model, 'claude-haiku-5-5');
-  for (const id of ['head_mkt', 'head_fin', 'head_hr', 'head_svc', 'head_log', 'ledger', 'client', 'docs', 'assistant']) assert.equal(ai(view, id).model, 'claude-sonnet-5-5', id);
+  // Решение владельца 25.12: все на Sonnet 5.6; Extra — у агентов, у Аналитика — в рассуждениях («как задумано»), остальные — Medium
+  for (const x of view.ai.filter((a) => a.kind === 'ai')) {
+    assert.equal(x.model, 'claude-sonnet-5-6', x.id);
+    assert.equal(x.defaultModel, 'claude-sonnet-5-6', x.id);
+    assert.equal(x.depth, x.tier === 'head' ? 'xhigh' : x.id === 'analyst' ? '' : 'medium', x.id);
+  }
   // Все работают: шесть ИИ-агентов, ИИ-боты ①–⑥, скрипт-боты (охранник и наблюдатель) — вакансий нет
   assert.deepEqual(view.ai.filter((x) => x.status === 'vacant').map((x) => x.id), []);
   assert.equal(view.ai.filter((x) => x.tier === 'head' && x.built && x.status === 'active').length, 6);
@@ -86,7 +87,7 @@ test('список: люди по отделам, ИИ и скрипт, моде
   assert.equal(ai(view, 'head_mkt').keyName, 'ANTHROPIC_API_KEY_AGENT_MKT');
   assert.deepEqual(ai(view, 'head_mkt').depths, ['low', 'medium', 'high', 'xhigh'], 'ИИ-агентам — до «Очень глубоко (Extra)», без Max');
   assert.ok(!ai(view, 'client').depths.includes('xhigh'), 'ИИ-ботам Extra не нужен');
-  assert.equal(ai(view, 'head_mkt').depth, 'medium');
+  assert.equal(ai(view, 'head_mkt').depth, 'xhigh');
   // Наблюдатель — скрипт в отделе Кадровика (решение 13.12: его записи проверяет Аналитик), всегда работает;
   // у ботов — их роль и имя своего ключа
   assert.equal(ai(view, 'observer').kind, 'script');
@@ -206,7 +207,7 @@ test('модель, глубина и лимит: бот — в его наст�
   assert.throws(() => team.saveTeamAi({ id: 'head_fin', depth: 'max' }), (e) => e.message === 'bad_depth', 'Max — нет');
   assert.throws(() => team.saveTeamAi({ id: 'client', depth: 'xhigh' }), (e) => e.message === 'bad_depth', 'боту Extra — нет');
   assert.throws(() => it.saveAiBot('client', { depth: 'xhigh' }), { code: 'bad_effort' });
-  team.saveTeamAi({ id: 'head_fin', model: 'claude-sonnet-5-5', depth: 'medium', budgetUsd: 0 });
+  team.saveTeamAi({ id: 'head_fin', model: 'claude-sonnet-5-6', depth: 'medium', budgetUsd: 0 });
   assert.throws(() => team.saveTeamAi({ id: 'client', model: 'gpt-4' }), (e) => e.message === 'bad_model');
   assert.throws(() => team.saveTeamAi({ id: 'client', budgetUsd: -1 }), (e) => e.message === 'bad_limit');
   assert.throws(() => team.saveTeamAi({ id: 'guard', model: 'claude-haiku-5-5' }), (e) => e.message === 'unknown_staff');

@@ -102,6 +102,12 @@ test('Рыночная оценка: одна модель + год — один
   assert.equal(res.done, 2);
   assert.deepEqual(asked.sort(), ['Test Cross 2021', 'Test Glide 160 2023']);
   assert.equal(vv.needEstimate(NOW).length, 0, 'в этом месяце больше не спрашиваем');
+  // Раз в полгода (решение владельца 25.12): ноябрьская оценка свежая до апреля, в мае — заново
+  const at = (month) => Date.parse(`${month}-10T05:00:00Z`);
+  assert.equal(vv.needEstimate(at('2026-12')).length, 0, 'через месяц не оцениваем');
+  assert.equal(vv.needEstimate(at('2027-04')).length, 0);
+  assert.equal(vv.needEstimate(at('2027-05')).length, 2, 'через полгода — снова весь парк');
+  assert.equal(vv.valuesSummary(at('2027-01')).month, '2026-11', 'в карточке — последняя оценка');
 
   let fv = vv.fleetValue(NOW);
   assert.equal(fv.count, 3);

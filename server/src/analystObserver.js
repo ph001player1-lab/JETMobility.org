@@ -368,7 +368,7 @@ async function askAi(rows, now = Date.now()) {
     ].filter(Boolean).join('\n');
   }).join('\n\n');
   const { result } = await askStructured({ system: SYSTEM, content: [{ type: 'text', text }], schema: SCHEMA,
-    purpose: 'analyst_observer', bot: 'analyst', effort: 'low', staff: null });
+    purpose: 'analyst_observer', bot: 'analyst', effort: 'medium', staff: null });
   return Array.isArray(result?.items) ? result.items : [];
 }
 

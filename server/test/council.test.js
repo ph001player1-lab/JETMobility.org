@@ -71,10 +71,11 @@ const userText = (body) => {
 // Новая заявка, которую ещё никто не взял — у Продажника «ждут «Беру»»
 db.createRequest({ channel: 'whatsapp', clientChatId: '66800000009@s.whatsapp.net', clientName: 'Test Client', clientPhone: '+66800000009', vehicleType: 'scooter', dateFrom: '2027-01-12', dateTo: '2027-01-19', kind: 'rental' });
 
-test('шесть ИИ-агентов: модели по умолчанию (Opus — Продажник), глубина «обычно», роли-потолки', () => {
-  assert.equal(it.aiBotModel('head_sales'), 'claude-opus-5-5');
-  for (const d of ['mkt', 'fin', 'hr', 'svc', 'log']) assert.equal(it.aiBotModel(`head_${d}`), 'claude-sonnet-5-5', d);
-  assert.equal(it.aiBotSettings('head_hr').depth, 'medium');
+test('шесть ИИ-агентов: все на Sonnet 5.6, глубина Extra, роли-потолки', () => {
+  for (const d of ['mkt', 'sales', 'fin', 'hr', 'svc', 'log']) {
+    assert.equal(it.aiBotModel(`head_${d}`), 'claude-sonnet-5-6', d);
+    assert.equal(it.aiBotSettings(`head_${d}`).depth, 'xhigh', d);
+  }
   // Роль агента — потолок: Казначей видит «Финансы», Маркетолог — нет (даже если спрашивает владелец)
   assert.equal(can({ ...owner, aiCeiling: 'head_fin' }, 'finance.view'), true);
   assert.equal(can({ ...owner, aiCeiling: 'head_mkt' }, 'finance.view'), false);
@@ -99,7 +100,7 @@ test('Совет: шесть карточек с цифрами и пробле�
     }
   }
   const sales = (await call(council.councilRoute, owner, null, '?period=today')).agents.find((a) => a.dept === 'sales');
-  assert.equal(sales.model, 'claude-opus-5-5');
+  assert.equal(sales.model, 'claude-sonnet-5-6');
   assert.equal(sales.nums.find((n) => n.k === 'leads').v, 1);
   assert.ok(sales.problems.some((p) => p.k === 'waiting' && p.tone === 'bad'));
   // Непонятный период — «сегодня»
@@ -126,8 +127,9 @@ test('вопрос агенту: только «смотреть»-инстру�
   assert.equal(r.targets.kind, 'internal');
   assert.equal(r.targets.people[0].name, 'Test Anna'); // менеджер — первым у Продажника
   const body = requests[0];
-  assert.equal(body.model, 'claude-opus-5-5');
-  assert.equal(body.output_config.effort, 'medium');
+  assert.equal(body.model, 'claude-sonnet-5-6');
+  assert.equal(body.output_config.effort, 'xhigh');
+  assert.equal(body.max_tokens, 64000);
   const tools = body.tools.map((x) => x.name);
   assert.ok(tools.includes('department_numbers'));
   for (const action of ['propose_fleet_fix', 'comment_request', 'create_internal_request', 'create_ticket']) assert.ok(!tools.includes(action), action);

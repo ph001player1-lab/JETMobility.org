@@ -129,7 +129,7 @@ test('сообщения курьеров: ИИ читает только неп
   };
   const r1 = await lg.scanNotes(ai, NOW);
   assert.equal(r1.read, 2, '«задержусь» и «еду домой»; «спасибо» — нет; менеджер — нет');
-  assert.ok(seen.every((x) => x.model === 'claude-haiku-5-5'), 'по умолчанию Диспетчер — Haiku');
+  assert.ok(seen.every((x) => x.model === 'claude-sonnet-5-6'), 'по умолчанию Диспетчер — Sonnet 5.6');
   assert.ok(!seen.some((x) => /спасибо|Карон/.test(x.text)));
   assert.equal((await lg.scanNotes(ai, NOW)).read, 0, 'второй раз — ничего');
   const r = await report();

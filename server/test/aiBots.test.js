@@ -115,10 +115,10 @@ test('настройки бота: проверка значений', () => {
   assert.throws(() => s.saveAiBot('client', { budgetUsd: -5 }), { code: 'bad_limit' });
   assert.throws(() => s.saveAiBot('assistant', { effort: 'max' }), { code: 'bad_effort' });
   assert.throws(() => s.saveAiBot('assistant', { steps: 7 }), { code: 'bad_steps' });
-  const a = s.saveAiBot('assistant', { effort: 'high', steps: 25, model: 'claude-sonnet-5-5' });
+  const a = s.saveAiBot('assistant', { effort: 'high', steps: 25, model: 'claude-sonnet-5-6' });
   assert.equal(a.effort, 'high');
   assert.equal(a.steps, 25);
-  assert.equal(s.aiBotModel('assistant'), 'claude-sonnet-5-5');
+  assert.equal(s.aiBotModel('assistant'), 'claude-sonnet-5-6');
   // «Как общая» — модель из общего блока
   s.saveAiBot('assistant', { model: '' });
   assert.equal(s.aiBotModel('assistant'), s.aiSettings().model);

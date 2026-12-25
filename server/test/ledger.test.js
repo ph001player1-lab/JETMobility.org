@@ -128,7 +128,7 @@ test('проход: текст — пачкой, фото — отдельно; 
   assert.equal(calls.one[0].text, 'чек на бензин 300');
   assert.equal(calls.one[0].images.length, 1);
   // Модель Счетовода (Sonnet по умолчанию; Opus для текста не тратим)
-  assert.equal(calls.batch[0].model, 'claude-sonnet-5-5');
+  assert.equal(calls.batch[0].model, 'claude-sonnet-5-6');
   assert.equal(row('t1').status, 'done');
   assert.equal(JSON.parse(row('t1').result).relevant, false);
   assert.equal(JSON.parse(row('t2').result).relevant, true);

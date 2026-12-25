@@ -15,11 +15,10 @@
 import crypto from 'node:crypto';
 import * as db from './db.js';
 import { askStructured } from './ai/claude.js';
-import { aiAllowed } from './itSettings.js';
+import { aiAllowed, HAIKU } from './itSettings.js';
 
 export const STAFF_LANGS = ['ru', 'en', 'th'];
 const NAME = { ru: 'Russian', en: 'English', th: 'Thai', zh: 'Chinese' };
-const MODEL = 'claude-haiku-5-5';
 const LAST_MESSAGES = 60;
 const BATCH = 30;
 const MAX_TEXT = 1500;
@@ -100,7 +99,7 @@ async function translateParts(texts, lang, staff) {
     const list = part.map((text, i) => `<m i="${i}">${String(text).slice(0, MAX_TEXT)}</m>`).join('\n');
     try {
       const { result } = await askStructured({
-        system: SYSTEM, schema: SCHEMA, purpose: 'chat_translate', staff, model: MODEL, effort: 'low',
+        system: SYSTEM, schema: SCHEMA, purpose: 'chat_translate', staff, model: HAIKU, effort: 'low',
         content: [{ type: 'text', text: `Target language: ${NAME[lang]}.\nMessages:\n${list}` }]
       });
       const got = new Map((result.items || []).map((x) => [Number(x.i), x]));
@@ -181,7 +180,7 @@ export async function translateReply(text, { messages, chatLang, staffLang, staf
     : (NAME[chatLang] || 'English');
   const { result } = await askStructured({
     system: `You translate a reply of a rental company manager (Phuket: scooters, motorbikes, cars) to the client. Translate into ${target}. Natural, friendly, the same meaning; keep emojis, numbers, prices, dates, model names and links. Do not add anything. If the reply is already in that language, return "same": true and the reply unchanged in "text". "language": the name of the target language, written in ${NAME[staffLang] || 'Russian'}.`,
-    schema: REPLY_SCHEMA, purpose: 'chat_translate', staff, model: MODEL, effort: 'low',
+    schema: REPLY_SCHEMA, purpose: 'chat_translate', staff, model: HAIKU, effort: 'low',
     content: [{ type: 'text', text: `Manager's reply:\n${String(text).slice(0, 3000)}` }]
   });
   return { same: Boolean(result.same), language: String(result.language || '').slice(0, 40), text: String(result.text || '').trim().slice(0, 3000) };

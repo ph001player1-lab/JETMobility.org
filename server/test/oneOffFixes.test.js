@@ -44,3 +44,39 @@ test('#48, #49 (вопросы) → в #50; «откуда узнали» с п�
   for (const fix of _oneOffFixes) await fix();
   assert.equal(notes(50).length, before);
 });
+
+test('#509: аренда Haval 3961 — с заявки #108 на #107, «Не пришёл» снят; на #108 остаётся Forza; второй раз — ничего', async () => {
+  const { rental3961ToRequest107 } = await import('../src/oneOffFixes.js');
+  const { dealContext, dealOf } = await import('../src/requestDeals.js');
+  // На чужих данных (первый прогон выше) правка пропущена — здесь включаем её заново
+  assert.match(db.getSetting('fix:req107-jolion-509'), /^skipped/);
+  const last = () => db.raw.prepare('SELECT MAX(id) AS id FROM requests').get().id;
+  while (last() < 106) db.createRequest({ channel: 'whatsapp', clientChatId: `y${last()}`, clientName: 'Y', vehicleType: 'scooter', dateFrom: '2026-12-10', dateTo: '2026-12-12' });
+  const dates = { dateFrom: '2026-12-19', dateTo: '2027-01-16' };
+  const car = db.createRequest({ channel: 'whatsapp', clientChatId: '66800000107@s.whatsapp.net', clientName: 'T', vehicleType: 'car', model: 'MG HS', ...dates });
+  const bike = db.createRequest({ channel: 'whatsapp', clientChatId: '66800000107@s.whatsapp.net', clientName: 'T', vehicleType: 'scooter', model: 'Honda Forza 300', ...dates });
+  assert.deepEqual([car.id, bike.id], [107, 108]);
+  db.raw.prepare("INSERT INTO request_stages (request_id, stage, stage_at, stage_by, lost_reason, lost_note) VALUES (107, 'lost', '2026-12-22T03:52:55.000Z', 'Test Manager', 'no_show', '')").run();
+  const link = db.raw.prepare(`INSERT INTO request_links (request_id, ref, kind, plate, model, date_from, date_to, state, how, by_name, at)
+    VALUES (108, ?, ?, ?, ?, '2026-12-19', '2027-01-16', 'linked', 'analyst', 'Аналитик', '2026-12-19T11:54:57.000Z')`);
+  const JOLION = ['group:ACA9DF70D4EE0BD57D376AD0133EA18E', 'group:AC1919A1517C1AD366F6FE15209BFD67'];
+  link.run('group:FORZA-BOOKING', 'booking', null, null);
+  link.run(JOLION[0], 'booking', null, null);
+  link.run(JOLION[1], 'rent', '3961', 'Haval Jolion');
+  link.run('group:FORZA-RENT', 'rent', '7400', 'Honda Forza300');
+  db.setSetting('fix:req107-jolion-509', '');
+
+  await rental3961ToRequest107();
+  const linked = (id) => db.raw.prepare("SELECT ref FROM request_links WHERE request_id = ? AND state = 'linked' ORDER BY ref").all(id).map((x) => x.ref);
+  assert.deepEqual(linked(107), [...JOLION].sort());
+  assert.deepEqual(linked(108), ['group:FORZA-BOOKING', 'group:FORZA-RENT']);
+  // Самих аренд в тестовой базе нет: без снимка парка этап берётся из связи (со снимком было бы «Завершена»)
+  const ctx = { ...(await dealContext()), snapOk: false };
+  const [a, b] = [107, 108].map((id) => dealOf(db.getRequest(id), ctx));
+  assert.deepEqual([a.stage, a.linked.plate, a.lost], ['rent', '3961', null]);
+  assert.deepEqual([b.stage, b.linked.plate, b.linked.ref], ['rent', '7400', 'group:FORZA-RENT']);
+  assert.match(db.getSetting('fix:req107-jolion-509'), /^done/);
+  const n = notes(107).length;
+  await rental3961ToRequest107();
+  assert.equal(notes(107).length, n);
+});

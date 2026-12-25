@@ -215,7 +215,7 @@ export async function aiAnswer(question, opts, text) {
 Return the number of the option the answer means, or 0 if it does not clearly pick one of them, and your confidence 0–100 that this is what the person meant.
 Never guess: an answer that is unrelated, asks back, says «don't know» or only partly matches → 0 or a low confidence.`,
       content: [{ type: 'text', text: `Question:\n${clip(question, 1200)}\n\nOptions:\n${opts.map((o, i) => `${i + 1}. ${o.label}`).join('\n')}\n\nAnswer: ${clip(text, 600)}` }],
-      schema: AI_SCHEMA, purpose: 'analyst_answer', bot: 'analyst', effort: 'low', staff: null
+      schema: AI_SCHEMA, purpose: 'analyst_answer', bot: 'analyst', effort: 'medium', staff: null
     });
     const n = Math.round(Number(r?.option) || 0);
     if (n < 1 || n > opts.length) return null;

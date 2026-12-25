@@ -1210,9 +1210,51 @@ export async function delivery1367Euro499() {
   console.log(`One-off: delivery of #1367 is 27 EUR — fixed ${done.length} report(s)`);
 }
 
+/**
+ * Заявка #107 (MG HS на 19.12–16.01) закрыта как «Не пришёл», а клиент по отчётам группы с 19.12 арендует Haval Jolion
+ * 3961 на те же даты: бронь и аренду этой машины Аналитик записал на вторую его заявку, #108 (Forza). Решение владельца
+ * 25.12: Haval Jolion — на #107, отказ снять; на #108 остаётся Forza 7400. В группы и клиенту — ничего
+ */
+export async function rental3961ToRequest107() {
+  const FLAG = 'fix:req107-jolion-509';
+  if (db.getSetting(FLAG)) return;
+  const FROM = 108;
+  const TO = 107;
+  const REFS = ['group:ACA9DF70D4EE0BD57D376AD0133EA18E', 'group:AC1919A1517C1AD366F6FE15209BFD67'];
+  const { linkRequest, unlinkRequest } = await import('./requestLinks.js');
+  const link = db.raw.prepare("SELECT * FROM request_links WHERE request_id = ? AND ref = ? AND state = 'linked'");
+  const stage = db.raw.prepare('SELECT * FROM request_stages WHERE request_id = ?').get(TO);
+  const main = db.getRequest(TO);
+  const links = REFS.map((ref) => link.get(FROM, ref));
+  const asSeen = main?.model === 'MG HS' && !main.merged_into && stage?.stage === 'lost' && stage.lost_reason === 'no_show'
+    && links.every((l) => l?.date_from === '2026-12-19') && links[1].plate === '3961';
+  if (!asSeen) {
+    db.setSetting(FLAG, `skipped ${new Date().toISOString()}: data differs`);
+    console.log('One-off: rental of #3961 → request #107 — skipped, data differs');
+    return;
+  }
+  // Всё или ничего: сбой посередине не оставит аренду без заявки — правка повторится при запуске
+  db.raw.exec('BEGIN');
+  try {
+    for (const l of links) {
+      unlinkRequest(FROM, l.ref, FIXER);
+      linkRequest(TO, { ref: l.ref, kind: l.kind, plate: l.plate || '3961', model: l.model || 'Haval Jolion', from: l.date_from, to: l.date_to, name: l.client || '' }, 'fix', FIXER);
+    }
+    const now = new Date().toISOString();
+    db.raw.prepare('UPDATE request_stages SET stage = NULL, stage_at = ?, stage_by = ?, lost_reason = NULL, lost_note = NULL WHERE request_id = ?').run(now, FIXER.name, TO);
+    addNote(TO, 'stage', 'work');
+    db.setSetting(FLAG, `done ${now}: ${REFS.length} links #${FROM} → #${TO}`);
+    db.raw.exec('COMMIT');
+  } catch (err) {
+    db.raw.exec('ROLLBACK');
+    throw err;
+  }
+  console.log('One-off: rental of #3961 moved from request #108 to #107, no-show removed');
+}
+
 const FIXES = [fixRequest47, mergeRequests48to50, presetAvatars, markRequest83Staff, glueRepeats, fixAnalystIssued, closeTestRequest82, fixPlate9534,
   fixBooking4039Parts, fixJolionPeak, rereadMultiBlockReports, adsAgentSource, agentCommission10, markRent198Agent, mergeAgentDuplicates75,
-  fixAgentAdvance5257, markPartners434, linkAgentMarks437, reapplyBookingAnswers440, fixBooking3961Moved, restoreContacts475, fixTwoOrders479, fixOldTwoOrders483, archiveMoneyRequests484, fixSwap486, rereadReports488, forgetBotQuestions489, provenReports494, investorsFromNovember499, delivery1367Euro499];
+  fixAgentAdvance5257, markPartners434, linkAgentMarks437, reapplyBookingAnswers440, fixBooking3961Moved, restoreContacts475, fixTwoOrders479, fixOldTwoOrders483, archiveMoneyRequests484, fixSwap486, rereadReports488, forgetBotQuestions489, provenReports494, investorsFromNovember499, delivery1367Euro499, rental3961ToRequest107];
 export const _oneOffFixes = FIXES;
 
 export function startOneOffFixes() {

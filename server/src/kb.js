@@ -11,7 +11,7 @@
 
 import * as db from './db.js';
 import { askStructured } from './ai/claude.js';
-import { aiAllowed } from './itSettings.js';
+import { aiAllowed, SONNET } from './itSettings.js';
 import { HttpError, sendJson, readJson } from './http.js';
 import { isOwnerOrAdmin } from './opPerms.js';
 import { logRule, RULE_SECTIONS } from './rulesLog.js';
@@ -119,7 +119,7 @@ Translate both into ${KB_SITE_LANGS.map((l) => LANG_NAME[l]).join(', ')}: natura
 /** Перевод пункта для сайта (ИИ); ошибка — исключение с кодом (ai_no_key, ai_limit…) */
 export async function kbTranslate({ title, body }, staff = null) {
   const { result } = await askStructured({
-    system: TR_SYSTEM, schema: TR_SCHEMA, purpose: 'kb_translate', staff, effort: 'low', model: 'claude-sonnet-5-5',
+    system: TR_SYSTEM, schema: TR_SCHEMA, purpose: 'kb_translate', staff, effort: 'medium', model: SONNET,
     content: [{ type: 'text', text: `Title: ${title}\nText:\n${body}` }]
   });
   return Object.fromEntries(KB_SITE_LANGS.map((l) => [l, { title: clean(result[l]?.title, MAX_TITLE), body: clean(result[l]?.body, MAX_BODY) }]));

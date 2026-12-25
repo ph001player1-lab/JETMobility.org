@@ -126,7 +126,7 @@ test('заметки в отчётах о возврате: ИИ читает т
   const r = await ins.scanNotes(ai, NOW);
   assert.equal(r.read, 2);
   assert.equal(seen.length, 2);
-  assert.ok(seen.every((x) => x.model === 'claude-haiku-5-5'), 'по умолчанию Инспектор — Haiku');
+  assert.ok(seen.every((x) => x.model === 'claude-sonnet-5-6'), 'по умолчанию Инспектор — Sonnet 5.6');
   assert.ok(!seen.some((x) => /Fuel full/.test(x.text)), 'без признаков повреждения ИИ не зовём');
   const status = (id) => db.raw.prepare('SELECT status FROM inspector_notes WHERE msg_id = ?').get(id)?.status;
   assert.equal(status('w-plain'), 'skip');

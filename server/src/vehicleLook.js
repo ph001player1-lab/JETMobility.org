@@ -12,7 +12,7 @@
 
 import * as db from './db.js';
 import { askStructured } from './ai/claude.js';
-import { aiAllowed } from './itSettings.js';
+import { aiAllowed, HAIKU } from './itSettings.js';
 
 export const CAR_BODIES = ['sedan', 'hatchback', 'suv', 'crossover', 'minivan', 'pickup'];
 export const BIKE_BODIES = ['scooter', 'moto', 'bigbike'];
@@ -111,7 +111,7 @@ export async function learnBodies(list) {
       content: [{ type: 'text', text: `Body types for cars: ${CAR_BODIES.join(', ')}. For motorbikes: scooter (step-through, incl. maxi-scooters), moto (ordinary motorcycle up to ~400 cc), bigbike (500 cc and more, adventure/touring/sport).\n\n${items.map((x, i) => `${i}. ${x.type === 'car' ? 'car' : 'motorbike'}: ${x.model}`).join('\n')}` }],
       schema: BODY_SCHEMA,
       purpose: 'vehicle_body',
-      model: 'claude-haiku-5-5',
+      model: HAIKU,
       effort: 'low'
     });
     const at = new Date().toISOString();

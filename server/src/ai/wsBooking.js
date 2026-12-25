@@ -135,7 +135,7 @@ Never guess. If the messages are about another booking, other dates or another v
 export async function findPlaceInMessages(booking, messages, staff = null) {
   if (!messages.length) return null;
   const lines = messages.slice(-60).map((m) => `[${m.src} ${m.at}] ${m.text}`).join('\n').slice(0, 20000);
-  const { result } = await askStructured({ system: PLACE_SYSTEM, purpose: 'analyst_ws_booking', bot: 'analyst', effort: 'low', staff,
+  const { result } = await askStructured({ system: PLACE_SYSTEM, purpose: 'analyst_ws_booking', bot: 'analyst', effort: 'medium', staff,
     content: [{ type: 'text', text: `Booking: ${booking}\n\nMessages:\n${lines}` }], schema: PLACE_SCHEMA });
   const r = result || {};
   const out = {

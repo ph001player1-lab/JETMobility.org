@@ -47,7 +47,7 @@ test('formatThb: разряды и знак бата', () => {
 test('recordAiUsage: цена Claude за миллион токенов (вход / выход)', () => {
   assert.equal(recordAiUsage({ model: 'claude-opus-5-5', inputTokens: 1e6, outputTokens: 0, purpose: 'op' }), 4);
   assert.equal(recordAiUsage({ model: 'claude-opus-5-5', inputTokens: 0, outputTokens: 1e6, purpose: 'op' }), 20);
-  assert.equal(recordAiUsage({ model: 'claude-sonnet-5-5', inputTokens: 1e6, outputTokens: 1e6, purpose: 'client_bot' }), 12);
+  assert.equal(recordAiUsage({ model: 'claude-sonnet-5-6', inputTokens: 1e6, outputTokens: 1e6, purpose: 'client_bot' }), 12);
   assert.equal(recordAiUsage({ model: 'claude-haiku-5-5', inputTokens: 1e6, outputTokens: 1e6, purpose: 'client_bot' }), 0.6);
   // Неизвестная модель — считаем по самой дорогой
   assert.equal(recordAiUsage({ model: 'claude-x', inputTokens: 1e6, outputTokens: 0, purpose: 'assistant' }), 4);

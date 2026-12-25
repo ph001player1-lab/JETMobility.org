@@ -214,7 +214,7 @@ export async function teamMetrics({ from, to } = {}, now = Date.now()) {
   ai.ledger.read = led.n || 0;
   ai.ledger.money = led.money || 0;
   ai.ledger.photos = led.photos || 0;
-  // Рыночная оценка парка раз в месяц (поиск объявлений): сколько моделей, расход, последняя ошибка
+  // Рыночная оценка парка раз в полгода (поиск объявлений): сколько моделей, расход, последняя ошибка
   try { ai.ledger.values = valuesSummary(); } catch (err) { console.error('Values summary failed:', err?.message || err); }
   const ins = q.inspectorRead.all(...a)[0] || {};
   ai.inspector.read = ins.n || 0;

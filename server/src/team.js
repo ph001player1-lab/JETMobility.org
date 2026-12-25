@@ -20,7 +20,7 @@ import * as db from './db.js';
 import { config } from './config.js';
 import { roleOf } from './roles.js';
 import { allStaff, setStaffWorkStatus, getRole, AccessError, ADMIN_ROLE, aiRolesView } from './access.js';
-import { AI_MODELS, AGENT_DEPTHS, ASSISTANT_EFFORTS, ASSISTANT_STEPS, BOT_DEPTHS, aiAllowed, aiBotModel, aiBotMonth, aiBotSettings, aiBotToday, saveAiBot, SettingsError } from './itSettings.js';
+import { AI_MODELS, SONNET, AGENT_DEPTHS, ASSISTANT_EFFORTS, ASSISTANT_STEPS, BOT_DEPTHS, aiAllowed, aiBotModel, aiBotMonth, aiBotSettings, aiBotToday, saveAiBot, SettingsError } from './itSettings.js';
 import { observerStatus } from './journal/observer.js';
 import { observerAccuracyNow } from './analystObserver.js';
 import { photoStats, setPhotoLimits } from './analystPhotos.js';
@@ -44,18 +44,14 @@ const ROLE_DEPT = { manager: 'sales', finance: 'fin', service: 'svc', courier: '
 export const deptOfRole = (roleId) => ROLE_DEPT[roleId] || 'none';
 const OUTSIDE_ROLES = ['agent', 'investor'];
 
-const SONNET = 'claude-sonnet-5-5';
-const OPUS = 'claude-opus-5-5';
-const HAIKU = 'claude-haiku-5-5';
-
 /**
  * ИИ-сотрудники и скрипт-боты. tier 'head' — ИИ-агент отдела, 'bot' — ИИ-бот; bot — его запись в
  * itSettings.js (выключатель, модель, лимит). Без bot — вакансия. model — модель по умолчанию:
- * Opus только у Продажника, Haiku у простых проверок (Инспектор, Диспетчер), у остальных Sonnet.
+ * у всех Sonnet 5.6 (решение владельца 25.12).
  */
 export const AI_STAFF = [
   { id: 'head_mkt', kind: 'ai', tier: 'head', dept: 'mkt', bot: 'head_mkt', model: SONNET },
-  { id: 'head_sales', kind: 'ai', tier: 'head', dept: 'sales', bot: 'head_sales', model: OPUS },
+  { id: 'head_sales', kind: 'ai', tier: 'head', dept: 'sales', bot: 'head_sales', model: SONNET },
   { id: 'head_fin', kind: 'ai', tier: 'head', dept: 'fin', bot: 'head_fin', model: SONNET },
   { id: 'head_hr', kind: 'ai', tier: 'head', dept: 'hr', bot: 'head_hr', model: SONNET },
   { id: 'head_svc', kind: 'ai', tier: 'head', dept: 'svc', bot: 'head_svc', model: SONNET },
@@ -64,8 +60,8 @@ export const AI_STAFF = [
   { id: 'docs', kind: 'ai', tier: 'bot', n: 2, dept: 'hr', bot: 'docs', model: SONNET },
   { id: 'assistant', kind: 'ai', tier: 'bot', n: 3, dept: 'hr', bot: 'assistant', model: SONNET },
   { id: 'ledger', kind: 'ai', tier: 'bot', n: 4, dept: 'fin', bot: 'ledger', model: SONNET },
-  { id: 'inspector', kind: 'ai', tier: 'bot', n: 5, dept: 'svc', bot: 'inspector', model: HAIKU },
-  { id: 'dispatcher', kind: 'ai', tier: 'bot', n: 6, dept: 'log', bot: 'dispatcher', model: HAIKU },
+  { id: 'inspector', kind: 'ai', tier: 'bot', n: 5, dept: 'svc', bot: 'inspector', model: SONNET },
+  { id: 'dispatcher', kind: 'ai', tier: 'bot', n: 6, dept: 'log', bot: 'dispatcher', model: SONNET },
   // Аналитик: сверка портала, группы и Автопроката для всех отделов — под Кадровиком, как Сканер
   { id: 'analyst', kind: 'ai', tier: 'bot', n: 7, dept: 'hr', bot: 'analyst', model: SONNET },
   { id: 'guard', kind: 'script', dept: 'sales' },

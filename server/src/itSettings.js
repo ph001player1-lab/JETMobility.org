@@ -393,10 +393,14 @@ async function telegramView() {
 
 /* ------------------------------------------------------------ Модель ИИ */
 
+// Решение владельца 25.12: все ИИ-сотрудники — на Sonnet 5.6 (цена как у 5.5, вдвое дешевле Opus)
+export const SONNET = 'claude-sonnet-5-6';
+/** Мелкие подсобные задачи (перевод переписки, сортировка фото, «нужен ли ответ»): в 20 раз дешевле Sonnet */
+export const HAIKU = 'claude-haiku-5-5';
 export const AI_MODELS = [
-  { id: 'claude-opus-5-5', name: 'Claude Opus 5.5', note: 'самая точная — по умолчанию' },
-  { id: 'claude-sonnet-5-5', name: 'Claude Sonnet 5.5', note: 'быстрее и дешевле, почти так же точна' },
-  { id: 'claude-haiku-5-5', name: 'Claude Haiku 5.5', note: 'самая быстрая и дешёвая, для простых фото' }
+  { id: SONNET, name: 'Claude Sonnet 5.6', note: 'точная и недорогая — по умолчанию' },
+  { id: 'claude-opus-5-5', name: 'Claude Opus 5.5', note: 'самая точная, вдвое дороже' },
+  { id: HAIKU, name: 'Claude Haiku 5.5', note: 'самая быстрая и дешёвая, для простых фото' }
 ];
 const DEFAULT_LIMIT_USD = 50;
 
@@ -431,7 +435,18 @@ export function aiMonthOf(purpose, now = Date.now()) {
 }
 
 // Цена Claude за миллион токенов, $ (вход / выход) — для учёта расходов и лимита
-const AI_PRICES = { 'claude-opus-5-5': [4, 20], 'claude-sonnet-5-5': [2, 10], 'claude-haiku-5-5': [0.1, 0.5] };
+const AI_PRICES = { 'claude-opus-5-5': [4, 20], [SONNET]: [2, 10], 'claude-sonnet-5-5': [2, 10], [HAIKU]: [0.1, 0.5] };
+
+/**
+ * Токены входа по цене обычных: память инструкции (кэш) — запись на 5 минут ×1,25, на час ×2,
+ * чтение ×0,05 (у Haiku ×0,1). usage — из ответа Claude
+ */
+export function inputTokensOf(usage, model) {
+  const u = usage || {};
+  const written = u.cache_creation_input_tokens || 0;
+  const hour = Math.min(written, u.cache_creation?.ephemeral_1h_input_tokens || 0);
+  return (u.input_tokens || 0) + Math.round((written - hour) * 1.25 + hour * 2 + (u.cache_read_input_tokens || 0) * (model === HAIKU ? 0.1 : 0.05));
+}
 
 /* ------------------------------------------------------------- ИИ-боты */
 
@@ -479,6 +494,7 @@ const AI_BOT_IDS = AI_BOTS.map((b) => b.id);
 export const ASSISTANT_EFFORTS = ['low', 'medium', 'high'];
 export const ASSISTANT_STEPS = [8, 15, 25];
 // Ботам ① и ②: «глубина» поверх той, что задумана для каждой задачи ('' — как задумано; «Персонал»)
+// (у Аналитика «как задумано» — рассуждения Extra, остальное Medium)
 export const BOT_DEPTHS = ['', 'low', 'medium', 'high'];
 // ИИ-агентам ещё «очень глубоко» (Extra, xhigh) — для разговора с владельцем в «Совете». Max не даём:
 // он во много раз дороже, а для вопросов отдела хватает Extra (решение владельца, 11.12)

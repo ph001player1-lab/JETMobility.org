@@ -1908,7 +1908,8 @@ export const MIGRATIONS = [
   { version: 77, name: 'Маркетинг: короткий код источника для ссылок (без имени агента)', up: sourceShortCode },
   { version: 78, name: 'Переписка: клиент заблокировал бота в Telegram', up: chatBlocked },
   { version: 79, name: 'Переписка: сообщения, которые бот начал сам, доставка и «не пишите мне»', up: autoMessages },
-  { version: 80, name: 'Инвесторы: выплата знает запись бухгалтера, по которой её нашли', up: investorPayoutSource }
+  { version: 80, name: 'Инвесторы: выплата знает запись бухгалтера, по которой её нашли', up: investorPayoutSource },
+  { version: 81, name: 'ИИ: все сотрудники на Sonnet 5.6, глубина Medium, у сложных задач Extra', up: allSonnet56 }
 ];
 
 /**
@@ -3103,4 +3104,20 @@ function investorPayoutSource(db) {
     CREATE UNIQUE INDEX IF NOT EXISTS investor_payouts_src ON investor_payouts(src);
     CREATE TABLE IF NOT EXISTS investor_payout_links (src TEXT PRIMARY KEY, payout_id INTEGER NOT NULL, at TEXT NOT NULL);
   `);
+}
+
+/**
+ * Миграция 81 (решение владельца 25.12): все ИИ-сотрудники — на Sonnet 5.6, чтобы денег хватило до пополнения.
+ * Глубина: Extra — у агентов «Совета» и рассуждений Аналитика (у него «как задумано»: рассуждения Extra, остальное
+ * Medium), Medium — у остальных. Бюджеты, выключатели и общий лимит не трогаем; модель дальше меняется в «Персонале»
+ */
+function allSonnet56(db) {
+  const put = db.prepare('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value');
+  const heads = ['mkt', 'sales', 'fin', 'hr', 'svc', 'log'].map((d) => `head_${d}`);
+  const bots = ['docs', 'ledger', 'inspector', 'dispatcher', 'analyst', 'assistant', ...heads];
+  for (const key of ['ai_model', 'bots.client.model', ...bots.map((b) => `ai.bot.${b}.model`)]) put.run(key, 'claude-sonnet-5-6');
+  for (const b of ['client', 'docs', 'ledger', 'inspector', 'dispatcher']) put.run(`ai.bot.${b}.depth`, 'medium');
+  put.run('ai.bot.analyst.depth', '');
+  put.run('ai.bot.assistant.effort', 'medium');
+  for (const b of heads) put.run(`ai.bot.${b}.depth`, 'xhigh');
 }

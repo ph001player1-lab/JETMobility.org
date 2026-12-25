@@ -604,7 +604,7 @@ async function aiReason(h, facts, options, rule, lang) {
     `Facts:\n${facts.map(factText).join('\n') || '(none)'}`
   ].join('\n\n');
   const { result } = await askStructured({ system: SYSTEM_PROMPT(lang), content: [{ type: 'text', text }], schema: SCHEMA,
-    purpose: 'analyst_reason', bot: 'analyst', effort: 'low', staff: null });
+    purpose: 'analyst_reason', bot: 'analyst', effort: 'xhigh', staff: null });
   return result;
 }
 

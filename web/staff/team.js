@@ -485,7 +485,7 @@
         const top = (m.top || []).map((p) => `${esc(tOr(`tm.j.p.${p.purpose}`, p.purpose))} ×${esc(num(p.n))}`).join(', ');
         cells = `${cnt(t('tm.m.tasksAi'), m.runs)}${cnt(t('tm.m.helped'), m.people)}${cost('tm.m.perTask', m.runs)}${top ? `<div class="tm-mcell tm-mcell--wide"><dt>${esc(t('tm.m.top'))}</dt><dd><small>${top}</small></dd></div>` : ''}`;
       } else if (x.id === 'ledger') {
-        // Рыночная оценка техники (раз в месяц, поиск объявлений): моделей, расход, ошибка
+        // Рыночная оценка техники (раз в полгода, поиск объявлений): моделей, расход, ошибка
         const v = m.values;
         const verr = v?.status?.error ? `<br><span class="error">${esc(t('tm.m.valErr', { code: v.status.error.code || '' }))}${v.status.error.detail ? ` — ${esc(String(v.status.error.detail).slice(0, 160))}` : ''}</span>` : '';
         const vals = v ? `<div class="tm-mcell tm-mcell--wide"><dt>${esc(t('tm.m.values'))}</dt><dd><small>${esc(t('tm.m.valLine', { month: `${v.month.slice(5, 7)}.${v.month.slice(0, 4)}`, ok: num(v.ok), n: num(v.models), usd: usdS(v.usd), left: num(v.left) }))}${verr}</small></dd></div>` : '';
@@ -656,7 +656,7 @@
 
     function renderAi(x) {
       const models = (st.data.models || []).map((m) => `<option value="${esc(m.id)}"${x.model === m.id ? ' selected' : ''}>${esc(t(`tm.model.${modelShort(m.id)}`))}</option>`).join('');
-      const depths = (x.depths || []).map((d) => `<option value="${esc(d)}"${x.depth === d ? ' selected' : ''}>${esc(t(`tm.depth.${d || 'as'}`))}</option>`).join('');
+      const depths = (x.depths || []).map((d) => `<option value="${esc(d)}"${x.depth === d ? ' selected' : ''}>${esc(t(`tm.depth.${d || (x.id === 'analyst' ? 'asAnalyst' : 'as')}`))}</option>`).join('');
       const spent = x.built ? `<ul class="tm-spent">
           <li><span>${esc(t('tm.today'))}</span><b>${esc(usd(x.today?.usd))}</b><span class="muted jr-small">${esc(t('tm.requests', { n: x.today?.requests || 0 }))}</span></li>
           <li><span>${esc(t('tm.month'))}</span><b>${esc(usd(x.month?.usd))}${x.budgetUsd ? ` ${esc(t('tm.of'))} ${esc(usd(x.budgetUsd))}` : ''}</b><span class="muted jr-small">${esc(t('tm.requests', { n: x.month?.requests || 0 }))}</span></li>

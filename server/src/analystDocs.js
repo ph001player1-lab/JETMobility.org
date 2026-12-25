@@ -186,7 +186,7 @@ export async function readDocPhoto(messageId, { cache = false } = {}) {
   try {
     const { askStructured, photoContent } = await import('./ai/claude.js');
     const { result } = await askStructured({ system: READ_SYSTEM, content: photoContent(images, 'Read the document.'), schema: READ_SCHEMA,
-      purpose: 'analyst_doc', bot: 'analyst', effort: 'low', staff: null });
+      purpose: 'analyst_doc', bot: 'analyst', effort: 'medium', staff: null });
     const r = {
       doc: ['tax', 'prb', 'casco', 'other'].includes(result?.doc) ? result.doc : 'other',
       until: isDay(result?.until) ? result.until : '',

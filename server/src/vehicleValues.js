@@ -1,15 +1,15 @@
 /**
  * Рыночная оценка техники для баланса («💰 Финансы» → «💼 Баланс»).
  *
- * Счетовод ④ раз в месяц ищет в интернете объявления о продаже такой же модели того же года
+ * Счетовод ④ раз в полгода (решение владельца 25.12; было — раз в месяц) ищет в интернете объявления о продаже такой же модели того же года
  * в Таиланде и берёт медиану цен. Одна оценка на пару «модель + год» (у одинаковых машин — одна).
  * Меньше 3 объявлений или год неизвестен — оценка «приблизительно».
  * «Своя оценка» владельца или админа по машине важнее и никогда не перезаписывается.
  * Пробег не учитываем; проданные машины в баланс не входят.
  *
- * Когда: ночью (03:00–06:00 по Бангкоку) — оценки, которых ещё нет за этот месяц (1-го числа
- * это весь парк, в остальные дни — новые машины), не больше 40 за ночь. Кнопка «Оценить сейчас»
- * у владельца и админа — то же сразу.
+ * Когда: ночью (03:00–06:00 по Бангкоку) — модели, у которых удачной оценке полгода и больше или её
+ * ещё нет (новые машины), не больше 40 за ночь. До новой оценки в балансе стоит прежняя. Кнопка
+ * «Оценить сейчас» у владельца и админа — то же сразу.
  */
 
 import * as db from './db.js';
@@ -31,6 +31,9 @@ const MIN_LISTINGS = 3;
 const MIN_PRICE = 3000;
 const MAX_PRICE = 30000000;
 
+/** Сколько месяцев оценка считается свежей */
+export const VALUE_MONTHS = 6;
+
 const nowIso = (now) => new Date(now).toISOString();
 export const monthOf = (now = Date.now()) => todayIso(new Date(now)).slice(0, 7);
 const bangkokHour = (now) => Number(new Intl.DateTimeFormat('en-GB', { timeZone: config.timezone, hour: '2-digit', hour12: false }).format(new Date(now))) % 24;
@@ -41,6 +44,8 @@ function q() {
   stmts = {
     byMonth: db.raw.prepare('SELECT * FROM vehicle_values WHERE month = ?'),
     latest: db.raw.prepare('SELECT * FROM vehicle_values WHERE month <= ? AND thb IS NOT NULL ORDER BY month DESC'),
+    lastMonth: db.raw.prepare('SELECT MAX(month) AS month FROM vehicle_values WHERE month <= ?'),
+    fresh: db.raw.prepare('SELECT DISTINCT model_key FROM vehicle_values WHERE month >= ? AND month <= ? AND thb IS NOT NULL'),
     later: db.raw.prepare('SELECT * FROM vehicle_values WHERE month > ? AND thb IS NOT NULL ORDER BY month'),
     put: db.raw.prepare(`INSERT INTO vehicle_values (model_key, month, model, year, thb, n, approx, links, usd, error, at)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -226,18 +231,25 @@ export function cleanEstimate(r, year) {
   };
 }
 
-/** Пары «модель + год», которым нужна оценка за этот месяц (нет оценки или была ошибка в прошлые дни) */
+/** Месяц, с которого оценка ещё свежая: в декабре — с июля, июньская уже старая */
+const freshFrom = (month) => {
+  const [y, m] = month.split('-').map(Number);
+  return new Date(Date.UTC(y, m - VALUE_MONTHS, 1)).toISOString().slice(0, 7);
+};
+
+/** Пары «модель + год», которым нужна оценка: удачной за полгода нет, а в этом месяце не искали (или была ошибка в прошлые дни) */
 export function needEstimate(now = Date.now(), { retryToday = false } = {}) {
   const month = monthOf(now);
   const today = todayIso(new Date(now));
   const done = new Map(q().byMonth.all(month).map((r) => [r.model_key, r]));
+  const fresh = new Set(q().fresh.all(freshFrom(month), month).map((r) => r.model_key));
   const own = ownValues();
   const out = new Map();
   for (const v of fleet()) {
-    if (!v.key || own.has(v.plateKey) || out.has(v.key)) continue;
+    if (!v.key || own.has(v.plateKey) || out.has(v.key) || fresh.has(v.key)) continue;
     const row = done.get(v.key);
-    // Ошибка — повторяем на следующую ночь (или сразу по кнопке)
-    if (row && !(row.error && (retryToday || todayIso(new Date(row.at)) !== today))) continue;
+    // Ошибка — повторяем на следующую ночь (или сразу по кнопке); объявлений нет — в следующем месяце: каждый поиск платный
+    if (row && !(row.error && (retryToday || (row.error !== 'no_listings' && todayIso(new Date(row.at)) !== today)))) continue;
     out.set(v.key, { key: v.key, model: v.model, year: v.year, type: v.type });
   }
   return [...out.values()];
@@ -289,10 +301,11 @@ export async function estimateNow(now = Date.now(), { limit = PER_TICK, ai = {},
   return out;
 }
 
-/** Сводка для карточки Счетовода: оценено за месяц, расход, последняя ошибка */
+/** Сводка для карточки Счетовода: оценено за месяц (в этом не оценивали — за последний, когда оценивали), расход, последняя ошибка */
 export function valuesSummary(now = Date.now()) {
-  const m = q().monthUsd.get(monthOf(now));
-  return { month: monthOf(now), models: m.n || 0, ok: m.ok || 0, usd: Math.round((m.usd || 0) * 100) / 100, left: needEstimate(now).length, status: valuesStatus() };
+  const month = q().lastMonth.get(monthOf(now))?.month || monthOf(now);
+  const m = q().monthUsd.get(month);
+  return { month, models: m.n || 0, ok: m.ok || 0, usd: Math.round((m.usd || 0) * 100) / 100, left: needEstimate(now).length, status: valuesStatus() };
 }
 
 /* ------------------------------------------------------------ Расписание */
