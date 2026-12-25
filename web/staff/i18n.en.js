@@ -2362,6 +2362,7 @@ window.STAFF_I18N.en = {
   "fpl.fixed": "corrected",
   "fpl.src.portal": "portal",
   "fpl.twin": "confirms the group report, counted once",
+  "fpl.twinOut": "refund recorded by the accountant, counted once",
   "fpl.src.group": "work group report",
   "fpl.src.ws": "only in Avtoprokat",
   "fpl.src.card": "vehicle card (repair)",

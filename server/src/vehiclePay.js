@@ -12,7 +12,7 @@ import * as db from './db.js';
 import { activeMoves } from './cashMoves.js';
 import { moneyOf, currentRates, shareOf } from './finance.js';
 import { plateKey } from './fleet.js';
-import { twinMap } from './moneyTwins.js';
+import { refundParts, twinMap } from './moneyTwins.js';
 
 let groupRows = null;
 const groupStmt = () => groupRows || (groupRows = db.raw.prepare(`SELECT m.id, m.ts, m.kind, m.author, m.author_name, m.text, m.data, p.plate, p.role FROM wa_message_plates p JOIN wa_messages m ON m.id = p.message_id
@@ -53,10 +53,20 @@ export function vehiclePayments(v) {
       const x = shareOf(m, r.plate);
       m = { ...m, revenue: x.revenue, deposit: x.deposit, moneyIn: x.moneyIn, debt: x.debt, prepaid: x.moneyIn ? Math.min(m.prepaid, x.moneyIn) : 0 };
     }
-    const thb = (m.moneyIn || 0) - (m.moneyOut || 0);
+    // Залог вернули, и бухгалтер это записала: её запись в списке уже есть — отчёт только подтверждает её, в суммы не идёт.
+    // В отчёте на две машины у каждой — свой залог
+    const parts = refundParts(r, m);
+    const mine = parts.filter((x) => plateKey(x.own) === key);
+    const paid = mine.filter((x) => x.twin).reduce((s, x) => s + x.thb, 0);
+    const back = mine.filter((x) => !x.twin).reduce((s, x) => s + x.thb, 0);
+    if (paid) {
+      items.push({ at: r.ts, src: 'group', kind: r.kind, category: 'deposit', thb: -paid, method: m.outCash ? 'cash' : 'transfer', who: r.author_name || r.author, note: '', messageId: r.id,
+        twin: { portalId: mine.find((x) => x.twin).twin.portalId, part: 'returned', counted: true } });
+    }
+    const thb = (m.moneyIn || 0) - back;
     if (!thb && !m.deposit && !m.prepaid) continue;
     items.push({ at: r.ts, src: 'group', kind: r.kind, category: m.deposit && !m.revenue ? 'deposit' : 'rent', thb: thb || m.prepaid || 0, method: m.cashLike ? 'cash' : m.transferLike ? 'transfer' : null,
-      who: r.author_name || r.author, note: [m.revenue ? `выручка ${Math.round(m.revenue)}` : '', m.deposit ? `залог ${Math.round(m.deposit)}` : '', m.moneyOut ? `выдано ${Math.round(m.moneyOut)}` : ''].filter(Boolean).join(' · '), messageId: r.id,
+      who: r.author_name || r.author, note: [m.revenue ? `выручка ${Math.round(m.revenue)}` : '', m.deposit ? `залог ${Math.round(m.deposit)}` : '', back ? `выдано ${Math.round(back)}` : ''].filter(Boolean).join(' · '), messageId: r.id,
       // Отчёт о выдаче другой машины этой же аренды (на эту клиент пересел позже): карточку ищем по нему (deals.js)
       ...(r.role === 'later' ? { later: true } : {}),
       // Оплачено за аренду по отчёту: выручка без долга клиента (залог сюда не входит)

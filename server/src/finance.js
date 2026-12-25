@@ -27,7 +27,7 @@ import { cashbookMeta, cashbookRows, PURPOSE_GROUP } from './cashbook.js';
 import { itPaymentsBetween } from './itSettings.js';
 import { portalExpensesBetween, portalMoneyRows } from './operations.js';
 import { portalBookingForecast } from './opsRegistry.js';
-import { countedPortalRows, twinMap, twinDecision } from './moneyTwins.js';
+import { withoutPaidRefund, sameDeposit, countedPortalRows, twinMap, twinDecision } from './moneyTwins.js';
 import { canonKey } from './plateAlias.js';
 import { investorProfitByDay } from './investor.js';
 import { separateIds, separateStamp } from './prepaySeparate.js';
@@ -439,6 +439,8 @@ export function moneyOf(row, rates) {
     cashIn,
     // «Return deposit» и «Returned» часто про одну и ту же сумму — берём большую
     moneyOut: row.kind === 'return' ? outItems.reduce((s, i) => s + i.thb, 0) : 0,
+    outCur: row.kind === 'return' ? outItems.flatMap((i) => i.cash) : [],
+    outText: row.kind === 'return' ? outItems.map((i) => i.text || '') : [],
     outCash: row.kind === 'return' && outItem ? outItem.isCash || (/\bcash\b/i.test(outItem.text) && !outItem.transfer) : false,
     deposit: total((o) => o.deposit),
     // Залог, названный в самом отчёте о возврате («Deposit: 650 usdt» / «Deposit received: …»)
@@ -868,7 +870,8 @@ export function moneyByDay({ from, to }, now = Date.now()) {
   const byDay = new Map();
   const dayOf = (d) => byDay.get(d) || byDay.set(d, { day: d, revenue: 0, prepaid: 0, depositsIn: 0, depositsOut: 0, ops: [] }).get(d);
   for (const row of rows) {
-    const m = row.m || moneyOf(row, rates);
+    // Возврат залога, который записала бухгалтер, — по её записи, отчёт группы второй раз не считаем
+    const m = row.m || withoutPaidRefund(row.id, moneyOf(row, rates));
     const prepaid = row.kind === 'booking' || row.kind === 'issue' ? m.prepaid : 0;
     if (!m.revenue && !m.deposit && !m.moneyOut && !prepaid) continue;
     const d = dayOf(bangkokIso(row.at));
@@ -1108,7 +1111,8 @@ export async function financeReport({ from, to }, now = Date.now(), { clientsVis
 
   for (const row of rows) {
     const at = row.at;
-    const m = row.m || moneyOf(row, rates);
+    // Возврат залога, который записала бухгалтер, — по её записи (moneyTwins.js), отчёт группы второй раз не считаем
+    const m = row.m || withoutPaidRefund(row.id, moneyOf(row, rates));
     parsed.push({ row, m });
     const inPeriod = at >= start && at < end;
     // Периоды аренды по отчётам (для загрузки машин): выдача, продление, замена «куда»
@@ -1161,14 +1165,20 @@ export async function financeReport({ from, to }, now = Date.now(), { clientsVis
       }
     }
     // Удержано из залога: залог (из отчёта о возврате или из выдачи) минус возвращённое
-    if (row.kind === 'return' && m.plates.length) {
+    // Возврат, записанный и в группе, и бухгалтером, — один раз, по отчёту: в нём обе машины и весь залог
+    const paidRefund = row.portal ? twins.outByPortal.get(Number(String(row.id).slice(2))) : null;
+    if (paidRefund) {
+      // Залог записан за машину до пересадки: он вернулся с другой — за этой его больше нет
+      for (const p of m.plates) if (sameDeposit(lastDeposit.get(p.plate), m.moneyOut) && !paidRefund.samePlate) lastDeposit.delete(p.plate);
+    } else if (row.kind === 'return' && m.plates.length) {
       const dep = m.returnDeposit || m.plates.reduce((s, p) => s + (lastDeposit.get(p.plate) || 0), 0);
+      const back = m.moneyOutAll ?? m.moneyOut;
       if (inPeriod && dep) {
-        if (!m.moneyOut) withheld.noAmount++;
-        else if (dep - m.moneyOut >= 100) {
-          withheld.sum += dep - m.moneyOut;
+        if (!back) withheld.noAmount++;
+        else if (dep - back >= 100) {
+          withheld.sum += dep - back;
           withheld.count++;
-          withheld.list.push({ id: row.id, ts: row.ts, plates: m.plates.map((p) => p.plate), deposit: round(dep), returned: round(m.moneyOut), withheld: round(dep - m.moneyOut), author: who(row) });
+          withheld.list.push({ id: row.id, ts: row.ts, plates: m.plates.map((p) => p.plate), deposit: round(dep), returned: round(back), withheld: round(dep - back), author: who(row) });
         }
       }
       for (const p of m.plates) lastDeposit.delete(p.plate);
@@ -1177,13 +1187,16 @@ export async function financeReport({ from, to }, now = Date.now(), { clientsVis
 
     if (!inPeriod) continue;
     const prepaid = row.kind === 'booking' || row.kind === 'issue' ? m.prepaid : 0;
-    if (!row.portal && recStart !== null && at >= recStart && at < recEnd && (m.revenue || prepaid || m.deposit || m.moneyOut)) {
-      recOps.push({ id: row.id, at, kind: row.kind, author: who(row), plates: m.plates.map((p) => p.plate), rent: m.rent, extras: m.extras, prepaid, deposit: m.deposit, out: m.moneyOut, shares: m.shares });
+    if (!row.portal && recStart !== null && at >= recStart && at < recEnd && (m.revenue || prepaid || m.deposit || m.moneyOutAll || m.moneyOut)) {
+      recOps.push({ id: row.id, at, kind: row.kind, author: who(row), plates: m.plates.map((p) => p.plate), rent: m.rent, extras: m.extras, prepaid, deposit: m.deposit, out: m.moneyOutAll ?? m.moneyOut, shares: m.shares });
     }
-    const twinOut = row.twin ? { twin: { groupId: row.twin.groupId, part: row.twin.part, src: row.twin.src, thb: row.twin.thb } } : {};
+    const refunds = twins.outByGroup.get(String(row.id));
+    const twinOut = row.twin ? { twin: { groupId: row.twin.groupId, part: row.twin.part, src: row.twin.src, thb: row.twin.thb } }
+      // Отчёт о возврате, залог из которого записала бухгалтер: сумма — в её записи
+      : refunds ? { twin: { portalId: refunds[0].portalId, part: 'returned', src: refunds[0].src, thb: round(refunds.reduce((s, t) => s + t.thb, 0)), by: refunds[0].by } } : {};
     if (!m.revenue && !m.moneyIn && !m.moneyOut && !m.deposit && !prepaid) {
-      // Запись бухгалтера, которую целиком подтверждает отчёт группы: в списке видна, в суммах — нет
-      if (row.twin) {
+      // Запись бухгалтера, которую целиком подтверждает отчёт группы (или отчёт о возврате, записанный бухгалтером): в списке видна, в суммах — нет
+      if (twinOut.twin) {
         operations.push({ id: row.id, ts: row.ts, kind: row.kind, author: who(row), plates: m.plates.map((p) => p.plate),
           revenue: 0, moneyIn: 0, moneyOut: 0, deposit: 0, receiver: null, cash: m.cashLike, transfer: m.transferLike, keys: m.keys, ...twinOut });
       }
@@ -1243,7 +1256,9 @@ export async function financeReport({ from, to }, now = Date.now(), { clientsVis
       revenue: m.revenue, moneyIn: m.moneyIn, moneyOut: m.moneyOut, deposit: m.deposit, receiver: receiverName(m.receiver),
       cash: m.cashLike, transfer: m.transferLike, keys: m.keys,
       // «✓ подтверждено»: записи портала (бухгалтер по чекам) с теми же деньгами
-      confirmed: confirmed ? confirmed.map((t) => ({ portalId: t.portalId, by: t.by, thb: t.thb, method: t.method, part: t.part, at: t.at, src: t.src })) : undefined,
+      // или отчёт группы о возврате залога, который записала бухгалтер
+      confirmed: confirmed ? confirmed.map((t) => ({ portalId: t.portalId, by: t.by, thb: t.thb, method: t.method, part: t.part, at: t.at, src: t.src }))
+        : paidRefund ? [{ groupId: paidRefund.groupId, by: who(paidRefund.groupBy), thb: paidRefund.groupThb, method: paidRefund.method, part: 'returned', at: paidRefund.groupAt, src: paidRefund.src }] : undefined,
       ...twinOut
     });
   }
@@ -1313,6 +1328,14 @@ export async function financeReport({ from, to }, now = Date.now(), { clientsVis
     if (!((pAt >= start && pAt < end) || (gAt >= start && gAt < end))) continue;
     glued.push({ portalId: t.portalId, groupId: t.groupId, plate: t.plate, thb: t.thb, part: t.part, src: t.src, approx: Boolean(t.approx), method: t.method,
       portalAt: t.at, portalBy: t.by, at: t.groupAt, groupKind: t.groupKind, author: g ? who(g) : null, partThb: g ? round(partThb(g.m, t.part)) : null });
+  }
+  // Возвраты залога: посчитана запись бухгалтера, отчёт группы — подтверждение
+  for (const t of twins.outByPortal.values()) {
+    const pAt = Date.parse(t.at);
+    const gAt = Date.parse(t.groupAt);
+    if (!((pAt >= start && pAt < end) || (gAt >= start && gAt < end))) continue;
+    glued.push({ portalId: t.portalId, groupId: t.groupId, plate: t.plate, thb: t.thb, part: t.part, src: t.src, approx: Math.abs(t.thb - t.groupThb) > 1, method: t.method,
+      portalAt: t.at, portalBy: t.by, at: t.groupAt, groupKind: t.groupKind, author: who(t.groupBy), partThb: t.groupThb, viaPortal: t.groupId.startsWith('pm') || undefined });
   }
   glued.sort((a, b) => String(b.at).localeCompare(String(a.at)));
 

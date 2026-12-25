@@ -29,6 +29,7 @@
 
 import * as db from './db.js';
 import { currentRates, moneyOf, moneyPlates, shareOf, moneyRowsBetween, cashNotesAt, isOwnerName } from './finance.js';
+import { refundParts, sameDeposit, twinMap } from './moneyTwins.js';
 import { reportOfDay, reportsBetween } from './finbot.js';
 import { portalExpensesBetween } from './operations.js';
 import { opsBetween } from './opsRegistry.js';
@@ -155,7 +156,12 @@ function flowFigures(rows, a, b, rates) {
     const plate = m.plates[0]?.plate || '';
     if (m.revenue || prepaid) { s.income += m.revenue + prepaid; s.n++; }
     if (m.deposit) addTo(s.dep.in, plate, m.deposit);
-    if (m.moneyOut) addTo(s.dep.out, plate, m.moneyOut);
+    // Возврат залога — по машинам (отчёт бывает на две); что бухгалтер записала другим днём, посчитано в тот день
+    for (const x of refundParts(row, m)) {
+      if (x.twin && (row.portal || todayIso(new Date(Date.parse(x.twin.at))) !== todayIso(new Date(row.at)))) continue;
+      addTo(s.dep.out, x.plate, x.thb);
+      if (!m.outCash && (row.portal || TRANSFER_RE.test(row.text || ''))) addTo(s.tr.out, x.plate, x.thb);
+    }
     // Переводы: пришло на счёт (без наличной части) и ушло со счёта (возврат залога переводом)
     if (m.moneyIn && m.transferLike) {
       const v = m.moneyIn - (m.cashLike ? m.cashIn || 0 : 0);
@@ -163,7 +169,6 @@ function flowFigures(rows, a, b, rates) {
       if (v > 0) addTo(s.tr.in, plate, v);
       else if (v < 0) addTo(s.tr.out, plate, -v);
     }
-    if (m.moneyOut && !m.outCash && (row.portal || TRANSFER_RE.test(row.text || ''))) addTo(s.tr.out, plate, m.moneyOut);
   }
   return out;
 }
@@ -235,6 +240,8 @@ function depositState(rows, day, rates) {
   const last = new Map(); // номер → { thb, at }
   let withheld = 0;
   const withheldList = [];
+  // Возврат, записанный и бухгалтером, и отчётом группы, — удержание считаем один раз, по отчёту
+  const { outByPortal } = twinMap();
   for (const row of all) {
     if (row.at >= end) break;
     if (row.rep) {
@@ -254,7 +261,11 @@ function depositState(rows, day, rates) {
     }
     const m = row.m || moneyOf(row, rates);
     const plates = m.plates.map((x) => digits(x.plate)).filter(Boolean);
-    if (row.kind === 'return' && plates.length) {
+    const paidRefund = row.portal ? outByPortal.get(Number(String(row.id).slice(2))) : null;
+    if (paidRefund) {
+      // Залог записан за машину до пересадки: он вернулся с другой — за этой его больше нет
+      for (const p of plates) if (!paidRefund.samePlate && sameDeposit(last.get(p)?.thb, m.moneyOut)) last.delete(p);
+    } else if (row.kind === 'return' && plates.length) {
       const dep = m.returnDeposit || plates.reduce((s, p) => s + (last.get(p)?.thb || 0), 0);
       if (row.at >= a && dep && m.moneyOut && dep - m.moneyOut >= 100) {
         withheld += dep - m.moneyOut;

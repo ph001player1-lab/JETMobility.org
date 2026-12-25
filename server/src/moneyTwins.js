@@ -16,6 +16,10 @@
  * Решения людей и Аналитика — в money_twins: 'linked' (одни и те же, даже если суммы
  * немного разные) и 'apart' (разные деньги — правило эту пару больше не склеивает).
  * Данные не меняются: всё считается на лету, поэтому старые записи тоже склеиваются.
+ *
+ * Возврат залога — наоборот: считаем запись бухгалтера (решение владельца 25.12), а отчёт группы
+ * о том же возврате её подтверждает. Один и тот же залог 200 $ в группе и у бухгалтера выходил разной
+ * суммой в батах, и сверка складывала оба. Отдельные карты: outByPortal, outByGroup (см. refundTwins).
  * ============================================================================
  */
 
@@ -50,6 +54,10 @@ function q() {
   if (stmts) return stmts;
   stmts = {
     decisions: db.raw.prepare('SELECT * FROM money_twins'),
+    finance: db.raw.prepare("SELECT lower(email) AS email FROM access_staff WHERE role_id = 'finance' AND email IS NOT NULL AND email != ''"),
+    swaps: db.raw.prepare(`SELECT m.ts, f.plate AS f, t.plate AS t FROM wa_messages m
+      JOIN wa_message_plates f ON f.message_id = m.id AND f.role = 'from' JOIN wa_message_plates t ON t.message_id = m.id AND t.role IN ('to', 'main')
+      WHERE m.kind = 'changed' AND m.status != 'ignored' AND m.ts >= ? AND m.ts < ?`),
     decision: db.raw.prepare('SELECT * FROM money_twins WHERE portal_id = ? AND group_id = ?'),
     put: db.raw.prepare(`INSERT INTO money_twins (portal_id, group_id, state, part, src, by_name, note, at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(portal_id, group_id) DO UPDATE SET state = excluded.state, part = excluded.part, src = excluded.src, by_name = excluded.by_name, note = excluded.note, at = excluded.at`),
@@ -124,6 +132,7 @@ export function invalidateTwins() {
 /**
  * Отчёты группы с деньгами рядом с записями портала: [{ id, at, ts, kind, author, author_name, m }].
  * Как в «Финансах»: без отчётов бота с меткой портала, без «не учитывать», повторы — один раз.
+ * rows — с приходом, outs — отчёты о возврате, где вернули залог (отчёт бывает и там, и там).
  */
 function groupRowsAround(fromMs, toMs) {
   const { rates } = currentRates();
@@ -132,20 +141,22 @@ function groupRowsAround(fromMs, toMs) {
     WHERE kind IN (${MONEY_KINDS.map(() => '?').join(',')}) AND status != 'ignored' AND ts >= ? AND ts < ? AND instr(COALESCE(text, ''), '[portal ') = 0
     ORDER BY ts`).all(...MONEY_KINDS, new Date(fromMs).toISOString(), new Date(toMs).toISOString()));
   const out = [];
+  const outs = [];
   for (const row of rows) {
     let m;
     try { m = moneyOf(row, rates); } catch { continue; }
-    if (!(m.moneyIn > 0 || m.revenue > 0 || m.deposit > 0 || m.prepaid > 0)) continue;
     const plates = m.plates.map((p) => digits(p.plate)).filter(Boolean);
     if (!plates.length) continue;
-    out.push({ ...row, m, plates });
+    if (m.moneyOut > 0) outs.push({ ...row, m, plates });
+    if (m.moneyIn > 0 || m.revenue > 0 || m.deposit > 0 || m.prepaid > 0) out.push({ ...row, m, plates });
   }
-  return out;
+  return { rows: out, outs };
 }
 
 /**
  * Склейка сейчас: { byPortal: Map(id → twin), byGroup: Map(groupId → [twin]), groups: Map(groupId → row) }.
  * twin: { portalId, groupId, part, thb, src: 'rule'|'analyst'|'human', by, at, groupAt, cash, cover: { moneyIn, revenue, deposit }, approx }
+ * Возвраты залога — отдельно: outByPortal, outByGroup, outLeft (см. refundTwins).
  */
 export function twinMap() {
   const s = q().stamp.get();
@@ -157,14 +168,17 @@ export function twinMap() {
 }
 
 function buildMap() {
-  const portal = portalMoneyRows().filter((r) => r.m.moneyIn > 0 && r.m.plates.length && digits(r.m.plates[0].plate));
+  const all = portalMoneyRows().filter((r) => r.m.plates.length && digits(r.m.plates[0].plate));
+  const portal = all.filter((r) => r.m.moneyIn > 0);
+  const refunds = all.filter((r) => r.m.moneyOut > 0);
   const byPortal = new Map();
   const byGroup = new Map();
   const groups = new Map();
-  if (!portal.length) return { byPortal, byGroup, groups };
-  const from = Math.min(...portal.map((r) => r.at)) - (NEAR_DAYS + 1) * DAY_MS;
-  const to = Math.max(...portal.map((r) => r.at)) + (NEAR_DAYS + 1) * DAY_MS;
-  const rows = groupRowsAround(from, to);
+  if (!portal.length && !refunds.length) return { byPortal, byGroup, groups, ...NO_REFUNDS };
+  const times = [...portal, ...refunds].map((r) => r.at);
+  const from = Math.min(...times) - (LATE_DAYS + 1) * DAY_MS;
+  const to = Math.max(...times) + (LATE_DAYS + 1) * DAY_MS;
+  const { rows, outs } = groupRowsAround(from, to);
   for (const g of rows) groups.set(String(g.id), g);
   const decisions = q().decisions.all();
   const apart = new Set(decisions.filter((d) => d.state === 'apart').map((d) => `${d.portal_id}|${d.group_id}`));
@@ -223,13 +237,169 @@ function buildMap() {
     if (u.sum + c.p.m.moneyIn > capOf(c.g.m) + 1) continue;
     add(c.p, c.g, c.part, 'rule');
   }
-  return { byPortal, byGroup, groups };
+  return { byPortal, byGroup, groups, ...refundTwins(refunds, outs, decisions, apart, { from, to }) };
+}
+
+/* ------------------------------------------------------------ Возврат залога */
+
+const NO_REFUNDS = { outByPortal: new Map(), outByGroup: new Map(), outLeft: new Map() };
+// Возврат описали позже, но с датой возврата («Date: 07.12.26») — день берём из отчёта, не старше этого
+const LATE_DAYS = 4;
+// Сумма бухгалтера больше отчёта (или отчёт недобрал) не больше чем на столько — это тот же возврат
+const REFUND_TOL = 0.15;
+// Валюты разные (в группе доллары, у бухгалтера баты) — сравниваем в батах, разница только в курсе
+const REFUND_CUR_TOL = 0.05;
+// Залог взяли за первую машину, а вернули с той, на которую пересели: пересадку ищем за столько дней
+const SWAP_DAYS = 60;
+
+const pmId = (r) => Number(String(r.id).slice(2));
+/** День возврата: из отчёта («Date: …»), если отчёт прислали не позже LATE_DAYS, иначе — когда прислали */
+function refundDay(g) {
+  const sent = dayNum(g.at);
+  const said = g.m.from ? Math.floor(Date.parse(`${g.m.from}T00:00:00Z`) / DAY_MS) : NaN;
+  return said <= sent && sent - said <= LATE_DAYS ? said : sent;
+}
+
+/**
+ * Возвраты залога, записанные дважды: запись бухгалтера и отчёт группы (или возврат, который менеджер
+ * оформил в портале). Та же машина, ±1 день, та же сумма в той же валюте; отчёт на две машины —
+ * несколько записей, пока отчёт не покрыт целиком. Считается запись бухгалтера.
+ * → { outByPortal: Map(id → twin), outByGroup: Map(groupId → [twin]), outLeft: Map(groupId → ฿, что бухгалтер не записала) }
+ */
+function refundTwins(refunds, outs, decisions, apart, { from, to }) {
+  if (!refunds.length) return NO_REFUNDS;
+  const finance = new Set(q().finance.all().map((x) => x.email));
+  const isDesk = (r) => finance.has(String(r.email || '').toLowerCase());
+  // Возврат, который сотрудник оформил в портале сам, — такой же отчёт, как в группе (id «pm…»)
+  const reports = [...outs, ...refunds.filter((r) => !isDesk(r)).map((r) => ({ ...r, plates: [digits(r.m.plates[0].plate)] }))];
+  const { rates } = currentRates();
+  // «#5951 → #284»: залог записан за первую машину, а вернули его с последней
+  const cameFrom = new Map();
+  for (const x of q().swaps.all(new Date(from - SWAP_DAYS * DAY_MS).toISOString(), new Date(to).toISOString())) {
+    const key = digits(x.t);
+    if (key && digits(x.f) && digits(x.f) !== key) (cameFrom.get(key) || cameFrom.set(key, []).get(key)).push({ plate: digits(x.f), at: Date.parse(x.ts) });
+  }
+  /** Машины, за которые мог быть этот залог, кроме названных в отчёте: до пересадки и упомянутая в строке «Returned» */
+  const otherPlates = (g) => {
+    const set = new Set();
+    for (const p of g.plates) for (const x of cameFrom.get(p) || []) if (x.at <= g.at && g.at - x.at <= SWAP_DAYS * DAY_MS) set.add(x.plate);
+    for (const t of g.m.outText || []) for (const x of String(t).matchAll(/#\s*(\d{2,5})\b/g)) set.add(x[1]);
+    for (const p of g.plates) set.delete(p);
+    return set;
+  };
+  const state = new Map(reports.map((g) => {
+    const cur = new Map();
+    for (const c of g.m.outCur || []) cur.set(c.currency, (cur.get(c.currency) || 0) + c.amount);
+    const worth = [...cur].reduce((s, [c, a]) => s + a * (c === 'THB' ? 1 : rates[c] || 0), 0);
+    return [String(g.id), { g, cur, whole: new Map(cur), worth, others: otherPlates(g), day: refundDay(g) }];
+  }));
+  /** Какую долю отчёта (0…1) бухгалтер ещё не записала */
+  const leftShare = (st) => (st.worth > 0 ? [...st.cur].reduce((s, [c, a]) => s + a * (c === 'THB' ? 1 : rates[c] || 0), 0) / st.worth : 0);
+  /** Подходит ли запись к отчёту сейчас: 0 — вся сумма, 1 — часть, 2 — другая валюта; null — нет */
+  const fit = (p, st) => {
+    const { currency, amount } = p.m.outCur[0];
+    const rest = st.cur.get(currency) || 0;
+    if (rest > 0) {
+      if (Math.abs(amount - st.whole.get(currency)) <= 1) return amount <= rest + 1 ? 0 : null;
+      return amount <= rest * (1 + REFUND_TOL) + 1 ? 1 : null;
+    }
+    if (st.whole.has(currency)) return null;
+    const thb = st.g.m.moneyOut * leftShare(st);
+    return thb > 0 && Math.abs(p.m.moneyOut - thb) <= thb * REFUND_CUR_TOL ? 2 : null;
+  };
+  const outByPortal = new Map();
+  const outByGroup = new Map();
+  const add = (p, st, src, extra = {}) => {
+    const { currency, amount } = p.m.outCur[0];
+    const before = leftShare(st);
+    if (st.cur.has(currency)) st.cur.set(currency, Math.max(0, st.cur.get(currency) - amount));
+    else st.cur.clear();
+    const covered = st.g.m.moneyOut * (before - leftShare(st));
+    const t = { portalId: pmId(p), groupId: String(st.g.id), part: 'returned', out: true, thb: round(p.m.moneyOut), groupThb: round(covered), src, by: p.author || null,
+      at: p.ts, groupAt: st.g.ts, groupKind: 'return', groupBy: { author: st.g.author, author_name: st.g.author_name || null }, plate: p.m.plates[0].plate,
+      samePlate: st.g.plates.includes(digits(p.m.plates[0].plate)), cash: p.m.outCash, method: p.m.outCash ? 'cash' : 'transfer', ...extra };
+    outByPortal.set(t.portalId, t);
+    (outByGroup.get(t.groupId) || outByGroup.set(t.groupId, []).get(t.groupId)).push(t);
+  };
+  const byId = new Map(refunds.map((p) => [pmId(p), p]));
+  for (const d of decisions) {
+    const p = d.state === 'linked' && byId.get(Number(d.portal_id));
+    const st = p && state.get(String(d.group_id));
+    if (st && !outByPortal.has(pmId(p))) add(p, st, d.src === 'analyst' ? 'analyst' : 'human', { decidedBy: d.by_name || null });
+  }
+  const cands = [];
+  for (const p of refunds) {
+    if (outByPortal.has(pmId(p))) continue;
+    const plate = digits(p.m.plates[0].plate);
+    for (const st of state.values()) {
+      const { g } = st;
+      if (g.id === p.id || apart.has(`${pmId(p)}|${g.id}`)) continue;
+      // Два возврата в портале: один — бухгалтера, другой оформил сотрудник
+      if (g.portal && !isDesk(p)) continue;
+      const own = g.plates.includes(plate);
+      const dd = Math.abs(st.day - dayNum(p.at));
+      if ((!own && !st.others.has(plate)) || dd > NEAR_DAYS) continue;
+      const how = fit(p, st);
+      if (how === null) continue;
+      // Два возврата в портале и другая машина (до пересадки) — только точная сумма той же валюты;
+      // в отчёте на две машины другая — ровно остаток после первой (проверяем, когда дойдёт очередь)
+      if (g.portal && (!own || how !== 0)) continue;
+      if (!own && how !== 0 && !(how === 1 && g.plates.length > 1)) continue;
+      cands.push({ p, st, dd, own, how, dt: Math.abs(g.at - p.at) });
+    }
+  }
+  cands.sort((a, b) => b.own - a.own || a.dd - b.dd || a.how - b.how || a.dt - b.dt);
+  for (const c of cands) {
+    if (outByPortal.has(pmId(c.p)) || fit(c.p, c.st) === null) continue;
+    const { currency, amount } = c.p.m.outCur[0];
+    if (!c.own && Math.abs(amount - (c.st.cur.get(currency) || 0)) > 1) continue;
+    add(c.p, c.st, 'rule');
+  }
+  // Остаток отчёта: до 15 % — округление или другой курс, тот же возврат; больше — вторая машина, её бухгалтер не записала
+  const outLeft = new Map();
+  for (const id of outByGroup.keys()) {
+    const st = state.get(id);
+    const share = leftShare(st);
+    outLeft.set(id, share <= REFUND_TOL ? 0 : st.g.m.moneyOut * share);
+  }
+  return { outByPortal, outByGroup, outLeft };
+}
+
+/** Вернули именно этот залог: взяли и вернули одну сумму (разница — только курс) */
+export const sameDeposit = (taken, back) => taken > 0 && Math.abs(taken - back) <= taken * REFUND_CUR_TOL;
+
+/** Деньги отчёта о возврате без того, что уже записала бухгалтер (moneyOutAll — сколько в самом отчёте) */
+export function withoutPaidRefund(id, m) {
+  if (!m.moneyOut) return m;
+  const left = twinMap().outLeft.get(String(id));
+  return left === undefined ? m : { ...m, moneyOut: left, moneyOutAll: m.moneyOut };
+}
+
+/**
+ * Возврат залога из отчёта — по машинам: [{ plate, own, thb, twin? }]. twin — эту часть записала бухгалтер:
+ * plate — машина в её записи, own — машина в отчёте (до пересадки залог был за другой).
+ * Отчёт на две машины без разбивки — поровну между теми, которых в записях бухгалтера нет.
+ */
+export function refundParts(row, m) {
+  if (!m.moneyOut) return [];
+  const { outByGroup, outLeft } = twinMap();
+  const list = outByGroup.get(String(row.id)) || [];
+  const left = list.length ? outLeft.get(String(row.id)) : m.moneyOut;
+  const plates = m.plates.map((p) => p.plate);
+  const free = plates.filter((p) => !list.some((t) => digits(t.plate) === digits(p)));
+  const parts = list.map((t) => ({ plate: t.plate, own: t.samePlate ? t.plate : free.shift() || plates[0], thb: t.groupThb, twin: t }));
+  if (left > 0) {
+    const to = free.length ? free : plates.length ? plates : [''];
+    for (const plate of to) parts.push({ plate, own: plate, thb: left / to.length });
+  }
+  return parts;
 }
 
 /** Деньги портала для «Финансов»: у склеенных записей снято то, что уже посчитал отчёт группы */
 export function countedPortalRows() {
   const { byPortal } = twinMap();
   return portalMoneyRows().map((r) => {
+    if (r.m.moneyOut) return { ...r, m: withoutPaidRefund(r.id, r.m) };
     const t = byPortal.get(Number(String(r.id).slice(2)));
     if (!t) return r;
     const m = { ...r.m };

@@ -1783,9 +1783,11 @@ async function financeTwins(staff, req, res) {
   const groupId = String(body.groupId || '').slice(0, 200);
   if (!portalId || !groupId) throw new HttpError(400, 'bad_request');
   const move = db.raw.prepare('SELECT id FROM cash_moves WHERE id = ? AND deleted_at IS NULL').get(portalId);
-  const msg = db.raw.prepare('SELECT id FROM wa_messages WHERE id = ?').get(groupId);
+  // Второй стороной бывает и возврат, который сотрудник оформил в портале («pm12»)
+  const msg = /^pm\d+$/.test(groupId) ? db.raw.prepare('SELECT id FROM cash_moves WHERE id = ? AND deleted_at IS NULL').get(Number(groupId.slice(2)))
+    : db.raw.prepare('SELECT id FROM wa_messages WHERE id = ?').get(groupId);
   if (!move || !msg) throw new HttpError(404, 'not_found');
-  const PARTS = ['rent', 'deposit', 'revenue', 'in', 'prepaid', 'extras', 'total', 'net', 'received', 'other', 'booking_received', 'rent_delivery', 'extension', 'extra_received'];
+  const PARTS = ['rent', 'deposit', 'revenue', 'in', 'prepaid', 'extras', 'total', 'net', 'received', 'other', 'booking_received', 'rent_delivery', 'extension', 'extra_received', 'returned'];
   const note = String(body.note || '').slice(0, 300) || null;
   if (body.action === 'same') linkTwin(portalId, groupId, PARTS.includes(body.part) ? body.part : 'in', 'human', staff.name, note);
   else if (body.action === 'apart') splitTwin(portalId, groupId, staff.name, note);

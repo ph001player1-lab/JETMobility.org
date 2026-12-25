@@ -546,7 +546,7 @@
         tiles = tile('Сумма брони', m.total ? money(m.total) : '') + tile('Предоплата', m.prepaid ? money(m.prepaid) : '');
       } else tiles = tile('Расходы', m.expenses ? money(m.expenses) : '');
       const items = (m.items || []).map((x) => `<li><span class="${x.thb < 0 ? 'vh-pay--out' : 'vh-pay--in'}">${x.thb < 0 ? '−' : '+'}${esc(money(Math.abs(x.thb)))}</span>
-        · ${esc(ctx.dateTime(x.at))}${x.category === 'deposit' ? ` · ${esc(tr('залог'))}` : ''}${x.method ? ` · ${esc(x.method)}` : ''}${x.who ? ` · ${esc(x.who)}` : ''}${x.note ? ` · ${esc(x.note)}` : ''}${x.src === 'group' ? ` · ${esc(tr('отчёт группы'))}` : ''}</li>`).join('');
+        · ${esc(ctx.dateTime(x.at))}${x.category === 'deposit' ? ` · ${esc(tr('залог'))}` : ''}${x.method ? ` · ${esc(x.method)}` : ''}${x.who ? ` · ${esc(x.who)}` : ''}${x.note ? ` · ${esc(x.note)}` : ''}${x.src === 'group' ? ` · ${esc(tr('отчёт группы'))}` : ''}${x.twin?.counted ? ` · ✓ ${esc(tr(x.twin.part === 'returned' ? 'возврат записала бухгалтер, посчитано один раз' : 'подтверждает отчёт группы'))}` : ''}</li>`).join('');
       return `<div class="dl-block"><b>💰 ${esc(tr('Деньги'))}</b>
         ${tiles ? `<div class="dl-money">${tiles}</div>` : `<div class="muted jr-small">${esc(tr('Оплат по этой карточке нет.'))}</div>`}
         ${items ? `<details class="dl-pays"><summary>${esc(tr('Оплаты: {n}', { n: m.items.length }))}</summary><ol class="vh-paylist">${items}</ol></details>` : ''}</div>`;

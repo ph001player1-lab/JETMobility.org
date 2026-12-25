@@ -749,7 +749,7 @@
       return `<p class="muted jr-small">${esc(t('fpl.paySum', { in: ctx.money(d.in), out: ctx.money(-d.out) }))}</p>
         <ol class="vh-paylist">${d.items.map((x) => `<li><span class="${x.thb < 0 ? 'vh-pay--out' : 'vh-pay--in'}">${x.thb < 0 ? '−' : '+'}${esc(ctx.money(Math.abs(x.thb)))}</span>
           <b>${esc(t(PAY_KIND[x.kind] || 'fpl.pk.payment'))}${x.category === 'deposit' ? ` · ${esc(t('fpl.deposit'))}` : ''}</b>
-          <span class="muted jr-small">${esc(ctx.dateTime(x.at))} · ${esc(t(x.src === 'group' ? 'fpl.src.group' : x.src === 'expense' ? 'fpl.src.expense' : 'fpl.src.portal'))}${x.who ? ` · ${esc(x.who)}` : ''}${x.method ? ` · ${esc(t(`op.pay.${x.method}`))}` : ''}${x.note ? ` · ${esc(x.note)}` : ''}${x.twin ? ` · ✓ ${esc(t('fpl.twin'))}` : ''}</span></li>`).join('')}</ol>`;
+          <span class="muted jr-small">${esc(ctx.dateTime(x.at))} · ${esc(t(x.src === 'group' ? 'fpl.src.group' : x.src === 'expense' ? 'fpl.src.expense' : 'fpl.src.portal'))}${x.who ? ` · ${esc(x.who)}` : ''}${x.method ? ` · ${esc(t(`op.pay.${x.method}`))}` : ''}${x.note ? ` · ${esc(x.note)}` : ''}${x.twin ? ` · ✓ ${esc(t(x.twin.part === 'returned' ? 'fpl.twinOut' : 'fpl.twin'))}` : ''}</span></li>`).join('')}</ol>`;
     }
     async function loadPays(box) {
       const id = Number(box.dataset.vhPay);
