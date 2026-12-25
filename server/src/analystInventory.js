@@ -5,7 +5,9 @@
  * Проверку завершили, а что-то не сошлось. Сначала Аналитик ищет ответ сам:
  *   — статус уже изменился (выдали, вернули, увезли на стоянку) — расхождения больше нет;
  *   — в свежих сообщениях рабочей группы сказано, где машина («at Yamaha service») — читает ИИ, от 90 %.
- * Чего не нашёл — одним сообщением в рабочую группу, с отметкой @ менеджера, номерами по порядку. Отвечать можно
+ * Чего не нашёл — остаётся в окне инвентаризации, с кнопками. В группу не спрашивает (решение владельца 25.12: одно
+ * сообщение на 15 машин менеджеру слишком долго и сложно). Вопрос в группу выключен настройкой ASK_KEY, код оставлен:
+ * одним сообщением, с отметкой @ менеджера, номерами по порядку. Отвечать можно
  * частями: «1 at Yamaha service, 2 returned». «returned» — закрывает аренду, как в вопросе «вернули?»; «rented» —
  * просит прислать отчёт о выдаче. Остальные ответы — только пояснение в инвентаризации: статусы она не меняет.
  * Очередь, напоминания и отправка — analystQuestions.js
@@ -21,6 +23,7 @@ const ASK_MAX = 15;               // машин в одном сообщении
 const MSG_DAYS = 14;              // сообщения группы о машине — за две недели
 const SURE = 90;
 const CLUES_KEY = 'inventory.clues';
+export const ASK_KEY = 'inventory.group_ask';   // '1' — спрашивать в группе; по умолчанию нет
 
 const parse = (s, fallback) => { try { return JSON.parse(s) ?? fallback; } catch { return fallback; } };
 const clip = (s, n = 200) => String(s || '').replace(/\s+/g, ' ').trim().slice(0, n);
@@ -104,6 +107,7 @@ export async function inventoryCandidate(cars, now = Date.now(), ai = null) {
   settleByStatus(inv, withParking(cars), new Date(now).toISOString());
   if (now - Date.parse(inv.finishedAt) < WAIT_MS || q().row.get(keyOf(inv.id))) return null;
   await readClues(inv, now, ai);
+  if (db.getSetting(ASK_KEY) !== '1') return null;
   // Сначала — кого не хватает: это важнее
   const list = openOf(inv.id).slice(0, ASK_MAX);
   if (!list.length) return null;

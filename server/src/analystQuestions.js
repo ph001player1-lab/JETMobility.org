@@ -65,7 +65,7 @@ import { isOwnerOrAdmin } from './opPerms.js';
 import { regbookAskList, regbookOpen, readReplyBooks } from './analystPhotos.js';
 import { inventoryCandidate, inventoryLeft, inventoryText, freshItems, pingText, takeAnswer } from './analystInventory.js';
 import { staleQuestions, staleOpen, closedActionOf, STALE_ASK_DAYS } from './analystStale.js';
-import { oldMatter, sameQuestion, wantsToSee, weekOf, booksList, booksText, booksNamed } from './analystQuiet.js';
+import { oldMatter, sameQuestion, wantsToSee, weekOf, booksList, booksText, booksNamed, BOOKS_N } from './analystQuiet.js';
 import { obsQuestion, stillReading } from './groupReader.js';
 import { needOf, needThai, needSent, followNeeds, needReply } from './moneyNeeds.js';
 import { followCash, cashFinReply } from './cashAsk.js';
@@ -990,7 +990,8 @@ async function askOld(row, d0, now) {
   if (d.kind === 'tax' || d.kind === 'regbook') return send(row, oldText(row, d), null, { ...d }, now);
   if (d.kind === 'regbooks') {
     // Список новой недели: прошлый больше не ждёт
-    if (!(await send(row, oldText(row, d), null, { ...d }, now))) return false;
+    const dd = { ...d, items: (d.items || []).slice(0, BOOKS_N) };
+    if (!(await send(row, oldText(row, dd), null, dd, now))) return false;
     for (const old of q.booksAsked.all(row.id)) {
       const x = parse(old.data, {});
       q.setState.run(x.books || x.none?.length ? 'answered' : 'gone', JSON.stringify(x), old.id);

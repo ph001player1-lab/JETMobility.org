@@ -212,7 +212,20 @@ const cars = async () => (await getPortalSnapshot()).cars;
 const NOON = Date.parse(`${todayIso()}T12:00:00+07:00`);
 const qOf = (id) => db.raw.prepare('SELECT * FROM analyst_questions WHERE key = ?').get(`inventory:${id}`);
 
-test('завершили: полчаса ждём, потом одно сообщение с отметкой @ и номерами', async () => {
+test('по умолчанию в группу не спрашивает: расхождения остаются в окне инвентаризации', async () => {
+  const r = await act({ act: 'finish', id: first });
+  assert.equal(r.view.openCount, 2);
+  run('UPDATE inventories SET finished_at = ? WHERE id = ?', iso(NOON - HOUR), first);
+  sent.length = 0;
+  await aq.scanQuestions(NOON);
+  assert.equal(sent.filter((x) => /Stock check/.test(x.text)).length, 0);
+  assert.equal(qOf(first), undefined);
+  assert.equal((await view(first)).question, null);
+  await act({ act: 'reopen', id: first });
+});
+
+test('включили настройку: полчаса ждём, потом одно сообщение с отметкой @ и номерами', async () => {
+  db.setSetting(ai.ASK_KEY, '1');
   assert.deepEqual(inv.inventoryDue(NOON)?.going, true);
   const r = await act({ act: 'finish', id: first });
   assert.deepEqual([r.view.open, r.view.partial, r.view.openCount], [false, false, 2]);
@@ -312,4 +325,16 @@ test('фото не ушли с телефона — причина в журн�
   assert.match(lines[0], /3 photos not uploaded from the phone \(read 2, net b 1\) — NotReadableError script, up to 9 MB/);
   assert.doesNotMatch(lines[0], /[<>\n]/);
   await assert.rejects(call(inv.inventoryTrouble, { body: {}, who: { email: 'g@test.dev', role: 'guest' } }), (e) => e.status === 403);
+});
+
+test('разовая правка: вопрос закрыт без напоминаний, сообщение удалено из группы; бот не подключён — пробует ещё', async () => {
+  const { inventoryQuestion550 } = await import('../src/oneOffFixes.js');
+  run("DELETE FROM analyst_questions WHERE key = 'inventory:1'");
+  run("INSERT INTO analyst_questions (at, key, deal, fresh, question, state, asked_at, sent_id, data) VALUES (?, 'inventory:1', 'inventory', 0, 'Stock check', 'asked', ?, 'MSG1', '{}')", iso(Date.now()), iso(Date.now() - HOUR));
+  const calls = [];
+  await inventoryQuestion550({ wait: 1, remove: async (to, id) => { calls.push([to.endsWith('@g.us'), id]); if (calls.length < 3) throw new Error('not_connected'); } });
+  assert.deepEqual(calls, [[true, 'MSG1'], [true, 'MSG1'], [true, 'MSG1']]);
+  assert.equal(db.raw.prepare("SELECT state FROM analyst_questions WHERE key = 'inventory:1'").get().state, 'gone');
+  await inventoryQuestion550({ remove: async () => calls.push('again') });
+  assert.equal(calls.length, 3, 'второй раз не удаляет');
 });

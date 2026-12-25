@@ -149,7 +149,7 @@ test('техпаспорта в группе: один список в неде�
   assert.equal(books().length, 0, 'через неделю просить больше некого');
 });
 
-test('техпаспорта: неделя, список до 15 машин, кого ещё не просили — первыми, «1234 no book»', () => {
+test('техпаспорта: неделя, список до 3 машин, кого ещё не просили — первыми, «1234 no book»', () => {
   reset();
   assert.equal(quiet.weekOf(Date.parse('2026-12-25T06:00:00Z')), '2026-W52');
   assert.equal(quiet.weekOf(Date.parse('2026-12-27T18:00:00Z')), '2026-W53', 'понедельник по Бангкоку');
@@ -158,11 +158,11 @@ test('техпаспорта: неделя, список до 15 машин, к�
   run("INSERT INTO analyst_questions (at, key, deal, fresh, question, state, asked_at, data) VALUES (?, 'regbooks:2026-W01', 'regbooks', 0, 'q', 'expired', ?, ?)",
     iso(NOON - 7 * DAY), iso(NOON - 7 * DAY), JSON.stringify({ kind: 'regbooks', items: all.slice(0, 5), none: [9002] }));
   const list = quiet.booksList(all, NOON);
-  assert.equal(list.items.length, 15);
+  assert.equal(list.items.length, 3);
   assert.equal(list.total, 20);
   assert.ok(!list.items.some((x) => x.vehicleId < 9005), 'кого уже просили — в конец');
   assert.deepEqual([...quiet.bookLists(NOON).none], [9002]);
-  assert.match(quiet.booksText({ ...list }), /15 of 20 for this week/);
+  assert.match(quiet.booksText({ ...list }), /3 of 20 for this week/);
   assert.deepEqual(quiet.booksNamed('3006 no book, 3010 too', all).map((x) => x.plate), ['3006', '3010']);
 });
 

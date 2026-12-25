@@ -1523,9 +1523,35 @@ export async function investorStart546() {
   console.log(person ? `One-off: investor #${person.id} — share counted from ${START}` : 'One-off: investor start — skipped, data differs');
 }
 
+/**
+ * Вопрос об инвентаризации в рабочей группе — убрать (решение владельца 25.12: 15 машин одним сообщением — слишком много).
+ * Закрываем (без напоминаний) и удаляем сообщение бота у всех. Номер компании после выкатки ещё подключается — пробуем
+ * несколько раз; не вышло — ещё раз при следующем запуске, пока WhatsApp даёт удалить (двое суток)
+ */
+export async function inventoryQuestion550({ remove = null, wait = 30000, tries = 8 } = {}) {
+  const FLAG = 'fix:inventory-question-550';
+  if (db.getSetting(FLAG)) return;
+  const row = db.raw.prepare("SELECT id, state, asked_at, sent_id FROM analyst_questions WHERE key = 'inventory:1'").get();
+  if (row && ['queued', 'asked', 'escalated'].includes(row.state)) db.raw.prepare("UPDATE analyst_questions SET state = 'gone' WHERE id = ?").run(row.id);
+  const done = (text) => { db.setSetting(FLAG, `done ${new Date().toISOString()}: ${text}`); console.log(`One-off: inventory question — ${text}`); };
+  if (!row?.sent_id || Date.now() - Date.parse(row.asked_at) > 2 * 86400000) return done(row ? 'closed' : 'not found');
+  const { wabotDelete, wabotSettings } = await import('./wabot.js');
+  const group = wabotSettings().eventsGroup;
+  if (!group) return done('closed, no work group');
+  for (let i = 0; i < tries; i += 1) {
+    try {
+      await (remove || wabotDelete)(group, row.sent_id);
+      return done('closed, the message is deleted from the group');
+    } catch (err) {
+      if (i === tries - 1) throw err;
+      await new Promise((ok) => setTimeout(ok, wait));
+    }
+  }
+}
+
 const FIXES = [fixRequest47, mergeRequests48to50, presetAvatars, markRequest83Staff, glueRepeats, fixAnalystIssued, closeTestRequest82, fixPlate9534,
   fixBooking4039Parts, fixJolionPeak, rereadMultiBlockReports, adsAgentSource, agentCommission10, markRent198Agent, mergeAgentDuplicates75,
-  fixAgentAdvance5257, markPartners434, linkAgentMarks437, reapplyBookingAnswers440, fixBooking3961Moved, restoreContacts475, fixTwoOrders479, fixOldTwoOrders483, archiveMoneyRequests484, fixSwap486, rereadReports488, forgetBotQuestions489, provenReports494, investorsFromNovember499, delivery1367Euro499, rental3961ToRequest107, reportQuestions514, aiLimit100, booking1788Note519, rent744November525, splitRent276On527, returnFiveRents528, sharedCabinet544, investorStart546];
+  fixAgentAdvance5257, markPartners434, linkAgentMarks437, reapplyBookingAnswers440, fixBooking3961Moved, restoreContacts475, fixTwoOrders479, fixOldTwoOrders483, archiveMoneyRequests484, fixSwap486, rereadReports488, forgetBotQuestions489, provenReports494, investorsFromNovember499, delivery1367Euro499, rental3961ToRequest107, reportQuestions514, aiLimit100, booking1788Note519, rent744November525, splitRent276On527, returnFiveRents528, sharedCabinet544, investorStart546, inventoryQuestion550];
 export const _oneOffFixes = FIXES;
 
 export function startOneOffFixes() {
