@@ -25,6 +25,7 @@ import { sameClientOf } from './analystBookings.js';
 import { wsCompareOn } from './ws/sync.js';
 import { plateKey } from './fleet.js';
 import { todayIso } from './dates.js';
+import { issuedProof } from './analystIssued.js';
 
 const DAY_MS = 86400000;
 const BANGKOK_MS = 7 * 3600000;
@@ -140,7 +141,7 @@ function context(snap, now) {
   return { bookings, rents, common: commonPhones(rents, bookings), cars: new Map((snap?.cars || []).map((c) => [c.vehicleId, c])), ws: wsCompareOn(), now };
 }
 
-/** Одна бронь: закрывать (и почему), спросить или ждать — { c, pk, day, age, paid, ask, close } */
+/** Одна бронь: выдали (внести аренду), закрывать (и почему), спросить или ждать — { c, pk, day, age, paid, ask, close, issue } */
 function judge(c, ctx) {
   const { now } = ctx;
   const v = c.parts[c.parts.length - 1].v;
@@ -148,11 +149,20 @@ function judge(c, ctx) {
   const pk = plateKey(v.plate);
   const day = pickupDay(c, car);
   const age = Math.floor((dayMs(dayOfMs(now)) - dayMs(day)) / DAY_MS);
-  const out = { c, v, car, pk, day, age, paid: 0, ask: false, close: null };
+  const out = { c, v, car, pk, day, age, paid: 0, ask: false, close: null, issue: null };
   // Раньше 12:00 следующего дня решать рано: на выдачу есть весь день
   if (now < dayMs(day) + DAY_MS * 1.5) return out;
   out.paid = bookingPaidThb(c, now);
   const f = evidence(c, { ...ctx, paid: out.paid });
+  // Бронь выдали, только отчёта нет (аренда в Автопрокате, задание забрать) — не закрывать, а внести аренду
+  const p = issuedProof(c, ctx);
+  // Клиент взял другую технику: эту выдали, только если до той (сначала взял эту, потом поменял)
+  if (p && (f?.why !== 'took' || (p.end && ctx.rents.find((r) => r.id === f.other.dealId)?.start >= p.end - DAY_MS))) {
+    // Ещё в аренде и бронь свежая — сначала спросить «выдали?», как раньше
+    if (!p.clash && (p.end || p.src === 'group' || age >= OLD_DAYS)) return { ...out, issue: p };
+    // Дни заняты другой арендой портала — не закрывать и не вносить: решают люди (свежую — спросить)
+    if (p.clash) return { ...out, ask: age < OLD_DAYS && !asked(pk, c.from).busy && now >= dayMs(day) + (STALE_ASK_DAYS + 0.5) * DAY_MS };
+  }
   if (f) { out.close = { ...f, days: age }; return out; }
   const a = asked(pk, c.from);
   const waitDays = out.paid > 0 ? STALE_PAID_DAYS : STALE_CLOSE_DAYS;
@@ -175,8 +185,14 @@ export function staleProposals(snap, now, out, isCombo = () => false) {
   const ctx = context(snap, now);
   for (const c of ctx.bookings) {
     const j = judge(c, ctx);
-    if (!j.close || isCombo(c)) continue;
+    if ((!j.close && !j.issue) || isCombo(c)) continue;
     const last = c.parts[c.parts.length - 1];
+    if (j.issue) {
+      out.push({ key: `issued:${j.pk}:${c.from}:${last.src}:${last.ref}`, rule: 'booking_issued', kind: 'bookans', target: `car:${j.pk}`, confidence: SURE,
+        data: { mode: 'issued', plate: j.v.plate, vehicleId: j.v.id, model: j.car?.model || '', dealId: c.id, from: c.from, to: c.to, prepaid: Math.round(j.paid),
+          no: c.num ? `Б-${String(c.num).padStart(4, '0')}` : null, ...j.issue } });
+      continue;
+    }
     const f = j.close;
     out.push({ key: `stale:${j.pk}:${c.from}:${last.src}:${last.ref}`, rule: 'booking_unissued', kind: 'bookans', target: `car:${j.pk}`, confidence: SURE,
       data: { mode: 'stale', plate: j.v.plate, vehicleId: j.v.id, model: j.car?.model || '', dealId: c.id, from: c.from, to: c.to, why: f.why, days: f.days,
@@ -191,7 +207,7 @@ export function staleQuestions(snap, now = Date.now()) {
   const out = [];
   for (const c of ctx.bookings) {
     const j = judge(c, ctx);
-    if (j.ask && !j.close) out.push({ dealId: c.id, vehicleId: j.v.id, plate: j.v.plate, from: c.from, to: c.to, paid: Math.round(j.paid), client: c.client || null, msgId: lastReport(c) });
+    if (j.ask && !j.close && !j.issue) out.push({ dealId: c.id, vehicleId: j.v.id, plate: j.v.plate, from: c.from, to: c.to, paid: Math.round(j.paid), client: c.client || null, msgId: lastReport(c) });
   }
   return out;
 }

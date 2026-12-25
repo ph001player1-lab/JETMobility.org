@@ -1,7 +1,7 @@
 // «Финансы» → «Сверка аренд»: сколько аренды месяца должны были принести и сколько записано.
 // Нет договора и денег — 🔴 с пометкой «договора нет» и суммой по тарифу; оплачено — 🟢; идёт — 🟠;
 // «Бесплатно» от менеджера ждёт владельца или админа; деньги без машины привязываются к аренде;
-// аренда только в Автопрокате — тоже строка. Данные выдуманные.
+// аренда только в Автопрокате — тоже строка. До 2 декабря оплаты — и из кассы Автопроката (#530). Данные выдуманные.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { Readable } from 'node:stream';
@@ -173,4 +173,61 @@ test('сверка аренды в карточке: пометка «догов
   const r = await recon.rentReconOfDeal(id, NOW);
   assert.equal(r.expected.price, 'no_contract');
   assert.equal(r.expected.thb, 2000);
+});
+
+/* ---- Касса Автопроката ---- */
+const cash = (atMs, plate, purpose, thb, booking = null) => db.raw.prepare(`INSERT INTO fin_cashbook (ts, booking, purpose, plate, income, expense) VALUES (?, ?, ?, ?, ?, ?)`)
+  .run(iso(atMs), booking, purpose, plate, thb > 0 ? thb : 0, thb < 0 ? -thb : 0);
+const clearCash = () => db.raw.exec('DELETE FROM fin_cashbook');
+const cover = () => db.setSetting('cashbook_import', JSON.stringify({ coveredFrom: iso(at('2026-09-01', '00:00')), coveredTo: iso(at('2026-12-01', '23:59')) }));
+
+test('касса Автопроката: оплата — своей аренде, один раз; залог и «Delivery to client» не оплата; возврат вычитается', async () => {
+  const { cashbookPays } = await import('../src/rentCashbook.js');
+  cover();
+  clearCash();
+  const list = [
+    { key: 'one', plate: '8101', start: at('2026-10-01'), end: at('2026-10-05') },
+    { key: 'two', plate: '8101', start: at('2026-10-05', '15:00'), end: at('2026-10-12') },
+    { key: 'three', plate: '8101', start: at('2026-10-20'), end: at('2026-10-25') }
+  ];
+  cash(at('2026-10-01', '10:30'), '8101', 'Оплата за аренду', 4000, 'B1');
+  cash(at('2026-10-05', '15:10'), '8101', 'Внесение залога', 5000, 'B2');
+  cash(at('2026-10-05', '09:00'), '8101', 'Оплата за аренду', 6000, 'B2');
+  cash(at('2026-10-08'), '8101', 'Возврат за аренду', -1000, 'B2');
+  cash(at('2026-10-05', '15:12'), '8101', 'Delivery to client', 500, 'B2');
+  cash(at('2026-10-05', '15:12'), '8101', 'Оплата за доп. услуги', 500, 'B2');
+  cash(at('2026-10-15'), '8101', 'Предоплата за заявку/бронь', 2000);
+  const got = cashbookPays(list);
+  assert.equal(got.get('one').paid, 4000);
+  assert.equal(got.get('two').paid, 5500, 'залог той же брони показал, чья это оплата');
+  assert.equal(got.get('three').paid, 0);
+  assert.deepEqual(got.get('three').prepaid.map((p) => p.thb), [2000], 'предоплата — следующей аренде, отдельно');
+  clearCash();
+});
+
+test('сверка до 2 декабря: чего нет в портале, берём из кассы Автопроката; те же деньги второй раз не считаем', async () => {
+  cover();
+  clearCash();
+  const before = { a: rowOf(await get(), '8101'), b: rowOf(await get(), '8102') };
+  assert.equal(before.a.status, 'none');
+  cash(at('2026-11-03', '11:00'), '8101', 'Оплата за аренду', 1800, 'C1');
+  cash(at('2026-11-10', '11:00'), '8102', 'Оплата за аренду', 3000, 'C2');
+  const a = rowOf(await get(), '8101');
+  assert.deepEqual([a.status, a.received, a.fromWs], ['paid', 1800, 1800]);
+  assert.deepEqual([a.expected.src, a.expected.thb], ['ws', 1800], 'договора нет, заплатили со скидкой — это и есть цена');
+  const b = rowOf(await get(), '8102');
+  assert.deepEqual([b.received, b.fromWs, b.status], [before.b.received, 0, 'paid'], 'эти 3 000 уже есть в кассе портала');
+  clearCash();
+  cash(at('2026-11-03', '11:00'), '8101', 'Оплата за аренду', 500, 'C1');
+  const part = rowOf(await get(), '8101');
+  assert.deepEqual([part.status, part.expected.src], ['part', 'tariff'], 'заплатили намного меньше тарифа — не хватает');
+  clearCash();
+});
+
+test('аренда портала и Автопроката с близким началом — одна строка, даже если вернули раньше', async () => {
+  const g = car('8107');
+  rent(g, at('2026-11-05'), '2026-11-20', at('2026-11-06'));
+  const wsCar = { id: 'w8107', plate: '8107', model: 'Test', status: 'free', segments: [{ kind: 'rent', from: iso(at('2026-11-05', '18:00')), to: iso(at('2026-11-20')) }] };
+  _setWsSnapshot({ updatedAt: iso(NOW), windowFrom: iso(at('2026-11-01')), windowTo: iso(NOW + 30 * 86400000), cars: [wsCar] });
+  assert.deepEqual((await get()).rows.filter((r) => r.plate === '8107').map((r) => r.wsOnly), [false]);
 });

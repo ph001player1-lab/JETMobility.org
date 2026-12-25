@@ -17,6 +17,8 @@
  * Сколько записано: касса портала по этой аренде и её броням (без залогов), отчёты группы
  * самой аренды (сумма минус «осталось заплатить»), предоплата брони, деньги без машины,
  * привязанные к аренде руками.
+ * До 2 декабря оплату вносили в кассу Автопроката: чего нет в портале и группе, берём из неё
+ * (rentCashbook.js) — в строке видно, сколько. Договора нет, а аренда там оплачена — это и есть цена.
  *
  *   🟢 paid — записано не меньше ожидаемого;  🟠 part — меньше, аренда идёт («оплатят при
  *   возврате») или недоплата;  🔴 none — аренда закончилась, денег нет (или есть только в
@@ -44,6 +46,7 @@ import { activeMoves } from './cashMoves.js';
 import { RENT_CATEGORIES } from './payCategories.js';
 import { getWsSnapshot, wsCompareOn } from './ws/sync.js';
 import { historyRentsBetween, rentHistoryState } from './ws/rentHistory.js';
+import { cashbookPays, cashbookSpan } from './rentCashbook.js';
 import { listVehicles } from './fleetStore.js';
 import { bangkokDay as dayOf, digits } from './util.js';
 
@@ -51,6 +54,9 @@ const DAY_MS = 86400000;
 const CACHE_MS = 60 * 1000;
 export const FREE_REASONS = ['partner', 'friend', 'test_drive', 'own', 'other'];
 const LOOSE_KINDS = new Set(['booking', 'issue', 'extension']);
+const SAME_START_MS = 3 * DAY_MS;      // аренда Автопроката и карточка портала начались рядом — одна и та же
+const WS_LAG_MS = 2 * DAY_MS;          // отчёт группы об оплате из кассы Автопроката приходит до двух дней позже
+const WS_PRICE_PART = 0.6;             // заплатили не меньше 60% тарифа — это и есть цена (скидка, срок короче)
 
 let Q = null;
 const q = () => Q || (Q = {
@@ -171,7 +177,7 @@ function statusOf(r) {
   const got = r.received;
   if (r.wsOnly && got <= 0) return 'none';
   if (exp == null) return got > 0 ? 'paid' : r.open ? 'part' : 'none';
-  if (got >= exp - Math.max(100, exp * 0.02)) return 'paid';
+  if (enough(got, exp)) return 'paid';
   if (r.open) return 'part';
   return got > 0 ? 'part' : 'none';
 }
@@ -185,11 +191,71 @@ function tariffOf(pricing, plate, fromDay, toDay) {
   try { return quoteDetail(pricing, plateKey(plate), fromDay, toDay); } catch { return null; }
 }
 
+/** Меньше ожидаемого больше чем на 100 ฿ и 2% — не хватает */
+const enough = (got, exp) => got >= exp - Math.max(100, exp * 0.02);
+
+/** Есть ли в портале карточка этой аренды Автопроката: та же техника, начало рядом (даже если вернули раньше и в другом месяце) */
+function cardOfWs(ctx, plate, from) {
+  if (!ctx.starts) {
+    ctx.starts = new Map();
+    for (const c of rentCardsBetween(0, ctx.now + DAY_MS, ctx.now)) {
+      for (const p of c.parts) {
+        if (p.start == null) continue;
+        const k = plateKey(p.v.plate);
+        if (!ctx.starts.has(k)) ctx.starts.set(k, []);
+        ctx.starts.get(k).push(p.start);
+      }
+    }
+  }
+  return (ctx.starts.get(plateKey(plate)) || []).some((t) => Math.abs(t - from) <= SAME_START_MS);
+}
+
+/** Оплаты кассы Автопроката по всем арендам (карточки портала и аренды только из Автопроката), один раз на расчёт */
+function cashbookOf(ctx) {
+  if (ctx.cashbook) return ctx.cashbook;
+  const span = cashbookSpan();
+  if (!span) return (ctx.cashbook = { span: null, map: new Map() });
+  const to = Math.min(span.to + 60 * DAY_MS, ctx.now);
+  const list = rentCardsBetween(span.from, to, ctx.now)
+    .flatMap((c) => c.parts.filter((p) => p.start != null).map((p) => ({ key: `d${c.id}`, plate: p.v.plate, start: p.start, end: p.end ?? null })));
+  for (const x of wsRentsBetween(span.from, to)) {
+    if (cardOfWs(ctx, x.plate, x.from)) continue;   // та же аренда в портале есть — её деньги у карточки
+    list.push({ key: `ws:${plateKey(x.plate)}:${dayOf(x.from)}`, plate: x.plate, start: x.from, end: x.to > ctx.now ? null : x.to });
+  }
+  return (ctx.cashbook = { span, map: cashbookPays(list, span) });
+}
+
+/**
+ * Чего в портале не хватает, но есть в кассе Автопроката: { thb, days } или null.
+ * known — всё, что портал и группа знают об оплате этой аренды за время кассы: те же деньги второй раз не считаем
+ */
+function fromCashbook(ctx, key, expected, received, known) {
+  if (expected.thb != null && enough(received, expected.thb)) return null;
+  const { span, map } = cashbookOf(ctx);
+  const x = map.get(key);
+  if (!x) return null;
+  const until = span.to + WS_LAG_MS;
+  const before = known.reduce((s, k) => s + (Date.parse(k.at) <= until ? k.thb : 0), 0);
+  let total = x.paid;
+  const days = [...x.days];
+  // Предоплата — если вместе с ней не выходит больше цены (иначе она уже внутри или за другую аренду)
+  for (const p of x.prepaid) if (total + p.thb <= Math.max(expected.thb ?? 0, received) * 1.15) { total += p.thb; days.push(p.at); }
+  const thb = round(total - before);
+  return thb > 0 ? { thb, days } : null;
+}
+
+/** Цена неизвестна или только по тарифу, а в кассе Автопроката аренда оплачена — цена по кассе */
+function expectedWithCashbook(ctx, expected, ws, received, endMs) {
+  if (!ws || !['tariff', 'unknown'].includes(expected.src) || endMs == null || endMs > ctx.cashbook.span.to + DAY_MS) return expected;
+  if (expected.thb != null && received < expected.thb * WS_PRICE_PART) return expected;
+  return { thb: received, src: 'ws', price: expected.price };
+}
+
 /** Строка сверки по карточке аренды */
 function rowOfCard(c, ctx) {
   const f = rentFacts(c, ctx.now, ctx.moneyCache);
   const plates = new Set(c.parts.map((p) => digits(p.v.plate)));
-  const g = f.groupRefs.map((id) => groupMoney(q().msg.get(id), ctx.rates, plates)).filter(Boolean);
+  const g = f.groupRefs.map((id) => q().msg.get(id)).map((row) => { const m = groupMoney(row, ctx.rates, plates); return m && { ...m, at: row.ts }; }).filter(Boolean);
   const charged = g.reduce((s, x) => s + x.charged, 0);
   const fromDay = dayOf(c.start);
   const toDay = c.end != null ? dayOf(c.end) : (c.until && c.until >= fromDay ? c.until : dayOf(ctx.now));
@@ -201,9 +267,11 @@ function rowOfCard(c, ctx) {
     : expectedOf(f, charged, f.contract?.data?.total > 0 || charged > 0 || f.bookingTotal ? null : tariffOf(ctx.pricing, firstPlate, fromDay, toDay));
   // Запись бухгалтера, которую подтверждает отчёт группы, — те же деньги (moneyTwins.js): один раз
   // Запись, которую отнесли к аренде отдельно (linkPay), считается там и только там
-  const sumPortal = (list) => list.filter((x) => x.src === 'portal' && x.category !== 'deposit' && !x.twin?.counted && !ctx.linkOf.has(`m${x.moveId}`)).reduce((s, x) => s + x.thb, 0);
+  const ofPortal = (list) => list.filter((x) => x.src === 'portal' && x.category !== 'deposit' && !x.twin?.counted && !ctx.linkOf.has(`m${x.moveId}`));
+  const sumPortal = (list) => ofPortal(list).reduce((s, x) => s + x.thb, 0);
   const portal = sumPortal(f.items);
-  const bookingGroup = f.bookingItems.filter((x) => x.src === 'group' && x.category !== 'deposit' && x.thb > 0).reduce((s, x) => s + x.thb, 0);
+  const inBooking = f.bookingItems.filter((x) => x.src === 'group' && x.category !== 'deposit' && x.thb > 0);
+  const bookingGroup = inBooking.reduce((s, x) => s + x.thb, 0);
   // Отчёт группы о выдаче — вся сумма аренды без остатка: предоплата брони в ней уже есть, второй раз не считаем
   // (решение 24.12). Но бывает, что в отчёте только остаток («Rent + delivery: 304 usd» после предоплаты) — тогда считаем
   const prepay = bookingGroup + sumPortal(f.bookingItems);
@@ -211,19 +279,22 @@ function rowOfCard(c, ctx) {
   const prepaid = issued && !(expected.thb - charged >= prepay * 0.5) ? 0 : prepay;
   const key = `d${c.id}`;
   const linked = ctx.linkedTo.get(key) || [];
+  const known = round(portal + prepaid + g.reduce((s, x) => s + x.received, 0) + linked.reduce((s, p) => s + p.thb, 0));
+  // До 2 декабря оплату вносили в кассу Автопроката: чего нет в портале и группе — берём оттуда
+  const ws = fromCashbook(ctx, key, expected, known, [...ofPortal(f.items), ...ofPortal(f.bookingItems), ...inBooking, ...g.map((x) => ({ at: x.at, thb: x.received })), ...linked]);
+  const received = known + (ws?.thb || 0);
   // Дни, когда за аренду платили (и предоплата брони раньше выдачи), — в эти дни деньги ищем и у бухгалтера
-  const payDays = [...new Set([...[...f.items, ...f.bookingItems].filter((x) => x.thb > 0 && x.category !== 'deposit').map((x) => x.at), ...linked.map((p) => p.at)]
+  const payDays = [...new Set([...[...f.items, ...f.bookingItems].filter((x) => x.thb > 0 && x.category !== 'deposit').map((x) => x.at), ...linked.map((p) => p.at), ...(ws?.days || [])]
     .map((x) => dayOf(Date.parse(x))))].filter(Boolean).sort();
-  const received = round(portal + prepaid + g.reduce((s, x) => s + x.received, 0) + linked.reduce((s, p) => s + p.thb, 0));
   const r = {
     key, id: c.id, num: c.num, wsOnly: false, vehicleId: f.row.vehicleId, plate: f.row.plate, model: f.row.model,
     client: f.row.client?.name || '', from: f.row.start, to: f.row.end, until: c.until || null, fromDay, toDay,
     open: Boolean(c.open), state: c.state, contract: f.contract ? { id: f.contract.id, number: f.contract.number, fromGroup: f.contract.data?.source === 'group' && !f.contract.issued } : null,
     // Замена в той же аренде: какая машина в какие дни (сверка со строками бухгалтера)
     cars: c.parts.map((p) => ({ plate: p.v.plate, fromDay: dayOf(p.start), toDay: p.end != null ? dayOf(p.end) : toDay })),
-    expected, received, charged, payDays, links: linked.map((p) => p.key), free: freeView(ctx.frees.get(key))
+    expected: expectedWithCashbook(ctx, expected, ws, received, c.end), received, fromWs: ws?.thb || 0, charged, payDays, links: linked.map((p) => p.key), free: freeView(ctx.frees.get(key))
   };
-  r.diff = expected.thb == null ? null : received - expected.thb;
+  r.diff = r.expected.thb == null ? null : received - r.expected.thb;
   r.status = statusOf(r);
   return r;
 }
@@ -270,16 +341,20 @@ function wsOnlyRows(fromMs, toMs, cardsByVehicle, ctx) {
     const b = seg.to;
     if (!v || a > ctx.now) continue;
     const portal = (cardsByVehicle.get(v.id) || []).some((c) => c.start < b && (c.end ?? ctx.now) > a);
-    if (portal) continue;
+    if (portal || cardOfWs(ctx, v.plate, a)) continue;
     const fromDay = dayOf(a);
     const toDay = dayOf(Math.max(a, b - 1));
     const key = `ws:${plateKey(v.plate)}:${fromDay}`;
     const linked = ctx.linkedTo.get(key) || [];
+    const known = round(linked.reduce((s, p) => s + p.thb, 0));
+    const tariff = expectedOf({}, 0, tariffOf(ctx.pricing, v.plate, fromDay, toDay));
+    const ws = fromCashbook(ctx, key, tariff, known, linked);
+    const received = known + (ws?.thb || 0);
     const r = {
       key, id: null, num: null, wsOnly: true, vehicleId: v.id, plate: v.plate, model: v.clientModel || `${v.brand} ${v.model}`.trim(),
       client: '', from: iso(a), to: b <= ctx.now ? iso(b) : null, until: toDay, fromDay, toDay, open: b > ctx.now, state: b > ctx.now ? 'active' : 'closed',
-      contract: null, expected: expectedOf({}, 0, tariffOf(ctx.pricing, v.plate, fromDay, toDay)),
-      received: round(linked.reduce((s, p) => s + p.thb, 0)), links: linked.map((p) => p.key), free: freeView(ctx.frees.get(key))
+      contract: null, expected: expectedWithCashbook(ctx, tariff, ws, received, b),
+      received, fromWs: ws?.thb || 0, links: linked.map((p) => p.key), free: freeView(ctx.frees.get(key))
     };
     r.diff = r.expected.thb == null ? null : r.received - r.expected.thb;
     r.status = statusOf(r);
@@ -292,7 +367,8 @@ function wsOnlyRows(fromMs, toMs, cardsByVehicle, ctx) {
 function moneySince() {
   const a = db.raw.prepare('SELECT MIN(at) AS t FROM cash_moves WHERE deleted_at IS NULL').get()?.t || null;
   const b = db.raw.prepare('SELECT MIN(ts) AS t FROM wa_messages').get()?.t || null;
-  const list = [a, b].filter(Boolean).map((x) => Date.parse(x)).filter(Number.isFinite);
+  // И касса Автопроката: до 2 декабря оплаты берём из неё
+  const list = [a, b].filter(Boolean).map((x) => Date.parse(x)).concat(cashbookSpan()?.from ?? NaN).filter(Number.isFinite);
   return list.length ? dayOf(Math.min(...list)) : null;
 }
 

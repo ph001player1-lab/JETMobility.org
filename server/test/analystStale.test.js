@@ -1,6 +1,7 @@
 // 🔎 Аналитик сам закрывает брони, которые так и не выдали (решение владельца 25.12): сначала факты (клиент взял
 // другую технику, её выдали другому, отметили свободной), потом один вопрос на второй день без напоминаний, нет
-// ответа до конца третьего дня — «не выдана». С предоплатой — до конца седьмого, вопрос с @. Данные выдуманные
+// ответа до конца третьего дня — «не выдана». С предоплатой — до конца седьмого, вопрос с @. Аренда есть в Автопрокате
+// или технику у клиента забирали — бронь выдана: вносит аренду (#529). Данные выдуманные
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
@@ -178,15 +179,92 @@ test('«will pay in cash» — деньги обещаны, а не получе
   assert.equal(paid(w), 1000);
 });
 
-test('Автопрокат показывает технику в аренде — по сроку не закрывает: спрашивает', async () => {
+const ws = (cars = []) => _setWsSnapshot({ updatedAt: iso(NOON), windowFrom: iso(NOON - 20 * DAY), windowTo: iso(NOON + 60 * DAY), cars });
+const wsRent = (plate, from, to) => ({ id: Number(plate), plate, model: 'Test', status: 'free', segments: [{ kind: 'rent', from: iso(from), to: iso(to) }] });
+const issued = (plate) => db.raw.prepare("SELECT * FROM analyst_actions WHERE rule = 'booking_issued' AND target = ? ORDER BY id DESC").get(`car:${plate}`);
+const cardsOf = (v, now = NOON + 60e3) => { refresh(); return dealsOfVehicle(v.id, { now }).cards; };
+const rentsOf = (v, now) => cardsOf(v, now).filter((c) => c.kind === 'rent' && c.state !== 'cancelled').map((c) => [c.state, c.span.from.slice(0, 10), c.span.to.slice(0, 10)]);
+
+test('отчёта о выдаче нет, а в Автопрокате аренда с дня брони — бронь не закрывает, а вносит аренду; «↩ Отменить» убирает её', async () => {
   reset();
-  car('8151');
-  book('8151', day(-5), day(8), 'Test Ws +66 80 002 8151');
-  _setWsSnapshot({ updatedAt: iso(NOON), windowFrom: iso(NOON - 20 * DAY), windowTo: iso(NOON + 60 * DAY),
-    cars: [{ id: 1, plate: '8151', model: 'Test', status: 'rent', segments: [{ kind: 'rent', from: iso(NOON - 5 * DAY), to: iso(NOON + 8 * DAY) }] }] });
+  const v = car('8151'); const w = car('8152');
+  book('8151', day(-5), day(-1), 'Test Ws +66 80 002 8151');
+  book('8152', day(-3), day(8), 'Test Ws Open +66 80 002 8152');
+  ws([wsRent('8151', NOON - 5 * DAY + 2 * HOUR, NOON - 2 * DAY), wsRent('8152', NOON - 3 * DAY + 2 * HOUR, NOON + 8 * DAY)]);
   await tick(NOON + 60e3);
-  assert.equal(act('8151'), undefined);
-  _setWsSnapshot({ updatedAt: iso(NOON), windowFrom: iso(NOON - 20 * DAY), windowTo: iso(NOON + 60 * DAY), cars: [] });
+  assert.equal(act('8151'), undefined, 'не закрыл как «не выдана»');
+  const a = issued('8151');
+  assert.equal(a.state, 'applied');
+  assert.equal(dataOf(a).src, 'ws');
+  assert.deepEqual(rentsOf(v), [['closed', day(-5), day(-2)]], 'дни — как в Автопрокате');
+  assert.equal(cardsOf(v).find((c) => c.kind === 'booking').state, 'issued');
+  assert.equal(statusHistories().get('8151').rents.at(-1).client?.phone?.replace(/\D/g, ''), '66800028151', 'клиент — из брони');
+  assert.equal(asksOf('8151').length, 0, 'и не спрашивает');
+  assert.deepEqual([issued('8152'), act('8152')], [undefined, undefined], 'аренда ещё идёт, бронь свежая — сам не решает');
+  assert.deepEqual(rentsOf(w), []);
+  const asked = db.raw.prepare("SELECT state FROM analyst_questions WHERE key LIKE 'notissued:8152:%'").all();
+  assert.equal(asked.length, 1, 'спрашивает «выдали?»');
+  const n1 = db.raw.prepare('SELECT count(*) n FROM vehicle_events').get().n;
+  await tick(NOON + HOUR);
+  assert.equal(db.raw.prepare('SELECT count(*) n FROM vehicle_events').get().n, n1, 'второй раз не вносит');
+  await an.undoAction(a.id, boss);
+  assert.deepEqual(rentsOf(v), []);
+  await tick(NOON + 2 * HOUR);
+  assert.deepEqual(rentsOf(v), [], 'отменили — сам больше не вносит');
+  assert.equal(act('8151'), undefined, 'и сам не закрывает');
+  ws();
+});
+
+test('возврат от клиента брони без отчёта о выдаче — значит, техника у него была: аренда до дня возврата', async () => {
+  reset();
+  const v = car('8153'); const other = car('8154');
+  book('8153', day(-6), day(-2), 'Test Return +66 80 002 8153');
+  report('return', '8153', { contact: 'Test Return +66 80 002 8153' }, NOON - 2 * DAY);
+  book('8154', day(-6), day(-2), 'Test Mine +66 80 002 8154');
+  report('return', '8154', { contact: 'Test Stranger +66 80 002 9154' }, NOON - 2 * DAY);
+  await tick(NOON + 60e3);
+  assert.equal(dataOf(issued('8153')).src, 'group');
+  assert.deepEqual(rentsOf(v).map((r) => [r[0], r[2]]), [['closed', day(-2)]]);
+  assert.equal(cardsOf(v).find((c) => c.kind === 'booking').state, 'issued');
+  assert.equal(issued('8154'), undefined, 'вернул другой клиент — это не выдача по брони');
+  assert.deepEqual(rentsOf(other), []);
+});
+
+test('внесённая аренда задела бы другую — сам не вносит и не закрывает', async () => {
+  reset();
+  const v = car('8155');
+  book('8155', day(-8), day(-4), 'Test Clash +66 80 002 8155');
+  report('issue', '8155', { from: day(-6), to: day(6), contact: 'Test Now +66 80 002 9155' }, NOON - 6 * DAY);
+  ws([wsRent('8155', NOON - 8 * DAY + 2 * HOUR, NOON - 4 * DAY)]);
+  const before = rentsOf(v);
+  await tick(NOON + 60e3);
+  assert.equal(issued('8155'), undefined);
+  assert.equal(act('8155'), undefined);
+  assert.deepEqual(rentsOf(v), before, 'текущая аренда не тронута');
+  // Прошлый клиент вернул технику уже после дня брони — у него она и была, даже если в Автопрокате аренда с этого дня
+  const w = car('8158');
+  report('issue', '8158', { from: day(-15), to: day(-6), contact: 'Test Earlier +66 80 002 9158' }, NOON - 15 * DAY);
+  report('return', '8158', { contact: 'Test Earlier +66 80 002 9158' }, NOON - 2 * DAY);
+  book('8158', day(-5), day(-1), 'Test Next +66 80 002 8158');
+  ws([wsRent('8158', NOON - 5 * DAY + 2 * HOUR, NOON - 2 * DAY)]);
+  const was = rentsOf(w);
+  await tick(NOON + HOUR);
+  assert.deepEqual([issued('8158'), act('8158')], [undefined, undefined]);
+  assert.deepEqual(rentsOf(w), was);
+  ws();
+});
+
+test('на дни брони клиент взял другую технику, а эта потом у другого клиента в Автопрокате — бронь закрывает', async () => {
+  reset();
+  const v = car('8156'); car('8157');
+  book('8156', day(-5), day(4), 'Test Swap +66 80 002 8156');
+  report('issue', '8157', { from: day(-5), to: day(4), contact: 'Test Swap +66 80 002 8156' }, NOON - 5 * DAY);
+  ws([wsRent('8156', NOON - 5 * DAY + 2 * HOUR, NOON + 4 * DAY)]);
+  await tick(NOON + 60e3);
+  assert.equal(issued('8156'), undefined);
+  assert.equal(dataOf(act('8156')).why, 'took');
+  assert.equal(booking(v).state, 'cancelled');
+  ws();
 });
 
 test('старая бронь (больше двух недель) закрывается без вопроса', async () => {

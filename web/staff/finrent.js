@@ -14,7 +14,7 @@
     none: ['🔴', 'Аренда была, денег нет'], part: ['🟠', 'Частично или оплатят при возврате'], paid: ['🟢', 'Оплачено'], free: ['⚪', 'Бесплатно']
   };
   const SRC = {
-    contract: 'по договору', contract_free: 'бесплатно по договору (скидка)', group: 'по отчёту в группе', booking: 'по сумме брони', tariff: 'по тарифу', past: 'по прошлой аренде (внесено вручную)', past_free: 'бесплатно (прошлая аренда)', unknown: 'цена неизвестна'
+    contract: 'по договору', contract_free: 'бесплатно по договору (скидка)', group: 'по отчёту в группе', booking: 'по сумме брони', tariff: 'по тарифу', ws: 'по кассе Автопроката', past: 'по прошлой аренде (внесено вручную)', past_free: 'бесплатно (прошлая аренда)', unknown: 'цена неизвестна'
   };
   const PRICE = { no_contract: 'договора нет', no_price: 'в договоре нет цены' };
   const REASON = { partner: 'Партнёр', friend: 'Друг, знакомый', test_drive: 'Тест-драйв', own: 'Своя поездка', other: 'Другое' };
@@ -123,7 +123,7 @@
             <div class="muted jr-small">${esc(dates)}${r.client ? ` · ${esc(r.client)}` : ''}${r.contract ? ` · ${esc(tr('договор'))} ${esc(r.contract.number)}` : ''}</div></div></div>
         <div class="fr-row__money">
           <div><span class="muted jr-small">${esc(tr('Должны были'))}</span><div>${expectedHtml(r)}</div></div>
-          <div><span class="muted jr-small">${esc(tr('Записано'))}</span><div>${esc(baht(r.received))}${r.links?.length ? ` <span class="muted jr-small">(${esc(tr('с привязанными'))})</span>` : ''}</div></div>
+          <div><span class="muted jr-small">${esc(tr('Записано'))}</span><div>${esc(baht(r.received))}${r.links?.length ? ` <span class="muted jr-small">(${esc(tr('с привязанными'))})</span>` : ''}${r.fromWs ? `<div class="muted jr-small">${esc(tr('из кассы Автопроката'))}${r.fromWs < r.received ? `: ${esc(baht(r.fromWs))}` : ''}</div>` : ''}</div></div>
           <div><span class="muted jr-small">${esc(tr('Разница'))}</span><div>${diff || '—'}</div></div>
         </div>
         <div class="fr-row__label jr-small">${esc(tr(r.wsOnly && r.status === 'none' ? 'Есть только в Автопрокате: в портале нет ни аренды, ни денег' : label))}</div>
@@ -171,7 +171,7 @@
         const list = d.rows.filter(shown);
         const visible = st.more ? list : list.slice(0, PAGE);
         const early = d.moneySince && d.from && bkk(Date.parse(d.from)) < d.moneySince
-          ? `<p class="md-status is-error" role="status">${esc(tr('Деньги в портале записываются с {day}. В аренды раньше этого дня портал денег не видит — сверяйте их с кассой Автопроката.', { day: day(d.moneySince) }))}</p>` : '';
+          ? `<p class="md-status is-error" role="status">${esc(tr('Портал знает деньги с {day}. Оплату аренд раньше этого дня сверить не с чем.', { day: day(d.moneySince) }))}</p>` : '';
         body += `${early}<div class="stats fin-tiles">${tile('Аренд в месяце', fmtNum.format(t.rentals))}${tile('Должны были', baht(t.expected))}${tile('Записано', baht(t.received))}${tile('Не хватает', baht(t.missing), t.missing ? 'bad' : '')}</div>
           <div class="chips fr-filters">${filters}</div>
           ${st.msg ? `<p class="md-status is-${st.msg.kind === 'error' ? 'error' : 'ok'}" role="status">${esc(st.msg.text)}</p>` : ''}

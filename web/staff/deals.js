@@ -551,7 +551,7 @@
 
     /* ------------------------------------------- Сверка аренды и «Бесплатно» */
 
-    const R_SRC = { contract: 'по договору', contract_free: 'бесплатно по договору (скидка)', group: 'по отчёту в группе', booking: 'по сумме брони', tariff: 'по тарифу', past: 'по прошлой аренде (внесено вручную)', past_free: 'бесплатно (прошлая аренда)', unknown: 'цена неизвестна' };
+    const R_SRC = { contract: 'по договору', contract_free: 'бесплатно по договору (скидка)', group: 'по отчёту в группе', booking: 'по сумме брони', tariff: 'по тарифу', ws: 'по кассе Автопроката', past: 'по прошлой аренде (внесено вручную)', past_free: 'бесплатно (прошлая аренда)', unknown: 'цена неизвестна' };
     const R_PRICE = { no_contract: 'договора нет', no_price: 'в договоре нет цены' };
     const R_REASON = { partner: 'Партнёр', friend: 'Друг, знакомый', test_drive: 'Тест-драйв', own: 'Своя поездка', other: 'Другое' };
     const R_STATUS = { none: '🔴 Аренда была, денег нет', part: '🟠 Частично или оплатят при возврате', paid: '🟢 Оплачено', free: '⚪ Бесплатно' };
@@ -567,7 +567,7 @@
       if (e.thb != null && r.received != null) {
         const tariff = e.src === 'tariff' && e.days ? ` (${tr('{n} дн. × {p}', { n: e.days, p: money(e.perDay) })})` : '';
         out.push(`<div>${esc(tr('Должны были'))}: <b>${esc(money(e.thb))}</b> <span class="muted jr-small">${esc(tr(R_SRC[e.src] || e.src))}${esc(tariff)}</span>
-          · ${esc(tr('записано'))}: <b>${esc(money(r.received))}</b></div>`);
+          · ${esc(tr('записано'))}: <b>${esc(money(r.received))}</b>${r.fromWs ? ` <span class="muted jr-small">${esc(tr('из кассы Автопроката'))}${r.fromWs < r.received ? `: ${esc(money(r.fromWs))}` : ''}</span>` : ''}</div>`);
         if (r.status) out.push(`<div class="jr-small">${esc(tr(R_STATUS[r.status]))}</div>`);
       }
       if (f) {

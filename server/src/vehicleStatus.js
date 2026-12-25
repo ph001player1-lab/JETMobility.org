@@ -193,7 +193,8 @@ function histories() {
     // Та же аренда с пересадкой на эту машину: её бронь — часть брони первой машины (deals.js)
     const block = (f.blocks || []).find((b) => b.plate === String(r.plate));
     Object.assign(f, datesFor(f, r.plate));
-    const fix = fixes.get(`group:${r.id}`);
+    // Исправление — на весь отчёт или только на одну его машину (group:<id>:<номер>); есть оба — верно последнее
+    const fix = [fixes.get(`group:${r.id}`), fixes.get(`group:${r.id}:${keyOf(r.plate)}`)].filter(Boolean).sort((a, b) => b.at.localeCompare(a.at))[0];
     const contact = fix && (fix.client_name || fix.client_phone) ? { name: fix.client_name || '', phone: fix.client_phone || '' } : contactOf(f.contact);
     // Второй заказ в отчёте о выдаче: эту машину выдадут позже — пока это бронь на её дни, а не аренда
     const later = r.role === 'later';
@@ -307,6 +308,17 @@ function histories() {
     st.last = { kind: it.kind, at: new Date(it.ts).toISOString(), src: it.src, by: it.by || null, ref: it.ref };
     st.log.push(st.last);
     if (st.log.length > 8) st.log.shift();
+  }
+  // Прошлой арендой внесли ту, которой не хватало: бронь этого клиента (или без контакта), которая начиналась
+  // в тот же день (±1), — выдана
+  for (const st of byPlate.values()) {
+    for (const r of st.rents) {
+      if (!r.past || !st.bookings.length) continue;
+      const done = st.bookings.filter((b) => Math.abs(dayStart(b.from) - dayStart(dayOf(r.start))) <= DAY_MS
+        && !otherClient(b, { client: r.client, from: dayOf(r.start), to: r.until }));
+      for (const b of done) { b.issued = { ts: r.start, src: 'portal', ref: r.ref }; r.bookings.push(b); }
+      if (done.length) st.bookings = st.bookings.filter((b) => !done.includes(b));
+    }
   }
   return byPlate;
 }
@@ -675,7 +687,7 @@ function planOf(h, bookings, u, wsSegs, now, wsRightAt = null) {
 /** Событие — исправление из карточки (возврат задним числом): отмечаем, когда его сделали */
 export const markEventCorrection = (id) => { q.markFix.run(new Date().toISOString(), Number(id)); invalidateStatuses(); };
 
-/** Исправить бронь или аренду из отчёта группы: даты и клиент (поверх отчёта, отчёт не меняется) */
+/** Исправить бронь или аренду из отчёта группы: даты и клиент (поверх отчёта, отчёт не меняется). ref — group:<id> или group:<id>:<номер> */
 export function setStatusFix(ref, input, staff) {
   const clean = (v, max) => String(v ?? '').replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, max) || null;
   const from = isIso(input.from) ? input.from : null;

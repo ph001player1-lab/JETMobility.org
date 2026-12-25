@@ -25,6 +25,7 @@
  *                        уверенность — от ИИ; 4 раза в день, сообщения за 2 дня (analystObserver.js).
  *  - obs_text          — то же, но новая запись прямо написана в отчёте («Delivery: 900 thb»): 97 (reportProof.js);
  *  - booking_unissued  — бронь так и не выдали: закрывает сам, 95 (analystStale.js, решение 25.12);
+ *  - booking_issued    — выдали, а отчёта нет (аренда в Автопрокате, задание забрать): вносит аренду, 95 (analystIssued.js);
  *  - money_return / rent_stale — аренда закончилась, а возврата нет: вернули залог — 92, просрочка больше
  *                        двух недель и в Автопрокате свободна — 92 (analystStatus.js, решение 25.12);
  * Учится: по каждому правилу считает сделано / отменено / подтвердилось / не подтвердилось.
@@ -59,6 +60,7 @@ import { STATUS_RULES, statusRuleProposals, statusOptions, statusView, optionOf,
 import { isBookingMode, undoBooking } from './analystBookings.js';
 import { oldMatter } from './analystQuiet.js';
 import { staleProposals, staleOpen, closeStale, issuedAfterClose } from './analystStale.js';
+import { issueStale, undoIssued, issuedUndone } from './analystIssued.js';
 import { repairCostOpen } from './repairCosts.js';
 import { MONEY_RULES, MONEY_KINDS, FIN_KINDS, isAccountant, mayAnswerKind, moneyProposals, moneyStillValid, moneyApply, moneyUndo, MONEY_ANSWERS, moneyDecide, moneyVerdict, moneyWhat } from './analystMoney.js';
 import { DOC_RULES, docProposals, renewalValid, writeDoc, undoDoc } from './analystDocs.js';
@@ -125,11 +127,13 @@ export const RULES = {
   ws_import: 95,
   // Бронь отменена или перенесена по ответу сотрудника на вопрос Аналитика (analystBookingAnswer.js)
   book_answer: 95,
-  booking_unissued: 95
+  booking_unissued: 95,
+  // Бронь выдали без отчёта: аренда в Автопрокате или задание забрать технику (analystIssued.js)
+  booking_issued: 95
 };
 const TASK_OF_RULE = (rule) => (rule.startsWith('link_') || rule === 'merge_rent' || rule === 'agent_detect' ? 'links'
   : rule in MONEY_RULES || rule === 'cash_msg' ? 'money'
-    : rule.endsWith('_over_ws') || rule in STATUS_RULES || rule in OBS_RULES || rule in ACT_RULES || rule in DATE_RULES || rule === 'ws_import' || rule === 'book_answer' || rule === 'booking_unissued' ? 'status' : 'fields');
+    : rule.endsWith('_over_ws') || rule in STATUS_RULES || rule in OBS_RULES || rule in ACT_RULES || rule in DATE_RULES || rule === 'ws_import' || rule === 'book_answer' || rule === 'booking_unissued' || rule === 'booking_issued' ? 'status' : 'fields');
 
 // Пустые поля карточки, которые показываем в «Чего не хватает» (часть Аналитик заполняет сам)
 export const MISSING_FIELDS = ['vin', 'mileage', 'year', 'color', 'taxUntil', 'cascoUntil', 'serviceDate'];
@@ -492,7 +496,7 @@ function stillValid(p, snap) {
     return p.data.field === 'mileage' ? v.mileage === null || v.mileage === undefined : !v[p.data.field];
   }
   // Невыданная бронь: ещё открыта (не выдана, не отменена)
-  if (p.kind === 'bookans') return p.data.mode === 'stale' && staleOpen(p.data);
+  if (p.kind === 'bookans') return ['stale', 'issued'].includes(p.data.mode) && staleOpen(p.data);
   if (p.kind === 'fleet') return fleetStillValid(p.data);
   if (p.kind === 'obs') return obsStillValid(p.data);
   if (p.kind === 'act') return actStillValid(p.data, snap);
@@ -512,7 +516,8 @@ async function apply(p, snap) {
   const d = p.data;
   if (MONEY_KINDS.has(p.kind)) return moneyApply(p, BY);
   // Бронь так и не выдали — «отменена: не выдана», техника свободна, деньги как есть (analystStale.js)
-  if (p.kind === 'bookans') return closeStale(d, BY);
+  // (выдали, а отчёта нет — внести аренду, analystIssued.js)
+  if (p.kind === 'bookans') return d.mode === 'issued' ? issueStale(d, BY) : closeStale(d, BY);
   // Запись Наблюдателя: исправить (что было — в data.before для «Отменить»)
   if (p.kind === 'obs') return obsApply(d, BY);
   // Ремонт, сервисная книжка, поломка, доставка, агент — analystActs.js (деньги сам никогда не вносит)
@@ -692,6 +697,7 @@ export function undoAction(id, staff) {
   if (a.kind === 'wsimport') return import('./wsImport.js').then((m) => m.undoImport(d.importId, staff, true)).then(finish);
   // Бронь, отменённая или перенесённая по ответу в группе или портале — снова как была
   if (a.kind === 'bookans') {
+    if (d.mode === 'issued') { undoIssued(d, staff); return finish(); }
     return import('./analystBookingAnswer.js')
       .then((m) => (d.mode === 'move' ? m.undoMoveByAnswer(d.undo, staff) : m.undoCancelByAnswer(d.undo, staff)))
       .then(finish);
@@ -1052,7 +1058,8 @@ export async function recheckAnalyst(now = Date.now()) {
       try { verdict = await actVerdict(a, d, now); } catch (err) { console.error(`Analyst recheck #${a.id}:`, err.message); continue; }
     } else if (a.kind === 'bookans') {
       // Отменил или перенёс по ответу человека: неделя без «↩ Отменить» — подтвердилось
-      if (age > FIELD_OK_MS) verdict = 'ok';
+      if (d.mode === 'issued' && issuedUndone(d)) verdict = 'wrong';
+      else if (age > FIELD_OK_MS) verdict = 'ok';
     }
     if (!verdict) continue;
     q.verdict.run(verdict, nowIso(), a.id);

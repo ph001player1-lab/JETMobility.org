@@ -2736,7 +2736,6 @@ window.STAFF_TR.en = {
   "Есть только в Автопрокате: в портале нет ни аренды, ни денег": "Only in Avtoprokat: the portal has neither the rental nor money",
   "Другой месяц": "Another month",
   "Другой месяц…": "Another month…",
-  "Деньги в портале записываются с {day}. В аренды раньше этого дня портал денег не видит — сверяйте их с кассой Автопроката.": "The portal records money since {day}. For rentals before that day the portal sees no money — check them against the Avtoprokat cash book.",
   "Аренды только в Автопрокате видны за последний год: портал забирает их у Автопроката раз в сутки, ночью (последние 20 дней — каждые 10 минут). Сумма по тарифу — по «Прайсу» на даты аренды.": "Rentals that are only in Avtoprokat are shown for the last year: the portal fetches them from Avtoprokat once a day at night (the last 20 days — every 10 minutes). Tariff amounts come from «Prices» for the rental dates.",
   "Год из Автопроката обновлён {when}.": "The year from Avtoprokat was updated {when}.",
   "Аренда была, денег нет": "Rented, no money",
@@ -3606,5 +3605,8 @@ window.STAFF_TR.en = {
   "За прошлые месяцы": "For previous months",
   "Машины инвесторов — отдельно: {n}, оценка {sum}. В сумму не входят.": "Investors' vehicles are separate: {n}, valued at {sum}. Not included in the total.",
   "машина инвестора, в сумму не входит": "investor's vehicle, not in the total",
-  "Выплата инвестору — непонятно кому": "Payout to an investor: unclear to whom"
+  "Выплата инвестору — непонятно кому": "Payout to an investor: unclear to whom",
+  "по кассе Автопроката": "by the Avtoprokat cash desk",
+  "из кассы Автопроката": "from the Avtoprokat cash desk",
+  "Портал знает деньги с {day}. Оплату аренд раньше этого дня сверить не с чем.": "The portal has money records since {day}. Rental payments before that day have nothing to be checked against."
 };

@@ -25,7 +25,7 @@ import { forgetBotQuestions, glueOldRepeats, reparseBlocks, restoreContacts, set
 import { parseMessage } from './journal/parse.js';
 import { digits } from './util.js';
 import fs from 'node:fs';
-import { invalidateStatuses, statusHistories, closeHiddenRent, clearStatusFix, setStatusFix, addStatusEvent } from './vehicleStatus.js';
+import { invalidateStatuses, statusHistories, closeHiddenRent, clearStatusFix, setStatusFix, addStatusEvent, addPastRent } from './vehicleStatus.js';
 import { checkoutTime } from './rentRules.js';
 import { getVehicle, listVehicles } from './fleetStore.js';
 import { changePlate } from './plateAlias.js';
@@ -1393,9 +1393,65 @@ export async function splitRent276On527() {
   console.log(`One-off: rents of 276 — ${note}`);
 }
 
+/**
+ * Разово (решение владельца 25.12, #528): пять броней Аналитик закрыл как «не выданы», а в Автопрокате на эти дни стоят
+ * аренды. Закрытие снимаем и вносим аренды — часы из отчётов группы, концы — по Автопрокату и заданиям забрать технику:
+ *  3961 — 21.10–03.11;  4039 — 29.10–05.11 (прошлую аренду забрали 21.10);  744 — 31.10–07.11 (прошлую забрали 31.10);
+ *  1198 — 20–22.11, клиент поменял мотоцикл на 5813;  1338 — 05–14.11, а следующая его аренда — с 15.11 (её открыл отчёт
+ *  о продлении сразу двух мотоциклов от 08.11 — дату правим только у 1338). Клиент — из брони. Деньги не трогаем.
+ * Закрытие уже отменили или аренду внесли в карточке — эту технику пропускаем
+ */
+const RENTS_528 = [
+  { plate: '3961', key: 'stale:3961:2026-10-21:group:x:801877675f652d07a7959a08', at: '2026-10-21T13:30', to: '2026-11-03', end: '2026-11-03T16:00' },
+  { plate: '4039', key: 'stale:4039:2026-10-29:group:x:5c0734c87844c41b9780b1dd', prev: '2026-10-21T19:00', at: '2026-10-29T15:00', to: '2026-11-05', end: '2026-11-05T11:30' },
+  { plate: '744', key: 'stale:744:2026-10-31:group:x:7b14a4c9cd92e8da4ccd52b5', prev: '2026-10-31T12:00', at: '2026-10-31T16:30', to: '2026-11-07' },
+  { plate: '1198', key: 'stale:1198:2026-11-20:group:x:dd4860978d6efda2fab2439c', at: '2026-11-20T17:30', to: '2026-11-29' },
+  { plate: '1338', key: 'stale:1338:2026-11-05:group:x:4bc5cc8062361532ee7fb9f1', past: { from: '2026-11-05', to: '2026-11-14', price: 14000 }, at: '2026-11-05T12:00',
+    fix: { ref: 'group:x:d69627cc510e1ebc09921e7a:1338', from: '2026-11-15', to: '2027-01-07' } }
+];
+
+export async function returnFiveRents528() {
+  const FLAG = 'fix:five-rents-528';
+  if (db.getSetting(FLAG)) return;
+  const { reopenStale } = await import('./analyst.js');
+  const deals = await import('./deals.js');
+  const ms = (x) => Date.parse(`${x}:00+07:00`);
+  const done = [];
+  const left = [];
+  for (const x of RENTS_528) {
+    const a = db.raw.prepare("SELECT * FROM analyst_actions WHERE kind = 'bookans' AND state = 'applied' AND key = ?").get(x.key);
+    const h = statusHistories().get(x.plate);
+    const has = [...(h?.rents || []), ...(h?.rent ? [h.rent] : [])].some((r) => r.src === 'portal' && Math.abs(r.start - ms(x.at)) < 86400000);
+    const data = a ? JSON.parse(a.data) : null;
+    if (!a || has || !(await reopenStale(a, data, 'в Автопрокате на эти дни аренда (исправление 25.12)'))) { left.push(x.plate); continue; }
+    invalidateStatuses();
+    deals.invalidateDeals();
+    const client = deals.dealById(data.dealId)?.client || {};
+    const car = { plate: x.plate };
+    const note = 'По брони, отчёта о выдаче не было: аренда есть в Автопрокате (исправление)';
+    if (x.fix) setStatusFix(x.fix.ref, { from: x.fix.from, to: x.fix.to }, FIXER);
+    if (x.past) addPastRent(car, { ...x.past, clientName: client.name, clientPhone: client.phone, note }, FIXER);
+    else {
+      if (x.prev) closeHiddenRent(car, FIXER, ms(x.prev), 'Технику у прошлого клиента забрали, отчёта о возврате не было (исправление)');
+      addStatusEvent(car, { kind: 'rent', to: x.to, clientName: client.name, clientPhone: client.phone, note }, FIXER, ms(x.at));
+      if (x.end) closeHiddenRent(car, FIXER, ms(x.end), 'Аренда закончилась по Автопрокату, отчёта о возврате не было (исправление)');
+    }
+    done.push(x.plate);
+  }
+  if (done.length) {
+    deals.invalidateDeals();
+    (await import('./fleet.js')).invalidateFleet();
+    (await import('./rentRecon.js')).invalidateRentRecon();
+    (await import('./dashboard.js')).resetProblemsCache();
+  }
+  const text = `returned ${done.join(', ') || '—'}, left ${left.join(', ') || '—'}`;
+  db.setSetting(FLAG, `done ${new Date().toISOString()}: ${text}`);
+  console.log(`One-off: five rents closed as not issued — ${text}`);
+}
+
 const FIXES = [fixRequest47, mergeRequests48to50, presetAvatars, markRequest83Staff, glueRepeats, fixAnalystIssued, closeTestRequest82, fixPlate9534,
   fixBooking4039Parts, fixJolionPeak, rereadMultiBlockReports, adsAgentSource, agentCommission10, markRent198Agent, mergeAgentDuplicates75,
-  fixAgentAdvance5257, markPartners434, linkAgentMarks437, reapplyBookingAnswers440, fixBooking3961Moved, restoreContacts475, fixTwoOrders479, fixOldTwoOrders483, archiveMoneyRequests484, fixSwap486, rereadReports488, forgetBotQuestions489, provenReports494, investorsFromNovember499, delivery1367Euro499, rental3961ToRequest107, reportQuestions514, aiLimit100, booking1788Note519, rent744November525, splitRent276On527];
+  fixAgentAdvance5257, markPartners434, linkAgentMarks437, reapplyBookingAnswers440, fixBooking3961Moved, restoreContacts475, fixTwoOrders479, fixOldTwoOrders483, archiveMoneyRequests484, fixSwap486, rereadReports488, forgetBotQuestions489, provenReports494, investorsFromNovember499, delivery1367Euro499, rental3961ToRequest107, reportQuestions514, aiLimit100, booking1788Note519, rent744November525, splitRent276On527, returnFiveRents528];
 export const _oneOffFixes = FIXES;
 
 export function startOneOffFixes() {

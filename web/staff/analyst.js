@@ -343,6 +343,10 @@
           + (asks ? ` · ❓ ${asks}` : '');
       }
       // Бронь отменена или перенесена по ответу сотрудника на вопрос «выдали?»
+      // Бронь выдали без отчёта (аренда в Автопрокате, задание забрать) — внёс аренду
+      if (kind === 'bookans' && d.mode === 'issued') {
+        return t('an.do.bookIssued', { car: car(d), x: dates(bkDay(d.from), bkDay(d.until)), why: d.src === 'ws' ? t('an.issued.ws') : t('an.issued.group', { at: atText(d.at) }) });
+      }
       if (kind === 'bookans' && d.mode === 'stale') {
         return t('an.do.bookStale', { car: car(d), x: dates(bkDay(d.from), bkDay(d.to)), why: staleWhy(d) }) + (d.prepaid ? ` · ${t('an.do.bookStalePaid', { sum: thb(d.prepaid) })}` : '');
       }
@@ -398,7 +402,7 @@
         return { plate: d.plate || '', msg, docs: '', cal: Boolean(d.plate) && ['repair_until', 'repair_overlap', 'agent', 'repair_done'].includes(d.mode), days };
       }
       if (kind === 'wsimport' || kind === 'bookans') {
-        return { plate: d.plate || '', msg: '', docs: '', cal: Boolean(d.plate), days: d.from ? [String(d.from).slice(0, 10), String(d.to || d.from).slice(0, 10)] : null };
+        return { plate: d.plate || '', msg: d.mode === 'issued' && d.ref ? String(d.ref) : '', docs: '', cal: Boolean(d.plate), days: d.from ? [String(d.from).slice(0, 10), String(d.until || d.to || d.from).slice(0, 10)] : null };
       }
       if (kind === 'cash' && d.mode === 'repair_cost') {
         return { plate: d.plate || '', msg: '', docs: '', cal: Boolean(d.plate), days: d.from ? [d.from, d.to] : null, acc: d.from ? { from: d.from, to: addDay(d.to, 3), kind: 'expense' } : null };
@@ -1451,6 +1455,7 @@
       if (a.kind === 'act' && d.mode === 'agent') return d.reasons?.length ? t('an.rs.auto.agent', { list: d.reasons.map((r) => tOr(`an.agw.${r.replace(/:.*/, '')}`, r)).join(', ') }) : '';
       if (a.kind === 'act' && d.src === 'group_date') return t('an.rs.auto.repairGroup', { text: quote(d.text) });
       if (a.kind === 'wsimport') return t(d.kind === 'rent' ? 'an.rs.auto.wsimportRent' : 'an.rs.auto.wsimport');
+      if (a.kind === 'bookans' && d.mode === 'issued') return t(`an.rs.auto.issued.${d.src}`, { x: d.wsFrom ? dates(bkDay(d.wsFrom), bkDay(d.wsTo)) : '—', at: d.at ? atText(d.at) : '—' });
       if (a.kind === 'bookans' && d.mode === 'stale') return t(`an.rs.auto.stale.${d.why}`, { car: d.other?.plate ? `#${d.other.plate}` : '—', at: d.other?.from ? dShort(d.other.from) : atText(d.freedAt), who: d.freedBy || '—', n: d.days ?? '—' });
       if (a.kind === 'bookans') return t(d.mode === 'move' ? 'an.rs.auto.bookAnsMove' : 'an.rs.auto.bookAnsCancel', { who: d.by || '—', text: quote(d.answer) });
       if (a.kind === 'act') return t('an.rs.auto.act', { text: quote(d.text), why: d.aiWhy || '', pct: d.aiConf ?? a.confidence });
