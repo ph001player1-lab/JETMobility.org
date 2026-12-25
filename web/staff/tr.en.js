@@ -3610,5 +3610,10 @@ window.STAFF_TR.en = {
   "Выплата инвестору — непонятно кому": "Payout to an investor: unclear to whom",
   "по кассе Автопроката": "by the Avtoprokat cash desk",
   "из кассы Автопроката": "from the Avtoprokat cash desk",
-  "Портал знает деньги с {day}. Оплату аренд раньше этого дня сверить не с чем.": "The portal has money records since {day}. Rental payments before that day have nothing to be checked against."
+  "Портал знает деньги с {day}. Оплату аренд раньше этого дня сверить не с чем.": "The portal has money records since {day}. Rental payments before that day have nothing to be checked against.",
+  "Инвентаризация парка": "Fleet stock check",
+  "сфотографируйте номера": "photograph the plates",
+  "прошлая": "last one",
+  "Инвентаризация: номера на фото": "Stock check: plates in photos",
+  "Инвентаризация: где техника": "Stock check: where the vehicles are"
 };

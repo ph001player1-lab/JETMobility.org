@@ -43,6 +43,7 @@ import { layoutsFor, saveMyLayout, saveRoleLayout } from './gameLayout.js';
 import { courierTasks } from './courierTasks.js';
 import { comboSwapTasks } from './opsRegistry.js';
 import { wsAskItems } from './wsImport.js';
+import { inventoryItems } from './inventory.js';
 
 const BKK = 7 * 3600000;
 const DAY = 86400000;
@@ -271,7 +272,7 @@ function safeRows(fn) {
 
 /* ------------------------------------------------------------ Входящие */
 
-const URGENCY = { error: 0, check: 0, overdue: 1, silent: 1, snatched: 1, request: 2, task: 3, repair: 4, pickup: 5, return: 5, warning: 6, info: 7 };
+const URGENCY = { error: 0, check: 0, overdue: 1, silent: 1, snatched: 1, request: 2, task: 3, repair: 4, inventory: 4, pickup: 5, return: 5, warning: 6, info: 7 };
 /** requestsFirst — у менеджера заявки клиентов впереди ошибок: клиент ждёт ответа, ошибку можно поправить после */
 function sortInbox(list, { requestsFirst = false } = {}) {
   const rank = (x) => (x.kind === 'error' ? (x.level === 'error' ? 0 : URGENCY.warning)
@@ -460,6 +461,7 @@ async function managerDesk(staff, ctx) {
       ...errorItems(problems.filter((p) => p.category === 'sales')),
       // Бронь перенесли из Автопроката, а места выдачи или шлемов не было — уточнить у клиента за 2 дня до выдачи
       ...(await safe('wsAsk', () => wsAskItems(now, withClients), [])).map((x) => ({ ...x, model: x.vehicle })),
+      ...(await safe('inventory', () => inventoryItems(now), [])),
       ...soonItems(plan, now)
     ],
     panel: {
@@ -541,6 +543,7 @@ async function serviceDesk(staff, ctx) {
       ...repairs.filter((r) => r.needs).slice(0, 3).map((r) => ({ kind: 'repair', ...r })),
       ...checkItems(cars.filter(isServiceCheck), now, { can: canFixDeals(staff) || canServiceFix(staff) }),
       ...errorItems(problems.filter((p) => p.category === 'service')),
+      ...(await safe('inventory', () => inventoryItems(now), [])),
       ...taskItems(staff, now),
       ...soonItems(plan.filter((x) => x.kind === 'return'), now),
       ...maintenance.filter((m) => m.kmLeft !== null && m.kmLeft <= 0).slice(0, 2).map((m) => ({ kind: 'error', level: 'warning', code: 'service_due', ...m }))

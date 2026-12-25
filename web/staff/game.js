@@ -5023,6 +5023,7 @@ function inboxText(x) {
     const what = (x.ask || []).map((a) => trRu(a === 'helmets' ? 'шлемы' : 'место выдачи')).join(', ');
     return ['❓', '#e5a50a', `${trRu('Уточнить у клиента')}: ${what}`, `${car}${x.from ? ` · ${dmShort(x.from)}${x.to ? `–${dmShort(x.to)}` : ''}` : ''}${x.client ? ` · ${x.client}` : ''}`];
   }
+  if (x.kind === 'inventory') return ['📋', '#1f8f84', trRu('Инвентаризация парка'), x.last ? `${trRu('прошлая')} ${dmShort(x.last)}` : trRu('сфотографируйте номера')];
   if (x.code === 'no_role') return ['ℹ️', '#8b9097', trRu('Ваша роль ещё не настроена для игры'), trRu('Попросите админа указать её в «Доступах»')];
   if (x.code === 'accrued') return ['＋', '#3ccf6e', `${trRu('Начислено')} ${money(x.sum)}`, x.what || ''];
   if (x.code === 'leads') return ['📈', '#ff8547', trRu('Новые заявки по вашей ссылке'), `${x.n} ${trRu('сегодня')}`];
@@ -5065,6 +5066,7 @@ async function inboxClick(x) {
   if (x.kind === 'request') return portal.openRequest ? portal.openRequest(x.id) : portal.openRequests(x.question ? 'all' : 'new');
   if (x.kind === 'silent' || x.kind === 'snatched') return portal.openRequest ? portal.openRequest(x.id) : portal.openRequests('all');
   if (x.kind === 'task') return portal.openRequests('all');
+  if (x.kind === 'inventory') return portal.openInventory && portal.openInventory();
   if (x.kind === 'error' && x.target) return portal.openTarget(x.target);
   if (x.code === 'recon') return portal.hasTab('finance') && portal.setTab('finance');
   // Выдача и возврат — карточка брони или аренды (там «Принять возврат», «Выдать»), машина — в центре карты

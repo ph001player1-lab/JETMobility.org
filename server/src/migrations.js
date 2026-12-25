@@ -1909,7 +1909,8 @@ export const MIGRATIONS = [
   { version: 78, name: 'Переписка: клиент заблокировал бота в Telegram', up: chatBlocked },
   { version: 79, name: 'Переписка: сообщения, которые бот начал сам, доставка и «не пишите мне»', up: autoMessages },
   { version: 80, name: 'Инвесторы: выплата знает запись бухгалтера, по которой её нашли', up: investorPayoutSource },
-  { version: 81, name: 'ИИ: все сотрудники на Sonnet 5.6, глубина Medium, у сложных задач Extra', up: allSonnet56 }
+  { version: 81, name: 'ИИ: все сотрудники на Sonnet 5.6, глубина Medium, у сложных задач Extra', up: allSonnet56 },
+  { version: 82, name: '📋 Инвентаризация парка по фото: проверки и фотографии', up: inventoryTables }
 ];
 
 /**
@@ -3120,4 +3121,42 @@ function allSonnet56(db) {
   put.run('ai.bot.analyst.depth', '');
   put.run('ai.bot.assistant.effort', 'medium');
   for (const b of heads) put.run(`ai.bot.${b}.depth`, 'xhigh');
+}
+
+/**
+ * Миграция 82 (решение владельца 25.12): инвентаризация парка по фото — inventory.js.
+ * inventories — одна проверка: answers — ответы по машинам { [vehicleId]: { a, note, by, at, src } }, result — итог,
+ * замороженный при завершении. inventory_photos — фото: plates — что прочитал ИИ, picks — что указал человек
+ */
+function inventoryTables(db) {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS inventories (
+      id          INTEGER PRIMARY KEY AUTOINCREMENT,
+      at          TEXT NOT NULL,
+      by_email    TEXT,
+      by_name     TEXT,
+      last_at     TEXT NOT NULL,
+      finished_at TEXT,
+      finished_by TEXT,
+      answers     TEXT NOT NULL DEFAULT '{}',
+      result      TEXT
+    );
+    CREATE TABLE IF NOT EXISTS inventory_photos (
+      id       INTEGER PRIMARY KEY AUTOINCREMENT,
+      inv_id   INTEGER NOT NULL,
+      at       TEXT NOT NULL,
+      by_email TEXT,
+      by_name  TEXT,
+      file     TEXT NOT NULL,
+      thumb    TEXT,
+      sha      TEXT,
+      shot_at  TEXT,
+      state    TEXT NOT NULL DEFAULT 'queued',
+      tries    INTEGER NOT NULL DEFAULT 0,
+      error    TEXT,
+      plates   TEXT,
+      picks    TEXT
+    );
+    CREATE INDEX IF NOT EXISTS inventory_photos_inv ON inventory_photos (inv_id, id);
+  `);
 }

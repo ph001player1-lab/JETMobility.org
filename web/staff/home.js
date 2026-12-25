@@ -161,7 +161,7 @@
       if (st.data?.viewAs) return '';
       const list = (ACTIONS[role()] || []).filter(([type, id]) => (type === 'op' ? ctx.mayOp(id) : ctx.hasTab(id)));
       if (!list.length) return '';
-      return `<div class="hm-actions">${list.map(([type, id, icon, key]) => `<button type="button" class="btn btn--small" data-hm-act="${type}:${id}">${icon} ${esc(t(key))}</button>`).join('')}</div>`;
+      return `<div class="hm-actions">${list.map(([type, id, icon, key]) => `<button type="button" class="btn btn--small" data-hm-act="${type}:${id}">${icon} ${esc(t(key))}</button>`).join('')}${ctx.inventoryButton?.() || ''}</div>`;
     }
 
     function gauges(d) {
@@ -214,6 +214,8 @@
       if (x.kind === 'ws_ask') {
         return ['❓', t('home.in.wsAsk'), [car(x), dates(x.from, x.to), x.client, (x.ask || []).map((a) => t(`wsi.ask.${a}`)).join(', ')].filter(Boolean).join(' · '), true];
       }
+      // По вторникам и пятницам — пройти по салону и цеху и сфотографировать номера (inventory.js)
+      if (x.kind === 'inventory') return ['📋', t(x.going ? 'home.in.stockGoing' : 'home.in.stock'), x.going && x.by ? t('home.in.stockBy', { name: x.by }) : x.last ? t('home.in.stockLast', { day: dm(x.last) }) : t('home.in.stockFirst'), false];
       return ['•', x.title || '', x.detail || '', false];
     }
     function inbox(d) {
@@ -413,6 +415,7 @@
       if (!x) return;
       if (x.kind === 'request' || x.kind === 'silent' || x.kind === 'snatched') return ctx.openRequest(x.id);
       if (x.kind === 'task') return ctx.setTab('requests');
+      if (x.kind === 'inventory') return ctx.openInventory();
       if (x.kind === 'error' && x.target) return ctx.openTarget(x.target);
       if ((x.kind === 'pickup' || x.kind === 'return') && x.dealCard?.id) return ctx.openDeal(x.dealCard.id);
       if (x.kind === 'ws_ask' && x.opId && ctx.openOpsCard) return ctx.openOpsCard(x.opId);

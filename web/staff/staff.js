@@ -1570,6 +1570,7 @@
     // Название раздела портала на языке сотрудника (в карточке: где сейчас работает человек)
     tabName: (id) => (ALL_TABS.includes(id) ? t(`tab.${id}`) : id),
     setTab: (tab) => setTab(tab, { viaGame: true }),
+    openInventory: () => inventory.open(),
     // Расстановка блоков игры: своя (для роли, которую смотрю) и стандарт роли (админ, владелец)
     saveLayout: (role, layout) => api('/game/layout', { body: { role, layout } }),
     saveRoleLayout: (role, layout) => api('/game/layout/role', { body: { role, layout } }),
@@ -1640,7 +1641,7 @@
    * быстро, после входа в портал, когда страница свободна, браузер заранее скачивает игру и 3D-графику
    * (кроме режима экономии трафика и выбранной 2D-графики). Сама игра при этом не запускается.
    */
-  const GAME_FILES = { game: 'game.js?v=69', g3d: 'game3d.js?v=12', three: 'vendor/three.module.min.js' };
+  const GAME_FILES = { game: 'game.js?v=70', g3d: 'game3d.js?v=12', three: 'vendor/three.module.min.js' };
   window.STAFF_GAME_FILES = GAME_FILES;
   let gamePreloaded = false;
   function preloadGame() {
@@ -2139,6 +2140,8 @@
     dealAct: (id, action) => deals.act(Number(id), action).catch(() => deals.open(Number(id))),
     // Бронь из Автопроката с «❓ уточнить» — карточка операции (там «✓ Уточнили»)
     openOpsCard: (id) => ops.openCard(`op${id}`),
+    inventoryButton: () => inventory.button(),
+    openInventory: () => inventory.open(),
     openVehicle: (plate) => openVehicle(plate),
     openTarget: (target) => gamePortal.openTarget(target),
     openOp: (kind) => op.openKind(kind, {}),
@@ -2176,6 +2179,26 @@
     openVehicle: (plate) => openVehicle(plate),
     openOpsCard: (id) => ops.openCard(`op${id}`),
     afterChange: () => loadData()
+  });
+
+  /* ------------------------------------------- «📋 Инвентаризация» парка по фото */
+
+  const inventory = window.STAFF_INVENTORY.create({
+    api, t, esc,
+    apiBase: API,
+    locale: () => LOCALES[lang],
+    // Любой свой сотрудник (сервер: inventory.js, mayInventory)
+    canUse: () => Boolean(state.user?.inventory),
+    isBoss: () => ['owner', 'admin'].includes(state.user?.role),
+    uploadImage: (url, blob) => uploadImage(url, blob),
+    // До 2000 px: номер на табличке читается, а фото грузится быстро. С меткой: повтор того же файла не читаем
+    prepareShot: (file) => shotWithMark(file, 2000),
+    makeThumb: async (blob) => {
+      const canvas = toCanvas(await decodeFile(blob), 360);
+      return new Promise((resolve) => canvas.toBlob(resolve, 'image/jpeg', 0.75));
+    },
+    openVehicle: (plate) => openVehicle(plate),
+    afterChange: () => { if (state.tab === 'home') myDay.load?.(true); }
   });
 
   /* ---------------------------------------------------- Вкладка «🔎 Аналитик» */
@@ -2276,7 +2299,8 @@
         vid.play().catch(() => { /* браузер не дал включить сам — есть кнопка ▶ */ });
       } else {
         vid.removeAttribute('src');
-        big.src = list[i].currentSrc || list[i].src;
+        // Миниатюра знает адрес самого фото — показываем его
+        big.src = list[i].dataset?.full || list[i].currentSrc || list[i].src;
       }
       stage.classList.remove('is-zoomed');
       dlg.querySelector('.lb-count').textContent = list.length > 1 ? `${i + 1} / ${list.length}` : '';
@@ -3132,6 +3156,7 @@
     // «📊 Отчёт по машине» (investor.js)
     openReport: (plate) => vehicleReport.open(plate, state.fleet?.cars?.find((c) => c.plate === plate)?.model || ''),
     api, t, esc, money, dateTime, pick,
+    inventoryButton: () => inventory.button(),
     // «💎 Рыночная оценка» в карточке — только владельцу и админу
     isBoss: () => ['owner', 'admin'].includes(state.user?.role),
     // Статус «Бронь» в «Парке» — форма брони с суммой и предоплатой

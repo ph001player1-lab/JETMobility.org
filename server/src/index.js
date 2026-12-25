@@ -45,6 +45,7 @@ import { startRequestLinks } from './requestLinks.js';
 import { startAnalyst } from './analyst.js';
 import { startUncertainty } from './uncertainty.js';
 import { startAnalystQuestions } from './analystQuestions.js';
+import { startInventory } from './inventory.js';
 import { startGroupContracts } from './groupContracts.js';
 import { startInvestors } from './investor.js';
 import { startItSettings } from './itSettings.js';
@@ -231,6 +232,7 @@ server.listen(config.port, () => {
   // 🎯 Неуверенность данных: цифры дня в историю раз в час
   startUncertainty();
   startAnalystQuestions();
+  startInventory();
   startGroupContracts();
   startInvestors();
   startItSettings();

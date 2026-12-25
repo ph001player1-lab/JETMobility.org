@@ -157,6 +157,7 @@ import { analystExplainRoute, analystCheckRoute } from './analystReason.js';
 import { analystEvidenceRoute } from './analystEvidence.js';
 import { endedWsRents } from './wsMissing.js';
 import { wsImportList, wsImportShot, wsImportShotGet, wsImportAct, wsImportAsked } from './wsImport.js';
+import { inventoryGet, inventoryPhotoAdd, inventoryThumbAdd, inventoryPhotoGet, inventoryAct, mayInventory } from './inventory.js';
 import { uncertaintyRoute, uncertaintyShort } from './uncertainty.js';
 import { teamJournalRoute } from './teamJournal.js';
 import { teamMetricsRoute, teamMetricsUnitRoute } from './teamMetrics.js';
@@ -325,6 +326,8 @@ function publicUser(staff) {
     game: gameAllowed(staff),
     // Свой рабочий экран «🏠 Мой день»: manager | service | delivery (курьер — «Мой маршрут»); остальным — null
     home: homeRoleOf(staff),
+    // «📋 Инвентаризация» парка по фото: любой свой сотрудник (не гость, не агент, не инвестор)
+    inventory: mayInventory(staff),
     // Личный вид портала: помощник кнопкой или строкой ввода
     prefs: prefsOf(staff.email),
     // 🎙 на телефоне: голос распознаёт наш сервер (Whisper)
@@ -2121,6 +2124,12 @@ const ROUTES = {
   'GET /api/staff/wsimport/shot': signedIn(wsImportShotGet),
   'POST /api/staff/wsimport/act': signedIn(wsImportAct),
   'POST /api/staff/wsimport/asked': signedIn(wsImportAsked),
+  // «📋 Инвентаризация» парка по фото — любой свой сотрудник (inventory.js)
+  'GET /api/staff/inventory': signedIn(inventoryGet),
+  'POST /api/staff/inventory/photo': signedIn(inventoryPhotoAdd),
+  'POST /api/staff/inventory/thumb': signedIn(inventoryThumbAdd),
+  'GET /api/staff/inventory/photo': signedIn(inventoryPhotoGet),
+  'POST /api/staff/inventory/act': signedIn(inventoryAct),
   'GET /api/staff/uncertainty': signedIn(uncertaintyRoute),
   'GET /api/staff/analyst/action': signedIn(analystActionRoute),
   'POST /api/staff/analyst/apply': signedIn(analystApplyRoute),

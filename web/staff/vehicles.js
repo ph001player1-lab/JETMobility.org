@@ -602,6 +602,7 @@
       const n = withProblems(cars).length;
       return `<div class="vh-toolbar">
         ${canEdit() ? `<button type="button" class="btn btn--small btn--primary" data-vh-new>＋ ${esc(t('vh.add'))}</button>` : ''}
+        ${ctx.inventoryButton?.() || ''}
         <div class="chips vh-view" role="group" aria-label="${esc(t('fl.view.label'))}">
           <button type="button" class="chip" data-vh-view="cards" aria-pressed="${st.view === 'cards'}">▦ ${esc(t('fl.view.cards'))}</button>
           <button type="button" class="chip" data-vh-view="table" aria-pressed="${st.view === 'table'}">☰ ${esc(t('fl.view.table'))}</button>

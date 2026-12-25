@@ -5146,3 +5146,69 @@ button.unc-item:hover { border-color: var(--brand); }
 .gs-car__photo--none { display: grid; place-items: center; font-size: 34px; }
 .gs-car__main { min-width: 0; flex: 1; display: grid; gap: 6px; }
 .gs-car__foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 10px; font-size: 13px; color: var(--muted); }
+
+/* ------------------------------------------------ «📋 Инвентаризация» парка по фото (inventory.js) */
+.sheet.stk-modal { width: min(860px, calc(100% - 16px)); }
+.stk { min-width: 0; }
+.stk > * { min-width: 0; }
+.stk h3 { margin: 0; font-size: 15px; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.stk p { margin: 0; }
+.stk-steps { margin: 0; padding-left: 20px; display: grid; gap: 6px; }
+.stk-due { padding: 8px 12px; border-radius: 12px; background: var(--reserve-bg); font-weight: 600; font-size: 14px; }
+.stk-verdict { display: grid; gap: 4px; padding: 14px 16px; border-radius: 16px; background: var(--bg); }
+.stk-verdict b { font-size: 22px; line-height: 1.2; }
+.stk-verdict small { color: var(--text); opacity: .8; font-size: 13px; }
+.stk-verdict--ok { background: var(--free-bg); }
+.stk-verdict--bad { background: var(--reserve-bg); }
+.stk-prog { font-weight: 600; }
+.stk-drop { display: grid; gap: 8px; padding: 14px; border: 2px dashed var(--line); border-radius: var(--radius); background: var(--bg); outline: none; }
+.stk-drop:focus-visible, .stk-drop.is-over { border-color: var(--brand); background: var(--reserve-bg); }
+.stk-drop__bt { display: flex; flex-wrap: wrap; gap: 8px; }
+.stk-cam { display: none; }
+.stk-sec { display: grid; gap: 8px; }
+.stk-sec > summary { cursor: pointer; font-weight: 600; font-size: 15px; padding: 4px 0; }
+details.stk-sec[open] > summary { margin-bottom: 8px; }
+details.stk-sec { display: block; }
+.stk-n { display: inline-block; min-width: 22px; padding: 1px 7px; border-radius: 999px; background: var(--bg); color: var(--text); font-size: 13px; text-align: center; }
+.stk-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.stk-row { display: flex; gap: 10px; align-items: flex-start; padding: 8px 10px; border: 1px solid var(--line); border-radius: 12px; }
+.stk-row.is-ask { border-color: var(--reserve); }
+.stk-row.is-ok { opacity: .75; }
+.stk-row__m { flex: 1 1 0; min-width: 0; display: grid; gap: 4px; overflow-wrap: anywhere; }
+.stk-row__m > small { color: var(--muted); }
+.stk-row .stk-car { justify-self: start; padding: 0; text-align: left; font-size: 15px; }
+.stk-th { flex: 0 0 auto; width: 64px; height: 64px; object-fit: cover; border-radius: 10px; border: 1px solid var(--line); cursor: zoom-in; background: var(--bg); }
+.stk-th--no { display: grid; place-items: center; color: var(--muted); font-size: 22px; font-weight: 700; cursor: default; }
+.stk-btns { display: flex; flex-wrap: wrap; gap: 6px; }
+.stk-ans { font-size: 13px; font-weight: 600; color: var(--free); }
+.stk-ans--no { color: var(--text); }
+.stk-ans small { color: var(--muted); font-weight: 400; }
+.stk-ans .link { padding: 0 6px; color: var(--muted); }
+.stk-place { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
+.stk-place input, .stk-all { flex: 1 1 180px; min-width: 0; max-width: 100%; box-sizing: border-box; font-size: 16px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); color: var(--text); }
+.stk-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; }
+.stk-fig { position: relative; margin: 0; border: 1px solid var(--line); border-radius: 12px; overflow: hidden; min-width: 0; }
+.stk-fig .stk-th { display: grid; width: 100%; height: 120px; border: 0; border-radius: 0; }
+.stk-fig img.stk-th { display: block; }
+.stk-fig figcaption { padding: 6px 8px 8px; font-size: 13px; display: grid; gap: 2px; }
+.stk-fig figcaption ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
+.stk-fig figcaption li { font-weight: 600; overflow-wrap: anywhere; }
+.stk-fig figcaption small { display: block; font-weight: 400; color: var(--muted); }
+.stk-fig figcaption .is-skip { color: var(--muted); }
+.stk-fig .link { padding: 2px 0; font-size: 12px; justify-self: start; }
+.stk-x { position: absolute; top: 6px; right: 6px; width: 30px; height: 30px; border: 0; border-radius: 50%; background: rgba(0, 0, 0, .55); color: #fff; cursor: pointer; font-size: 13px; }
+.stk-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; }
+.stk-foot .jr-small { flex: 1 1 220px; }
+.stk-drop-all { color: var(--muted); }
+.stk-hist { border-top: 1px solid var(--line); padding-top: 8px; }
+.stk-h { display: grid; grid-template-columns: auto 1fr auto; gap: 4px 12px; align-items: baseline; width: 100%; padding: 8px 10px; border: 1px solid var(--line); border-radius: 12px; background: none; color: var(--text); font: inherit; font-size: 14px; text-align: left; cursor: pointer; }
+.stk-h.is-on { border-color: var(--brand); }
+.stk-h small { color: var(--muted); }
+@media (pointer: coarse) { .stk-cam { display: inline-flex; } }
+@media (max-width: 520px) {
+  .stk-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .stk-drop__bt .btn { flex: 1 1 auto; }
+  .stk-btns { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .stk-btns .btn { white-space: normal; padding: 6px 8px; font-size: 13px; line-height: 1.25; justify-content: center; text-align: center; }
+  .stk-h { grid-template-columns: 1fr; gap: 2px; }
+}

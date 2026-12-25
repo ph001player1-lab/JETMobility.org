@@ -63,6 +63,7 @@ import { todayIso } from './dates.js';
 import { HttpError, sendJson, readJson } from './http.js';
 import { isOwnerOrAdmin } from './opPerms.js';
 import { regbookAskList, regbookOpen, readReplyBooks } from './analystPhotos.js';
+import { inventoryCandidate, inventoryLeft, inventoryText, freshItems, pingText, takeAnswer } from './analystInventory.js';
 import { staleQuestions, staleOpen, closedActionOf, STALE_ASK_DAYS } from './analystStale.js';
 import { oldMatter, sameQuestion, wantsToSee, weekOf, booksList, booksText, booksNamed } from './analystQuiet.js';
 import { obsQuestion, stillReading } from './groupReader.js';
@@ -398,6 +399,7 @@ function oldText(row, d) {
     return `🔎 ${d.what}: tax & insurance (พ.ร.บ.) ${d.days < 0 ? 'expired' : 'expires'} ${dmy}. Renewed?\nReply with the new date (DD.MM.YYYY) or send a photo of the new document. «not yet» — if not renewed yet.\n${MARK(row.id)}`;
   }
   if (d.kind === 'regbooks') return `${booksText(d)}\n${MARK(row.id)}`;
+  if (d.kind === 'inventory') return `${inventoryText(d)}\n${MARK(row.id)}`;
   if (d.kind === 'regbook') {
     return `🔎 ${d.what}: please send a photo of the registration book (เล่มทะเบียน) — the page with the frame number and the year.\nReply to this message with the photo. «no book» — if we don't have it here.\n${MARK(row.id)}`;
   }
@@ -880,6 +882,9 @@ async function oldCandidates(now) {
     const books = booksList(regbookAskList(now), now);
     if (books.items.length) out.push({ key: booksKey, deal: 'regbooks', prio: 5, data: { kind: 'regbooks', what: 'Registration books', plate: null, ...books } });
   }
+  // 📋 Инвентаризация не сошлась: ответа в отчётах нет — спросить одним сообщением (analystInventory.js)
+  const inv = await inventoryCandidate(snap?.cars || [], now).catch((err) => { console.error('Analyst inventory failed:', err.message); return null; });
+  if (inv) out.push(inv);
   return { list: out.sort((a, b) => a.prio - b.prio), snap };
 }
 
@@ -933,6 +938,7 @@ function stillOpen(d, snap, now, docAskOpen = null) {
   if (d.kind === 'tax') return docAskOpen ? docAskOpen(d) : true;
   if (d.kind === 'regbook') return regbookOpen(d, now);
   if (d.kind === 'regbooks') return (d.items || []).some((x) => !(d.none || []).includes(x.vehicleId) && regbookOpen(x, now));
+  if (d.kind === 'inventory') return inventoryLeft(d).length > 0;
   if (d.kind === 'noplate') return platelessBookings(now, snap).some((b) => String(b.id) === String(d.msgId));
   const car = (snap?.cars || []).find((c) => plateKey(c.plate) === plateKey(d.plate));
   if (!car) return false;
@@ -989,6 +995,14 @@ async function askOld(row, d0, now) {
       q.setState.run(x.books || x.none?.length ? 'answered' : 'gone', JSON.stringify(x), old.id);
     }
     return true;
+  }
+  // Инвентаризация: список на минуту отправки, с отметкой @ менеджера
+  if (d.kind === 'inventory') {
+    const items = freshItems(d);
+    if (!items.length) return false;
+    const tag = managerTag();
+    const dd = { ...d, items, tag };
+    return send(row, oldText(row, dd), null, dd, now, { mentions: tag ? [tag.id] : [] });
   }
   // «Выдана?» — ответом на отчёт об этой брони (бронь портала — без отчёта); с предоплатой — с отметкой @ автору
   if (d.kind === 'notissued' && d.dealId) {
@@ -1174,6 +1188,7 @@ async function oldAnswer(row, d, replies, snap, now) {
     return;
   }
   if (d.kind === 'regbooks') return booksAnswer(row, d, replies);
+  if (d.kind === 'inventory') return inventoryReply(row, d, replies, snap);
   // Просят показать бронь или отчёт — показать, а не считать ответом (решение 25.12)
   if (await showAsked(row, d, replies, now)) return;
   // Ответ на вопрос по догадке: понят на 90% и больше — Аналитик вносит сам (решение 22.12)
@@ -1235,6 +1250,24 @@ async function booksAnswer(row, d, replies) {
   q.answered.run(left ? 'asked' : 'answered', clip(said.join('\n'), 300), last.id, last.ts, JSON.stringify(d), row.id);
   if (hint) await post(await groupOf(), `${hint.text}\n${MARK(row.id)}`, quoteOf(hint.r.id, hint.r.author, hint.r.text));
   console.log(`Analyst question ${row.key}: registration books read ${d.books || 0}, no book ${(d.none || []).length}`);
+}
+
+/** Ответ на вопросы инвентаризации: можно частями; «returned» закрывает аренду, «rented» — просим отчёт о выдаче */
+async function inventoryReply(row, d, replies, snap) {
+  const last = replies[replies.length - 1];
+  const by = last.author_name || (last.author ? `+${last.author}` : '');
+  const text = replies.map((r) => String(r.text || '').trim()).filter(Boolean).join('\n');
+  const res = await takeAnswer(row, d, text, by, last.ts, { returned: (x) => applyOld(row, { ...d, plate: x.plate }, { action: 'returned' }, snap) });
+  d.answers = [...(d.answers || []), { at: last.ts, by, text: clip(text, 300) }].slice(-20);
+  const hint = !res.understood && !d.reasked;
+  if (hint) d.reasked = true;
+  q.answered.run(res.left ? 'asked' : 'answered', clip(text, 300), last.id, last.ts, JSON.stringify(d), row.id);
+  const quoted = quoteOf(last.id, last.author, last.text);
+  if (hint && !isDry()) await post(await groupOf(), `🤔 Sorry, I didn't get it. Please write the number and where it is, for example: «${d.items[0].n} at the service».\n${MARK(row.id)}`, quoted);
+  if (res.reports.length && !isDry()) {
+    await post(await groupOf(), `👌 ${res.reports.map((x) => x.what).join(', ')} — noted as rented. Please send the issue report: client, phone, dates, payment.\n${MARK(row.id)}`, quoted);
+  }
+  console.log(`Analyst question ${row.key}: understood ${res.understood}, still open ${res.left}`);
 }
 
 /**
@@ -1303,7 +1336,7 @@ async function lateAnswers(snap, now) {
 /* ------------------------------------------------------------ Догадки: ответ, напоминания, проверка (решение 22.12) */
 
 // Заданный вопрос, дело которого решили без ответа в группе, — больше не напоминать (машинным — нужен снимок парка)
-const GONE_KINDS = new Set(['hyp', 'overdue', 'repair_late', 'repair_date', 'repair_ready', 'notissued', 'wsext', 'tax', 'regbook', 'regbooks']);
+const GONE_KINDS = new Set(['hyp', 'overdue', 'repair_late', 'repair_date', 'repair_ready', 'notissued', 'wsext', 'tax', 'regbook', 'regbooks', 'inventory']);
 const CAR_KINDS = new Set(['overdue', 'repair_late', 'repair_date', 'repair_ready', 'notissued', 'wsext']);
 
 // Догадки, у которых есть предупреждение в «Обзоре» (после внесения — проверить, ушло ли оно)
@@ -1532,6 +1565,7 @@ export function pingDue(row, d, now) {
 export function tagFor(row, d) {
   if (d.fin) return accountantTag();
   if (d.kind === 'repair_ready') { const m = tagOfEmail(d.mech); if (m) return m; }
+  if (d.kind === 'inventory') return managerTag();
   const repId = row.fresh ? row.msg_id : d.reportId || d.msgId || d.msg || null;
   const rep = repId ? q.report.get(repId) : null;
   const own = rep && !String(rep.text || '').includes('[portal ') ? tagOf(rep.author) : null;
@@ -1554,7 +1588,7 @@ async function sendPing(row, d, now) {
   const tag = tagFor(row, d);
   const at = tag ? `@${tag.at} ` : '';
   const text = d.fin ? `🔔 ${at}เตือนครั้งที่ ${n}/${PINGS}: ช่วยตอบคำถามด้านบนด้วยค่ะ (ตอบกลับข้อความนั้น)\n${MARK(row.id)}`
-    : `🔔 ${at}Reminder ${n}/${PINGS}: please answer the question above — reply to it.\n${MARK(row.id)}`;
+    : `🔔 ${at}Reminder ${n}/${PINGS}: please answer the question above — reply to it${d.kind === 'inventory' ? ` (${pingText(d)})` : ''}.\n${MARK(row.id)}`;
   const id = await post(group, text, { id: row.sent_id, fromMe: true, text: '' }, tag ? [tag.id] : []);
   if (!id) return false;
   d.pings = n;
@@ -1794,6 +1828,7 @@ const PORTAL_ACTIONS = {
   tax: ['date', 'not_yet'],
   regbook: ['none'],
   regbooks: [],
+  inventory: [],
   repair_date: ['until', 'done'],
   repair_late: ['until', 'done'],
   repair_ready: ['until', 'done'],
@@ -2003,6 +2038,9 @@ export async function scanQuestions(now = Date.now()) {
     const rentNow = q.inState.all('queued').map((row) => ({ row, d: parse(row.data, {}) }))
       .find((x) => x.d.kind === 'hyp' && !x.d.fin && !x.d.now && canAsk(x) && wsRentNow(x.d, now));
     if (rentNow && await askOld(rentNow.row, rentNow.d, now)) asked += 1;
+    // Инвентаризация не сошлась — тоже сразу: где машина, помнят сегодня, а не через неделю
+    const stock = q.inState.all('queued').map((row) => ({ row, d: parse(row.data, {}) })).find((x) => x.d.kind === 'inventory');
+    if (stock && await askOld(stock.row, stock.d, now)) asked += 1;
     let pause = false;
     for (const fin of [false, true]) {
       const last = Date.parse(db.getSetting(fin ? FIN_LAST_KEY : LAST_KEY) || '') || 0;
