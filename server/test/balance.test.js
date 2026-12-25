@@ -120,6 +120,14 @@ test('Рыночная оценка: одна модель + год — один
   assert.equal(vv.fleetValue(NOW).list.find((x) => x.plate === '9803').src, 'market', '0 — снова рыночная');
   assert.throws(() => vv.setOwnValue({ plate: '', thb: 1 }, null, NOW), /bad_plate/);
 
+  // Месяц до первой оценки: берём самую раннюю из следующих, с пометкой «приблизительно»
+  const past = vv.fleetValue(NOW, '2025-01');
+  const nowFv = vv.fleetValue(NOW);
+  assert.deepEqual([past.total, past.count, past.later, past.missing], [86500 * 2 + 601500, 3, 3, 0]);
+  assert.equal(past.approx, 3);
+  assert.equal(past.estimated, nowFv.estimated);
+  assert.deepEqual([nowFv.later, nowFv.list.some((x) => x.later)], [0, false], 'в текущем месяце — без пометки');
+
   const sum = vv.valuesSummary(NOW);
   assert.deepEqual([sum.models, sum.ok, sum.left], [2, 2, 0]);
   assert.equal(sum.usd, 0.08);

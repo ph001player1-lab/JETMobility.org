@@ -41,6 +41,7 @@ function q() {
   stmts = {
     byMonth: db.raw.prepare('SELECT * FROM vehicle_values WHERE month = ?'),
     latest: db.raw.prepare('SELECT * FROM vehicle_values WHERE month <= ? AND thb IS NOT NULL ORDER BY month DESC'),
+    later: db.raw.prepare('SELECT * FROM vehicle_values WHERE month > ? AND thb IS NOT NULL ORDER BY month'),
     put: db.raw.prepare(`INSERT INTO vehicle_values (model_key, month, model, year, thb, n, approx, links, usd, error, at)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(model_key, month) DO UPDATE SET model = excluded.model, year = excluded.year, thb = excluded.thb, n = excluded.n,
@@ -103,10 +104,15 @@ export function setOwnValue({ plate, thb, note = '' }, staff, now = Date.now()) 
 
 const parseLinks = (s) => { try { const a = JSON.parse(s || '[]'); return Array.isArray(a) ? a : []; } catch { return []; } };
 
-/** Последняя оценка каждой пары «модель + год» на месяц month (включительно) */
+/**
+ * Последняя оценка каждой пары «модель + год» на месяц month (включительно). Тогда ещё не оценивали —
+ * берём самую раннюю из следующих, с пометкой «приблизительно» (решение владельца 25.12: капитал
+ * за ноябрь иначе выходил без техники, −157 116 ฿)
+ */
 function latestByKey(month) {
   const out = new Map();
   for (const r of q().latest.all(month)) if (!out.has(r.model_key)) out.set(r.model_key, r);
+  for (const r of q().later.all(month)) if (!out.has(r.model_key)) out.set(r.model_key, { ...r, approx: 1, later: true });
   return out;
 }
 
@@ -123,7 +129,7 @@ export function fleetValue(now = Date.now(), month = monthOf(now)) {
     const o = own.get(v.plateKey);
     if (o) return { plate: v.plate, model: v.model, year: v.year, thb: o.thb, src: 'own', approx: false, n: 0, month: o.at.slice(0, 7), links: [], note: o.note, by: o.by };
     const m = v.key ? market.get(v.key) : null;
-    if (m) return { plate: v.plate, model: v.model, year: v.year, thb: m.thb, src: 'market', approx: Boolean(m.approx), n: m.n, month: m.month, links: parseLinks(m.links), note: '' };
+    if (m) return { plate: v.plate, model: v.model, year: v.year, thb: m.thb, src: 'market', approx: Boolean(m.approx), later: Boolean(m.later), n: m.n, month: m.month, links: parseLinks(m.links), note: '' };
     return { plate: v.plate, model: v.model, year: v.year, thb: 0, src: null, approx: false, n: 0, month: null, links: [], note: '' };
   }).sort((a, b) => b.thb - a.thb || a.plate.localeCompare(b.plate));
   const outside = list.filter((x) => theirs.has(keyOf(x.plate)));
@@ -137,6 +143,8 @@ export function fleetValue(now = Date.now(), month = monthOf(now)) {
     own: valued.filter((x) => x.src === 'own').length,
     market: valued.filter((x) => x.src === 'market').length,
     approx: valued.filter((x) => x.approx).length,
+    // Оценены позже этого месяца
+    later: valued.filter((x) => x.later).length,
     missing: mine.length - valued.length,
     investors: { count: outside.length, total: outside.reduce((s, x) => s + x.thb, 0) },
     // Месяц самой свежей рыночной оценки (для подписи «рыночная оценка, MM.YYYY»)

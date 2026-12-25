@@ -351,7 +351,7 @@
       if (!st.ready) return `<p class="md-status is-error bt-nowrite">${esc(t(AI_BLOCK[st.reason] || 'as.noKey'))}</p>`;
       return `${st.files.length ? filesHtml() : ''}<form class="bt-bar" data-as-form autocomplete="off">
           ${plusBtn()}
-          <textarea class="bt-bar__text" name="text" rows="1" placeholder="${esc(t(Rec() ? 'as.placeholderMic' : 'as.placeholder'))}"></textarea>
+          <textarea class="bt-bar__text" name="text" rows="1" placeholder="${esc(t('as.placeholder'))}"></textarea>
           ${Rec() ? `<button type="button" class="bt-round bt-round--mic" data-as-mic aria-label="${esc(t('bt.mic'))}" title="${esc(t('bt.mic'))}">🎙</button>` : ''}
           <button type="submit" class="bt-round bt-round--send" aria-label="${esc(t('bt.send'))}"${st.busy ? ' disabled' : ''}>↑</button>
         </form>

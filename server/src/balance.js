@@ -112,7 +112,7 @@ export async function computeBalance(day, now = Date.now(), { current = true } =
 
   // ТЕХНИКА
   const fv = fleetValue(now, day.slice(0, 7));
-  const vehicles = { total: fv.total, count: fv.count, own: fv.own, approx: fv.approx, missing: fv.missing, estimated: fv.estimated, list: fv.list, investors: fv.investors };
+  const vehicles = { total: fv.total, count: fv.count, own: fv.own, approx: fv.approx, later: fv.later, missing: fv.missing, estimated: fv.estimated, list: fv.list, investors: fv.investors };
 
   // ПАССИВЫ
   const dep = depositsHeldOn(day, rates);

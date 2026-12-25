@@ -194,7 +194,7 @@
           ${row('old', `⚠ ${tr('Клиенты, просрочено > 30 дн')}`, r.old, { tone: 'warn', note: tr('под вопросом') })}
           ${row('agents', tr('Агенты (наличные − комиссия)'), r.agents)}${total(tr('Итого'), r.total)}</div>
         <div class="fin-bal__group"><h3>${tr('Техника')} <span class="muted jr-small">${tr('рыночная оценка')}${v.estimated ? `, ${esc(v.estimated.slice(5, 7))}.${esc(v.estimated.slice(0, 4))}` : ''}</span></h3>
-          ${row('vehicles', esc(vehNote), v.total)}${v.investors?.count ? `<p class="muted jr-small">📈 ${tr('Машины инвесторов — отдельно: {n}, оценка {sum}. В сумму не входят.', { n: v.investors.count, sum: esc(main(v.investors.total)) })}</p>` : ''}</div>
+          ${row('vehicles', esc(vehNote), v.total)}${v.later ? `<p class="muted jr-small">≈ ${tr('Приблизительно: в этом месяце технику ещё не оценивали, взята оценка за {month}.', { month: `${esc(v.estimated.slice(5, 7))}.${esc(v.estimated.slice(0, 4))}` })}</p>` : ''}${v.investors?.count ? `<p class="muted jr-small">📈 ${tr('Машины инвесторов — отдельно: {n}, оценка {sum}. В сумму не входят.', { n: v.investors.count, sum: esc(main(v.investors.total)) })}</p>` : ''}</div>
         <div class="fin-bal__group"><h3>${tr('Пассивы')}</h3>
           ${row('deposits', tr('Залоги клиентов'), l.deposits)}${row('prepaid', tr('Предоплаты броней'), l.prepaid)}
           ${row('agentsOwe', tr('Комиссии агентам к выплате'), l.agents)}${row('investors', tr('Инвесторам к выплате'), l.investors)}${row('loans', tr('Кредиты, остаток долга'), l.loans)}${total(tr('Итого'), l.total)}</div>

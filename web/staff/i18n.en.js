@@ -842,7 +842,6 @@ window.STAFF_I18N.en = {
   "as.s.task": "Set a task for a colleague",
   "as.s.bug": "Something doesn't work in the portal",
   "as.placeholder": "Ask or give a task…",
-  "as.placeholderMic": "Ask, or tap 🎙 and speak",
   "as.note": "＋ or Ctrl+V — screenshot, photo, PDF. Bookings, money and client messages — via «＋ Операция» and the request card.",
   "as.attach": "Attach a screenshot, photo or PDF (or paste with Ctrl+V)",
   "as.min": "Minimise",

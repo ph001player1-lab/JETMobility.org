@@ -3151,6 +3151,7 @@ window.STAFF_TR.en = {
   "Курс": "Rate",
   "курс закрытого дня": "rate of the closed day",
   "деньги − залоги − предоплаты − комиссии агентам − долг инвесторам": "cash − deposits − prepayments − agent commissions − debt to investors",
+  "Приблизительно: в этом месяце технику ещё не оценивали, взята оценка за {month}.": "Approximate: the vehicles were not valued yet that month, the {month} valuation is used.",
   "Инвесторам к выплате": "Payable to investors",
   "Долга инвесторам нет.": "No debt to investors.",
   "Невыплаченное за закрытые месяцы. Текущий месяц станет долгом, когда закончится.": "Unpaid amounts for closed months. The current month becomes a debt when it ends.",

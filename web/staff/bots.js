@@ -476,7 +476,7 @@
       }
       return `${st.attMenu ? attMenu() : ''}${attStrip()}<form class="bt-bar" data-bt-send autocomplete="off">
           <button type="button" class="bt-round bt-round--plus bt-round--att" data-bt-att aria-expanded="${Boolean(st.attMenu)}" title="${esc(t('bt.att.btn'))}" aria-label="${esc(t('bt.att.btn'))}">📎</button>
-          <textarea class="bt-bar__text" name="text" rows="1" placeholder="${esc(t(ctx.mic && ctx.mic.available() ? 'bt.mic' : 'bt.typeHere'))}"></textarea>
+          <textarea class="bt-bar__text" name="text" rows="1" placeholder="${esc(t('bt.typeHere'))}"></textarea>
           ${ctx.mic && ctx.mic.available() ? `<button type="button" class="bt-round bt-round--mic" data-bt-mic aria-label="${esc(t('bt.mic'))}" title="${esc(t('bt.mic'))}">🎙</button>` : ''}
           <button type="submit" class="bt-round bt-round--send" aria-label="${esc(t('bt.send'))}" title="${esc(t('bt.send'))}" disabled>↑</button>
         </form>
