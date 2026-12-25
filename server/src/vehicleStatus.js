@@ -224,9 +224,9 @@ function histories() {
     if (!it.plate) continue;
     const st = stateOf(it.plate);
     // Закрытая аренда: для занятости — с/по и клиент; для карточек — вся аренда (откуда, шаги, чем закрыли)
-    const close = () => {
+    const close = (at = it.ts) => {
       if (!st.rent) return;
-      st.rents.push({ ...st.rent, from: st.rent.start, to: it.ts, client: st.rent.client || st.rent.contact || null, end: it.ts, closedBy: stepOf(it) });
+      st.rents.push({ ...st.rent, from: st.rent.start, to: at, client: st.rent.client || st.rent.contact || null, end: at, closedBy: stepOf(it) });
       st.rent = null;
     };
     const open = () => {
@@ -251,6 +251,17 @@ function histories() {
       const step = stepOf(it);
       st.rents.push({ start: a, from: a, to: b, end: b, until: it.to, src: 'portal', ref: it.ref, client: it.client || null, contact: null,
         docId: null, fixed: false, fixAt: null, opener: step, steps: [step], bookings: [], closedBy: null, past: it.past });
+      continue;
+    }
+    // «Accepted #5145 (changed from #4407)»: на этой машине клиент ездил раньше — её аренда кончилась, самое позднее
+    // в свой срок (решение владельца 25.12). Другой клиент — не трогаем
+    if (it.role === 'from' && it.kind !== 'changed') {
+      if (!st.rent || otherClient(st.rent, it)) continue;
+      const last = Math.max(st.rent.start, ...st.rent.steps.map((s) => s.ts));
+      const planned = isIso(st.rent.until) ? dayStart(st.rent.until) + 16 * 3600000 : it.ts;
+      close(Math.min(it.ts, Math.max(planned, last + 60000)));
+      st.last = { kind: it.kind, at: new Date(it.ts).toISOString(), src: it.src, by: it.by || null, ref: it.ref };
+      st.log.push(st.last);
       continue;
     }
     switch (it.kind) {

@@ -2166,6 +2166,11 @@ export function hypQuestionText(h) {
     const span = (x) => `${x.from ? dm(x.from) : '…'}–${dm(x.to)}`;
     return `${carEn(d)}: the report of ${dm(todayIso(new Date(d.ts)))} says ${span(t.was)}. Is it ${span(t.now)} (wrong month)?`;
   }
+  if (h.kind === 'obs' && d.typo?.other) {
+    const what = `${{ pickup_task: 'pick-up task', extension: 'extension', return: 'return' }[d.kind] || 'report'} of ${dm(todayIso(new Date(d.ts)))}`;
+    if (d.typo.swap) return `The ${what} says ${carEn({ model: d.typo.wasModel, plate: d.typo.was })}, but this client rented ${carEn({ model: d.model, plate: d.typo.now })}. Which one was it?`;
+    return `The ${what} says ${carEn({ model: d.model, plate: d.typo.was })}, but this ${(d.typo.why || []).includes('client') ? 'client has' : 'rental looks like'} #${d.typo.now}. Is it #${d.typo.now}?`;
+  }
   if (h.kind === 'obs' && d.typo) {
     return `${carEn({ model: d.record?.model || d.model })}: the report of ${dm(todayIso(new Date(d.ts)))} says #${d.typo.was}, but we have no such plate. Is it #${d.typo.now}?`;
   }

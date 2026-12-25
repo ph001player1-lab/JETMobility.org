@@ -174,6 +174,15 @@ function onlyMentioned(line, plates, model) {
   return !last.some((w) => mine.has(w) || [...mine].some((m) => m.length > 3 && w.length > 3 && (m.startsWith(w) || w.startsWith(m))));
 }
 
+// Отчёты, где клиент мог пересесть: «Honda CBR500R #5145 (changed from Rebel300 #4407)»
+const SWAP_KINDS = new Set(['issue', 'return', 'extension', 'payment', 'pickup_task']);
+const SWAPPED_FROM = /\b(?:changed|swapped|switched|exchanged)\s+from\b([^#\n]{0,40})#\s?(\d{2,5})(?!\d)/i;
+/** На чём клиент ездил до этого: { plate, model } или null */
+function swappedFrom(line) {
+  const m = SWAPPED_FROM.exec(line);
+  return m ? { plate: m[2], model: m[1].replace(/[^\p{L}\p{N} .-]+/gu, ' ').replace(/\s+/g, ' ').trim() || null } : null;
+}
+
 // Слова шаблона, в которых ошибаются: «Boking», «Depositv», «Recieved», «Extention», «Delivary»
 const TEMPLATE_WORDS = ['booking', 'rented', 'accepted', 'extension', 'changed', 'payment', 'deposit', 'delivery', 'received', 'returned', 'mileage', 'contact', 'location', 'amount'];
 // Похожие настоящие слова — не опечатка
@@ -373,7 +382,7 @@ const splitLabels = (body) => body.replace(TWO_LABELS, '$1\n');
 
 /**
  * Полный разбор: { kind, status, plates: [{ plate, model, role }], fields }
- * role: 'main' — машина операции, 'from' / 'to' — при замене, 'later' — выдадут позже (второй заказ в отчёте
+ * role: 'main' — машина операции, 'from' / 'to' — при замене ('from' и в отчёте «#5145 (changed from #4407)»), 'later' — выдадут позже (второй заказ в отчёте
  * о выдаче, его дни ещё не начались): это бронь, а не аренда.
  * status: 'ok' — распознано; 'review' — операция, но не хватает главного.
  */
@@ -449,9 +458,13 @@ export function parseMessage(text, ref = new Date()) {
       continue;
     }
 
-    if (plate && !lv && onlyMentioned(line, plates, fields.model)) { fields.notes.push(line); continue; }
+    const was = plate && !lv && SWAP_KINDS.has(kind) ? swappedFrom(line) : null;
+    if (plate && !lv && !was && onlyMentioned(line, plates, fields.model)) { fields.notes.push(line); continue; }
     // Машины: строки «Модель #1234» до полей, «From: X #1» / «To: Y #2» при замене, «1. 🏍️ ADV 350 #1124»
     if (plate && (!lv || /^(from|to|fron)$/.test(lv.label))) {
+      // «… (changed from Rebel300 #4407)» — замена: прежняя машина ('from') уже у нас. Может стоять и отдельной строкой
+      if (was && !plates.some((p) => p.plate === was.plate) && (was.plate !== plate || plates.length)) plates.push({ ...was, role: 'from' });
+      if (was && was.plate === plate) continue;
       const role = lv?.label === 'to' ? 'to' : lv && /^(from|fron)$/.test(lv.label) ? 'from' : 'main';
       if (!plates.some((p) => p.plate === plate && p.role === role)) plates.push({ plate, model: modelOf(line), role });
       // Вторая машина после дат первой («Changed the bikes»: новая машина с датами, ниже старая со своим

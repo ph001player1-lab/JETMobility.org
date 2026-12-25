@@ -739,8 +739,11 @@ export const OBS_ANSWERS = (h, a) => ['fix', 'keep'].includes(a);
 
 /** Ответ владельца или админа: 'fix' — как думает ИИ (запись исправлена человеком), 'keep' — Наблюдатель прав */
 export function obsDecide(h, a, by) {
-  if (a === 'keep') { q().setCheck.run('kept', h.data.messageId); return null; }
+  const swap = a === 'keep' && h.data.typo?.swap;
+  if (a === 'keep' && !swap) { q().setCheck.run('kept', h.data.messageId); return null; }
   if (!obsStillValid(h.data)) throw new HttpError(409, 'gone');
+  // Номер верный, клиент пересел: в отчёте появляется прежняя машина («changed from #3136») — её аренда кончилась
+  if (swap) Object.assign(h.data, { fix: { ...h.data.record, from: digits(h.data.typo.now) }, diff: ['plateFrom'] });
   obsApply(h.data, by);
   q().setCheck.run(h.data.typo || h.data.dateTypo ? 'ok' : 'wrong', h.data.messageId);
   return { fix: true };

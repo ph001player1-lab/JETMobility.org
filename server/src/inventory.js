@@ -31,7 +31,7 @@ import { isSold } from './sold.js';
 import { listParkings } from './parkings.js';
 import { listVehicles } from './fleetStore.js';
 import { photoMeta } from './photoCheck.js';
-import { captionPhotos, compare, lastPlannedDay, EXPLAINED } from './inventoryMatch.js';
+import { captionPhotos, compare, lastPlannedDay, rentOver, EXPLAINED, PARTIAL_SHARE } from './inventoryMatch.js';
 
 export const DIR = path.join(config.dataDir, 'inventory');
 const MAX_SHOT = 6 * 1024 * 1024;
@@ -120,7 +120,7 @@ function calc(inv, photos, cars) {
   const here = new Set(cars.filter(isHere).map((c) => c.vehicleId));
   const rented = new Set(cars.filter((c) => c.status === 'rent').map((c) => c.vehicleId));
   const { captions, seen } = captionPhotos(read, fleetOf(cars), here, rented, isSold);
-  const groups = compare({ cars, seen, answers: parse(inv.answers, {}), since: sinceOf(inv, photos) });
+  const groups = compare({ cars, seen, answers: parse(inv.answers, {}), since: sinceOf(inv, photos), day: bangkokDay(Date.now()) });
   const pick = (status) => Object.entries(captions).flatMap(([id, list]) => list.filter((c) => c.status === status).map((c) => ({ photo: Number(id), ...c })));
   // Не наши — один раз по номеру; фото, где машины нет совсем, — тоже «не прочитал»
   const strangers = [...new Map(pick('not_ours').map((c) => [c.number || `${c.photo}:${c.i}`, c])).values()];
@@ -130,9 +130,9 @@ function calc(inv, photos, cars) {
   return { ...groups, captions, strangers, unsure, open: groups.open + unsure.filter(isOpenAsk).length };
 }
 
-// Фото без техники — не расхождение: показываем, но «Сошлось» не портит
-function isOpenAsk(x) { return x.why !== 'empty'; }
-const LISTS = ['missing', 'rentHere', 'moved', 'external', 'late', 'ok', 'strangers', 'unsure'];
+// Фото без техники и номер, который виден не полностью, — не расхождение: показываем, но «Сошлось» не портит
+function isOpenAsk(x) { return !['empty', 'cut'].includes(x.why); }
+const LISTS = ['missing', 'repair', 'rentHere', 'moved', 'external', 'late', 'ok', 'strangers', 'unsure'];
 /** Замороженный итог + ответы, которые пришли уже после завершения (в портале, в группе, из отчётов) */
 function frozen(inv) {
   const r = parse(inv.result, null) || {};
@@ -398,6 +398,34 @@ export async function finishInventory(inv, by) {
   const { open, ...result } = c;
   q().finish.run(nowIso(), by, JSON.stringify(result), inv.id);
   console.log(`Inventory #${inv.id} finished${by ? '' : ' by itself'}: ${c.found} of ${c.expected}, missing ${c.missing.length}, here but rented ${c.rentHere.length}, open ${open}${c.partial ? ', partial' : ''}`);
+}
+
+/**
+ * Итоги проверок, завершённых до правил 25.12: ремонт — не «не хватает», обрезанный номер — не «не наша», вышел срок
+ * аренды — не оформлен возврат. Один раз (oneOffFixes.js); машины и ответы не меняются. Возвращает, сколько поправил
+ */
+export function refreshOldResults() {
+  let n = 0;
+  for (const { id } of q().list.all(100)) {
+    const inv = q().one.get(id);
+    const r = parse(inv.result, null);
+    if (!r || r.repair) continue;
+    const day = bangkokDay(Date.parse(inv.finished_at));
+    const plates = new Map(q().photos.all(id).map((p) => [p.id, parse(p.plates, [])]));
+    const cut = (c, photo) => c.status === 'not_ours' && !c.picked && c.why !== 'sold' && plates.get(Number(photo))?.[c.i]?.legible === 'partly';
+    const asCut = (c) => ({ ...c, status: 'unsure', why: 'cut', candidates: [] });
+    r.repair = (r.missing || []).filter((x) => x.status === 'service');
+    r.missing = (r.missing || []).filter((x) => x.status !== 'service');
+    r.expected = (r.expected || 0) - r.repair.length;
+    r.rentHere = (r.rentHere || []).map((x) => ({ ...x, over: rentOver(x.until, day) }));
+    r.unsure = [...(r.unsure || []), ...(r.strangers || []).filter((c) => cut(c, c.photo)).map(asCut)];
+    r.strangers = (r.strangers || []).filter((c) => !cut(c, c.photo));
+    for (const [photo, list] of Object.entries(r.captions || {})) r.captions[photo] = list.map((c) => (cut(c, photo) ? asCut(c) : c));
+    r.partial = r.expected > 0 && r.found < Math.ceil(r.expected * PARTIAL_SHARE);
+    q().finish.run(inv.finished_at, inv.finished_by, JSON.stringify(r), id);
+    n += 1;
+  }
+  return n;
 }
 
 /* ------------------------------------------------------------ Аналитику и «Моему дню» */

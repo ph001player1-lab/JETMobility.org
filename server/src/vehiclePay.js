@@ -43,7 +43,8 @@ export function vehiclePayments(v) {
   }
   const { rates } = currentRates();
   for (const r of groupStmt().all()) {
-    if (plateKey(r.plate) !== key) continue;
+    // «#5145 (changed from #4407)»: деньги отчёта — у новой машины
+    if (plateKey(r.plate) !== key || (r.role === 'from' && r.kind !== 'changed')) continue;
     let m = null;
     try { m = moneyOf({ ...r, at: Date.parse(r.ts) }, rates); } catch { m = null; }
     if (!m) continue;

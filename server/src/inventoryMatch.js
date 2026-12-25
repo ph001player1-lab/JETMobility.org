@@ -4,7 +4,10 @@
  * ============================================================================
  *  - номер с фото → машина парка. В парке десятки пар номеров с разницей в одну цифру (9564 и 9565), поэтому
  *    номер сверяется ещё и с моделью, а при сомнении — вопрос с вариантами, а не догадка;
- *  - что должно стоять у нас (не в аренде и не на внешней стоянке) ↔ что на фото → группы результата.
+ *  - номер виден не полностью и ни к одной нашей не подошёл — «не разглядел», а не «не наша»;
+ *  - что должно стоять у нас (не в аренде и не на внешней стоянке) ↔ что на фото → группы результата. Техника в
+ *    ремонте может быть в чужом сервисе: не нашли на фото — не пропала; срок аренды вышел, а она здесь — не
+ *    оформлен возврат.
  * Фото, чтение, кнопки — inventory.js; вопросы в рабочую группу — analystInventory.js
  * ============================================================================
  */
@@ -16,7 +19,7 @@ const isCar = (type) => type === 'car';
 // Сфотографировали меньше этой доли — инвентаризация неполная: в группе не спрашиваем
 export const PARTIAL_SHARE = 0.6;
 // Объяснения, после которых расхождения больше нет
-export const EXPLAINED = new Set(['other_place', 'other_service', 'here', 'visit', 'returned', 'rented', 'sold']);
+export const EXPLAINED = new Set(['other_place', 'other_service', 'here', 'visit', 'returned', 'rented', 'repair', 'sold']);
 
 /** Номера отличаются одной цифрой: другая цифра на том же месте или одной цифры не видно с краю */
 export function nearPlate(a, b) {
@@ -29,6 +32,9 @@ export function nearPlate(a, b) {
   const [long, short] = a.length > b.length ? [a, b] : [b, a];
   return short.length >= 3 && long.length - short.length === 1 && (long.startsWith(short) || long.endsWith(short));
 }
+
+/** Обрезанный номер (видно 1–2 цифры) — начало или конец номера машины */
+const cutOf = (num, key) => num.length <= 2 && key.length > num.length && (key.startsWith(num) || key.endsWith(num));
 
 /** Модель на фото ↔ машина парка: 'yes' — та же модель, 'no' — точно другая (вид или марка), 'maybe' — не видно */
 export function modelFit(read, v) {
@@ -47,7 +53,7 @@ const carOf = (v) => ({ vehicleId: v.vehicleId, plate: v.plate, model: v.model }
 /**
  * Одна прочитанная табличка → { status, why, vehicle, candidates }.
  * status: ours | not_ours | unsure. why у unsure: unread (номера не видно), digit (наш номер отличается одной
- * цифрой), model (номер наш, а модель другая); у not_ours: sold (такая была, продана).
+ * цифрой), model (номер наш, а модель другая), cut (номер виден не полностью); у not_ours: sold (такая была, продана).
  * fleet: [{ vehicleId, key, keys, plate, model, type }]; missing — Set машин, которые должны стоять у нас и ещё
  * не найдены; rented — Set машин в аренде; sold — (номер) → была ли такая
  */
@@ -77,6 +83,7 @@ export function matchRead(read, fleet, { missing = new Set(), rented = new Set()
   if (!clear) {
     const maybe = near.filter((v) => modelFit(read, v) !== 'no');
     if (maybe.length) return unsure('digit', maybe);
+    if (!sold(num)) return unsure('cut', fleet.filter((v) => cutOf(num, v.key) && modelFit(read, v) === 'yes'));
   }
   return { status: 'not_ours', why: sold(num) ? 'sold' : null, vehicle: null, candidates: [] };
 }
@@ -118,29 +125,36 @@ export function captionPhotos(photos, fleet, here, rented, sold) {
   };
   const first = run(new Set());
   const out = run(new Set([...here].filter((id) => !first.seen.has(id))));
-  // «Одна цифра» — а этот вариант уже найден на другом фото и других нет: повтор той же машины, спрашивать нечего
-  for (const list of Object.values(out.captions)) {
-    for (const c of list) {
-      if (c.status === 'unsure' && c.why === 'digit' && c.candidates.length === 1 && out.seen.has(c.candidates[0].vehicleId)) {
+  for (const p of photos) {
+    for (const c of out.captions[p.id]) {
+      if (c.status !== 'unsure') continue;
+      // «Одна цифра» или обрезанный номер — а этот вариант уже найден на другом фото и других нет: повтор той же машины
+      if (['digit', 'cut'].includes(c.why) && c.candidates.length === 1 && out.seen.has(c.candidates[0].vehicleId)) {
         Object.assign(c, { status: 'ours', vehicle: c.candidates[0], repeat: true });
+      } else if (c.why === 'unread') {
+        // Номера не видно, но вся техника этой модели уже найдена (сняли ещё раз сзади) — спрашивать нечего
+        const same = fleet.filter((v) => modelFit(p.plates[c.i], v) === 'yes' && (here.has(v.vehicleId) || rented.has(v.vehicleId)));
+        if (same.length && same.every((v) => out.seen.has(v.vehicleId))) Object.assign(c, { status: 'skip', covered: true, candidates: [] });
       }
     }
   }
   return out;
 }
 
+/** Срок аренды вышел (сегодня последний день — тоже): техника здесь — значит, не оформлен возврат */
+export const rentOver = (until, day) => Boolean(until && day && String(until).slice(0, 10) <= day);
 const eventAfter = (car, kind, since) => car.last?.kind === kind && since && String(car.last.at) > since;
 
 /**
  * Сверка. cars — машины снимка портала; seen — из captionPhotos; answers — { [vehicleId]: { a, note, by, at, src } };
- * since — когда начали снимать (ISO): вернули или выдали уже после — не расхождение.
- * → { expected, found, ok, missing, rentHere, moved, external, late, open }
+ * since — когда начали снимать (ISO): вернули или выдали уже после — не расхождение; day — день проверки.
+ * → { expected, found, ok, missing, repair, rentHere (over — срок аренды вышел), moved, external, late, open }
  */
-export function compare({ cars, seen, answers = {}, since = null }) {
+export function compare({ cars, seen, answers = {}, since = null, day = null }) {
   const row = (c, extra = {}) => ({ vehicleId: c.vehicleId, plate: c.plate, model: c.model || '', type: c.type || null, status: c.status,
     until: c.until || null, parking: c.parking?.name || null, last: c.last ? { kind: c.last.kind, at: c.last.at, by: c.last.by || '' } : null,
     photos: seen.get(c.vehicleId) || [], answer: answers[c.vehicleId] || null, ...extra });
-  const out = { ok: [], missing: [], rentHere: [], moved: [], external: [], late: [] };
+  const out = { ok: [], missing: [], repair: [], rentHere: [], moved: [], external: [], late: [] };
   for (const c of cars) {
     if (!c.vehicleId) continue;
     const on = seen.has(c.vehicleId);
@@ -148,10 +162,11 @@ export function compare({ cars, seen, answers = {}, since = null }) {
       if (!on) continue;
       // Выдали уже после фото — на фото она и должна была стоять
       if (eventAfter(c, 'issue', since)) out.ok.push(row(c, { note: 'issued_after' }));
-      else out.rentHere.push(row(c));
+      else out.rentHere.push(row(c, { over: rentOver(c.until, day) }));
     } else if (c.parking) (on ? out.moved : out.external).push(row(c));
     else if (on) out.ok.push(row(c));
     else if (eventAfter(c, 'return', since)) out.late.push(row(c));
+    else if (c.status === 'service') out.repair.push(row(c));
     else out.missing.push(row(c));
   }
   const expected = out.ok.length + out.missing.length;

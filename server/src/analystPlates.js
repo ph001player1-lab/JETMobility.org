@@ -13,6 +13,9 @@
  *  - сменили госномер: номер совсем другой, но модель та же и сходятся даты или клиент (или старый номер назван
  *    в сообщении) — вопрос владельцу и админу «Похоже, сменили госномер: #старый → #новый?» с кнопкой
  *    «Да, сменить» (как «🔁 Сменить госномер» в «Парке»: вся история остаётся у машины);
+ *  - номер наш, но не того клиента (решение владельца 25.12: «забрать #6164», а клиент ездит на #3136): в отчёте о
+ *    заборе, продлении или возврате телефон клиента другой машины, у названной машины такой аренды нет. Модель та
+ *    же — переписывает госномер сам при 90% и больше; другая — спрашивает автора, пересел ли клиент (strangerOf);
  *  - не нашёл — спрашивает автора в группе ответом на его сообщение (свежие отчёты, до 2 дней; 4 попытки,
  *    потом задача админу). Ответ дописывается в отчёт, и Аналитик проверяет его заново.
  * ============================================================================
@@ -23,19 +26,22 @@ import { plateKey, getPortalSnapshot } from './fleet.js';
 import { listVehicles } from './fleetStore.js';
 import { isSold } from './sold.js';
 import { getWsSnapshot } from './ws/sync.js';
-import { sameModel } from './vehicleStatus.js';
+import { sameModel, statusHistories, contactOf } from './vehicleStatus.js';
 import { canonKey, aliasOf } from './plateAlias.js';
 import { tail9 } from './agentClients.js';
 import { nearPlate } from './analystFleet.js';
 import { recordOf, sigOf, sig2Of } from './analystObserver.js';
 
-export const PLATE_RULES = { plate_typo: 90, fleet_plate: 80 };
+export const PLATE_RULES = { plate_typo: 90, plate_other: 90, fleet_plate: 80 };
 const SCAN_DAYS = 14;
 const FRESH_MS = 2 * DAY_MS;
+// Отчёты об идущей аренде: её клиент уже известен
+const RENT_KINDS = new Set(['pickup_task', 'extension', 'return']);
 // Отчёты, где госномер — та машина, о которой речь
 const KINDS = ['booking', 'issue', 'return', 'pickup_task', 'change_task', 'changed', 'reschedule', 'extension', 'service'];
 
 const q = {
+  msg: db.raw.prepare('SELECT id, ts, author, author_name, text, kind, status, data, edited_by FROM wa_messages WHERE id = ?'),
   msgs: db.raw.prepare(`SELECT id, ts, author, author_name, text, kind, status, data, edited_by FROM wa_messages
     WHERE source = 'live' AND ts > ? AND repeat_of IS NULL AND kind IN (${KINDS.map(() => '?').join(', ')})
       AND instr(COALESCE(text, ''), '[portal ') = 0 AND (edited_by IS NULL OR edited_by = 'ai:analyst')
@@ -158,6 +164,88 @@ export async function plateProposals(now, out, hyps, ctx = {}) {
         .catch((err) => console.error(`Analyst plate question ${row.id}:`, err.message));
     }
   }
+}
+
+const phoneOf = (x) => tail9((x?.client || x?.contact)?.phone);
+/**
+ * Аренды машины, которые шли в момент отчёта (кроме той, что открыл сам отчёт): { phones, until }. Аренду могли
+ * переписать в портале (новая началась в ту же минуту, что кончилась прежняя) — клиент прежней записи тоже её клиент
+ */
+function rentsAt(h, ts, ref) {
+  const all = [...(h?.rents || []), ...(h?.rent ? [h.rent] : [])].filter((r) => !(r.src === 'group' && r.ref === ref) && !r.past);
+  return all.filter((r) => r.start < ts && (!r.end || (r.closedBy?.src === 'group' && r.closedBy.ref === ref) || r.end >= ts - DAY_MS / 2))
+    .map((r) => ({ phones: [r, ...(r.opener?.kind === 'p_rent' ? all.filter((x) => x.end === r.start) : [])].map(phoneOf).filter(Boolean), until: r.until || null }));
+}
+/** Автопрокат в этот момент: машина в аренде — true, свободна — false, данных нет — null */
+function wsRentAt(ws, plate, ts) {
+  const car = (ws?.cars || []).find((c) => plateKey(c.plate) === plateKey(plate));
+  if (!car?.segments?.length) return null;
+  return car.segments.some((s) => s.kind === 'rent' && Date.parse(s.from) <= ts && ts < Date.parse(s.to) + DAY_MS / 2);
+}
+
+/**
+ * Госномер в отчёте о заборе, продлении или возврате — наш, но у этой машины нет аренды этого клиента, а у другой
+ * есть. Предложение или null:
+ *  - модель та же — ошибка в номере: при 90% и больше исправляем сами;
+ *  - модель другая — может, номер, а может, клиент пересел: спрашиваем автора («#3136 или пересел на #6164?»);
+ *  - продление без телефона — по той же модели и дате (продлевают со дня после конца аренды): только вопрос
+ */
+function strangerOf(row, { now, vehicles, hist, ws }) {
+  if (row.status === 'ignored' || !RENT_KINDS.has(row.kind)) return null;
+  const rec = recordOf(row);
+  if (rec.main.length !== 1 || rec.from || rec.to) return null;
+  const plate = rec.main[0];
+  const own = vehicles.find((v) => plateKey(v.plate) === canonKey(plate));
+  if (!own) return null;
+  const ts = Date.parse(row.ts);
+  const day = dayMs(row.ts);
+  const contact = tail9(contactOf((parse(row.data, {}).fields || {}).contact)?.phone);
+  const h = hist.get(plateKey(own.plate));
+  const mine = rentsAt(h, ts, row.id);
+  // У названной машины аренда этого клиента (идёт или недавно кончилась) или клиент неизвестен — номер верный
+  if (mine.some((r) => !r.phones.length || !contact || r.phones.includes(contact))) return null;
+  if (contact && (h?.rents || []).some((r) => !(r.src === 'group' && r.ref === row.id) && phoneOf(r) === contact && r.end >= ts - 45 * DAY_MS)) return null;
+  // Выдачу могли не записать, а бронь этого клиента на неё есть — номер тоже верный
+  if ((h?.allBookings || []).some((b) => !b.cancelled && dayMs(b.from) <= day + DAY_MS && dayMs(b.to) >= day - 3 * DAY_MS && (!contact || phoneOf(b) === contact))) return null;
+  const start = dayMs(rec.dFrom);
+  const cands = vehicles.filter((v) => v.id !== own.id).map((v) => ({ v, rents: rentsAt(hist.get(plateKey(v.plate)), ts, row.id) }))
+    .filter((c) => c.rents.length)
+    .map((c) => ({ ...c, model: [carName(own), rec.model].filter(Boolean).some((x) => sameModel(x, [carName(c.v), c.v.clientModel, c.v.model].filter(Boolean))),
+      client: Boolean(contact) && c.rents.some((r) => r.phones.includes(contact)),
+      dates: row.kind === 'extension' && c.rents.some((r) => near(start, dayMs(r.until)) && (!r.phones.length || !contact || r.phones.includes(contact))) }));
+  const known = cands.filter((c) => c.client);
+  const list = known.length ? known : cands.filter((c) => c.model && c.dates && !mine.length);
+  if (list.length !== 1) return null;
+  const { v, client, dates, model } = list[0];
+  const wsOwn = wsRentAt(ws, own.plate, ts);
+  const agrees = wsOwn === false && wsRentAt(ws, v.plate, ts) === true;
+  let conf = client && model ? 90 + (dates ? 3 : 0) + (agrees ? 3 : 0) : 80;
+  // Старое сообщение, у названной машины другой клиент или она в Автопрокате тоже в аренде — только вопрос
+  if (now - ts > FRESH_MS || mine.length || wsOwn === true) conf = Math.min(conf, 85);
+  const right = plateKey(v.plate);
+  return {
+    key: `pother:${row.id}:${right}`, rule: 'plate_other', kind: 'obs', target: `msg:${row.id}`, confidence: conf,
+    data: { messageId: row.id, ts: row.ts, author: clip(row.author_name, 40) || null, text: maskPhones(clip(row.text, 600)), kind: row.kind,
+      plate: v.plate, model: model ? rec.model || carName(v) : carName(v), record: rec, fix: { ...rec, main: [right] }, diff: ['plate'],
+      aiWhy: null, aiConf: conf, sig: sigOf(rec), sig2: sig2Of(rec),
+      typo: { was: plate, now: v.plate, vehicleId: v.id, other: true, ...(model ? {} : { swap: true, wasModel: carName(own) }),
+        why: [model ? 'model' : null, client ? 'client' : null, dates ? 'dates' : null, agrees ? 'ws' : null].filter(Boolean) } }
+  };
+}
+const strangerCtx = (now) => ({ now, vehicles: listVehicles().filter((v) => !isSold(v.plate)), hist: statusHistories(now), ws: getWsSnapshot() });
+
+export function strangerProposals(now, out, days = SCAN_DAYS) {
+  const ctx = strangerCtx(now);
+  for (const row of q.msgs.all(new Date(now - days * DAY_MS).toISOString(), ...KINDS)) {
+    const p = strangerOf(row, ctx);
+    if (p) out.push(p);
+  }
+}
+
+/** Вопрос ещё в силе: с тех пор не пришёл отчёт, из которого всё ясно («changed from #4407», возврат другой машины) */
+export function strangerValid(d, now = Date.now()) {
+  const row = q.msg.get(d.messageId);
+  return Boolean(row) && strangerOf(row, strangerCtx(now))?.data.typo.vehicleId === d.typo.vehicleId;
 }
 
 /** Вопрос «сменили госномер» ещё в силе: у машины прежний номер, а новый так и не появился в парке */

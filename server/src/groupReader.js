@@ -245,7 +245,7 @@ function recordWords(rec, diff, kind = rec.kind) {
   const out = [];
   if (has('kind')) out.push(KIND_EN[rec.kind] || 'another report');
   if (has('plate', 'plateFrom', 'plateTo', 'kind')) {
-    if (rec.from || rec.to) out.push(`${rec.from ? `#${rec.from}` : 'old vehicle not named'} → ${rec.to ? `#${rec.to}` : 'new vehicle not named'}`);
+    if ((rec.from || rec.to) && !rec.main.length) out.push(`${rec.from ? `#${rec.from}` : 'old vehicle not named'} → ${rec.to ? `#${rec.to}` : 'new vehicle not named'}`);
     else if (rec.main.length) out.push(rec.main.map((p) => `#${p}`).join(', '));
   }
   if (has('dFrom', 'dTo') || (has('kind') && (rec.dFrom || rec.dTo))) out.push(spanEn(rec));
@@ -268,6 +268,7 @@ function namesOf(d) {
 /** Варианты ответа: как прочитал ИИ и как записано сейчас. Одинаковые словами — выбирать не из чего */
 export function obsOptions(d) {
   const diff = d.diff || [];
+  if (d.typo?.swap) return [{ key: 'fix', label: `#${d.typo.now}` }, { key: 'keep', label: `the client changed from #${d.typo.now} to #${d.typo.was}` }];
   const fix = recordWords(d.fix, diff);
   if (!fix) return [];
   if (onlyMissing(d)) return [{ key: 'fix', label: `yes, ${fix}` }, { key: 'keep', label: d.record.kind === 'note' ? 'no, it is just a message' : 'no, leave it empty' }];

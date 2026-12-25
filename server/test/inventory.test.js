@@ -121,6 +121,38 @@ test('вернули или выдали уже после фото — не р�
   assert.deepEqual([r.expected, r.found, r.missing.length, r.rentHere.length, r.late.length, r.external.length, r.open], [2, 2, 0, 0, 1, 1, 0]);
 });
 
+test('номер виден не полностью: не «не наша»; одна такая модель и она уже найдена — повтор; других нет — вариант', () => {
+  const cut = { legible: 'partly', kind: 'car', brand: 'Deepal', model: 'Deepal S07' };
+  const r = m.matchRead(read('5', '', cut), F);
+  assert.deepEqual([r.status, r.why, r.candidates.map((x) => x.plate)], ['unsure', 'cut', ['5811']]);
+  assert.deepEqual([m.matchRead(read('8808', '', { legible: 'partly', kind: 'unknown' }), F).why, m.matchRead(read('7', 'MG ZS', { legible: 'partly', kind: 'car' }), F).why], ['cut', 'cut']);
+  // Чёткий чужой номер и проданная — как раньше
+  assert.equal(m.matchRead(read('77', 'MG ZS', { kind: 'car' }), F).status, 'not_ours');
+  assert.equal(m.matchRead(read('8808', '', { legible: 'partly', kind: 'unknown' }), F, { sold: () => true }).why, 'sold');
+  const out = m.captionPhotos([{ id: 1, plates: [read('5811', 'Deepal S07', { kind: 'car' })] }, { id: 2, plates: [read('5', '', cut)] }], F, new Set([4]), new Set(), () => false);
+  assert.deepEqual([out.captions[2][0].status, out.captions[2][0].vehicle.plate, out.seen.get(4)], ['ours', '5811', [1]]);
+});
+
+test('сняли спереди, а потом сзади: вся эта модель найдена — первое фото больше не спрашиваем', () => {
+  const photos = [{ id: 1, plates: [read('', 'Lambretta V200')] }, { id: 2, plates: [read('9564', 'Lambretta V200')] }];
+  assert.equal(m.captionPhotos(photos, F, new Set([1, 2]), new Set(), () => false).captions[1][0].why, 'unread');
+  // Вторая в аренде и её не видели — вдруг это она
+  assert.equal(m.captionPhotos(photos, F, new Set([1]), new Set([2]), () => false).captions[1][0].why, 'unread');
+  photos.push({ id: 3, plates: [read('9565', 'Lambretta V200')] });
+  assert.equal(m.captionPhotos(photos, F, new Set([1, 2]), new Set(), () => false).captions[1][0].status, 'skip');
+});
+
+test('в ремонте и не на фото — не пропала; срок аренды вышел, а стоит здесь — не оформлен возврат', () => {
+  const cars = [
+    { vehicleId: 1, plate: '1', status: 'service' }, { vehicleId: 2, plate: '2', status: 'service' }, { vehicleId: 3, plate: '3', status: 'free' },
+    { vehicleId: 4, plate: '4', status: 'rent', until: '2026-12-25' }, { vehicleId: 5, plate: '5', status: 'rent', until: '2027-01-11' }, { vehicleId: 6, plate: '6', status: 'rent', until: null }
+  ];
+  const r = m.compare({ cars, seen: new Map([[2, [7]], [4, [7]], [5, [7]], [6, [7]]]), day: '2026-12-25' });
+  assert.deepEqual([r.repair.map((x) => x.plate), r.missing.map((x) => x.plate), r.ok.map((x) => x.plate)], [['1'], ['3'], ['2']]);
+  assert.deepEqual([r.expected, r.found, r.open], [2, 1, 4]);
+  assert.deepEqual(r.rentHere.map((x) => `${x.plate}:${x.over}`), ['4:true', '5:false', '6:false']);
+});
+
 /* ------------------------------------------------------------ Загрузка и итог */
 
 const call = async (fn, { path = '/x', body = null, raw = null, who = staff } = {}) => {
@@ -296,6 +328,8 @@ test('статус поменялся после проверки — Анали
   assert.match(seen, /1\. Deepal S07 #5811/);
   const v = await view(a.inv);
   assert.deepEqual(v.missing.map((x) => `${x.plate}:${x.answer.a}:${x.answer.src}`).sort(), ['43:rented:report', '5811:other_service:report']);
+  // Подпись — только дата, без служебных слов
+  assert.match(v.missing.find((x) => x.plate === '43').answer.note, /^\d\d\.\d\d$/);
   assert.equal(v.openCount, 0);
 });
 
@@ -337,4 +371,21 @@ test('разовая правка: вопрос закрыт без напоми
   assert.equal(db.raw.prepare("SELECT state FROM analyst_questions WHERE key = 'inventory:1'").get().state, 'gone');
   await inventoryQuestion550({ remove: async () => calls.push('again') });
   assert.equal(calls.length, 3, 'второй раз не удаляет');
+});
+
+test('прошлые итоги — по новым правилам один раз: ремонт, обрезанный номер, срок аренды; ответы остаются', () => {
+  const at = '2026-12-25T10:50:38.246Z';
+  const old = { ok: [], external: [], moved: [], late: [], expected: 3, found: 1, partial: false,
+    missing: [{ vehicleId: 1, plate: '1', status: 'service' }, { vehicleId: 2, plate: '2', status: 'free' }],
+    rentHere: [{ vehicleId: 3, plate: '3', status: 'rent', until: '2026-12-21' }] };
+  const id = Number(run('INSERT INTO inventories (at, by_name, last_at, finished_at, result, answers) VALUES (?, ?, ?, ?, ?, ?)', at, 'T', at, at, '{}', '{"2":{"a":"other_place"}}').lastInsertRowid);
+  const photo = Number(run("INSERT INTO inventory_photos (inv_id, at, file, state, plates) VALUES (?, ?, 'x.jpg', 'done', ?)", id, at, JSON.stringify([read('8808', '', { legible: 'partly' }), read('9999', 'Honda Click 160')])).lastInsertRowid);
+  const cap = (i, number) => ({ i, number, status: 'not_ours', why: null, candidates: [] });
+  run('UPDATE inventories SET result = ? WHERE id = ?', JSON.stringify({ ...old, unsure: [], strangers: [{ photo, ...cap(0, '8808') }, { photo, ...cap(1, '9999') }], captions: { [photo]: [cap(0, '8808'), cap(1, '9999')] } }), id);
+  assert.ok(inv.refreshOldResults() >= 1);
+  assert.equal(inv.refreshOldResults(), 0);
+  const r = JSON.parse(db.raw.prepare('SELECT result FROM inventories WHERE id = ?').get(id).result);
+  assert.deepEqual([r.expected, r.repair.length, r.missing.length, r.rentHere[0].over], [2, 1, 1, true]);
+  assert.deepEqual([r.strangers.map((x) => x.number), r.unsure.map((x) => `${x.why}:${x.number}`), r.captions[photo].map((x) => x.status)], [['9999'], ['cut:8808'], ['unsure', 'not_ours']]);
+  assert.deepEqual(inv.openOf(id).map((x) => x.plate), ['3']);
 });

@@ -3,7 +3,7 @@
  * 🔎 Аналитик — расхождения инвентаризации (решение владельца 25.12, inventory.js)
  * ============================================================================
  * Проверку завершили, а что-то не сошлось. Сначала Аналитик ищет ответ сам:
- *   — статус уже изменился (выдали, вернули, увезли на стоянку) — расхождения больше нет;
+ *   — статус уже изменился (выдали, вернули, в ремонте, увезли на стоянку) — расхождения больше нет;
  *   — в свежих сообщениях рабочей группы сказано, где машина («at Yamaha service») — читает ИИ, от 90 %.
  * Чего не нашёл — остаётся в окне инвентаризации, с кнопками. В группу не спрашивает (решение владельца 25.12: одно
  * сообщение на 15 машин менеджеру слишком долго и сложно). Вопрос в группу выключен настройкой ASK_KEY, код оставлен:
@@ -41,15 +41,20 @@ const q = () => Q || (Q = {
 
 /* ------------------------------------------------------------ Ищет ответ сам */
 
+const NOTE_DAYS = 45; // дальше дата события ничего не объясняет
+
 /** Статус уже изменился — расхождения нет. Возвращает, сколько закрыл */
 export function settleByStatus(inv, cars, at) {
   let n = 0;
   for (const x of openOf(inv.id)) {
     const car = cars.find((c) => c.vehicleId === x.vehicleId);
-    const last = car?.last ? { by: car.last.by || '', note: `${car.last.kind} ${bkkDm(car.last.at)}` } : { by: '', note: '' };
+    // Дата последнего события машины; старая к этой проверке не относится
+    const recent = car?.last && Date.parse(at) - Date.parse(car.last.at) < NOTE_DAYS * DAY_MS;
+    const last = recent ? { by: car.last.by || '', note: bkkDm(car.last.at) } : { by: '', note: '' };
     let a = null;
     if (!car) a = 'sold';
     else if (x.type === 'missing' && car.status === 'rent') a = 'rented';
+    else if (x.type === 'missing' && car.status === 'service') a = 'repair';
     else if (x.type === 'missing' && car.parking) { a = 'other_place'; last.note = car.parking.name || ''; }
     else if (x.type === 'rent' && car.status !== 'rent') a = 'returned';
     if (!a) continue;

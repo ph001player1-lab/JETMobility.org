@@ -52,6 +52,41 @@ test('залог вернули в конце аренды — закрывае�
   cancelMove(m.id, admin);
 });
 
+test('в Автопрокате закрыли раньше, чем продлили в портале, — возврат не раньше продления, аренда не остаётся открытой', async () => {
+  reset();
+  const v = saveVehicle({ plate: '3561', type: 'car', brand: 'Test', model: 'Car 3561', clientModel: 'Test Car 3561' }, admin.email);
+  addStatusEvent(v, { kind: 'rent', to: dayIso(-2), clientName: 'Test Client' }, admin, now - 9 * DAY);
+  const extended = now - 2 * DAY - 2 * HOUR;
+  addStatusEvent(v, { kind: 'rent', to: dayIso(-1), clientName: 'Test Client', note: 'Extension 1 day' }, admin, extended);
+  _setWsSnapshot({ updatedAt: iso(now), windowFrom: iso(now - 20 * DAY), windowTo: iso(now + 30 * DAY),
+    cars: [{ id: 'w3561', plate: '3561', model: 'Test', status: 'free', segments: [{ kind: 'rent', from: iso(now - 9 * DAY), to: iso(now - 3 * DAY) }] }] });
+  const refundAt = now - DAY;
+  addCashMove({ at: iso(refundAt), dir: 'out', kind: 'deposit_refund', category: 'deposit', amount: 4000, currency: 'THB', method: 'cash', vehicleId: v.id }, admin);
+  fresh();
+  const f = st.moneyFact(await carOf('3561'), now);
+  assert.equal(f.rule, 'money_return');
+  assert.ok(Date.parse(f.data.returnAt) > extended, 'после продления');
+  await an.scanAnalyst(now);
+  fresh();
+  assert.notEqual((await carOf('3561')).portalStatus, 'rent');
+  _setWsSnapshot(null);
+});
+
+test('залог вернули раньше, чем написали отчёт о выдаче на сутки, — возврат сразу после отчёта', async () => {
+  reset();
+  const v = saveVehicle({ plate: '3562', type: 'car', brand: 'Test', model: 'Car 3562', clientModel: 'Test Car 3562' }, admin.email);
+  const issued = now - DAY;
+  addStatusEvent(v, { kind: 'rent', to: dayIso(-1), clientName: 'Test Client' }, admin, issued);
+  fresh();
+  // Старый вопрос с временем раньше выдачи: ответ «свободна» всё равно закрывает аренду
+  const car = await carOf('3562');
+  const h = { ref: null, vehicleId: v.id, plate: '3562', returnAt: iso(issued - HOUR), mode: 'money_return', refund: { id: 1, at: iso(issued - HOUR), amount: 1, currency: 'THB' } };
+  const r = st.applyStatusOption({ act: 'return' }, { car, d: h, by: admin });
+  assert.equal(Date.parse(r.freeAt), issued + 60000);
+  fresh();
+  assert.notEqual((await carOf('3562')).portalStatus, 'rent');
+});
+
 test('просрочка больше двух недель, продления нет, в Автопрокате свободна — закрывает сам последним днём аренды; «Отменить» возвращает', async () => {
   reset();
   const v = saveVehicle({ plate: '3558', type: 'car', brand: 'Test', model: 'Car 3558', clientModel: 'Test Car 3558' }, admin.email);

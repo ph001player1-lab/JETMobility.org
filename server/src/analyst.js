@@ -68,7 +68,7 @@ import { DOC_RULES, docProposals, renewalValid, writeDoc, undoDoc } from './anal
 import { PHOTO_RULES } from './analystPhotoRules.js';
 import { photoProposals, photoStillValid, photoApply, photoUndo, photoDecide, photoTick } from './analystPhotos.js';
 import { FLEET_RULES, fleetProposals, FLEET_ANSWERS, fleetStillValid, fleetDecide } from './analystFleet.js';
-import { PLATE_RULES, plateProposals } from './analystPlates.js';
+import { PLATE_RULES, plateProposals, strangerProposals, strangerValid } from './analystPlates.js';
 import { DATE_RULES, dateTypoProposals } from './analystDateTypos.js';
 import { OBS_RULES, obsStillValid, obsApply, obsUndo, OBS_ANSWERS, obsDecide, obsVerdict, obsGone, observerTick, checkObserver } from './analystObserver.js';
 import { setReader, readMissed } from './groupReader.js';
@@ -501,7 +501,7 @@ function stillValid(p, snap) {
   // Невыданная бронь: ещё открыта (не выдана, не отменена)
   if (p.kind === 'bookans') return ['stale', 'issued'].includes(p.data.mode) && staleOpen(p.data);
   if (p.kind === 'fleet') return fleetStillValid(p.data);
-  if (p.kind === 'obs') return obsStillValid(p.data);
+  if (p.kind === 'obs') return obsStillValid(p.data) && !(p.data.typo?.other && !strangerValid(p.data));
   if (p.kind === 'act') return actStillValid(p.data, snap);
   // Деньги из сообщения: пока такой суммы нет в «Финансах»
   if (p.kind === 'cash' && p.data.mode === 'repair_cost') return repairCostOpen(p.data, getVehicle(p.data.vehicleId));
@@ -901,6 +901,13 @@ export async function scanAnalyst(now = Date.now()) {
     if (tasks.fields) {
       const ask = isDry() ? null : async (row, text) => (await import('./analystQuestions.js')).askAboutMessage(row, text, now);
       await plateProposals(now, props, hyps, { ask }).catch((err) => console.error('Analyst unknown plates:', err.message));
+      // Номер наш, но не того клиента («забрать #6164», а клиент ездит на #3136)
+      // ИИ уже спросил об этой записи — второй вопрос не нужен
+      try {
+        const list = [];
+        strangerProposals(now, list);
+        props.push(...list.filter((p) => q.hypByKey.get(`obs:${p.data.messageId}`)?.state !== 'open'));
+      } catch (err) { console.error('Analyst plates of another client:', err.message); }
     }
     if (tasks.money) {
       const open = q.openHyps.all();

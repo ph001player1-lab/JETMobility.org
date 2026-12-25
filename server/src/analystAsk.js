@@ -165,7 +165,7 @@ function yesNoKeys(h, opts) {
   if (h.kind === 'twin') return pair('same', 'apart');
   // «Is it 03.01 (wrong month)?», «Is it #5257?» — на «Which is right?» «да» ничего не значит
   // «I can't see the return date. Is it until 27.12?» — тоже «да / нет»
-  if (h.kind === 'obs' && (h.data?.dateTypo || h.data?.typo || onlyMissing(h.data || {}))) return pair('fix', 'keep');
+  if (h.kind === 'obs' && (h.data?.dateTypo || (h.data?.typo && !h.data.typo.swap) || onlyMissing(h.data || {}))) return pair('fix', 'keep');
   return pair('yes', 'no');
 }
 

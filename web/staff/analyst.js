@@ -151,16 +151,19 @@
       if ((diff || []).includes('km') && r.km) more.push(`${t('an.f.mileage')} ${num(r.km)}`);
       if ((diff || []).includes('fuel') && r.fuel !== null && r.fuel !== undefined) more.push(`${t('jr.money.fuel_fee')} ${r.fuel}%`);
       const pl = (p) => (p ? `#${p}` : '?');
-      return [tOr(`jr.kind.${r.kind}`, r.kind), (r.main || []).map(pl).join(', '), r.from || r.to ? `${pl(r.from)} → ${pl(r.to)}` : '',
+      return [tOr(`jr.kind.${r.kind}`, r.kind), (r.main || []).map(pl).join(', '), !(r.main || []).length && (r.from || r.to) ? `${pl(r.from)} → ${pl(r.to)}` : r.from ? `${t('an.obs.from')} ${pl(r.from)}` : '',
         dates(r.dFrom, r.dTo), ...more, r.status === 'review' ? t('an.obs.review') : ''].filter(Boolean).join(' · ');
     }
+    // Ответы на вопрос о записи: «как прочитал ИИ» и «верно у Наблюдателя» (или «клиент пересел», если номер другой машины)
+    const obsPick = (x, a) => (a === 'keep' && x.typo?.swap ? t('an.obs.swapYes', { from: `#${x.typo.now}`, to: `#${x.typo.was}` })
+      : a === 'keep' ? t('an.q.obsKeep', { rec: recText(x.record, x.diff) }) : t('an.q.obsFix', { rec: recText(x.fix, x.diff) }));
     /** Сообщение группы, запись Наблюдателя и как прочитал ИИ */
     function obsBlock(x) {
       const li = [
         `💬 ${[x.author, when(x.ts)].filter(Boolean).join(' · ')}: «${x.text || ''}»`,
         `👁 ${t('an.obs.was', { rec: recText(x.record, x.diff) })}`,
         `🔎 ${t('an.obs.ai', { rec: recText(x.fix, x.diff) })}${x.aiWhy ? ` — ${x.aiWhy}` : ''}`,
-        ...(x.typo ? [`🔁 ${t('an.obs.typo', { was: `#${x.typo.was}`, now: `#${x.typo.now}`, list: whyWords(x.typo.why) })}`] : []),
+        ...(x.typo ? [`🔁 ${t(x.typo.swap ? 'an.obs.swap' : x.typo.other ? 'an.obs.other' : 'an.obs.typo', { was: `#${x.typo.was}`, now: `#${x.typo.now}`, list: whyWords(x.typo.why) })}`] : []),
         ...(x.dateTypo ? [`📅 ${dateTypoText(x.dateTypo)}`] : [])
       ];
       return `<ul class="an-flist">${li.map((l) => `<li>${esc(l)}</li>`).join('')}</ul>`;
@@ -1184,7 +1187,7 @@
       }
       if (h.kind === 'obs') {
         q = t('an.q.obs', { at: when(x.ts) });
-        opts = [['fix', t('an.q.obsFix', { rec: recText(x.fix, x.diff) }), true], ['keep', t('an.q.obsKeep', { rec: recText(x.record, x.diff) }), false]];
+        opts = [['fix', obsPick(x, 'fix'), true], ['keep', obsPick(x, 'keep'), false]];
         sums = obsBlock(x);
       }
       if (h.kind === 'twin') {
@@ -1248,7 +1251,7 @@
         const key = String(pick || 'none').startsWith('same:') ? 'same' : String(pick || 'none');
         return t(`an.chg.fl.${key}`, { car: plateCar(x), model: x.card?.clientModel || x.model || '', plate: x.newPlate ? `#${x.newPlate}` : '' });
       }
-      if (h.kind === 'obs') return pick === 'keep' ? t('an.chg.obsKeep') : t('an.chg.obs', { rec: recText(x.fix, x.diff) });
+      if (h.kind === 'obs') return pick === 'keep' ? (x.typo?.swap ? obsPick(x, pick) : t('an.chg.obsKeep')) : t('an.chg.obs', { rec: recText(x.fix, x.diff) });
       if (x.mode === 'repair_cost') return t(pick === 'no' ? 'an.chg.repairCostNo' : 'an.chg.repairCost');
       if (h.kind === 'cash') return nothing ? t('an.chg.cashNo') : t('an.chg.cash');
       if (h.kind === 'twin') return pick === 'apart' ? t('an.chg.twinApart') : t('an.chg.twinSame', twinVars(x));
@@ -1432,7 +1435,7 @@
         return `${car(x)}: ${what}${x.applied?.form ? ` · ${t('an.st.viaForm')}` : ''}`;
       }
       if (h.kind === 'fleet') return `${plateCar(x)}: ${fleetOpt(x, a)}`;
-      if (h.kind === 'obs') return a === 'keep' ? t('an.q.obsKeep', { rec: recText(x.record, x.diff) }) : t('an.q.obsFix', { rec: recText(x.fix, x.diff) });
+      if (h.kind === 'obs') return obsPick(x, a);
       if (x.mode === 'repair_cost') return `${car(x)}: ${t(a === 'yes' ? 'an.q.repairCostYes' : 'an.q.repairCostNo')}`;
       if (h.kind === 'cash') return a === 'yes' ? t('an.q.cashDone', { x: actText('cash', x) }) : t('an.q.cashNo');
       if (h.kind === 'twin') return a === 'apart' ? t('an.q.twinApart') : t('an.q.twinSame');

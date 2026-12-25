@@ -26,7 +26,7 @@ import { forgetBotQuestions, glueOldRepeats, reparseBlocks, restoreContacts, set
 import { parseMessage } from './journal/parse.js';
 import { digits } from './util.js';
 import fs from 'node:fs';
-import { invalidateStatuses, statusHistories, closeHiddenRent, clearStatusFix, setStatusFix, addStatusEvent, addPastRent } from './vehicleStatus.js';
+import { invalidateStatuses, statusHistories, closeHiddenRent, clearStatusFix, setStatusFix, setEventWa, addCheck, addStatusEvent, addPastRent } from './vehicleStatus.js';
 import { checkoutTime } from './rentRules.js';
 import { getVehicle, listVehicles } from './fleetStore.js';
 import { changePlate } from './plateAlias.js';
@@ -1549,9 +1549,99 @@ export async function inventoryQuestion550({ remove = null, wait = 30000, tries 
   }
 }
 
+/** Возвраты, которые Аналитик поставил раньше продления или выдачи (аренда осталась открытой): событие → верное время */
+const RETURNS_554 = [
+  // Продлили 20.12, залог вернули 21.12
+  { id: 84, plate: '8209', was: '2026-12-20T09:00:00.000Z', at: '2026-12-21T03:32:52.428Z' },
+  // Отчёт о выдаче на сутки написали позже, чем вернули залог
+  { id: 98, plate: '5313', was: '2026-12-25T04:47:33.010Z', at: '2026-12-25T05:12:16.000Z' }
+];
+
+/**
+ * После первой инвентаризации (решение владельца 25.12): техника стоит у нас, а по порталу в аренде или «свободна» в
+ * чужом сервисе. 8209 и 5313 — время возврата; 4407 — клиент пересел на 5145 («changed from Rebel300 #4407»);
+ * задача забрать #6164 была о 3136 (тот же клиент, залог по 3136 вернули 24.12); продление #1765 — это 1764 (поправка
+ * менеджера 15.12); 9346 с 13.12 в чужом сервисе. Каждый шаг — только если данные такие, как были. Деньги не
+ * меняются, в группу ничего не уходит
+ */
+export async function stockCheck554() {
+  const FLAG = 'fix:stock-check-554';
+  if (db.getSetting(FLAG)) return;
+  const { dataOf, recordOf } = await import('./analystObserver.js');
+  const { setRepair } = await import('./fleetStore.js');
+  const done = [];
+  const nowText = new Date().toISOString();
+  const msg = (id) => db.raw.prepare('SELECT * FROM wa_messages WHERE id = ?').get(id);
+  const openRent = (plate, ref) => statusHistories().get(plate)?.rent?.ref === ref;
+  /** Госномера отчёта и его повтора: строго — в них был только этот номер и человек его не правил */
+  const move = (ids, was, now) => {
+    const rows = ids.map(msg).filter(Boolean);
+    if (rows[0]?.id !== ids[0] || !rows.every((r) => !r.edited_by && recordOf(r).main.join() === was)) return false;
+    for (const r of rows) setRecord(r.id, { kind: r.kind, status: r.status, data: dataOf(r, { ...recordOf(r), main: [now] }), editedBy: 'ai:analyst', editedAt: nowText });
+    invalidateStatuses();
+    return true;
+  };
+  const hidden = (car, input, at) => {
+    const ev = addStatusEvent(car, input, FIXER, at);
+    setEventWa(ev.id, 'off');
+    invalidateStatuses();
+  };
+
+  for (const x of RETURNS_554) {
+    if (db.raw.prepare("UPDATE vehicle_events SET at = ? WHERE id = ? AND plate_key = ? AND kind = 'free' AND at = ? AND undone_at IS NULL").run(x.at, x.id, x.plate, x.was).changes) done.push(x.plate);
+  }
+
+  const swap = msg('ACC13403D440C76CE4F263AF1B27BED9');
+  const parsed = swap && !swap.edited_by ? parseMessage(swap.text, new Date(swap.ts)) : null;
+  if (parsed?.plates?.some((x) => x.plate === '4407' && x.role === 'from') && recordOf(swap).main.join() === '5145') {
+    setRecord(swap.id, { kind: swap.kind, status: swap.status, data: { ...JSON.parse(swap.data || '{}'), plates: parsed.plates }, editedBy: 'ai:analyst', editedAt: nowText });
+    invalidateStatuses();
+    done.push('4407');
+  }
+
+  const refund = db.raw.prepare("SELECT at FROM cash_moves WHERE id = 145 AND plate = '3136' AND amount = 6000").get();
+  const bike = listVehicles().find((v) => v.plate === '3136');
+  if (move(['AC88D8BFD01E5FF7F8A42D3708BBA125', 'AC8E006F5CF50C5FF1AECDA27B0DD279'], '6164', '3136')) done.push('6164');
+  if (bike && refund && openRent('3136', 'ACDA4566EEE8B534B343B78FED46F654')) {
+    hidden(bike, { kind: 'free', note: 'Клиент вернул раньше срока, залог вернули 24.12 (исправление после инвентаризации)' }, Date.parse(refund.at));
+    done.push('3136');
+  }
+
+  if (move(['ACA68F3E8940725D673933BE6D99AF19'], '1765', '1764')) done.push('1765 → 1764');
+
+  const trident = listVehicles().find((v) => v.plate === '9346');
+  const since = Date.parse('2026-12-13T11:36:00.000Z');
+  const h = statusHistories().get('9346');
+  const TILL = '2026-12-31';
+  if (trident?.repair === 'ok' && !h?.rent && !(h?.rents || []).some((r) => r.start > since) && nowText.slice(0, 10) <= TILL) {
+    hidden(trident, { kind: 'service', to: TILL, note: 'В чужом сервисе с 13.12 (отчёт группы), срок — из Автопроката' }, since);
+    setRepair(trident.id, 'in_repair', 'fix:stock-check', TILL, new Date(since).toISOString());
+    done.push('9346');
+  }
+
+  // Вопросы, которые это решило, — без отправки в группу
+  db.raw.prepare("UPDATE analyst_questions SET state = 'gone' WHERE key IN ('hyp:205:1', 'overdue:4407:2026-12-20', 'hyp:265:1') AND state IN ('queued', 'asked', 'escalated')").run();
+  const { getPortalSnapshot, invalidateFleet } = await import('./fleet.js');
+  invalidateFleet();
+  invalidateStatuses();
+  (await import('./deals.js')).invalidateDeals();
+  (await import('./dashboard.js')).resetProblemsCache();
+  // Автопрокат по 3136 ещё «в аренде»: статус проверен, ждём, когда его исправят там
+  const after = done.includes('3136') ? (await getPortalSnapshot().catch(() => null))?.cars.find((c) => c.vehicleId === bike.id) : null;
+  if (after?.needsCheck) addCheck(after, 'portal', FIXER, 'залог вернули, техника на фото инвентаризации');
+  const { refreshOldResults, lastFinished, withParking } = await import('./inventory.js');
+  const old = refreshOldResults();
+  // Расхождения, которые объяснили новые статусы, закрываются сразу, а не с утренним обходом
+  const inv = lastFinished();
+  const fleet = inv ? await getPortalSnapshot().catch(() => null) : null;
+  const settled = fleet ? (await import('./analystInventory.js')).settleByStatus(inv, withParking(fleet.cars), nowText) : 0;
+  db.setSetting(FLAG, `done ${nowText}: ${done.join(', ') || '—'}`);
+  console.log(`One-off: stock check statuses — ${done.join(', ') || 'nothing'}; old results refreshed: ${old}, explained: ${settled}`);
+}
+
 const FIXES = [fixRequest47, mergeRequests48to50, presetAvatars, markRequest83Staff, glueRepeats, fixAnalystIssued, closeTestRequest82, fixPlate9534,
   fixBooking4039Parts, fixJolionPeak, rereadMultiBlockReports, adsAgentSource, agentCommission10, markRent198Agent, mergeAgentDuplicates75,
-  fixAgentAdvance5257, markPartners434, linkAgentMarks437, reapplyBookingAnswers440, fixBooking3961Moved, restoreContacts475, fixTwoOrders479, fixOldTwoOrders483, archiveMoneyRequests484, fixSwap486, rereadReports488, forgetBotQuestions489, provenReports494, investorsFromNovember499, delivery1367Euro499, rental3961ToRequest107, reportQuestions514, aiLimit100, booking1788Note519, rent744November525, splitRent276On527, returnFiveRents528, sharedCabinet544, investorStart546, inventoryQuestion550];
+  fixAgentAdvance5257, markPartners434, linkAgentMarks437, reapplyBookingAnswers440, fixBooking3961Moved, restoreContacts475, fixTwoOrders479, fixOldTwoOrders483, archiveMoneyRequests484, fixSwap486, rereadReports488, forgetBotQuestions489, provenReports494, investorsFromNovember499, delivery1367Euro499, rental3961ToRequest107, reportQuestions514, aiLimit100, booking1788Note519, rent744November525, splitRent276On527, returnFiveRents528, sharedCabinet544, investorStart546, inventoryQuestion550, stockCheck554];
 export const _oneOffFixes = FIXES;
 
 export function startOneOffFixes() {

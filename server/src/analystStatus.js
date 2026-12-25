@@ -162,7 +162,7 @@ export function moneyFact(car, now = Date.now(), wsOn = wsCompareOn()) {
     const wsFree = wsOn && car.wsStatus === 'free';
     const wsEnd = wsFree ? wsRentEnd(car.plate, start, now) : null;
     const refundAt = Date.parse(refund.at);
-    const at = Math.min(wsEnd ? Math.min(wsEnd, refundAt) : refundAt, now);
+    const at = notBefore(car.plate, Math.min(wsEnd ? Math.min(wsEnd, refundAt) : refundAt, now), refundAt, now);
     // Залог вернули в конце аренды, после этого её не продлевали, и в Автопрокате она не идёт дальше — это возврат
     const atEnd = car.until && dayOf(refundAt) >= addDay(car.until, -1);
     const longer = (wsOn && car.wsStatus === 'rent') || extendedAt(car.plate) > refundAt;
@@ -175,7 +175,7 @@ export function moneyFact(car, now = Date.now(), wsOn = wsCompareOn()) {
   if (days > STALE_RENT_DAYS && !ext && wsOn && car.wsStatus === 'free') {
     const wsEnd = wsRentEnd(car.plate, start, now);
     const planned = Date.parse(`${car.until}T16:00:00+07:00`);
-    const at = Math.max(start + 3600000, wsEnd && Math.abs(wsEnd - planned) < 2 * DAY_MS ? wsEnd : planned);
+    const at = notBefore(car.plate, Math.max(start + 3600000, wsEnd && Math.abs(wsEnd - planned) < 2 * DAY_MS ? wsEnd : planned), 0, now);
     return { key: `rentstale:${key}:${car.until}`, rule: 'rent_stale', confidence: STATUS_RULES.rent_stale,
       data: { mode: 'rent_stale', ...base, days, wsEnd: iso(wsEnd), returnAt: iso(at), best: 'free' } };
   }
@@ -192,6 +192,18 @@ function extendedAt(plate) {
   const r = statusHistories().get(plateKey(plate))?.rent;
   const steps = (r?.steps || []).filter((s) => s.kind === 'extension' || (s.kind === 'p_rent' && /^Extension\b/.test(String(s.note || ''))));
   return Math.max(0, ...steps.map((s) => s.ts || 0));
+}
+
+/**
+ * Возврат — не раньше последнего события этой аренды (выдача, продление, оплата): иначе оно откроет её заново,
+ * и машина останется «в аренде» (решение владельца 25.12, 8209 и 5313). Тогда — время возврата залога, если он
+ * позже, иначе минута после события
+ */
+function notBefore(plate, at, refundAt, now) {
+  const r = statusHistories().get(plateKey(plate))?.rent;
+  const last = Math.max(0, r?.start || 0, ...(r?.steps || []).map((s) => s.ts || 0));
+  if (at > last) return at;
+  return Math.min(refundAt > last ? refundAt : last + 60000, Math.max(now, last + 1));
 }
 
 /** Залог по машине уже вернули (или просрочка больше двух недель) — решает Аналитик, «вернули?» в группе не нужен */
@@ -546,7 +558,9 @@ export function applyStatusOption(o, { car, d, by, note }) {
     // Возврат по деньгам: событие «свободна» со времени возврата (аренда в портале закрывается; в группу не пишем)
     const v = getVehicle(d.vehicleId || car?.vehicleId);
     if (!v) return null;
-    const at = Math.min(Date.parse(o.from || d.returnAt || '') || Date.now(), Date.now());
+    // Не раньше последнего продления — иначе аренда осталась бы открытой
+    const now = Date.now();
+    const at = notBefore(v.plate, Math.min(Date.parse(o.from || d.returnAt || '') || now, now), 0, now);
     const ev = addStatusEvent(v, { kind: 'free', note: note || moneyNote(d) }, by, at);
     return { eventId: ev.id, vehicleId: v.id, freeAt: iso(at) };
   }

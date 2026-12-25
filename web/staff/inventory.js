@@ -277,11 +277,13 @@
       const box = (icon, key, list, row) => (list.length ? `<details class="stk-sec" data-stk-box="${key}"><summary>${icon} ${esc(t(key))} <span class="stk-n">${list.length}</span></summary><ul class="stk-list">${list.map(row).join('')}</ul></details>` : '');
       const sortAns = (list) => [...list].sort((a, b) => Number(explained(a)) - Number(explained(b)));
       return [
-        sec('❓', 'stk.g.unsure', v.unsure, (x) => unsureRow(v, x)),
+        sec('❓', 'stk.g.unsure', [...v.unsure].sort((a, b) => Number(noPlate(b)) - Number(noPlate(a))), (x) => unsureRow(v, x)),
         sec('❌', 'stk.g.missing', sortAns(v.missing), (x) => missRow(v, x), v.open && v.partial ? t('stk.g.missingGoing') : ''),
-        sec('⚠️', 'stk.g.rentHere', sortAns(v.rentHere), (x) => rentRow(v, x), t('stk.g.rentHint')),
+        sec('↩️', 'stk.g.over', sortAns(v.rentHere.filter((x) => x.over)), (x) => rentRow(v, x), t('stk.g.overHint')),
+        sec('⚠️', 'stk.g.rentHere', sortAns(v.rentHere.filter((x) => !x.over)), (x) => rentRow(v, x), t('stk.g.rentHint')),
         sec('🚫', 'stk.g.strangers', v.strangers, (x) => strangerRow(v, x)),
         sec('🅿', 'stk.g.moved', v.moved, (x) => plainRow(x, t('stk.movedFrom', { place: x.parking || '' })), t('stk.g.movedHint')),
+        box('🔧', 'stk.g.repair', v.repair || [], (x) => plainRow(x, lastText(x))),
         box('🅿', 'stk.g.external', v.external, (x) => plainRow(x, x.parking || '')),
         box('↩️', 'stk.g.late', v.late, (x) => plainRow(x, lastText(x))),
         box('✅', 'stk.g.ok', v.ok, (x) => plainRow(x, tOr(`stk.st.${x.status}`, '')))
@@ -325,15 +327,18 @@
       const back = v.open ? `<div class="stk-btns"><button type="button" class="btn btn--small" data-stk-more="${x.photo}:${x.i}">🔁 ${esc(t('stk.b.ours'))}</button></div>${allCars(x)}` : '';
       return `<li class="stk-row">${shot(x.photo)}<div class="stk-row__m"><b>${esc(x.read || x.number || t('stk.noNumber'))}</b><small>${esc([x.model, x.why === 'sold' ? t('stk.sold') : t('stk.notOurs')].filter(Boolean).join(' · '))}</small>${back}</div></li>`;
     }
+    // Номера на фото не видно (сняли спереди или обрезали) — просим сразу снять сзади
+    const noPlate = (x) => ['unread', 'empty', 'cut'].includes(x.why);
     /** Сомнение: номер на фото, варианты из парка, «не наша», «не считать» */
     function unsureRow(v, x) {
       const id = `${x.photo}:${x.i === null ? '' : x.i}`;
-      const head = x.why === 'empty' ? t('stk.u.empty') : x.why === 'failed' ? t('stk.u.failed') : x.why === 'unread' ? t('stk.u.unread', { model: x.model || '' }) : x.why === 'model' ? t('stk.u.model', { n: x.number, model: x.model || '?' }) : t('stk.u.digit', { n: x.number });
-      const btns = !v.open ? '' : `<div class="stk-btns">${x.candidates.map((c) => `<button type="button" class="btn btn--small" data-stk-set="${esc(id)}" data-stk-v="${c.vehicleId}">${esc(car(c))}</button>`).join('')}
+      const head = x.why === 'empty' ? t('stk.u.empty') : x.why === 'failed' ? t('stk.u.failed') : x.why === 'unread' ? t('stk.u.unread', { model: x.model || '' }) : x.why === 'cut' ? t('stk.u.cut', { n: x.read || x.number }) : x.why === 'model' ? t('stk.u.model', { n: x.number, model: x.model || '?' }) : t('stk.u.digit', { n: x.number });
+      const behind = v.open && noPlate(x);
+      const btns = !v.open ? '' : `<div class="stk-btns">${behind ? `<button type="button" class="btn btn--small btn--primary" data-stk-pick="camera">📷 ${esc(t('stk.b.behind'))}</button>` : ''}${x.candidates.map((c) => `<button type="button" class="btn btn--small" data-stk-set="${esc(id)}" data-stk-v="${c.vehicleId}">${esc(car(c))}</button>`).join('')}
         <button type="button" class="btn btn--small" data-stk-more="${esc(id)}">🔁 ${esc(t('stk.b.other'))}</button>
         ${x.i === null ? '' : `<button type="button" class="btn btn--small" data-stk-no="${esc(id)}">🚫 ${esc(t('stk.b.no'))}</button>`}
         <button type="button" class="btn btn--small" data-stk-skip="${esc(id)}">${esc(t('stk.b.skip'))}</button></div>${allCars(x)}`;
-      return `<li class="stk-row is-ask">${shot(x.photo)}<div class="stk-row__m"><b>${esc(head.trim())}</b>${x.candidates.length && v.open ? `<small>${esc(t('stk.u.which'))}</small>` : ''}${btns}</div></li>`;
+      return `<li class="stk-row is-ask">${shot(x.photo)}<div class="stk-row__m"><b>${esc(head.trim())}</b>${behind ? `<small>${esc(t('stk.u.behind'))}</small>` : x.candidates.length && v.open ? `<small>${esc(t('stk.u.which'))}</small>` : ''}${btns}</div></li>`;
     }
     function allCars(x) {
       const id = `${x.photo}:${x.i === null ? '' : x.i}`;
