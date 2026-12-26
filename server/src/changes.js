@@ -59,5 +59,7 @@ export const CHANGES = [
   { key: 'rub-account', kind: 'code', metric: 'uncertainty', title: 'Перевод в рублях — сразу на счёт «Алексей рубли», без вопроса' },
   { key: 'car-by-model', kind: 'analyst', metric: 'actions', rules: ['plate_model', 'plate_typo'], title: 'Машину узнаём по номеру, модели и цвету: «серая адвшка»', note: 'названия — по-русски и по-английски, с пробелами и перепутанными буквами' },
   { key: 'car-colour', kind: 'analyst', metric: 'actions', rules: ['photo_colour'], title: 'Цвет машины Аналитик читает с фото и вносит в карточку' },
-  { key: 'only-model', kind: 'analyst', metric: 'actions', rules: ['plate_typo'], title: 'Номера нет в парке, а такая модель одна — Аналитик ставит эту машину сам', note: 'автор ответил номером машины — записывает сразу и второй раз не спрашивает' }
+  { key: 'only-model', kind: 'analyst', metric: 'actions', rules: ['plate_typo'], title: 'Номера нет в парке, а такая модель одна — Аналитик ставит эту машину сам', note: 'автор ответил номером машины — записывает сразу и второй раз не спрашивает' },
+  { key: 'replaced', kind: 'analyst', metric: 'actions', rules: ['replaced'], title: 'Бухгалтер внёс сумму заново — старая запись не считается', note: 'старую строку он убрал из Daily Report; запись остаётся в «Финансах» с пометкой «заменена»' },
+  { key: 'deposit-currency', kind: 'code', metric: 'uncertainty', title: 'Залог в долларах сверяется в долларах, а ещё не полученный по брони — ни с чем' }
 ];

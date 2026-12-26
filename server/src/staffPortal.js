@@ -152,7 +152,8 @@ import { teamRoute, teamStatusRoute, teamAiRoute, teamRulesRoute, teamJobRoute, 
 import { logisticsRoute } from './logistics.js';
 import { factoryRoute } from './factory.js';
 import { noPlateRoute } from './analystQuestions.js';
-import { analystRoute, analystApplyRoute, analystUndoRoute, analystDecideRoute, analystSettingsRoute, analystRunRoute, analystOn, analystCounts, analystActionRoute, analystQuestionRoute } from './analyst.js';
+import { analystRoute, analystApplyRoute, analystUndoRoute, analystDecideRoute, analystSettingsRoute, analystRunRoute, analystOn, analystCounts, analystActionRoute, analystQuestionRoute, undoAction } from './analyst.js';
+import { replacedAction } from './moneyReplaced.js';
 import { analystNotes, mergeSameCause } from './analystOverview.js';
 import { dayScore } from './analystAsk.js';
 import { analystExplainRoute, analystCheckRoute } from './analystReason.js';
@@ -1798,6 +1799,19 @@ async function financeTwins(staff, req, res) {
   sendJson(res, 200, { ok: true, decision: twinDecision(portalId, groupId) });
 }
 
+/**
+ * POST /api/staff/finance/replaced { ref } — «↩ Отменить» у заменённой записи: она снова считается,
+ * Аналитик её больше не трогает (moneyReplaced.js). Владелец, админ и бухгалтер.
+ */
+async function financeReplacedUndo(staff, req, res) {
+  if (!isOwnerOrAdmin(staff) && roleOf(staff) !== 'finance') throw new HttpError(403, 'no_section_access');
+  const { ref } = await readJson(req, 1024);
+  const id = replacedAction(String(ref || ''));
+  if (!id) throw new HttpError(404, 'not_found');
+  await undoAction(id, staff);
+  sendJson(res, 200, { ok: true });
+}
+
 /** POST /api/staff/finance/loans { text } — платежи по кредитам машин, только админ */
 async function financeLoans(staff, req, res) {
   if (!can(staff, 'access.admin')) throw new HttpError(403, 'admin_only');
@@ -2298,6 +2312,7 @@ const ROUTES = {
   'POST /api/staff/parkings/archive': signedIn(parkingArchive),
   'POST /api/staff/finance/loans': signedIn(financeLoans),
   'POST /api/staff/finance/twins': signedIn(financeTwins),
+  'POST /api/staff/finance/replaced': signedIn(financeReplacedUndo),
   'GET /api/staff/finance/balance': signedIn(balancePortal),
   'GET /api/staff/finance/accounts': signedIn(accountsGet),
   'POST /api/staff/finance/accounts': signedIn(accountsPost),

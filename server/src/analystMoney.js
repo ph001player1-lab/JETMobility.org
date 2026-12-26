@@ -38,6 +38,8 @@
  *  Склейка через неделю без возражений — подтвердилась; человек разделил — «не подтвердилось».
  * 6. invpay — выплаты инвесторам в записях бухгалтера: номер машины инвестора — 96, его имя — 93, записывает сам;
  *  кому — непонятно: вопрос бухгалтеру (investorPayouts.js, решение 24.12).
+ * 7. replaced — бухгалтер внёс сумму заново, а старую строку убрал из Daily Report: старую запись не считаем
+ *  (97, сам; остаётся в журнале «Финансов» с пометкой «заменена» и «Отменить» — moneyReplaced.js, решение 26.12).
  * ============================================================================
  */
 import * as db from './db.js';
@@ -56,6 +58,7 @@ import { repairSpans, repairsEnded } from './deals.js';
 import { repairCostQuestions, COST_AFTER_DAYS } from './repairCosts.js';
 import { moneyCheckOf, askedBefore, firstReportDay } from './moneyCheck.js';
 import { setNeed } from './moneyNeeds.js';
+import { REPLACED_RULES, replacedProposals, replacedValid, replacedApply, replacedUndo, replacedVerdict } from './moneyReplaced.js';
 import { invPayProposals, invPayValid, invPayApply, invPayReject, invPayUndo, invPayVerdict } from './investorPayouts.js';
 
 const BACK_DAYS = 40;                 // деньги и расходы — за 40 дней
@@ -70,9 +73,10 @@ export const MONEY_RULES = {
   exp_text: 97, exp_acc: 96, exp_ledger: 93, exp_service: 85,
   money_check: 60, repair_cost: 60,
   twin_cur: 96, twin_sum: 93, twin_near: 92, twin_close: 85, twin_far: 75,
-  inv_plate: 96, inv_name: 93, inv_ask: 60
+  inv_plate: 96, inv_name: 93, inv_ask: 60,
+  ...REPLACED_RULES
 };
-export const MONEY_KINDS = new Set(['pay', 'expense', 'money', 'twin', 'invpay']);
+export const MONEY_KINDS = new Set(['pay', 'expense', 'money', 'twin', 'invpay', 'replaced']);
 // Денежные вопросы Аналитика (и «деньги в сообщении группы») видит и решает ещё бухгалтер (решение 14.12)
 export const FIN_KINDS = new Set([...MONEY_KINDS, 'cash']);
 export const isAccountant = (staff) => roleOf(staff) === 'finance';
@@ -392,6 +396,10 @@ export async function moneyProposals(now, props, hyps, ctx = {}) {
     if (dec.prop) props.push(dec.prop);
     else if (room > 0) { hyps.push(dec.hyp); room -= 1; }
   };
+  // 0. Бухгалтер внёс сумму заново и убрал старую строку из отчёта — старую не считаем и ни с чем не сверяем
+  const replaced = replacedProposals(from, today, (id, plate) => { const v = getVehicle(id) || vehicles().find((x) => samePlate(x.plate, plate)); return v ? carView(v).model : ''; });
+  props.push(...replaced);
+  const old = new Set(replaced.map((p) => p.data.ref));
   // 1. Деньги без машины
   for (const p of loose) {
     if (p.linkedTo || !(p.thb > 0) || bangkokDay(Date.parse(p.at)) < from) continue;
@@ -408,7 +416,7 @@ export async function moneyProposals(now, props, hyps, ctx = {}) {
   // 3. Закончившиеся аренды: договор / группа / портал / бухгалтер
   const live = new Set();
   // Пока не решено, одни ли это деньги (запись портала и отчёт), сверять эту машину рано — сначала вопрос о них
-  const twins = nearTwins(Date.parse(`${from}T00:00:00+07:00`));
+  const twins = nearTwins(Date.parse(`${from}T00:00:00+07:00`)).filter((c) => !c.portals.some((p) => old.has(String(p.id).slice(1))));
   const unsettled = new Set(twins.flatMap((c) => c.portals.map((p) => digits(p.m.plates[0]?.plate))));
   const ended = rows.filter((r) => !r.open && !r.wsOnly && r.status !== 'free' && r.toDay
     && dayDiff(today, r.toDay) >= CHECK_FROM_DAYS && dayDiff(today, r.toDay) <= CHECK_TO_DAYS);
@@ -485,6 +493,7 @@ export function moneyStillValid(p) {
   }
   if (p.kind === 'twin') return twinValid(p.data || {});
   if (p.kind === 'invpay') return invPayValid(p.data || {});
+  if (p.kind === 'replaced') return replacedValid(p.data || {});
   return p.kind === 'money';
 }
 
@@ -509,6 +518,11 @@ export function moneyApply(p, by) {
     return true;
   }
   if (p.kind === 'invpay') return invPayApply(d, by);
+  if (p.kind === 'replaced') {
+    const ok = replacedApply(d, by);
+    if (ok) invalidateFleet();
+    return ok;
+  }
   return false;
 }
 
@@ -522,6 +536,11 @@ export function moneyUndo(kind, d) {
   }
   if (kind === 'twin') return (d.portals || []).map((x) => clearTwin(x.id, d.group.id)).some(Boolean);
   if (kind === 'invpay') return invPayUndo(d);
+  if (kind === 'replaced') {
+    const ok = replacedUndo(d);
+    if (ok) invalidateFleet();
+    return ok;
+  }
   return false;
 }
 
@@ -633,6 +652,7 @@ export async function moneyVerdict(a, d, now = Date.now(), cache = {}) {
     return { verdict: null };
   }
   if (a.kind === 'invpay') return { verdict: invPayVerdict(d, a.applied_at || a.at, now) };
+  if (a.kind === 'replaced') return { verdict: replacedVerdict(d, a.applied_at || a.at, now) };
   return { verdict: null };
 }
 
@@ -642,6 +662,7 @@ export function moneyWhat(kind, d) {
   if (kind === 'expense') return [thbRu(d.expense?.thb), d.expense?.category, dmy(d.expense?.date)].filter(Boolean).join(' · ');
   if (kind === 'money') return [d.rental?.model, d.rental?.plate ? `#${d.rental.plate}` : '', `${dmy(d.rental?.fromDay)}–${dmy(d.rental?.toDay)}`].filter(Boolean).join(' ');
   if (kind === 'invpay') return [thbRu(d.pay?.thb), dmy(d.pay?.day)].join(' · ');
+  if (kind === 'replaced') return [thbRu(d.thb), d.plate ? `#${d.plate}` : '', dmy(d.day)].filter(Boolean).join(' · ');
   if (kind === 'twin') {
     const sum = (d.portals || []).reduce((s, x) => s + (x.thb || 0), 0);
     return [thbRu(sum), d.group?.plate ? `#${d.group.plate}` : '', dmy(d.group?.day)].filter(Boolean).join(' · ');

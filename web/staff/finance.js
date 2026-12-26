@@ -1675,7 +1675,32 @@
             <span class="pill">${esc(trRu(TWIN_SRC[x.src] || x.src))}</span>${x.approx ? ` <span class="pill">${trRu('≈ сумма отличается')}</span>` : ''}
             ${can ? ` ${twinBtn('apart', x, 'Это разные деньги', true)}` : ''}</li>`).join('')}</ul>${more}${list.length ? '' : msg}</details>`;
       } else if (!list.length && msg) html += msg;
-      return html;
+      return html + renderReplaced(d.replaced || [], can);
+    }
+
+    // Статья заменённой записи
+    const REPL_CAT = { rent: 'аренда', extension: 'продление', delivery: 'доставка', wash: 'мойка', fuel: 'бензин', deposit: 'залог' };
+    /** Бухгалтер внёс сумму заново, старую строку убрал из Daily Report — старая запись «заменена», в суммах её нет */
+    function renderReplaced(list, can) {
+      const msg = st.replMsg ? `<div class="fin-twin__msg">${esc(st.replMsg)}</div>` : '';
+      if (!list.length) return msg;
+      return `<details class="fin-glued" open><summary>↺ <b>${trRu('Заменено:')} ${list.length}</b> · ${esc(baht(list.reduce((x, r) => x + r.thb, 0)))} —
+          ${trRu('бухгалтер внёс сумму заново, старая запись не считается')}</summary>
+        <ul>${list.map((x) => `<li><span class="plate">#${esc(x.plate || '—')}</span> <s>${esc(baht(x.thb))}</s> → ${esc(baht(x.next.thb))} (${esc([x.expense ? trRu('расход') : '', REPL_CAT[x.what] || !x.expense ? trRu(REPL_CAT[x.what] || 'прочее') : ''].filter(Boolean).join(', '))})
+          · ${esc(x.by || '—')}, ${esc(when(x.at))} → ${esc(when(x.next.at))} <span class="pill">${trRu('заменена')}</span>
+          ${can ? ` <button type="button" class="link" data-fin-repl="${esc(x.ref)}">↩ ${trRu('Отменить')}</button>` : ''}</li>`).join('')}</ul>${msg}</details>`;
+    }
+
+    /** «↩ Отменить» у заменённой записи: она снова считается, Аналитик её больше не трогает */
+    async function replacedBack(btn) {
+      btn.disabled = true;
+      try {
+        await send('/finance/replaced', JSON.stringify({ ref: btn.dataset.finRepl }), 'application/json');
+        st.replMsg = trRu('Запись снова считается.');
+      } catch (err) {
+        st.replMsg = `${trRu('Не получилось сохранить')}${err?.code ? ` (${err.code})` : ''}`;
+      }
+      load();
     }
 
     /** Решение по паре: одни и те же / разные / отменить */
@@ -1764,6 +1789,8 @@
       if (all) { st[all.dataset.finAll] = true; ctx.rerender(); return true; }
       const twin = el.closest('[data-fin-twin]');
       if (twin) { twinDecide(twin); return true; }
+      const repl = el.closest('[data-fin-repl]');
+      if (repl) { replacedBack(repl); return true; }
       const gl = el.closest('[data-fin-glued] > summary');
       if (gl) { st.gluedOpen = !gl.parentElement.open; return false; }
       const dec = el.closest('[data-fin-decide]');

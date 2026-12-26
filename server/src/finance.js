@@ -33,6 +33,7 @@ import { withoutPaidRefund, withoutDeskIssue, sameDeposit, countedPortalRows, tw
 import { canonKey } from './plateAlias.js';
 import { investorProfitByDay } from './investor.js';
 import { separateIds, separateStamp } from './prepaySeparate.js';
+import { replacedRows } from './moneyReplaced.js';
 
 const DAY_MS = 86400000;
 const BANGKOK_MS = 7 * 3600000;
@@ -1673,6 +1674,8 @@ export async function financeReport({ from, to }, now = Date.now(), { clientsVis
     glued: glued.slice(0, 60),
     gluedCount: glued.length,
     gluedSum: round(glued.reduce((x, t) => x + t.thb, 0)),
+    // Бухгалтер внёс сумму заново, старую строку убрал из Daily Report — старая не считается (moneyReplaced.js)
+    replaced: replacedRows(start, end),
     vehicles: vehicleRows,
     soldVehicles: soldVehicles(parsed, soldMap),
     loans: loanMap,

@@ -33,6 +33,11 @@
  *   — отчёт прислали через несколько дней после выдачи — сверяем с днём выдачи «From …» (lateDay);
  *   — продление или остаток оплатили позже — деньги за ту же аренду (paidLater);
  *   — запись без номера машины или залог в «Прочем» без пояснения — по точной сумме (otherDeposits, looseTwins).
+ *
+ * Бронь (решение владельца 26.12): залог и доставка, которые по ней ещё только должны получить, — не деньги,
+ * с полученными их не сравниваем (dueParts). Залог на выбор — «10,000 thb / 300 usd», «9.000 thb (300$)» —
+ * сверяем в той валюте, в которой его взяли (namedChoice).
+ * Бухгалтер внёс сумму заново, а старую строку убрал из Daily Report — старая запись «заменена» (moneyReplaced.js).
  * ============================================================================
  */
 
@@ -93,10 +98,26 @@ function q() {
 /** Тип записи портала: залог, предоплата брони, аренда или допы */
 const typeOf = (m) => (m.deposit > 0 ? 'deposit' : m.prepaid > 0 ? 'booking' : m.rent > 0 ? 'rent' : 'extras');
 
+/**
+ * Что в отчёте о брони только названо, а получат при выдаче: { deposit, extras } — true, если ещё не получено.
+ * Залог получен, когда так и написано («Deposit received») или пришло всё: и аренда, и залог.
+ */
+function dueParts(m) {
+  if (!m.booking) return { deposit: false, extras: false };
+  const k = m.keys || {};
+  const got = m.moneyIn || 0;
+  const total = m.bookingTotal || 0;
+  return { deposit: !(k.deposit_received > 0) && got < total + (k.deposit || 0) - 1, extras: got < total - 1 };
+}
+
+/** Залог, который отчёт подтверждает: у брони — только уже полученный */
+const depositOf = (m, k = m.keys || {}) => (dueParts(m).deposit ? 0 : k.deposit || k.deposit_received || 0);
+
 /** Части отчёта группы с суммами: [[часть, ฿]] */
 function partsOf(m) {
   const k = m.keysAll || m.keys || {};
-  const dep = k.deposit || k.deposit_received || 0;
+  const due = dueParts(m);
+  const dep = depositOf(m, k);
   const out = {
     rent: m.swapOf ? Math.max(k.rent || 0, k.rent_delivery || 0) : m.rent, revenue: m.revenueAll ?? m.revenue, extras: m.extras, deposit: dep, prepaid: m.prepaid, in: m.moneyIn,
     net: dep > 0 ? m.moneyIn - dep : 0
@@ -108,6 +129,7 @@ function partsOf(m) {
   out.rest_rent = m.leftPaid && pre ? Math.max(0, m.rent - pre) : 0;
   out.left_deposit = out.left > out.rest && dep ? out.left - out.rest : 0;
   for (const key of ['booking_received', 'rent_delivery', 'extension', 'other', 'received', 'extra_received', 'total', ...EXTRA_KEYS]) out[key] = k[key] || 0;
+  if (due.extras) for (const key of EXTRA_KEYS) out[key] = 0;
   return out;
 }
 
@@ -145,7 +167,7 @@ function coverOf(pm, part, g, used) {
 }
 
 /** Сколько всего отчёт может подтвердить (весь приход, или выручка + залог, или предоплата) */
-const capOf = (m) => Math.max(m.moneyIn || 0, (m.revenueAll ?? (m.revenue || 0)) + (m.keys?.deposit || 0), m.prepaid || 0);
+const capOf = (m) => Math.max(m.moneyIn || 0, (m.revenueAll ?? (m.revenue || 0)) + (dueParts(m).deposit ? 0 : m.keys?.deposit || 0), m.prepaid || 0);
 
 let cache = null;
 
@@ -170,6 +192,7 @@ function groupRowsAround(fromMs, toMs) {
   for (const row of rows) {
     let m;
     try { m = moneyOf(row, rates); } catch { continue; }
+    if (row.kind === 'booking') m.booking = true;
     // Замена: бухгалтер иногда пишет доплату на прежнюю машину
     const plates = [...m.plates.map((p) => digits(p.plate)), ...(m.fromPlates || []).map(digits)].filter(Boolean);
     if (!plates.length) continue;
@@ -422,8 +445,9 @@ function looseTwins({ loose, portal, rows, apart, byPortal, usedOf, add, issues 
   }
 }
 
-/** В строке залога на выбор («15,000 thb / 500 usd») названа ровно эта сумма этой валюты */
-const namedChoice = (text, currency, amount) => String(text || '').split('\n').some((l) => /^\s*deposit\b/i.test(l) && /\/|\bor\b/i.test(l)
+/** В строке залога на выбор («15,000 thb / 500 usd», «9.000 thb (300$)») названа ровно эта сумма этой валюты */
+const CHOICE = /\/|\bor\b|\(\s*[$€₽฿]?\s*\d[\d\s.,]*(?:[$€₽฿]|usdt?|eur|euro|rub|thb|baht)?\s*\)/i;
+const namedChoice = (text, currency, amount) => String(text || '').split('\n').some((l) => /^\s*deposit\b/i.test(l) && CHOICE.test(l)
   && amountsIn(l).some((a) => a.currency === currency && Math.abs(a.amount - amount) <= 1));
 
 /**

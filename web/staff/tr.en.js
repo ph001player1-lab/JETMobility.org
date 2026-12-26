@@ -4148,5 +4148,12 @@ window.STAFF_TR.en = {
   "автор ответил номером машины — записывает сразу и второй раз не спрашивает": "the author answered with a plate — it is recorded at once and not asked again",
   "Машину узнаём по номеру, модели и цвету: «серая адвшка»": "A vehicle is recognised by plate, model and colour: “the grey ADV”",
   "названия — по-русски и по-английски, с пробелами и перепутанными буквами": "names in Russian and English, with odd spaces and mixed-up letters",
-  "Цвет машины Аналитик читает с фото и вносит в карточку": "The Analyst reads the vehicle colour from photos and fills the card"
+  "Цвет машины Аналитик читает с фото и вносит в карточку": "The Analyst reads the vehicle colour from photos and fills the card",
+  "Заменено:": "Replaced:",
+  "бухгалтер внёс сумму заново, старая запись не считается": "the accountant entered the sum again, the old entry is not counted",
+  "заменена": "replaced",
+  "Запись снова считается.": "The entry is counted again.",
+  "Бухгалтер внёс сумму заново — старая запись не считается": "The accountant entered a sum again: the old entry is not counted",
+  "старую строку он убрал из Daily Report; запись остаётся в «Финансах» с пометкой «заменена»": "the old line was removed from the Daily Report; the entry stays in Finance marked “replaced”",
+  "Залог в долларах сверяется в долларах, а ещё не полученный по брони — ни с чем": "A deposit taken in dollars is compared in dollars; a booking deposit not yet received is not compared at all"
 };
