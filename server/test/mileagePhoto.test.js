@@ -13,7 +13,7 @@ const { kmWriteCheck, autoWriteMileage } = await import('../src/inspector.js');
 const { scanAnalyst, recheckAnalyst, confidenceOf } = await import('../src/analyst.js');
 const { hypQuestionText } = await import('../src/analystQuestions.js');
 const ask = await import('../src/analystAsk.js');
-const { fixMileageScore616 } = await import('../src/oneOffFixes.js');
+const { fixMileageScore616, fixMileage3652 } = await import('../src/oneOffFixes.js');
 
 const DAY = 86400000;
 const now = Date.now();
@@ -155,6 +155,22 @@ test('открытый вопрос закрывается сам: Аналит�
   setVehicleField(w.id, 'mileage', 1100, 'admin@test');
   await recheckAnalyst(now);
   assert.equal(get('SELECT verdict FROM analyst_actions WHERE key = ?', `photo:km:${w.id}:1300`).verdict, 'wrong');
+});
+
+test('разово 3652: чужой пробег заменён пробегом с фото, старые отчёты его не возвращают; поправили раньше — не трогает', async () => {
+  const v = car('3652', 29654, 18);
+  journal.storeMessage({ id: 'TKM_3652', source: 'live', ts: iso(now - 30 * DAY), author: '66800000052', authorName: 'Test Writer', text: '#3652', mediaCount: 0 });
+  run('UPDATE wa_messages SET data = ? WHERE id = ?', JSON.stringify({ fields: { mileage: [{ plate: '3652', km: 29654 }] } }), 'TKM_3652');
+  await fixMileage3652();
+  autoWriteMileage(now);
+  assert.equal(getVehicle(v.id).mileage, 23522);
+  setVehicleField(v.id, 'mileage', 29654, 'admin@test');
+  await fixMileage3652();
+  assert.equal(getVehicle(v.id).mileage, 29654, 'второй раз не правит');
+  db.setSetting('fix:mileage-3652-617', '');
+  setVehicleField(v.id, 'mileage', 24000, 'admin@test');
+  await fixMileage3652();
+  assert.equal(getVehicle(v.id).mileage, 24000, 'уже другой пробег — не трогает');
 });
 
 test('одна цифра — вопрос «да / нет», а не «какой верный?»', () => {

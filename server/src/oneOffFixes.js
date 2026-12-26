@@ -29,7 +29,7 @@ import { digits } from './util.js';
 import fs from 'node:fs';
 import { invalidateStatuses, statusHistories, closeHiddenRent, clearStatusFix, setStatusFix, setEventWa, addCheck, addStatusEvent, addPastRent } from './vehicleStatus.js';
 import { checkoutTime } from './rentRules.js';
-import { getVehicle, listVehicles } from './fleetStore.js';
+import { getVehicle, listVehicles, setVehicleField } from './fleetStore.js';
 import { changePlate } from './plateAlias.js';
 import { archivePhotos } from './vehicleMedia.js';
 
@@ -1855,9 +1855,23 @@ export async function fixMileageScore616() {
   console.log(`One-off: mileage from photos — ${rows.length} right values no longer counted as mistakes`);
 }
 
+/**
+ * 3652: в карточке 29 654 км — это пробег 5813 из отчёта от 26.11, где 3652 была только следующей бронью (записано 9.12 по
+ * старым правилам чтения). На фото панели 3652 от 13.12 — 23 522 км, в её отчёте от 26.11 — 23 490 (решение владельца 27.12)
+ */
+export async function fixMileage3652() {
+  const FLAG = 'fix:mileage-3652-617';
+  if (db.getSetting(FLAG)) return;
+  const v = listVehicles().find((x) => x.plate === '3652');
+  // Пробег уже поправили — не трогаем
+  const ok = v?.mileage === 29654 && setVehicleField(v.id, 'mileage', 23522, 'ai:analyst');
+  db.setSetting(FLAG, `done ${new Date().toISOString()}: ${ok ? '29654 → 23522' : 'nothing'}`);
+  console.log(`One-off: mileage of #3652 — ${ok ? '29,654 → 23,522 km' : 'nothing to do'}`);
+}
+
 const FIXES = [fixRequest47, mergeRequests48to50, presetAvatars, markRequest83Staff, glueRepeats, fixAnalystIssued, closeTestRequest82, fixPlate9534,
   fixBooking4039Parts, fixJolionPeak, rereadMultiBlockReports, adsAgentSource, agentCommission10, markRent198Agent, mergeAgentDuplicates75,
-  fixAgentAdvance5257, markPartners434, linkAgentMarks437, reapplyBookingAnswers440, fixBooking3961Moved, restoreContacts475, fixTwoOrders479, fixOldTwoOrders483, archiveMoneyRequests484, fixSwap486, rereadReports488, forgetBotQuestions489, provenReports494, investorsFromNovember499, delivery1367Euro499, rental3961ToRequest107, reportQuestions514, aiLimit100, booking1788Note519, rent744November525, splitRent276On527, returnFiveRents528, sharedCabinet544, investorStart546, inventoryQuestion550, stockCheck554, swapBookings558, portalTagPlates568, linkMoney575, rent4198Zero581, investorVlad590, dupExpense3954, fixMileageScore616];
+  fixAgentAdvance5257, markPartners434, linkAgentMarks437, reapplyBookingAnswers440, fixBooking3961Moved, restoreContacts475, fixTwoOrders479, fixOldTwoOrders483, archiveMoneyRequests484, fixSwap486, rereadReports488, forgetBotQuestions489, provenReports494, investorsFromNovember499, delivery1367Euro499, rental3961ToRequest107, reportQuestions514, aiLimit100, booking1788Note519, rent744November525, splitRent276On527, returnFiveRents528, sharedCabinet544, investorStart546, inventoryQuestion550, stockCheck554, swapBookings558, portalTagPlates568, linkMoney575, rent4198Zero581, investorVlad590, dupExpense3954, fixMileageScore616, fixMileage3652];
 export const _oneOffFixes = FIXES;
 
 export function startOneOffFixes() {
