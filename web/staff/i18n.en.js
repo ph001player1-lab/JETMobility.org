@@ -325,7 +325,7 @@ window.STAFF_I18N.en = {
   'ac.waName': "in WhatsApp: {name}",
   'ac.bulk.title': "Add or update a list of staff",
   'ac.bulk.how': "One employee per line: Name; Role; Email; WhatsApp. Empty fields can be skipped. The same person (by email, WhatsApp or name) is updated, not added twice.",
-  'ac.bulk.example': "Weerapap; Service; ; +66 92 808 4290",
+  'ac.bulk.example': "Somchai; Service; ; +66 80 000 0003",
   'ac.bulk.go': "Add / update",
   'ac.bulk.done': "✓ Added: {added}, updated: {updated}",
   'ac.bulk.line': "line {n}",

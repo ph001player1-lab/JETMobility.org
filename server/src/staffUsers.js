@@ -99,7 +99,7 @@ export async function findStaff(email) {
 /** Имена сотрудников по номеру WhatsApp (только цифры) */
 export async function staffPhones() {
   const phones = new Map();
-  // Имя-заглушка из одних цифр («+66 90 293 5085») не подменяет имя из самого WhatsApp
+  // Имя-заглушка из одних цифр («+66 80 000 0002») не подменяет имя из самого WhatsApp
   for (const s of activeStaff()) {
     if (/\p{L}/u.test(s.name)) for (const phone of phonesOf(s.whatsapp)) phones.set(phone, s.name);
     for (const x of s.logins) if (x.active) for (const phone of phonesOf(x.whatsapp)) phones.set(phone, x.name);

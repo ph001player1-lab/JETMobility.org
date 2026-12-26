@@ -299,20 +299,6 @@ test('Писем и уведомлений инвесторам нет', () => {
   }
 });
 
-test('Разовая правка: счёт с ноября, вторая машина — новому инвестору без почты, повторный запуск ничего не меняет', async () => {
-  const third = investor('Test Third', 60);
-  run("UPDATE access_staff SET investor_since = '2026-09' WHERE id = ?", third.id);
-  car('276', third.id); car('1839', third.id); car('744');
-  await fixes.investorsFromNovember499();
-  assert.equal(staffById(third.id).investorSince, '2026-11');
-  const owner = staffById(listVehicles().find((v) => v.plate === '744').investorId);
-  assert.deepEqual([owner.investorPercent, owner.investorSince, owner.email || null], [65, '2026-11', null]);
-  const count = () => db.raw.prepare('SELECT count(*) n FROM access_staff').get().n;
-  const was = count();
-  await fixes.investorsFromNovember499();
-  assert.equal(count(), was);
-});
-
 /* ---- Ошибки, найденные независимой проверкой: каждая — отдельный случай */
 
 const finReport = (day, ts, expenses) => {

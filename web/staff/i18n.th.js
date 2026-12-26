@@ -325,7 +325,7 @@ window.STAFF_I18N.th = {
   'ac.waName': "ใน WhatsApp: {name}",
   'ac.bulk.title': "เพิ่มหรืออัปเดตเป็นรายการ",
   'ac.bulk.how': "หนึ่งบรรทัดต่อพนักงานหนึ่งคน: ชื่อ; บทบาท; อีเมล; WhatsApp ช่องว่างเว้นได้ ถ้ามีคนนี้อยู่แล้ว (ตามอีเมล WhatsApp หรือชื่อ) จะอัปเดตแทนการเพิ่มซ้ำ",
-  'ac.bulk.example': "Weerapap; Service; ; +66 92 808 4290",
+  'ac.bulk.example': "Somchai; Service; ; +66 80 000 0003",
   'ac.bulk.go': "เพิ่ม / อัปเดต",
   'ac.bulk.done': "✓ เพิ่ม: {added} อัปเดต: {updated}",
   'ac.bulk.line': "บรรทัด {n}",

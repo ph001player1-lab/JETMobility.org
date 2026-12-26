@@ -154,7 +154,7 @@ export async function handleTelegramPrivateMessage(msg, inId = null) {
   if (msg.text && !clientTestOf({ channel: 'telegram', chatId: msg.chat.id }) && await accountsTelegram(msg)) return undefined;
   const chat = telegramChat(msg.chat.id, msg.from);
   refreshNick(chat);
-  // Telegram присылает номер контакта без «+»: 66944688871 → +66944688871
+  // Telegram присылает номер контакта без «+»: 66800000001 → +66800000001
   const shared = msg.contact?.phone_number ? msg.contact.phone_number.replace(/^(?!\+)/, '+') : null;
   // Свой номер — только контакт самого отправителя (кнопка «Отправить номер»). Чужой контакт
   // не становится телефоном клиента: иначе по нему бот показал бы чужие брони

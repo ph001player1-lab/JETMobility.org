@@ -325,7 +325,7 @@ window.STAFF_I18N.ru = {
   'ac.waName': "в WhatsApp: {name}",
   'ac.bulk.title': "Добавить или обновить списком",
   'ac.bulk.how': "Один сотрудник — одна строка: Имя; Роль; Почта; WhatsApp. Пустые поля можно пропускать. Если человек уже есть (по почте, WhatsApp или имени) — он обновится, а не добавится второй раз.",
-  'ac.bulk.example': "Weerapap; Сервис; ; +66 92 808 4290",
+  'ac.bulk.example': "Somchai; Сервис; ; +66 80 000 0003",
   'ac.bulk.go': "Добавить / обновить",
   'ac.bulk.done': "✓ Добавлено: {added}, обновлено: {updated}",
   'ac.bulk.line': "строка {n}",

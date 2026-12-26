@@ -222,7 +222,7 @@ window.STAFF_I18N.my = {
   'ac.waName': "WhatsApp တွင်- {name}",
   'ac.bulk.title': "စာရင်းဖြင့် ထည့်/ပြင်ရန်",
   'ac.bulk.how': "တစ်ကြောင်းလျှင် ဝန်ထမ်း တစ်ဦး- အမည်; အခန်းကဏ္ဍ; အီးမေးလ်; WhatsApp။ ဗလာကွက်များ ချန်နိုင်သည်။ ရှိပြီးသားလူ (အီးမေးလ်၊ WhatsApp သို့မဟုတ် အမည်ဖြင့်) ဆိုလျှင် ထပ်မထည့်ဘဲ ပြင်ပေးမည်။",
-  'ac.bulk.example': "Weerapap; Service; ; +66 92 808 4290",
+  'ac.bulk.example': "Somchai; Service; ; +66 80 000 0003",
   'ac.bulk.go': "ထည့် / ပြင်",
   'ac.bulk.done': "✓ ထည့်- {added}၊ ပြင်- {updated}",
   'ac.bulk.line': "စာကြောင်း {n}",

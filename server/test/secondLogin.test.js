@@ -1,5 +1,5 @@
 // Один кабинет на двоих (решение владельца 25.12): второй вход со своей почтой, именем и WhatsApp; права и данные — общие,
-// видно, кто вошёл; номера обоих узнаём; разовое заведение «Сергей Режиссёр». Данные выдуманные
+// видно, кто вошёл; номера обоих узнаём; данные для сервера можно передать зашифрованными. Данные выдуманные
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
@@ -11,11 +11,9 @@ const { staffRoute } = await import('../src/staffPortal.js');
 const db = await import('../src/db.js');
 const a = await import('../src/access.js');
 const { findStaff, staffPhones } = await import('../src/staffUsers.js');
-const { saveSource, allSources } = await import('../src/marketing.js');
-const { saveVehicle, listVehicles } = await import('../src/fleetStore.js');
+const { saveSource } = await import('../src/marketing.js');
 const { senderOf } = await import('../src/staffSender.js');
 const push = await import('../src/push.js');
-const fixes = await import('../src/oneOffFixes.js');
 
 const opt = { isAdminEmail: (e) => e === 'main@test.dev' };
 const sourceId = saveSource({ name: 'Test Agent', kind: 'agent', costType: 'commission', costValue: 10 });
@@ -117,24 +115,8 @@ const seal = (text) => {
   return Buffer.concat([eph, iv, c.getAuthTag(), ct]).toString('base64url');
 };
 
-test('разово: «Сергей Режиссёр» — агент 10 %, инвестор 65 % двух машин с декабря, два входа', async () => {
-  saveVehicle({ plate: '9321', type: 'car', brand: 'BYD', model: 'Atto 2', year: '2026' }, 'test');
-  saveVehicle({ plate: '5811', type: 'car', brand: 'Deepal', model: 'S07', year: '2025' }, 'test');
-  await fixes.sharedCabinet544(seal(JSON.stringify([{ email: 'dir@test.dev', whatsapp: '79000000011' }, { email: 'help@test.dev', whatsapp: '66800000022' }])));
-  const s = a.activeStaff().find((x) => x.name === 'Сергей Режиссёр');
-  const source = allSources().find((x) => x.name === 'Сергей Режиссёр');
-  assert.deepEqual([s.email, s.roleId, s.sourceId, s.investorPercent, s.investorSince], ['dir@test.dev', 'agent', source.id, 65, '2026-12']);
-  assert.deepEqual([source.kind, source.costType, source.costValue], ['agent', 'commission', 10]);
-  assert.ok(Number.isInteger(source.col), 'стоит на карте');
-  assert.deepEqual(s.phones, ['79000000011', '66800000022']);
-  assert.deepEqual(listVehicles().filter((v) => v.investorId === s.id).map((v) => v.plate).sort(), ['5811', '9321']);
-  assert.equal((await findStaff('help@test.dev')).name, 'Сергей (сотрудник Режиссёра)');
-  await fixes.sharedCabinet544();
-  assert.equal(a.activeStaff().filter((x) => x.name === 'Сергей Режиссёр').length, 1, 'второй раз не заводится');
-  await fixes.investorStart546();
-  assert.equal(a.staffById(s.id).investorSince, '2026-11-15', 'доля — с 15 ноября');
-  db.raw.prepare("UPDATE access_staff SET investor_since = '2026-12' WHERE id = ?").run(s.id);
-  await fixes.investorStart546();
-  assert.equal(a.staffById(s.id).investorSince, '2026-12', 'разовая правка — один раз');
+test('личные данные для сервера: шифруются его открытым ключом, читает только он', () => {
+  const data = JSON.stringify([{ email: 'dir@test.dev', whatsapp: '79000000011' }]);
+  assert.equal(push.openSealed(seal(data)), data);
   assert.throws(() => push.openSealed(seal('x').slice(0, -4)), 'испорченная запись не читается');
 });

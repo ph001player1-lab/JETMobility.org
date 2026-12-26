@@ -116,7 +116,7 @@ const parseJson = (text, fallback) => {
   }
 };
 
-/** «+7 937 350-05-00, +66 81…» → ['+79373500500', '+6681…'] */
+/** «+7 900 000-00-01, +66 80…» → ['+79000000001', '+6680…'] */
 export function splitPhones(text) {
   return String(text || '').split(/[,;/\n]|\s{2,}/)
     .map((p) => p.trim())

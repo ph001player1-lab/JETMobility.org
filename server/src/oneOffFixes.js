@@ -17,9 +17,8 @@ import { findAvailableModels } from './fleet.js';
 import { mergeRequests } from './requestMerge.js';
 import { telegramEnabled, sendMessage } from './telegram/api.js';
 import { logOut, chatForRequest } from './botChats.js';
-import { saveSource, placeSource, sourceByCode, sourceById, allSources, rememberChatAd, GRID, HQ } from './marketing.js';
-import { openSealed } from './push.js';
-import { activeStaff, investors, allStaff, saveLogin, saveStaff, setStaffAvatar, ADMIN_ROLE } from './access.js';
+import { saveSource, placeSource, sourceByCode, sourceById, rememberChatAd } from './marketing.js';
+import { activeStaff, setStaffAvatar, ADMIN_ROLE } from './access.js';
 import { gameRole } from './game.js';
 import { cleanAvatar } from './avatars.js';
 import { setRequestSender } from './staffSender.js';
@@ -1140,48 +1139,6 @@ export async function provenReports494(now = Date.now()) {
 }
 
 /**
- * Инвесторы (решение владельца 24.12): счёт — с ноября 2026, октябрь — только для сравнения.
- *  - инвестор двух машин (276 и 1839, доля 60%): месяц начала — ноябрь;
- *  - MG ZS 744 — инвестор «Анна», 65%. Почты нет (владелец внесёт позже), войти пока не может.
- * Строго: 276 и 1839 у одного инвестора с долей 60%, у 744 инвестора ещё нет.
- */
-export async function investorsFromNovember499() {
-  const FLAG = 'fix:investors-499';
-  if (db.getSetting(FLAG)) return;
-  const SINCE = '2026-11';
-  const cars = Object.fromEntries(['276', '1839', '744'].map((n) => [n, listVehicles().find((v) => digits(v.plate) === n)]));
-  const first = investors().find((p) => p.id === cars['1839']?.investorId);
-  if (!first || cars['276']?.investorId !== first.id || first.investorPercent !== 60 || !cars['744']) {
-    db.setSetting(FLAG, 'skipped: data differs');
-    console.log('One-off: investors from November — skipped, data differs');
-    return;
-  }
-  // Всё или ничего: сбой посередине не оставит второго инвестора без машины — правка повторится при запуске
-  let second = null;
-  db.raw.exec('BEGIN');
-  try {
-    const setSince = db.raw.prepare('UPDATE access_staff SET investor_since = ? WHERE id = ?');
-    setSince.run(SINCE, first.id);
-    if (!cars['744'].investorId) {
-      // Роль — та же, что у первого инвестора
-      const role = db.raw.prepare('SELECT role_id FROM access_staff WHERE id = ?').get(first.id).role_id;
-      second = saveStaff({ name: 'Анна', roleId: role, investorPercent: '65', investorNegative: 'carry' }, FIXER.name, { isAdminEmail: () => false });
-      setSince.run(SINCE, second.id);
-      db.raw.prepare('UPDATE fleet_vehicles SET investor_id = ?, investor_percent = NULL WHERE id = ? AND investor_id IS NULL').run(second.id, cars['744'].id);
-      db.raw.prepare('INSERT INTO fleet_log (at, by, plate, action, details) VALUES (?, ?, ?, ?, ?)')
-        .run(new Date().toISOString(), FIXER.name, cars['744'].plate, 'investor', JSON.stringify({ investor: `— → ${second.id}`, percent: '— → —' }));
-    }
-    db.setSetting(FLAG, `done ${new Date().toISOString()}: #${first.id} since ${SINCE}${second ? `, 744 → #${second.id}` : ''}`);
-    db.raw.exec('COMMIT');
-  } catch (err) {
-    db.raw.exec('ROLLBACK');
-    throw err;
-  }
-  await resetAll();
-  console.log(`One-off: investors — #${first.id} since ${SINCE}${second ? `, 744 → #${second.id}` : ', 744 already has an investor'}`);
-}
-
-/**
  * 1367 (решение владельца 24.12): «Deposit: 300 euro Delivery + pick up: 27 euro» — доставку записали
  * как 27 бат, верно 27 евро. Правим деньги трёх отчётов (бронь дважды и выдача): залог — 300 евро,
  * доставка — 27 евро, как в тексте. Остальное не меняется.
@@ -1449,117 +1406,6 @@ export async function returnFiveRents528() {
   const text = `returned ${done.join(', ') || '—'}, left ${left.join(', ') || '—'}`;
   db.setSetting(FLAG, `done ${new Date().toISOString()}: ${text}`);
   console.log(`One-off: five rents closed as not issued — ${text}`);
-}
-
-/** Почты и телефоны двух людей: репозиторий открытый, поэтому они зашифрованы открытым ключом сервера (push.js, openSealed) */
-const DIRECTOR_CONTACTS = 'BOoeDu-6JsckaSGFKVJya6roOcQdlY4rffcCcVjDrl0N95xo3M65XnKGdv6FOx0YyESvsP5R-LJyTbqX028T6mYprmN3zJS_pcrT01P-Je3FH5Gsuqa-STn09ogqUapvAVsAIhvlnLCFXBK2HkOYSLieptb0KPa_XtvrCqxtQEmF9pLFJ-5j9IakkSlhtl1VAC66OxX7Ck8tu9L_Cvl61t6dXi8KdcG9so6DmedXeS0dX129MoqRkyiG-q96nwd3pIh6mUUtkoI93QQwJWjIhTG8fsW9';
-
-/** Свободное место на карте «Маркетинга» — не вплотную к другим источникам и офису */
-function freeCell() {
-  const taken = [...allSources().filter((x) => x.active && x.col !== null && x.col !== undefined), { col: Math.floor(HQ.x / GRID.cell), row: Math.floor(HQ.y / GRID.cell) }];
-  for (let row = 2; row < GRID.rows - 1; row += 1) {
-    for (let col = 2; col < GRID.cols - 2; col += 1) {
-      if (taken.every((x) => Math.abs(x.col - col) >= 4 || Math.abs(x.row - row) >= 3)) return { col, row };
-    }
-  }
-  return null;
-}
-
-/**
- * «Сергей Режиссёр» (решение владельца 25.12): один кабинет на двоих, и агент (10 % с аренды), и инвестор (65 % ему,
- * 35 % нам) двух машин — BYD Atto 9321 и Deepal S07 5811. Второй вход — его сотрудник. Расчёт — с декабря 2026.
- * Строго: такой записи ещё нет, у обеих машин нет другого инвестора. Писем и сообщений им не отправляем
- */
-export async function sharedCabinet544(sealed = DIRECTOR_CONTACTS) {
-  const FLAG = 'fix:shared-cabinet-544';
-  if (db.getSetting(FLAG)) return;
-  const NAME = 'Сергей Режиссёр';
-  const SINCE = '2026-12';
-  const cars = ['9321', '5811'].map((n) => listVehicles().find((v) => digits(v.plate) === n));
-  const asSeen = cars.every((v) => v && !v.investorId) && /atto/i.test(`${cars[0].brand} ${cars[0].model}`) && /deepal/i.test(`${cars[1].brand} ${cars[1].model}`)
-    && !allStaff().some((s) => s.name === NAME) && !allSources().some((s) => s.name === NAME);
-  if (!asSeen) {
-    db.setSetting(FLAG, `skipped ${new Date().toISOString()}: data differs`);
-    console.log('One-off: shared cabinet — skipped, data differs');
-    return;
-  }
-  // Не расшифровалось (на сервере другой ключ) — заводим без почт: их впишут в «Доступах»
-  let people = [];
-  try { people = JSON.parse(openSealed(sealed)); } catch (err) { console.error(`One-off: shared cabinet — contacts not decrypted (${err.message}), add the emails in «Доступы»`); }
-  const [first = {}, second] = people;
-  const notAdmin = (email) => config.staff.extraEmails.includes(email);
-  let id = null;
-  db.raw.exec('BEGIN');
-  try {
-    const sourceId = saveSource({ name: NAME, kind: 'agent', costType: 'commission', costValue: 10, active: true, notes: 'Агент и владелец двух машин: 9321 и 5811. Кабинет один на двоих.' });
-    const cell = freeCell();
-    if (cell) placeSource(sourceId, cell.col, cell.row);
-    id = saveStaff({ name: NAME, email: first.email, whatsapp: first.whatsapp, roleId: 'agent', sourceId, investorPercent: '65', investorNegative: 'carry' }, FIXER.name, { isAdminEmail: notAdmin }).id;
-    db.raw.prepare('UPDATE access_staff SET investor_since = ? WHERE id = ?').run(SINCE, id);
-    for (const v of cars) {
-      db.raw.prepare('UPDATE fleet_vehicles SET investor_id = ?, investor_percent = NULL WHERE id = ? AND investor_id IS NULL').run(id, v.id);
-      db.raw.prepare('INSERT INTO fleet_log (at, by, plate, action, details) VALUES (?, ?, ?, ?, ?)')
-        .run(new Date().toISOString(), FIXER.name, v.plate, 'investor', JSON.stringify({ investor: `— → ${id}`, percent: '— → —' }));
-    }
-    if (second) saveLogin({ staffId: id, name: 'Сергей (сотрудник Режиссёра)', email: second.email, whatsapp: second.whatsapp }, FIXER.name, { isAdminEmail: notAdmin });
-    db.setSetting(FLAG, `done ${new Date().toISOString()}: staff #${id}, source #${sourceId}, logins ${people.length}`);
-    db.raw.exec('COMMIT');
-  } catch (err) {
-    db.raw.exec('ROLLBACK');
-    throw err;
-  }
-  await resetAll();
-  console.log(`One-off: shared cabinet «${NAME}» — staff #${id}, sign-ins ${people.length}, vehicles 9321 and 5811`);
-}
-
-/** «Сергей Режиссёр» (решение владельца 25.12): долю владельца считаем с 15 ноября 2026, а не с 1 декабря. Строго: начало ещё не меняли */
-export async function investorStart546() {
-  const FLAG = 'fix:investor-start-546';
-  if (db.getSetting(FLAG)) return;
-  const START = '2026-11-15';
-  const person = investors().find((p) => p.name === 'Сергей Режиссёр' && p.investorSince === '2026-12');
-  if (person) db.raw.prepare('UPDATE access_staff SET investor_since = ? WHERE id = ?').run(START, person.id);
-  db.setSetting(FLAG, person ? `done ${new Date().toISOString()}: #${person.id} since ${START}` : `skipped ${new Date().toISOString()}: data differs`);
-  if (person) await resetAll();
-  console.log(person ? `One-off: investor #${person.id} — share counted from ${START}` : 'One-off: investor start — skipped, data differs');
-}
-
-/**
- * Инвестор «Влад» и шесть его машин (решение владельца 26.12): 65 % ему, 35 % нам, считаем с 1 января 2027 —
- * декабрь остаётся нашим. Почту и телефон впишут в «Доступах», когда пришлют: до этого войти он не сможет.
- * Строго: машины те же, что видели, и ничьи; инвестора с таким именем ещё нет.
- */
-export async function investorVlad590() {
-  const FLAG = 'fix:investor-vlad-590';
-  if (db.getSetting(FLAG)) return;
-  const NAME = 'Влад';
-  const SINCE = '2027-01';
-  const CARS = { 6594: /jolion/i, 5129: /jolion/i, 3961: /jolion/i, 4039: /ranger/i, 7323: /cr-?v/i, 3954: /x-?adv/i };
-  const cars = Object.keys(CARS).map((n) => listVehicles().find((v) => digits(v.plate) === n));
-  const asSeen = cars.every((v) => v && !v.investorId && CARS[digits(v.plate)].test(`${v.brand} ${v.model}`)) && !allStaff().some((s) => s.name.trim().toLowerCase() === NAME.toLowerCase());
-  if (!asSeen) {
-    db.setSetting(FLAG, `skipped ${new Date().toISOString()}: data differs`);
-    console.log('One-off: investor Vlad — skipped, data differs');
-    return;
-  }
-  let id = null;
-  db.raw.exec('BEGIN');
-  try {
-    id = saveStaff({ name: NAME, roleId: 'investor', investorPercent: '65', investorNegative: 'carry' }, FIXER.name, { isAdminEmail: () => false }).id;
-    db.raw.prepare('UPDATE access_staff SET investor_since = ? WHERE id = ?').run(SINCE, id);
-    for (const v of cars) {
-      db.raw.prepare('UPDATE fleet_vehicles SET investor_id = ?, investor_percent = NULL WHERE id = ? AND investor_id IS NULL').run(id, v.id);
-      db.raw.prepare('INSERT INTO fleet_log (at, by, plate, action, details) VALUES (?, ?, ?, ?, ?)')
-        .run(new Date().toISOString(), FIXER.name, v.plate, 'investor', JSON.stringify({ investor: `— → ${id}`, percent: '— → —' }));
-    }
-    db.setSetting(FLAG, `done ${new Date().toISOString()}: staff #${id}, from ${SINCE}`);
-    db.raw.exec('COMMIT');
-  } catch (err) {
-    db.raw.exec('ROLLBACK');
-    throw err;
-  }
-  await resetAll();
-  console.log(`One-off: investor Vlad — staff #${id}, ${cars.length} vehicles, share counted from ${SINCE}`);
 }
 
 /**
@@ -1871,7 +1717,7 @@ export async function fixMileage3652() {
 
 const FIXES = [fixRequest47, mergeRequests48to50, presetAvatars, markRequest83Staff, glueRepeats, fixAnalystIssued, closeTestRequest82, fixPlate9534,
   fixBooking4039Parts, fixJolionPeak, rereadMultiBlockReports, adsAgentSource, agentCommission10, markRent198Agent, mergeAgentDuplicates75,
-  fixAgentAdvance5257, markPartners434, linkAgentMarks437, reapplyBookingAnswers440, fixBooking3961Moved, restoreContacts475, fixTwoOrders479, fixOldTwoOrders483, archiveMoneyRequests484, fixSwap486, rereadReports488, forgetBotQuestions489, provenReports494, investorsFromNovember499, delivery1367Euro499, rental3961ToRequest107, reportQuestions514, aiLimit100, booking1788Note519, rent744November525, splitRent276On527, returnFiveRents528, sharedCabinet544, investorStart546, inventoryQuestion550, stockCheck554, swapBookings558, portalTagPlates568, linkMoney575, rent4198Zero581, investorVlad590, dupExpense3954, fixMileageScore616, fixMileage3652];
+  fixAgentAdvance5257, markPartners434, linkAgentMarks437, reapplyBookingAnswers440, fixBooking3961Moved, restoreContacts475, fixTwoOrders479, fixOldTwoOrders483, archiveMoneyRequests484, fixSwap486, rereadReports488, forgetBotQuestions489, provenReports494, delivery1367Euro499, rental3961ToRequest107, reportQuestions514, aiLimit100, booking1788Note519, rent744November525, splitRent276On527, returnFiveRents528, inventoryQuestion550, stockCheck554, swapBookings558, portalTagPlates568, linkMoney575, rent4198Zero581, dupExpense3954, fixMileageScore616, fixMileage3652];
 export const _oneOffFixes = FIXES;
 
 export function startOneOffFixes() {
