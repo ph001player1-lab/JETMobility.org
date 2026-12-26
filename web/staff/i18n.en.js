@@ -4621,6 +4621,8 @@ window.STAFF_I18N.en = {
   "an.q.photoFix": "{car}: the card says {field} {card}, the registration-book photo says {photo}. Which is right?",
   "an.q.photoKm": "{car}: the report says {text}, the dashboard photo shows {photo}. Which mileage is right?",
   "an.q.photoJump": "{car}: the card has {card}, the dashboard photo shows {photo} — too big a jump. Record it?",
+  "an.q.photoLower": "{car}: the card has {card}, the dashboard photo shows less — {photo}. Which is right?",
+  "an.q.photoMore": "{car}: the card has {card}, the dashboard photo shows {photo}. Which is right?",
   "an.q.photoFill": "{car}: {field} from the photo — did I read it right?",
   "an.q.photoNone": "Change nothing",
   "an.q.pay": "Which rental is this money for: {money}?",

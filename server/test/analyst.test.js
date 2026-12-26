@@ -186,10 +186,10 @@ test('пустые поля карточки: VIN и цвет из догово�
   assert.equal(after.fields.find((f) => f.field === 'vin').cars.some((c) => c.plate === '9721'), false);
 });
 
-test('перепроверка: поле исправил человек — «не подтвердилось»', async () => {
+test('перепроверка: машина проехала дальше — подтвердилось бы; пробег уменьшил человек — «не подтвердилось»', async () => {
   const fill = db.raw.prepare("SELECT * FROM analyst_actions WHERE rule = 'fill_mileage' AND state = 'applied'").get();
   const d = JSON.parse(fill.data);
-  run('UPDATE fleet_vehicles SET mileage = 2500 WHERE id = ?', d.vehicleId);
+  run('UPDATE fleet_vehicles SET mileage = ? WHERE id = ?', Number(d.value) - 200, d.vehicleId);
   const out = await an.recheckAnalyst(now);
   assert.ok(out.wrong >= 1);
   assert.equal(db.raw.prepare('SELECT verdict FROM analyst_actions WHERE id = ?').get(fill.id).verdict, 'wrong');

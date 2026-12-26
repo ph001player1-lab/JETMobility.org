@@ -35,7 +35,7 @@ import { isSold } from './sold.js';
 import { mediaFile } from './journal/journal.js';
 import { samePlate } from './analystMoney.js';
 import { chromiumPath, inChromium } from './docs/pdf.js';
-import { kmWriteCheck } from './inspector.js';
+import { kmWriteCheck, kmSaid, kmOfOther } from './inspector.js';
 import { bookLists } from './analystQuiet.js';
 import { PHOTO_RULES } from './analystPhotoRules.js';
 import { colourProposals, readColours } from './analystColours.js';
@@ -54,6 +54,7 @@ const FRESH_DAYS = 3;          // при первом запуске «новы�
 const DASH_DAYS = 60;          // панели старше — для предложений не берём
 const KM_GAP = 100;            // пробег в тексте и на фото расходится больше — вопрос
 const JUMP_ASK_DAYS = 14;      // странный рост с фото — вопрос, только по свежим фото
+const WRITE_KM = new Set(['near', 'ok']);   // kmWriteCheck: можно записать самому
 const SURE_OK = 80;            // уверенность чтения от 80 — как у правила; ниже — вопрос
 const PHOTO_MAX_BYTES = 5 * 1024 * 1024;
 const SHEET_TIMEOUT_MS = 40000;
@@ -573,6 +574,28 @@ function resolved(now) {
   return out;
 }
 
+/**
+ * Чей ещё пробег на фото: в отчёт попала панель соседней машины (решение владельца 27.12) — не пишем и не спрашиваем.
+ * К отчётам и карточкам добавляем фото, где панель сходится с текстом своего же отчёта (в тексте бывает опечатка).
+ * Собираем один раз в минуту и только когда нужно
+ */
+let saidCache = null;
+function otherCar(vehicleId, km, at) {
+  const now = Date.now();
+  if (!saidCache || now - saidCache.at > 60000) {
+    const list = kmSaid(now);
+    for (const it of resolved(now)) {
+      if (it.row.kind !== 'dashboard' || !it.vehicle) continue;
+      const own = textKmOf(it.rep.messageId, it.vehicle.plate);
+      if (own && Math.abs(own.km - it.read.km) <= KM_GAP) list.push({ id: it.vehicle.id, km: it.read.km, at: it.row.ts });
+    }
+    saidCache = { at: now, list };
+  }
+  return kmOfOther(saidCache.list, vehicleId, km, at);
+}
+/** Для тестов: забыть собранное */
+export const _forgetKmSaid = () => { saidCache = null; };
+
 const norm = (field, v) => {
   const s = String(v ?? '').trim();
   if (field === 'vin') return s.toUpperCase().replace(/[^A-Z0-9]/g, '');
@@ -591,6 +614,7 @@ const photoRef = (row) => ({ mediaId: row.media_id, messageId: row.message_id })
  */
 export function photoProposals(now, out, hyps) {
   colourProposals(out);
+  saidCache = null;
   const items = resolved(now);
   const seenBook = new Set();
   for (const it of items) {
@@ -637,19 +661,23 @@ export function photoProposals(now, out, hyps) {
     const km = read.km;
     const text = textKmOf(it.rep.messageId, v.plate);
     if (text) {
-      if (Math.abs(text.km - km) <= KM_GAP || it.sure < SURE_OK) continue;
+      if (Math.abs(text.km - km) <= KM_GAP || it.sure < SURE_OK || otherCar(v.id, km, at)) continue;
       hyps.push({ key: `photo:km:${row.media_id}`, rule: 'photo_check', kind: 'field', target: `veh:${v.id}`, confidence: PHOTO_RULES.photo_check,
         data: { ...base, field: 'mileage', old: v.mileage ?? null, value: km, overwrite: true, textKm: text.km,
           values: [{ value: String(text.km), from: `group:${text.messageId}`, note: clip(text.text) }, { value: String(km), from }], best: String(km) } });
       continue;
     }
     const check = kmWriteCheck(v, km, at);
-    if (check === 'ok') {
-      out.push({ key: `photo:km:${v.id}:${km}`, rule: 'photo_km', kind: 'field', target: `veh:${v.id}`, confidence: confOf('photo_km', it.sure),
+    if (WRITE_KM.has(check)) {
+      if (otherCar(v.id, km, at)) continue;
+      // Немного больше карточки — пишет сам, даже если цифру видно неидеально: ошибиться можно только на немного
+      out.push({ key: `photo:km:${v.id}:${km}`, rule: 'photo_km', kind: 'field', target: `veh:${v.id}`,
+        confidence: check === 'near' ? PHOTO_RULES.photo_km : confOf('photo_km', it.sure),
         data: { ...base, field: 'mileage', old: v.mileage ?? null, value: km } });
-    } else if (check === 'jump' && it.sure >= SURE_OK && now - Date.parse(at) <= JUMP_ASK_DAYS * DAY_MS) {
+    } else if ((check === 'jump' || (check === 'lower' && v.mileage - km > KM_GAP)) && it.sure >= SURE_OK
+      && now - Date.parse(at) <= JUMP_ASK_DAYS * DAY_MS && !otherCar(v.id, km, at)) {
       hyps.push({ key: `photo:km:${row.media_id}`, rule: 'photo_check', kind: 'field', target: `veh:${v.id}`, confidence: PHOTO_RULES.photo_check,
-        data: { ...base, field: 'mileage', old: v.mileage ?? null, value: km, overwrite: true, jump: true,
+        data: { ...base, field: 'mileage', old: v.mileage ?? null, value: km, overwrite: true, [check]: true,
           values: [{ value: String(v.mileage ?? ''), from: 'card' }, { value: String(km), from }], best: null } });
     }
   }
@@ -678,7 +706,8 @@ export function photoStillValid(d) {
   if (!v) return false;
   if (d.field === 'mileage') {
     if (String(v.mileage ?? '') !== String(d.old ?? '')) return false;
-    return d.overwrite ? true : kmWriteCheck(v, Number(d.value), d.at) === 'ok';
+    if (d.at && otherCar(v.id, Number(d.value), d.at)) return false;
+    return d.overwrite ? true : WRITE_KM.has(kmWriteCheck(v, Number(d.value), d.at));
   }
   if (d.overwrite) return norm(d.field, v[d.field]) === norm(d.field, d.old);
   return !String(v[d.field] ?? '').trim();

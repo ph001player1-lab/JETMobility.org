@@ -1149,13 +1149,14 @@
       } else if (h.kind === 'field' && x.photo && x.overwrite) {
         // В карточке так, на фото так (пробег: в тексте отчёта так, на фото так)
         q = x.field === 'mileage' && x.textKm ? t('an.q.photoKm', { car: car(x), text: fieldValue('mileage', x.textKm), photo: fieldValue('mileage', x.value) })
-          : x.jump ? t('an.q.photoJump', { car: car(x), card: fieldValue('mileage', x.old), photo: fieldValue('mileage', x.value) })
+          : x.jump || x.lower ? t(x.lower ? 'an.q.photoLower' : 'an.q.photoJump', { car: car(x), card: fieldValue('mileage', x.old), photo: fieldValue('mileage', x.value) })
             : t('an.q.photoFix', { car: car(x), field: fieldName(x.field), card: fieldValue(x.field, x.old), photo: fieldValue(x.field, x.value) });
         opts = [...(x.values || []).filter((v) => String(v.value) !== '').map((v) => [String(v.value), `${fieldValue(x.field, v.value)} — ${fromName(v.from)}${v.note ? ` ${quote(v.note)}` : ''}`, String(x.best) === String(v.value)]),
           ['none', t('an.q.photoNone'), false]];
       } else if (h.kind === 'field' && x.photo) {
         // С фото, но не уверен (плохо видно, госномера на техпаспорте нет) — верно ли прочитал
-        q = t('an.q.photoFill', { car: car(x), field: fieldName(x.field) });
+        q = x.field === 'mileage' && Number(x.old) > 0 ? t('an.q.photoMore', { car: car(x), card: fieldValue('mileage', x.old), photo: fieldValue('mileage', x.value) })
+          : t('an.q.photoFill', { car: car(x), field: fieldName(x.field) });
         opts = [...(x.values || []).map((v) => [String(v.value), `${fieldValue(x.field, v.value)} — ${fromName(v.from)}${v.note ? ` ${quote(v.note)}` : ''}`, String(x.best) === String(v.value)]),
           ['none', t('an.q.photoNone'), false]];
       } else if (h.kind === 'field') {

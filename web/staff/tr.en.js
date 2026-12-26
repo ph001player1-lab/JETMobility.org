@@ -4157,5 +4157,7 @@ window.STAFF_TR.en = {
   "Запись снова считается.": "The entry is counted again.",
   "Бухгалтер внёс сумму заново — старая запись не считается": "The accountant entered a sum again: the old entry is not counted",
   "старую строку он убрал из Daily Report; запись остаётся в «Финансах» с пометкой «заменена»": "the old line was removed from the Daily Report; the entry stays in Finance marked “replaced”",
-  "Залог в долларах сверяется в долларах, а ещё не полученный по брони — ни с чем": "A deposit taken in dollars is compared in dollars; a booking deposit not yet received is not compared at all"
+  "Залог в долларах сверяется в долларах, а ещё не полученный по брони — ни с чем": "A deposit taken in dollars is compared in dollars; a booking deposit not yet received is not compared at all",
+  "Пробег с фото: немного больше — Аналитик ставит сам, скачок или меньше — спрашивает": "Mileage from a photo: a little higher — the Analyst enters it, a jump or lower — asks",
+  "панель соседней машины, попавшую в чужой отчёт, узнаёт и не спрашивает": "recognises the dashboard of another vehicle sent with the wrong report and does not ask"
 };

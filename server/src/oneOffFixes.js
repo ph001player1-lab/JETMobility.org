@@ -1836,9 +1836,28 @@ export async function dupExpense3954() {
   console.log(`One-off: duplicate expense 179 THB of #3954 — ${ok ? 'not counted' : 'nothing to do'}`);
 }
 
+/**
+ * Пробег с фото: Аналитик трижды засчитал себе ошибку, хотя машина просто проехала дальше (15 907 → 16 037), и из-за
+ * этого стал спрашивать про 6391 вместо того, чтобы записать (решение владельца 27.12). Пересчитываем честно
+ */
+export async function fixMileageScore616() {
+  const FLAG = 'fix:mileage-score-616';
+  if (db.getSetting(FLAG)) return;
+  const rows = db.raw.prepare(`SELECT a.id, a.rule FROM analyst_actions a JOIN fleet_vehicles v ON v.id = json_extract(a.data, '$.vehicleId')
+    WHERE a.kind = 'field' AND a.state = 'applied' AND a.verdict = 'wrong' AND json_extract(a.data, '$.field') = 'mileage'
+      AND v.mileage > json_extract(a.data, '$.value')`).all();
+  const now = new Date().toISOString();
+  for (const r of rows) {
+    db.raw.prepare("UPDATE analyst_actions SET verdict = 'ok', checked_at = ? WHERE id = ?").run(now, r.id);
+    db.raw.prepare('UPDATE analyst_rules SET rejected = MAX(0, rejected - 1), confirmed = confirmed + 1 WHERE rule = ?').run(r.rule);
+  }
+  db.setSetting(FLAG, `done ${now}: ${rows.length}`);
+  console.log(`One-off: mileage from photos — ${rows.length} right values no longer counted as mistakes`);
+}
+
 const FIXES = [fixRequest47, mergeRequests48to50, presetAvatars, markRequest83Staff, glueRepeats, fixAnalystIssued, closeTestRequest82, fixPlate9534,
   fixBooking4039Parts, fixJolionPeak, rereadMultiBlockReports, adsAgentSource, agentCommission10, markRent198Agent, mergeAgentDuplicates75,
-  fixAgentAdvance5257, markPartners434, linkAgentMarks437, reapplyBookingAnswers440, fixBooking3961Moved, restoreContacts475, fixTwoOrders479, fixOldTwoOrders483, archiveMoneyRequests484, fixSwap486, rereadReports488, forgetBotQuestions489, provenReports494, investorsFromNovember499, delivery1367Euro499, rental3961ToRequest107, reportQuestions514, aiLimit100, booking1788Note519, rent744November525, splitRent276On527, returnFiveRents528, sharedCabinet544, investorStart546, inventoryQuestion550, stockCheck554, swapBookings558, portalTagPlates568, linkMoney575, rent4198Zero581, investorVlad590, dupExpense3954];
+  fixAgentAdvance5257, markPartners434, linkAgentMarks437, reapplyBookingAnswers440, fixBooking3961Moved, restoreContacts475, fixTwoOrders479, fixOldTwoOrders483, archiveMoneyRequests484, fixSwap486, rereadReports488, forgetBotQuestions489, provenReports494, investorsFromNovember499, delivery1367Euro499, rental3961ToRequest107, reportQuestions514, aiLimit100, booking1788Note519, rent744November525, splitRent276On527, returnFiveRents528, sharedCabinet544, investorStart546, inventoryQuestion550, stockCheck554, swapBookings558, portalTagPlates568, linkMoney575, rent4198Zero581, investorVlad590, dupExpense3954, fixMileageScore616];
 export const _oneOffFixes = FIXES;
 
 export function startOneOffFixes() {

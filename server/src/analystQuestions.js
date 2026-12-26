@@ -2290,6 +2290,7 @@ export function hypQuestionText(h) {
       const src = values.length === 1 ? sourceWords(values[0].from, values[0].note) : '';
       return `${carEn(d)}: is the ${fieldWords(d.field)} valid until ${values.map((v) => valueWords(d.field, v.value)).join(' or ')}?${src ? ` We have: ${src}.` : ''}`;
     }
+    if (values.length === 1) return `${carEn(d)}: is the ${fieldWords(d.field)} ${valueWords(d.field, values[0].value)}?`;
     return `${carEn(d)}: which ${fieldWords(d.field)} is right — ${values.map((v) => valueWords(d.field, v.value)).join(' or ')}?`;
   }
   if (h.kind === 'obs' && d.dateTypo) {

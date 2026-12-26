@@ -130,8 +130,8 @@ function fieldOptions(d) {
   }
   return [...values.map((v) => {
     const src = sourceWords(v.from, v.note);
-    return { key: String(v.value), label: `${valueWords(d.field, v.value)}${src ? ` (${src})` : ''}` };
-  }), { key: 'none', label: 'none of these' }];
+    return { key: String(v.value), label: `${values.length === 1 ? 'yes, ' : ''}${valueWords(d.field, v.value)}${src ? ` (${src})` : ''}` };
+  }), { key: 'none', label: values.length === 1 ? 'no, it is different' : 'none of these' }];
 }
 
 /**
@@ -167,6 +167,8 @@ function yesNoKeys(h, opts) {
   const keys = opts.map((o) => o.key);
   const pair = (yes, no) => (keys.includes(yes) && keys.includes(no) && keys.length === 2 ? { yes, no } : null);
   if (h.kind === 'twin') return pair('same', 'apart');
+  // «Is the mileage 8,000 km?» — одно значение и «нет»
+  if (h.kind === 'field' && h.data?.mode !== 'which' && keys.length === 2 && keys[1] === 'none') return { yes: keys[0], no: 'none' };
   // «Is it 03.01 (wrong month)?», «Is it #5257?» — на «Which is right?» «да» ничего не значит
   // «I can't see the return date. Is it until 27.12?» — тоже «да / нет»
   if (h.kind === 'obs' && h.data?.dateTypo?.impossible) return pair('fix', OTHER_DATES);

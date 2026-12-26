@@ -54,6 +54,13 @@ const KM_FREE_MIN = 10000;
 export const INSPECTOR_BY = 'ai:inspector';
 // Пробег пишут и роботы: Инспектор (из отчётов) и Аналитик (с фото панели) — их записи не «ручные»
 const AI_KM = new Set([INSPECTOR_BY, 'ai:analyst']);
+// Роботы сами пробег не уменьшают: запись вниз от их имени — ответ человека в группе или «↩ Отменить»
+const byHuman = (h) => !AI_KM.has(h.by) || (h.old !== null && h.km !== null && h.km < h.old);
+// Пробег с фото панели (решение владельца 27.12): до 1 000 км — «немного больше», дальше — не быстрее 200 км в день
+export const KM_NEAR = 1000;
+export const KM_PHOTO_DAY = 200;
+const KM_OTHER_TOL = 10;
+const KM_OTHER_DAYS = 3;
 export const MILEAGE_DAYS = 30;
 export const DAMAGE_DAYS = 14;
 const TICK_MS = 10 * 60000;
@@ -303,7 +310,7 @@ export function autoWriteMileage(now = Date.now()) {
   // Человек поменял пробег в карточке позже отчёта — его число главнее (например, исправил ошибку вниз)
   const manualAt = new Map();
   for (const [key, list] of hist) {
-    const last = list.filter((h) => !AI_KM.has(h.by)).map((h) => h.at).sort().pop();
+    const last = list.filter(byHuman).map((h) => h.at).sort().pop();
     if (last) manualAt.set(key, last);
   }
   for (const r of kmReadings(vehicles, [], nowIso(now - MILEAGE_DAYS * DAY))) {
@@ -321,17 +328,47 @@ export function autoWriteMileage(now = Date.now()) {
 }
 
 /**
- * Можно ли записать в карточку пробег km, названный в момент at (Аналитик — с фото панели), по тем же
- * правилам, что из отчётов: 'ok' | 'not_higher' (не больше карточки) | 'manual_later' (человек правил
- * пробег позже) | 'jump' (больше, чем машина могла проехать)
+ * Можно ли записать в карточку пробег km с фото панели, снятого в момент at (Аналитик):
+ *  'near' — немного больше карточки · 'ok' — карточка пустая или машина могла столько проехать ·
+ *  'jump' — скачок слишком большой · 'lower' — в карточке уже было больше, когда сделали фото ·
+ *  'not_higher' — не больше карточки (фото старше записи) · 'manual_later' — человек правил пробег позже
  */
 export function kmWriteCheck(v, km, at) {
-  if (!v || !(km > (v.mileage ?? 0))) return 'not_higher';
+  if (!v || !(km > 0)) return 'not_higher';
   const list = kmHistory().get(keyOf(v.plate)) || [];
-  const manual = list.filter((h) => !AI_KM.has(h.by)).map((h) => h.at).sort().pop() || '';
+  const manual = list.filter(byHuman).map((h) => h.at).sort().pop() || '';
   if (String(at || '') <= manual) return 'manual_later';
-  if (kmJump(v.type, cardBefore(list, at, v.mileage), km, at)) return 'jump';
-  return 'ok';
+  if (v.mileage === null || v.mileage === undefined) return 'ok';
+  if (km <= v.mileage) return km < v.mileage && !list.some((h) => h.at >= String(at || '')) ? 'lower' : 'not_higher';
+  const base = cardBefore(list, at, v.mileage);
+  if (kmJump(v.type, base, km, at)) return 'jump';
+  const grow = km - (base.km ?? v.mileage);
+  if (grow <= KM_NEAR) return 'near';
+  const days = base.at ? Math.max(1, Math.ceil((Date.parse(at) - Date.parse(base.at)) / DAY)) : 0;
+  return grow <= KM_PHOTO_DAY * days ? 'ok' : 'jump';
+}
+
+/**
+ * Кто ещё называл такой пробег: [{ id, km, at }] из отчётов группы, форм портала и карточек за последние дни.
+ * В отчёт часто попадает фото панели соседней машины — это не её пробег
+ */
+export function kmSaid(now = Date.now(), days = 60) {
+  const since = nowIso(now - days * DAY);
+  const vehicles = listVehicles();
+  const byKey = new Map(vehicles.map((v) => [keyOf(v.plate), v]));
+  const out = kmReadings(vehicles, recentOps(now), since).map((r) => ({ id: r.v.id, km: r.km, at: r.at }));
+  for (const [key, list] of kmHistory()) {
+    const v = byKey.get(key);
+    if (v) for (const h of list) if (h.km && h.at >= since) out.push({ id: v.id, km: h.km, at: h.at });
+  }
+  return out;
+}
+
+/** Машина, у которой в те же дни был такой же пробег (±10 км): id или null */
+export function kmOfOther(said, vehicleId, km, at) {
+  const t = Date.parse(at);
+  const hit = said.find((x) => x.id !== vehicleId && Math.abs(x.km - km) <= KM_OTHER_TOL && Math.abs(Date.parse(x.at) - t) <= KM_OTHER_DAYS * DAY);
+  return hit ? hit.id : null;
 }
 
 function damageItems(vehicles, ops, now) {

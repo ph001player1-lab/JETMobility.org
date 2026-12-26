@@ -4520,6 +4520,8 @@ window.STAFF_I18N.th = {
   "an.q.photoFix": "{car}: ในการ์ด {field} {card} แต่รูปเล่มทะเบียน {photo} อันไหนถูก?",
   "an.q.photoKm": "{car}: รายงานบอก {text} รูปหน้าปัดแสดง {photo} เลขไมล์ไหนถูก?",
   "an.q.photoJump": "{car}: ในการ์ด {card} รูปหน้าปัดแสดง {photo} — ต่างกันมากเกินไป บันทึกไหม?",
+  "an.q.photoLower": "{car}: ในการ์ด {card} แต่รูปหน้าปัดน้อยกว่า — {photo} อันไหนถูก?",
+  "an.q.photoMore": "{car}: ในการ์ด {card} รูปหน้าปัด {photo} อันไหนถูก?",
   "an.q.photoFill": "{car}: {field} จากรูป — อ่านถูกไหม?",
   "an.q.photoNone": "ไม่ต้องเปลี่ยน",
   "an.q.pay": "เงินนี้เป็นของการเช่าไหน: {money}?",

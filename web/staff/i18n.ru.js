@@ -4622,6 +4622,8 @@ window.STAFF_I18N.ru = {
   "an.q.photoFix": "{car}: в карточке {field} {card}, на фото техпаспорта {photo}. Что верно?",
   "an.q.photoKm": "{car}: в отчёте пробег {text}, на фото панели {photo}. Какой верный?",
   "an.q.photoJump": "{car}: в карточке пробег {card}, на фото панели {photo} — слишком большой скачок. Записать?",
+  "an.q.photoLower": "{car}: в карточке пробег {card}, на фото панели меньше — {photo}. Что верно?",
+  "an.q.photoMore": "{car}: в карточке пробег {card}, на фото панели {photo}. Что верно?",
   "an.q.photoFill": "{car}: {field} с фото — прочитал верно?",
   "an.q.photoNone": "Ничего не менять",
   "an.q.pay": "За какую аренду эти деньги: {money}?",

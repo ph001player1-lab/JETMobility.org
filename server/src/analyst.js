@@ -871,7 +871,8 @@ export function tidyHypotheses(snap) {
 let running = false;
 const aiSeen = new Map();
 // Факты портала, а не прочитанное сообщение: мнение ИИ не нужно
-const FACT_RULES = new Set(['rent_ends_repair', 'money_return', 'rent_stale']);
+// (photo_km — пробег на фото немного больше карточки: раньше спрашивал, теперь ставит сам — решение 27.12)
+const FACT_RULES = new Set(['rent_ends_repair', 'money_return', 'rent_stale', 'photo_km']);
 
 /** Обход: найти, сделать (или запланировать), спросить. { applied, planned, asked } */
 export async function scanAnalyst(now = Date.now()) {
@@ -1055,7 +1056,12 @@ function toHypothesis(p, conf) {
   const d = p.data;
   if (p.kind === 'link') return { key: p.key, rule: p.rule, kind: 'link', target: p.target, confidence: conf, data: { c: d.c, requests: [{ ...d.request, why: d.why }], best: d.requestId } };
   if (p.kind === 'status') return { key: p.key, rule: p.rule, kind: 'status', target: p.target, confidence: conf, data: { ...d, best: d.best || 'portal' } };
-  if (p.kind === 'field') return { key: p.key, rule: p.rule, kind: 'field', target: p.target, confidence: conf, data: { ...d, values: [{ value: String(d.value), from: d.from, ...(d.note ? { note: d.note } : {}) }], best: String(d.value) } };
+  if (p.kind === 'field') {
+    // Пробег: рядом — что в карточке сейчас, иначе «который верный?» с одной цифрой не понять
+    const card = d.field === 'mileage' && Number(d.old) > 0 ? [{ value: String(d.old), from: 'card' }] : [];
+    return { key: p.key, rule: p.rule, kind: 'field', target: p.target, confidence: conf,
+      data: { ...d, values: [...card, { value: String(d.value), from: d.from, ...(d.note ? { note: d.note } : {}) }], best: String(d.value) } };
+  }
   if (p.kind === 'pay') return { key: p.key, rule: p.rule, kind: 'pay', target: p.target, confidence: conf, data: { pay: d.pay, rentals: d.variants, nonePct: d.nonePct, best: d.rentalKey } };
   if (p.kind === 'expense') return { key: p.key, rule: p.rule, kind: 'expense', target: p.target, confidence: conf, data: { expense: d.expense, cars: d.variants, nonePct: d.nonePct, best: String(d.vehicleId) } };
   if (p.kind === 'invpay') return { key: p.key, rule: p.rule, kind: 'invpay', target: p.target, confidence: conf, data: { pay: d.pay, people: d.people, best: String(d.staffId) } };
@@ -1096,7 +1102,9 @@ export async function recheckAnalyst(now = Date.now()) {
       else if (age > FIELD_OK_MS) verdict = 'ok';
     } else if (a.kind === 'field') {
       const v = getVehicle(d.vehicleId);
-      if (v && String(v[d.field] ?? '') !== String(d.value)) verdict = 'wrong';
+      // Машина проехала дальше — это не ошибка; ошибся, если пробег потом уменьшили
+      if (v && d.field === 'mileage' && Number(v.mileage) > Number(d.value)) verdict = 'ok';
+      else if (v && String(v[d.field] ?? '') !== String(d.value)) verdict = 'wrong';
       else if (age > FIELD_OK_MS) verdict = 'ok';
     } else if (a.kind === 'obs') {
       verdict = obsVerdict(a, d, now);
