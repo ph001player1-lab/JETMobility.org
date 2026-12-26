@@ -18,6 +18,7 @@
  *  3. Уверенность ≥ порога (90 %) — делает сам и пишет в «Сделал сам» с фото; ниже — спрашивает.
  *  4. Лимиты в день (карточка Аналитика в «Персонале»): сортировка 300, чтение 40, старые фото 200.
  * Старые фото (до запуска, за год) — по 200 в день, только техпаспорта: заполнить VIN и год по парку.
+ * Цвет машин без цвета — один раз с фото самой машины (analystColours.js).
  * Нет VIN или года, а техпаспорта на фото нигде нет (старые фото уже просмотрены) — просьба в рабочей
  * группе «пришлите фото техпаспорта», не больше 2 в день (analystQuestions.js, вид «regbook»).
  * ============================================================================
@@ -37,6 +38,7 @@ import { chromiumPath, inChromium } from './docs/pdf.js';
 import { kmWriteCheck } from './inspector.js';
 import { bookLists } from './analystQuiet.js';
 import { PHOTO_RULES } from './analystPhotoRules.js';
+import { colourProposals, readColours } from './analystColours.js';
 
 // Базовая уверенность правил (analyst.js добавляет их к RULES)
 export { PHOTO_RULES };
@@ -433,7 +435,7 @@ export async function checkPhotos(now = Date.now(), { ai = {} } = {}) {
   const limits = photoLimits();
   const c = dayCounts(now);
   const since = sinceIso(now);
-  const out = { sorted: 0, read: 0, back: 0, errors: 0 };
+  const out = { sorted: 0, read: 0, back: 0, colours: 0, errors: 0 };
   try {
     // 1. Новые фото — сортировка
     const freshN = Math.min(share(limits.sort - c.sort, now), limits.sort - c.sort);
@@ -470,6 +472,8 @@ export async function checkPhotos(now = Date.now(), { ai = {} } = {}) {
         saveCounts(c);
       }
     }
+    // 4. Цвет машин, у которых его нет в карточке, — по фото этой машины, один раз (analystColours.js)
+    out.colours = await readColours(now, { ai });
   } catch (err) {
     // ИИ выключен, нет ключа, лимит — продолжим на следующей проверке (что уже сделано — сохранено)
     out.errors += 1;
@@ -478,7 +482,7 @@ export async function checkPhotos(now = Date.now(), { ai = {} } = {}) {
   }
   saveCounts(c);
   marksCache = null;
-  if (out.sorted || out.read || out.back) console.log(`Analyst photos: sorted ${out.sorted}, old ${out.back}, read ${out.read}`);
+  if (out.sorted || out.read || out.back || out.colours) console.log(`Analyst photos: sorted ${out.sorted}, old ${out.back}, read ${out.read}, colours ${out.colours}`);
   return out;
 }
 
@@ -586,6 +590,7 @@ const photoRef = (row) => ({ mediaId: row.media_id, messageId: row.message_id })
  * kind 'field' с data.photo; analyst.js проверяет, делает и отменяет их через функции ниже
  */
 export function photoProposals(now, out, hyps) {
+  colourProposals(out);
   const items = resolved(now);
   const seenBook = new Set();
   for (const it of items) {

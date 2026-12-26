@@ -16,6 +16,7 @@ import { priceActive, importFromSheets, buildPortalPricing, priceFromByModel } f
 import { getSetting } from './db.js';
 import { portalSnapshot, freeOnDates } from './vehicleStatus.js';
 import { isSold, rememberSoldModels } from './sold.js';
+import { coloursIn, fleetNames, modelsNamed, vehicleColours } from './vehicleNames.js';
 
 const VEHICLES_SHEET = 'Vehicles';
 const CATALOG_SHEET = 'Catalog';
@@ -478,13 +479,6 @@ export async function modelFreeRanges(model, from, days = 60) {
 const BRAND_WORDS = new Set(['honda', 'yamaha', 'kawasaki', 'ducati', 'harley', 'davidson', 'hd', 'triumph', 'suzuki', 'royal', 'enfield',
   'lambretta', 'haval', 'toyota', 'ford', 'byd', 'deepal', 'hyundai', 'cfmoto', 'cyclone', 'new']);
 const NOISE_WORDS = new Set(['cc', 'bike', 'scooter', 'car', 'moto', 'motorbike', 'motorcycle', 'pcs', 'units', 'unit']);
-const COLOUR_WORDS = {
-  black: ['black', 'чёрный', 'черный', 'чёрная', 'черная'], white: ['white', 'белый', 'белая'], grey: ['grey', 'gray', 'серый', 'серая'],
-  red: ['red', 'красный', 'красная'], blue: ['blue', 'синий', 'синяя', 'голубой'], green: ['green', 'khaki', 'зелёный', 'зеленый', 'хаки'],
-  silver: ['silver', 'серебристый'], yellow: ['yellow', 'жёлтый', 'желтый'], orange: ['orange', 'оранжевый']
-};
-const COLOUR_OF = new Map(Object.entries(COLOUR_WORDS).flatMap(([c, words]) => words.map((w) => [w, c])));
-
 /** Слова названия: буквы и цифры отдельно («ADV350» → adv, 350), без цвета, количества, «cc» и «#» */
 function modelTokens(text) {
   const raw = String(text || '').toLowerCase()
@@ -493,7 +487,8 @@ function modelTokens(text) {
   const colours = new Set();
   const tokens = [];
   for (const t of raw.match(/\p{L}+|\p{N}+/gu) || []) {
-    if (COLOUR_OF.has(t)) { colours.add(COLOUR_OF.get(t)); continue; }
+    const colour = coloursIn(t)[0];
+    if (colour) { colours.add(colour); continue; }
     if (NOISE_WORDS.has(t)) continue;
     tokens.push(t);
   }
@@ -503,18 +498,34 @@ function modelTokens(text) {
 /**
  * Единицы парка, которые подходят под название из отчёта группы: [{ plate, model, colour }].
  * Сначала все значимые слова отчёта есть в названии модели; нет — без одиночных цифр («ADV 2 350»);
- * нет — слитно («XADV750» ≈ «X-ADV 750»). Машины нужного цвета — первыми.
+ * нет — слитно («XADV750» ≈ «X-ADV 750»). Не нашлось или подошло несколько моделей — как пишут люди: по-русски,
+ * с опечатками, прозвищем (vehicleNames.js). Машины нужного цвета — первыми.
  */
 export function unitsLike(text, units = loadedUnits()) {
-  const { tokens, colours } = modelTokens(text);
   const list = units.filter((u) => u.model && u.plate);
+  const { colours } = modelTokens(text);
+  let hit = tokensLike(text, list);
+  const models = new Set(hit.map((u) => u.model));
+  if (models.size !== 1) {
+    const said = modelsNamed(text, fleetNames(list.map((u) => ({ clientModel: u.model, model: u.wsName, brand: u.brand }))));
+    // Только марка, а моделей у неё несколько («Honda»), или другой объём («ADV 150») — это не название нашей модели
+    const named = (said.how === 'brand' && said.models.length > 1) || said.number === 'off' ? [] : said.models;
+    if (named.length && (!hit.length || named.every((m) => models.has(m)))) hit = list.filter((u) => named.includes(u.model));
+  }
+  const colourOf = (u) => vehicleColours(u).find((c) => colours.includes(c)) || null;
+  return hit.map((u) => ({ plate: u.plate, model: u.model, colour: colours.length ? colourOf(u) : null }))
+    .sort((a, b) => Number(Boolean(b.colour)) - Number(Boolean(a.colour)));
+}
+/** Единицы, в названии модели которых есть слова отчёта */
+function tokensLike(text, list) {
+  const { tokens } = modelTokens(text);
   const tok = new Map(list.map((u) => [u, new Set(modelTokens(u.model).tokens)]));
   const main = tokens.filter((t) => !BRAND_WORDS.has(t));
   if (!main.length) {
     // Только марка («Harley»): подходит, если у этой марки в парке одна модель
     if (!tokens.length) return [];
     const hit = list.filter((u) => tokens.every((t) => tok.get(u).has(t)));
-    return new Set(hit.map((u) => u.model)).size === 1 ? hit.map((u) => ({ plate: u.plate, model: u.model, colour: null })) : [];
+    return new Set(hit.map((u) => u.model)).size === 1 ? hit : [];
   }
   const long = main.filter((t) => !/^\d$/.test(t));
   const tries = [
@@ -532,18 +543,14 @@ export function unitsLike(text, units = loadedUnits()) {
     const best = Math.max(0, ...list.map(score));
     if (best) hit = list.filter((u) => score(u) === best);
   }
-  const colourOf = (u) => {
-    const ws = modelTokens(u.wsName || '');
-    return ws.colours.find((c) => colours.includes(c)) || null;
-  };
-  return hit.map((u) => ({ plate: u.plate, model: u.model, colour: colours.length ? colourOf(u) : null }))
-    .sort((a, b) => Number(Boolean(b.colour)) - Number(Boolean(a.colour)));
+  return hit;
 }
 const modelKeyOf = (v) => String(v || '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '');
 
 /**
- * Какие единицы этой модели свободны на даты (для брони без госномера): { model, units, free } —
- * госномера всех подходящих и свободных на весь срок. Нужный цвет — первым.
+ * Какие единицы этой модели свободны на даты (для брони без госномера): { model, units, free, cars } —
+ * госномера всех подходящих и свободных на весь срок; cars — то же с цветом: [{ plate, colours, free, ws }], ws —
+ * такая же бронь в Автопрокате. Нужный цвет — первым.
  */
 export async function freeUnitsLike(text, from, to) {
   await loadFleet();
@@ -553,10 +560,24 @@ export async function freeUnitsLike(text, from, to) {
 export function freePlatesLike(text, from, to, snap = null) {
   const units = loadedUnits();
   const like = unitsLike(text, units);
-  if (!like.length) return { model: null, units: [], free: [] };
+  if (!like.length) return { model: null, units: [], free: [], cars: [] };
   const byPlate = new Map((snap || portalSnapshot(units)).cars.map((c) => [plateKey(c.plate), c]));
-  const free = like.filter((u) => { const car = byPlate.get(plateKey(u.plate)); return car && from && to && freeOnDates(car, from, to); });
-  return { model: [...new Set(like.map((u) => u.model))].join(' / '), units: like.map((u) => u.plate), free: free.map((u) => u.plate) };
+  const unitOf = new Map(units.map((u) => [u.plate, u]));
+  const cars = like.map((u) => {
+    const car = byPlate.get(plateKey(u.plate));
+    return { plate: u.plate, colours: vehicleColours(unitOf.get(u.plate) || u), free: Boolean(car && from && to && freeOnDates(car, from, to)), ws: wsSays(car, from, to) };
+  });
+  return { model: [...new Set(like.map((u) => u.model))].join(' / '), units: like.map((u) => u.plate), free: cars.filter((c) => c.free).map((c) => c.plate), cars };
+}
+
+/** Бронь Автопроката на эти даты: 'same' — те же даты (±1 день), 'busy' — машину там заняли другой бронью, null — нет */
+function wsSays(car, from, to) {
+  if (!from || !to || !car?.wsBook?.length) return null;
+  const a = Date.parse(`${from}T12:00:00+07:00`);
+  const b = Date.parse(`${to}T12:00:00+07:00`);
+  const day = 86400000;
+  if (car.wsBook.some((x) => x.to && Math.abs(x.from - a) <= 1.5 * day && Math.abs(x.to - b) <= 1.5 * day)) return 'same';
+  return car.wsBook.some((x) => x.from < b && (x.to === null || x.to > a)) ? 'busy' : null;
 }
 
 /** Модель из каталога, названная в тексте («Интересует Honda Click 160 с …» — сообщение с сайта) */

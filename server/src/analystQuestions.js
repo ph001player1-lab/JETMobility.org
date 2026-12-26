@@ -52,11 +52,11 @@ import { analystOn, analystTasks, isDry, BY } from './analyst.js';
 import { amendReport } from './journal/journal.js';
 import { parseDate, datesFor, contactIn, openPart } from './journal/parse.js';
 import { TAX_PER_DAY } from './analystDocs.js';
-import { getPortalSnapshot, invalidateFleet, plateKey, freePlatesLike, freeUnitsLike } from './fleet.js';
+import { getPortalSnapshot, portalSnapshotNow, invalidateFleet, plateKey, freePlatesLike, freeUnitsLike } from './fleet.js';
 import { addStatusEvent, addCheck, confirmAfterEvent, setEventWa, invalidateStatuses, StatusError, cancelledBookings, freeOnDates, repairStarts } from './vehicleStatus.js';
 import { closedRepairJob } from './analystStatus.js';
 import { isWsRent, askNow, wsRentQuestion, wsRentTag, managerTag, readWsRent, enterByAnswer } from './analystWsRent.js';
-import { getVehicle, setVehicleDocs, setRepair } from './fleetStore.js';
+import { getVehicle, listVehicles, setVehicleDocs, setRepair } from './fleetStore.js';
 import { activeStaff } from './access.js';
 import { roleOf, can } from './roles.js';
 import { todayIso } from './dates.js';
@@ -70,7 +70,10 @@ import { obsQuestion, stillReading } from './groupReader.js';
 import { needOf, needThai, needSent, followNeeds, needReply } from './moneyNeeds.js';
 import { followCash, cashFinReply } from './cashAsk.js';
 import { followAccounts } from './accountAsk.js';
-import { groupOptions, statusWords, fieldWords, valueWords, sourceWords, isDocField, readAnswer, applyAnswer, tagOf, accountantTag, moneyOf, accQuestionThai, accOptionsThai, ACC_KINDS, APPLY_PCT } from './analystAsk.js';
+import { groupOptions, statusWords, fieldWords, valueWords, sourceWords, isDocField, readAnswer, applyAnswer, OTHER_DATES, tagOf, accountantTag, moneyOf, accQuestionThai, accOptionsThai, ACC_KINDS, APPLY_PCT } from './analystAsk.js';
+import { hasDate } from './reportDates.js';
+import { modelSaid, pickNow, plateByColour, vehicleFor } from './analystVehicle.js';
+import { colourName } from './vehicleNames.js';
 
 // Свежий отчёт — спрашиваем, пока ему меньше 2 часов (потом — уже не «только что написал»)
 const FRESH_MS = 2 * 3600000;
@@ -236,11 +239,11 @@ const digits8 = (v) => String(v?.phone || v || '').replace(/\D/g, '').slice(-8);
 const addDaysIso = (iso, n) => new Date(Date.parse(`${iso}T00:00:00Z`) + n * DAY_MS).toISOString().slice(0, 10);
 
 /** Модель и даты брони из отчёта группы: { model, from, to } */
-function bookingFacts(data) {
+function bookingFacts(data, text = '') {
   const f = data?.fields || {};
   const from = f.from || null;
   const to = f.to || (from && Number(f.days) > 0 ? addDaysIso(from, Number(f.days)) : null);
-  return { model: String(f.model || '').trim(), from, to, contact: f.contact || null };
+  return { model: String(f.model || modelSaid(data, text, listVehicles())).trim(), from, to, contact: f.contact || null };
 }
 
 /**
@@ -255,7 +258,7 @@ export function platelessBookings(now = Date.now(), snap = null) {
   for (const r of q.bookings.all(new Date(now - PLATELESS_LOOKBACK_MS).toISOString())) {
     const data = parse(r.data, {});
     if (!missingOf('booking', data, r.text).includes('plate')) continue;
-    const b = bookingFacts(data);
+    const b = bookingFacts(data, r.text);
     if (!b.from || b.from < today || cancelled.has(String(r.id))) continue;
     const qty = qtyOf(data.fields);
     const have = (data.plates || []).filter((p) => p.role === 'main').map((p) => p.plate);
@@ -304,7 +307,7 @@ export async function setBookingPlate(msgId, plate, staff, now = Date.now()) {
   const pk = plateKey(String(plate || '').replace(/^#/, ''));
   const car = pk ? (snap?.cars || []).find((c) => plateKey(c.plate) === pk) : null;
   if (!car) throw new HttpError(400, 'unknown_plate');
-  const b = bookingFacts(data);
+  const b = bookingFacts(data, report.text);
   if (b.from && !freeOnDates(car, b.from, b.to || b.from)) throw new HttpError(409, 'busy');
   const res = amendReport(report.id, `#${car.plate}`);
   if (!res) throw new HttpError(409, 'not_saved');
@@ -342,7 +345,8 @@ export async function noPlateRoute(staff, req, res) {
 export function platelessProblems(tx, now = Date.now(), snap = null) {
   const out = [];
   for (const b of platelessBookings(now, snap)) {
-    const fr = b.model ? freePlatesLike(b.model, b.from, b.to || b.from, snap) : { model: null, free: [], units: [] };
+    const fr = b.model ? freePlatesLike(b.model, b.from, b.to || b.from, snap) : { model: null, free: [], units: [], cars: [] };
+    const colour = (p) => { const c = fr.cars.find((x) => x.plate === p)?.colours?.[0]; return c ? ` ${colourName(c, tx.lang)}` : ''; };
     const dates = `${dm(b.from)}–${dm(b.to || b.from)}`;
     const need = b.qty > 1 ? tx.t('noPlate.qty', { n: b.qty, have: b.have.length }) : '';
     const free = fr.free.filter((p) => !b.have.map(plateKey).includes(plateKey(p)));
@@ -350,19 +354,20 @@ export function platelessProblems(tx, now = Date.now(), snap = null) {
       dept: 'sales', group: 'bookings', code: 'booking_noplate', level: 'error', msg: b.id,
       title: tx.t('noPlate.title', { model: b.model || '—', dates }),
       detail: `${tx.t('noPlate.detail', { when: tx.dateTime(Date.parse(b.ts)), by: b.authorName ? ` · ${b.authorName}` : '' })}${need ? ` ${need}` : ''} ${
-        !fr.model ? tx.t('noPlate.noModel') : free.length ? tx.t('noPlate.free', { list: free.slice(0, 6).map((p) => `#${p}`).join(', ') }) : tx.t('noPlate.none', { model: fr.model })}`,
+        !fr.model ? tx.t('noPlate.noModel') : free.length ? tx.t('noPlate.free', { list: free.slice(0, 6).map((p) => `#${p}${colour(p)}`).join(', ') }) : tx.t('noPlate.none', { model: fr.model })}`,
       pick: { msg: b.id, free: free.slice(0, 8), from: b.from, to: b.to || b.from }
     });
   }
   return out;
 }
 
-/** Строка вопроса: какие машины этой модели свободны на даты брони */
+/** Строка вопроса: какие машины этой модели свободны на даты брони — «#284 green · #7032 grey» */
 function freeLine(fr, from, to) {
   if (!fr?.model || !from) return '';
   const dates = `${dm(from)}–${dm(to || from)}`;
+  const colour = (p) => { const c = (fr.cars || []).find((x) => plateKey(x.plate) === plateKey(p))?.colours?.[0]; return c ? ` ${c}` : ''; };
   return fr.free.length
-    ? `Free ${fr.model} for ${dates}: ${fr.free.slice(0, 6).map((p) => `#${p}`).join(', ')}.`
+    ? `Free ${fr.model} for ${dates}: ${fr.free.slice(0, 6).map((p) => `#${p}${colour(p)}`).join(' · ')}.`
     : `No ${fr.model} is free for all of ${dates} — please choose another vehicle.`;
 }
 
@@ -619,6 +624,16 @@ function freshCandidates(now) {
   }
 }
 
+/** Свежие отчёты без госномера: подходит одна машина — Аналитик ставит её сам (analystVehicle.js) */
+async function pickVehicles(now) {
+  for (const r of q.reports.all(new Date(now - FRESH_MS).toISOString())) {
+    if (Date.parse(r.ts) > now || stillReading(r, now) || !missingOf(r.kind, parse(r.data, {}), r.text).includes('plate')) continue;
+    if (q.byKey.get(`fresh:${r.id}`)) continue;   // уже спрашиваем автора
+    const { proposeNow } = await import('./analyst.js');
+    if (await pickNow(r.id, proposeNow, now)) console.log(`Report ${r.id}: the vehicle is chosen by model, colour and dates`);
+  }
+}
+
 /** Про то, чего не хватает в этом отчёте, бот уже спросил или вот-вот спросит сам (freshCandidates) */
 export function asksMissing(msg, now = Date.now()) {
   if (!msg || !missingOf(msg.kind, parse(msg.data, {}), msg.text).length) return false;
@@ -683,7 +698,9 @@ async function freshAnswer(row, d, replies, now) {
   }
   // Ответ «6391» без решётки — госномер машины парка: дописать как «#6391»
   const guessed = d.guess && d.missing.includes('part') && YES_RE.test(text) && !/\d{3}/.test(text) ? `#${d.guess}` : null;
-  const said = guessed || (d.missing.includes('plate') || d.missing.includes('part') ? await withHash(text) : text);
+  // «The grey one», «серая» — машина такого цвета среди предложенных одна
+  const coloured = d.missing.includes('plate') || d.missing.includes('part') ? plateByColour(text, d.free?.cars) : null;
+  const said = guessed || (coloured ? `#${coloured}` : null) || (d.missing.includes('plate') || d.missing.includes('part') ? await withHash(text) : text);
   // Вопрос «какая машина?» о старой брони — только про госномер, остальное не переспрашиваем
   const only = (list) => (d.kind === 'noplate' ? list.filter((k) => k === 'plate') : list);
   const before = d.missing;
@@ -714,7 +731,7 @@ async function askFresh(row, d, now) {
   const report = q.report.get(row.msg_id);
   if (!report) return false;
   // Бронь без госномера: назвать свободные машины этой модели на даты брони
-  if (report.kind === 'booking' && (d.missing || []).includes('plate')) await withFree(d, parse(report.data, {}));
+  if (report.kind === 'booking' && (d.missing || []).includes('plate')) await withFree(d, parse(report.data, {}), report.text);
   else if ((d.missing || []).includes('part')) await withPart(d, parse(report.data, {}));
   const how = d.next || 'first';
   const text = freshText(row, d.missing, how, d);
@@ -727,12 +744,15 @@ async function askFresh(row, d, now) {
 }
 
 /** d.free / d.from / d.to — свободные на даты брони машины этой модели (для текста вопроса) */
-async function withFree(d, data) {
-  const b = bookingFacts(data);
+async function withFree(d, data, text = '') {
+  const b = bookingFacts(data, text);
   if (!b.model || !b.from) return d;
   try {
     const fr = await freeUnitsLike(b.model, b.from, b.to || b.from);
-    if (fr.model) Object.assign(d, { free: { model: fr.model, free: fr.free }, from: b.from, to: b.to || b.from });
+    // Назвали цвет — такие машины первыми; занятую в Автопрокате не предлагаем
+    const pick = vehicleFor(b, portalSnapshotNow());
+    const free = pick?.ask ? pick.cars.map((c) => c.plate) : fr.free;
+    if (fr.model) Object.assign(d, { free: { model: fr.model, free, cars: fr.cars.filter((c) => free.includes(c.plate)).map((c) => ({ plate: c.plate, colours: c.colours })) }, from: b.from, to: b.to || b.from });
   } catch (err) {
     console.error('Analyst question: free vehicles failed:', err.message);
   }
@@ -1053,7 +1073,7 @@ async function askOld(row, d0, now) {
   if (d.kind === 'noplate') {
     const rep = q.report.get(d.msgId);
     if (!rep) return false;
-    await withFree(d, parse(rep.data, {}));
+    await withFree(d, parse(rep.data, {}), rep.text);
     const text = oldText(row, d);
     return send(row, text, quoteOf(rep.id, rep.author, rep.text),
       { ...d, reportId: rep.id, tries: (d.tries || 0) + 1, asks: [...(d.asks || []), { at: new Date(now).toISOString(), text: text.replace(/\n\[portal[^\]]*\]$/, '') }] }, now);
@@ -1421,7 +1441,13 @@ async function hypAnswer(row, d, replies, now) {
     console.log(`Analyst question ${row.key}: «another vehicle» without a plate, asked for the plate`);
     return;
   }
-  if (ans && ans.pct >= APPLY_PCT) {
+  // «Другие даты» без самих дат — попросить их; даты в ответе есть — отчёт прочитаем заново вместе с ним
+  if (ans?.key === OTHER_DATES && !hasDate(text) && (d.reasks || 0) < REASKS) {
+    await pickAgain('📅 What are the right dates? Reply like: 31.01 – 13.02.');
+    console.log(`Analyst question ${row.key}: «other dates» without the dates, asked for them`);
+    return;
+  }
+  if (ans && ans.pct >= APPLY_PCT && ans.key !== OTHER_DATES) {
     const res = await applyAnswer(h, ans.key, by, text);
     d.result = res;
     const label = opts.find((o) => o.key === ans.key)?.label || (String(ans.key).startsWith('to:') ? `the booking moved to #${ans.key.slice(3)}` : ans.key);
@@ -2080,7 +2106,8 @@ export async function scanQuestions(now = Date.now()) {
     }
     await lateAnswers(snap, now).catch((err) => console.error('Analyst: late answers failed:', err.message));
     await verifyApplied(now, problemsNow).catch((err) => console.error('Analyst: check after answer failed:', err.message));
-    // 3. Новые дела в очередь
+    // 3. Новые дела в очередь. Машину понятно по модели, цвету и датам — ставим её сразу, без вопроса (решение 26.12)
+    await pickVehicles(now).catch((err) => console.error('Analyst: vehicle by model failed:', err.message));
     freshCandidates(now);
     for (const c of old.list || []) {
       const was = q.byKey.get(c.key);
@@ -2254,12 +2281,20 @@ export function hypQuestionText(h) {
   if (h.kind === 'obs' && d.dateTypo) {
     const t = d.dateTypo;
     const span = (x) => `${x.from ? dm(x.from) : '…'}–${dm(x.to)}`;
+    if (t.impossible) {
+      const says = `${carEn(d)}: the report says ${span(t.was)}${t.n ? ` (${t.n} days)` : ''}, but the return can't be before the start.`;
+      return `${says} ${t.options.length > 1 ? 'Which dates are right?' : `Is it ${span(t.now)}?`}`;
+    }
     return `${carEn(d)}: the report of ${dm(todayIso(new Date(d.ts)))} says ${span(t.was)}. Is it ${span(t.now)} (wrong month)?`;
   }
   if (h.kind === 'obs' && d.typo?.other) {
     const what = `${{ pickup_task: 'pick-up task', extension: 'extension', return: 'return' }[d.kind] || 'report'} of ${dm(todayIso(new Date(d.ts)))}`;
     if (d.typo.swap) return `The ${what} says ${carEn({ model: d.typo.wasModel, plate: d.typo.was })}, but this client rented ${carEn({ model: d.model, plate: d.typo.now })}. Which one was it?`;
     return `The ${what} says ${carEn({ model: d.model, plate: d.typo.was })}, but this ${(d.typo.why || []).includes('client') ? 'client has' : 'rental looks like'} #${d.typo.now}. Is it #${d.typo.now}?`;
+  }
+  if (h.kind === 'obs' && d.typo?.pick) return `The report of ${dm(todayIso(new Date(d.ts)))} has no plate number. Is it ${carEn({ model: d.model, plate: d.typo.now })}?`;
+  if (h.kind === 'obs' && d.typo?.model) {
+    return `The report of ${dm(todayIso(new Date(d.ts)))} says ${d.record?.model || d.model} #${d.typo.was}, but #${d.typo.was} is another model. Is it #${d.typo.now}?`;
   }
   if (h.kind === 'obs' && d.typo) {
     return `${carEn({ model: d.record?.model || d.model })}: the report of ${dm(todayIso(new Date(d.ts)))} says #${d.typo.was}, but we have no such plate. Is it #${d.typo.now}?`;

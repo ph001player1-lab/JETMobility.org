@@ -5,7 +5,8 @@
  * счёт. Бот спрашивает автора с отметкой @: до трёх переводов в одном сообщении, одно напоминание на следующий день.
  *   • «Alexey» / «company account» — перевод встаёт на счёт (accountMarks.js);
  *   • имя сотрудника — получил он: на счета не ставим, в «🏦 Счета» видно, у кого деньги.
- * После трёх одинаковых ответов о рублях или USDT дальше не спрашиваем: ставим счёт Алексея сами.
+ * Рубли не спрашиваем: их всегда получает Алексей (решение 26.12, accountOf в moneyWays.js); заданные раньше вопросы
+ * о рублях закрываются сами, без сообщений. После трёх одинаковых ответов об USDT дальше тоже не спрашиваем.
  * Пишем только в рабочее время и в общий с вопросами Аналитика перерыв группы. Клиентам модуль не пишет.
  */
 import * as db from './db.js';
@@ -18,6 +19,7 @@ import { tagOf } from './analystAsk.js';
 import { managerTag } from './analystWsRent.js';
 import { accountRows } from './accounts.js';
 import { alexeyKey, setMark } from './accountMarks.js';
+import { nameOf } from './moneyWays.js';
 
 const LOOK_DAYS = 7;
 const MIN_THB = 1000;
@@ -62,7 +64,8 @@ const ME = /(?:^|\W)(?:me|mine|myself|i did|to me)(?:\W|$)|(?<![а-яё])(?:я|�
 
 /** Одна часть ответа → { account, who? } | null */
 function readPart(text, { author, staff }) {
-  const t = String(text || '').trim();
+  // «@66800000…» — упоминание приходит номером: подставить имя
+  const t = String(text || '').replace(/@\D{0,3}(\d{8,})/g, (m, n) => nameOf(n, staff) || m).trim();
   if (!t) return null;
   if (COMPANY.test(t)) return { account: 'company' };
   if (ALEXEY.test(t)) return { account: 'alexey' };

@@ -96,7 +96,8 @@ const TEXTS = {
     'h.marketing': '📌 сайт и цены Аналитик пока не сверяет',
     'h.system': '📌 системное — Аналитик это не исправит, см. текст выше',
     'h.boss': '📌 решение владельца или админа',
-    'w.dateTypo': '{car}: в отчёте от {at} ошибка в месяце? {was} → {now}', 'w.dateTypoFixed': '{car}: в отчёте от {at} исправлен месяц: {was} → {now}', 'w.obs': '{car}: запись Наблюдателя от {at} — исправить?', 'w.obsFixed': '{car}: запись Наблюдателя от {at} исправлена',
+    'w.platePick': '{car}: номера в отчёте от {at} не было — поставлен по модели, цвету и датам', 'w.plateFix': 'В отчёте от {at} исправлен номер: {was} → {car}',
+    'w.dateBad': '{car}: в отчёте от {at} возврат раньше выдачи ({was}). Верно {list}?', 'w.dateTypo': '{car}: в отчёте от {at} ошибка в месяце? {was} → {now}', 'w.dateTypoFixed': '{car}: в отчёте от {at} исправлен месяц: {was} → {now}', 'w.obs': '{car}: запись Наблюдателя от {at} — исправить?', 'w.obsFixed': '{car}: запись Наблюдателя от {at} исправлена',
     'w.cash': 'деньги {x} — внести в «Финансы»?', 'w.cashDone': 'деньги {x} внесены в «Финансы»',
     'a.repair_until': '{car}: ремонт до {x}', 'a.repair_done': '{car}: ремонт закончен', 'a.repair_cost': '{car}: были ли затраты на ремонт?', 'a.service_book': '{car}: запись в сервисную книжку',
     'a.breakdown': '{car}: поломка у клиента — задача менеджеру (замена), потом механику', 'a.delivery': '{car}: доставка — задача курьеру',
@@ -167,7 +168,8 @@ const TEXTS = {
     'h.marketing': '📌 the Analyst does not check the website and prices yet',
     'h.system': '📌 system issue — the Analyst cannot fix it, see the text above',
     'h.boss': '📌 owner or admin decision',
-    'w.dateTypo': '{car}: wrong month in the report of {at}? {was} → {now}', 'w.dateTypoFixed': '{car}: month fixed in the report of {at}: {was} → {now}', 'w.obs': '{car}: Observer record of {at} — fix it?', 'w.obsFixed': '{car}: Observer record of {at} fixed',
+    'w.platePick': '{car}: the report of {at} had no plate — set by model, colour and dates', 'w.plateFix': 'Plate fixed in the report of {at}: {was} → {car}',
+    'w.dateBad': '{car}: the report of {at} has the return before the start ({was}). Is it {list}?', 'w.dateTypo': '{car}: wrong month in the report of {at}? {was} → {now}', 'w.dateTypoFixed': '{car}: month fixed in the report of {at}: {was} → {now}', 'w.obs': '{car}: Observer record of {at} — fix it?', 'w.obsFixed': '{car}: Observer record of {at} fixed',
     'w.cash': 'money {x} — enter into «Finance»?', 'w.cashDone': 'money {x} entered into «Finance»',
     'a.repair_until': '{car}: repair until {x}', 'a.repair_done': '{car}: repair finished', 'a.repair_cost': '{car}: were there repair costs?', 'a.service_book': '{car}: service book entry',
     'a.breakdown': '{car}: breakdown at the client — task to a manager (replacement), then to the mechanic', 'a.delivery': '{car}: delivery — task to a courier',
@@ -238,7 +240,8 @@ const TEXTS = {
     'h.marketing': '📌 Analyst ยังไม่ตรวจเว็บไซต์และราคา',
     'h.system': '📌 ปัญหาระบบ — Analyst แก้ไม่ได้ ดูข้อความด้านบน',
     'h.boss': '📌 เจ้าของหรือแอดมินตัดสิน',
-    'w.dateTypo': '{car}: รายงานเมื่อ {at} เดือนผิดหรือไม่? {was} → {now}', 'w.dateTypoFixed': '{car}: แก้เดือนในรายงานเมื่อ {at} แล้ว: {was} → {now}', 'w.obs': '{car}: บันทึกของ Observer เมื่อ {at} — แก้ไหม?', 'w.obsFixed': '{car}: แก้บันทึกของ Observer เมื่อ {at} แล้ว',
+    'w.platePick': '{car}: รายงานเมื่อ {at} ไม่มีทะเบียน — ระบุจากรุ่น สี และวันที่', 'w.plateFix': 'แก้ทะเบียนในรายงานเมื่อ {at}: {was} → {car}',
+    'w.dateBad': '{car}: รายงานเมื่อ {at} วันคืนอยู่ก่อนวันเริ่ม ({was}) ที่ถูกคือ {list}?', 'w.dateTypo': '{car}: รายงานเมื่อ {at} เดือนผิดหรือไม่? {was} → {now}', 'w.dateTypoFixed': '{car}: แก้เดือนในรายงานเมื่อ {at} แล้ว: {was} → {now}', 'w.obs': '{car}: บันทึกของ Observer เมื่อ {at} — แก้ไหม?', 'w.obsFixed': '{car}: แก้บันทึกของ Observer เมื่อ {at} แล้ว',
     'w.cash': 'เงิน {x} — ลงใน «การเงิน» ไหม?', 'w.cashDone': 'ลงเงิน {x} ใน «การเงิน» แล้ว',
     'a.repair_until': '{car}: ซ่อมถึง {x}', 'a.repair_done': '{car}: ซ่อมเสร็จ', 'a.repair_cost': '{car}: มีค่าซ่อมไหม?', 'a.service_book': '{car}: บันทึกในสมุดบริการ',
     'a.breakdown': '{car}: รถเสียที่ลูกค้า — งานให้ผู้จัดการ (เปลี่ยนรถ) แล้วให้ช่าง', 'a.delivery': '{car}: ส่งรถ — งานให้คนส่งรถ',
@@ -281,7 +284,9 @@ function translator(lang) {
 const carOf = (d) => [d.model, d.plate ? `#${d.plate}` : ''].filter(Boolean).join(' ');
 /** Ошибка в месяце: «05.11–17.11» и «05.12–17.12» */
 const ddmm = (iso) => (iso ? `${String(iso).slice(8, 10)}.${String(iso).slice(5, 7)}` : '…');
-const typoSpans = (t) => ({ was: `${ddmm(t.was?.from)}–${ddmm(t.was?.to)}`, now: `${ddmm(t.now?.from)}–${ddmm(t.now?.to)}` });
+const typoSpans = (t) => ({ was: `${ddmm(t.was?.from)}–${ddmm(t.was?.to)}`, now: `${ddmm(t.now?.from)}–${ddmm(t.now?.to)}`,
+  // Возврат раньше выдачи: все сроки, которые могли иметь в виду
+  list: (t.options || [t.now]).map((x) => `${ddmm(x?.from)}–${ddmm(x?.to)}`).join(' / ') });
 // Срок (налог, страховка, ТО) — «10.03.2027»
 const valueOf = (field, v) => (/Until$|Date$/.test(String(field || '')) && /^\d{4}-\d{2}-\d{2}$/.test(String(v || '')) ? `${v.slice(8, 10)}.${v.slice(5, 7)}.${v.slice(0, 4)}` : v);
 // Предупреждения о налоге — только вопросы и действия по срокам налога и страховки (не VIN той же машины)
@@ -333,7 +338,7 @@ function hypWhat(kind, d, tx, car) {
   if (kind === 'twin') return tx.t('w.twinAsk', { what: moneyWhat('twin', d) });
   if (kind === 'invpay') return tx.t('w.invpayAsk', { what: moneyWhat('invpay', d) });
   if (kind === 'fleet') return fleetWhat(d, d.best, tx);
-  if (kind === 'obs' && d.dateTypo) return tx.t('w.dateTypo', { at: tx.at(d.ts), car: carOf(d) || '—', ...typoSpans(d.dateTypo) });
+  if (kind === 'obs' && d.dateTypo) return tx.t(d.dateTypo.impossible ? 'w.dateBad' : 'w.dateTypo', { at: tx.at(d.ts), car: carOf(d) || '—', ...typoSpans(d.dateTypo) });
   if (kind === 'obs') return tx.t('w.obs', { at: tx.at(d.ts), car: carOf(d) || '—' });
   if (kind === 'act' || kind === 'cash') return actWhat(kind, d, tx);
   return '';
@@ -392,6 +397,7 @@ function actionWhat(kind, d, tx) {
   if (kind === 'twin') return tx.t('w.twin', { what: moneyWhat('twin', d) });
   if (kind === 'invpay') return tx.t('w.invpay', { what: moneyWhat('invpay', d), name: d.name || '—' });
   if (kind === 'obs' && d.dateTypo) return tx.t('w.dateTypoFixed', { at: tx.at(d.ts), car: carOf(d) || '—', ...typoSpans(d.dateTypo) });
+  if (kind === 'obs' && d.typo?.now && !d.typo.swap) return tx.t(d.typo.pick ? 'w.platePick' : 'w.plateFix', { at: tx.at(d.ts), car: carOf(d) || '—', was: `#${d.typo.was}` });
   if (kind === 'obs') return tx.t('w.obsFixed', { at: tx.at(d.ts), car: carOf(d) || '—' });
   if (kind === 'act' || kind === 'cash') return actWhat(kind, d, tx, true);
   return '';

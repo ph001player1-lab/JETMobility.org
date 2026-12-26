@@ -33,6 +33,7 @@ const acc = await import('../src/accounts.js');
 const ask = await import('../src/accountAsk.js');
 const { readPhrase, readBalances } = await import('../src/accountPhrase.js');
 const { setMark, transferKey } = await import('../src/accountMarks.js');
+const { accountOf } = await import('../src/moneyWays.js');
 const { computeBalance, cashFlow } = await import('../src/balance.js');
 const { moneyByDay } = await import('../src/finance.js');
 const { parseMessage, fixExtraZero } = await import('../src/journal/parse.js');
@@ -63,7 +64,7 @@ const rent = (plate, money, from = '18.12.26', to = '27.12.26') => `Rented\nTest
 
 report('r1', rent('8101', 'Rent: 40,000 rub\nTotal: 40,000 rub (transferred to @Alexey Russian bank)'), '2026-12-18');
 report('r2', rent('8102', 'Rent: 12,000 thb\nReceived: 12,000 thb transferred to company account'), '2026-12-18', '11:00');
-report('r3', rent('8103', 'Rent: 25,000 rub\nReceived: 25,000 rub transferred'), '2026-12-18', '12:00');
+report('r3', rent('8103', 'Rent: 800 usdt\nReceived: 800 usdt transferred'), '2026-12-18', '12:00');
 const state = (now = NOW) => new Map(acc.accountsState(now).map((a) => [a.key, a]));
 const boss = (now = NOW) => acc.accountsView(BOSS, { from: '2026-12-01', to: '2026-12-31' }, now);
 
@@ -92,7 +93,7 @@ test('остатки словами: по названиям и четырьмя
 test('приход — сам из отчёта: рубли Алексею, баты на счёт компании, без получателя — отдельно', () => {
   const v = boss();
   assert.deepEqual(v.income.map((r) => [r.plates[0], r.account, r.amount, r.cur]).sort(), [['8101', 'alexey_rub', 40000, 'RUB'], ['8102', 'company', 12000, 'THB']]);
-  assert.deepEqual(v.unknown.map((r) => [r.plates[0], r.amount, r.cur]), [['8103', 25000, 'RUB']]);
+  assert.deepEqual(v.unknown.map((r) => [r.plates[0], r.amount, r.cur]), [['8103', 800, 'USDT']]);
   const rub = v.accounts.find((a) => a.key === 'alexey_rub');
   assert.equal(rub.in.amount, 40000);
   // Остаток не вносили — не выдумываем
@@ -165,13 +166,13 @@ const reply = (id, text, quoted, d, hm, author = MAN) => run("INSERT INTO wa_mes
 test('без получателя: один вопрос автору, ответ ставит перевод на счёт', async () => {
   assert.equal(await ask.followAccounts(work, NOW), 1);
   assert.match(posts[0].text, /8103/);
-  assert.match(posts[0].text, /25,000 RUB/);
+  assert.match(posts[0].text, /800 USDT/);
   assert.match(posts[0].text, /\[portal #acc\d+\]$/);
   assert.equal(await ask.followAccounts(work, NOW + 60000), 0, 'второй раз не спрашиваем');
   reply('a1', 'Alexey', 'Q1', '2026-12-20', '18:10');
   await ask.followAccounts(work, T('2026-12-20', '18:15'));
   assert.equal(boss().unknown.length, 0);
-  assert.equal(state().get('alexey_rub').amount, 70000);
+  assert.equal(state().get('alexey_usdt').amount, 1700);
 });
 
 test('ответ не понят — одна подсказка; нет ответа — одно напоминание; назвали сотрудника — на счета не ставим', async () => {
@@ -195,14 +196,32 @@ test('ответ не понят — одна подсказка; нет отв�
 });
 
 test('номера в ответе — каждому переводу свой счёт; три одинаковых ответа — дальше ставим сами', () => {
-  const d = { items: [{ n: 1, cur: 'RUB' }, { n: 2, cur: 'THB' }] };
+  const d = { items: [{ n: 1, cur: 'USDT' }, { n: 2, cur: 'THB' }] };
   assert.deepEqual([...ask.readAccountAnswer('1 Alexey, 2 company account', d, 'Mango Test')], [[1, { account: 'alexey' }], [2, { account: 'company' }]]);
   assert.equal(ask.readAccountAnswer('hmm', d, 'Mango Test').size, 0);
-  for (const i of [1, 2]) setMark(`prev${i}`, 'alexey_rub', { currency: 'RUB', by: 'Mango Test', how: 'group' });
-  report('r5', rent('8105', 'Rent: 10,000 rub\nReceived: 10,000 rub transferred'), '2026-12-23', '09:00');
+  for (const i of [1, 2]) setMark(`prev${i}`, 'alexey_usdt', { currency: 'USDT', by: 'Mango Test', how: 'group' });
+  report('r5', rent('8105', 'Rent: 300 usdt\nReceived: 300 usdt transferred'), '2026-12-23', '09:00');
   const r = boss(T('2026-12-23', '13:00')).income.find((x) => x.plates[0] === '8105');
-  assert.deepEqual([r.account, r.auto], ['alexey_rub', true]);
+  assert.deepEqual([r.account, r.auto], ['alexey_usdt', true]);
   assert.equal(typeof transferKey, 'function');
+});
+
+test('рубли переводом — сразу на «Алексей рубли», без вопроса; заданный раньше вопрос закрывается молча', async () => {
+  report('r6', rent('8106', 'Rent: 12,000 rub\nReceived: 12,000 rub transferred'), '2026-12-23', '09:30');
+  const now = T('2026-12-23', '13:00');
+  const r = boss(now).income.find((x) => x.plates[0] === '8106');
+  assert.deepEqual([r.account, r.amount], ['alexey_rub', 12000]);
+  run("INSERT INTO account_asks (at, state, data) VALUES (?, 'asked', ?)", day('2026-12-23', '10:00'), JSON.stringify({
+    items: [{ key: r.id, n: 1, cur: 'RUB', amount: 12000, day: '2026-12-23', what: '#8106, rent', sum: '12,000 RUB' }], sentAt: day('2026-12-23', '10:00'), sentIds: ['QR'] }));
+  posts.length = 0;
+  await ask.followAccounts(work, now);
+  assert.equal(posts.length, 0, 'в группу ничего не пишем');
+  assert.equal(db.raw.prepare('SELECT state FROM account_asks ORDER BY id DESC LIMIT 1').get().state, 'answered');
+  // Названы компания или другой человек — так и пишем
+  const people = [{ name: 'Mango Test', phone: '+66810000002', roleId: 'manager' }];
+  assert.equal(accountOf('Received: 5,000 rub to company account', 'RUB', people).account, 'company');
+  assert.deepEqual(accountOf('Received: 5,000 rub transferred to @66810000002', 'RUB', people), { account: 'other', currency: 'RUB', who: 'Mango Test' });
+  assert.equal(accountOf('Received: 5,000 thb transferred', 'THB', people).account, 'unknown');
 });
 
 /* ------------------------------------------------ Telegram: вопрос раз в неделю, фразы, отмена */

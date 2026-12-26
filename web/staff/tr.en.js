@@ -4140,5 +4140,11 @@ window.STAFF_TR.en = {
   "«1 month: 12,500 thb»": "“1 month: 12,500 thb”",
   "пересадки внутри одной брони": "swaps within one booking",
   "даты по частям брони": "dates of booking parts",
-  "Сообщения не теряются, когда сервер перезапускается": "Messages are not lost when the server restarts"
+  "Сообщения не теряются, когда сервер перезапускается": "Messages are not lost when the server restarts",
+  "Невозможные даты Аналитик берёт из заявки и переписки клиента": "Impossible dates: the Analyst takes them from the client’s request and chat",
+  "дат там нет — спрашивает в группе и предлагает только возможные варианты": "no dates there — it asks in the group and offers only possible options",
+  "Перевод в рублях — сразу на счёт «Алексей рубли», без вопроса": "A transfer in roubles goes straight to the “Alexey RUB” account, no question",
+  "Машину узнаём по номеру, модели и цвету: «серая адвшка»": "A vehicle is recognised by plate, model and colour: “the grey ADV”",
+  "названия — по-русски и по-английски, с пробелами и перепутанными буквами": "names in Russian and English, with odd spaces and mixed-up letters",
+  "Цвет машины Аналитик читает с фото и вносит в карточку": "The Analyst reads the vehicle colour from photos and fills the card"
 };

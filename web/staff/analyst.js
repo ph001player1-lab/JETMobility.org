@@ -155,15 +155,20 @@
         r.parts?.length ? r.parts.map((p) => `${p.plate ? pl(p.plate) : p.model || '?'} ${dates(p.from, p.to)}`).join(' → ') : dates(r.dFrom, r.dTo), ...more, r.status === 'review' ? t('an.obs.review') : ''].filter(Boolean).join(' · ');
     }
     // Ответы на вопрос о записи: «как прочитал ИИ» и «верно у Наблюдателя» (или «клиент пересел», если номер другой машины)
-    const obsPick = (x, a) => (a === 'keep' && x.typo?.swap ? t('an.obs.swapYes', { from: `#${x.typo.now}`, to: `#${x.typo.was}` })
+    const spanW = (s) => `${dShortW(s?.from)}–${dShortW(s?.to)}`;
+    const obsPick = (x, a) => (x.dateTypo?.impossible ? t('an.q.obsSpan', { x: spanW(x.dateTypo.options?.[a === 'fix' ? 0 : Number(String(a).replace('alt', ''))]) })
+      : a === 'keep' && x.typo?.swap ? t('an.obs.swapYes', { from: `#${x.typo.now}`, to: `#${x.typo.was}` })
       : a === 'keep' ? t('an.q.obsKeep', { rec: recText(x.record, x.diff) }) : t('an.q.obsFix', { rec: recText(x.fix, x.diff) }));
+    /** Номер в отчёте: опечатка, номер от другой модели или номера нет — какая это машина и что совпало */
+    const typoText = (y) => t(y.swap ? 'an.obs.swap' : y.other ? 'an.obs.other' : y.pick ? 'an.obs.pick' : y.model ? 'an.obs.model' : 'an.obs.typo',
+      { was: `#${y.was}`, now: `#${y.now}`, list: whyWords(y.why) });
     /** Сообщение группы, запись Наблюдателя и как прочитал ИИ */
     function obsBlock(x) {
       const li = [
         `💬 ${[x.author, when(x.ts)].filter(Boolean).join(' · ')}: «${x.text || ''}»`,
         `👁 ${t('an.obs.was', { rec: recText(x.record, x.diff) })}`,
         `🔎 ${t('an.obs.ai', { rec: recText(x.fix, x.diff) })}${x.aiWhy ? ` — ${x.aiWhy}` : ''}`,
-        ...(x.typo ? [`🔁 ${t(x.typo.swap ? 'an.obs.swap' : x.typo.other ? 'an.obs.other' : 'an.obs.typo', { was: `#${x.typo.was}`, now: `#${x.typo.now}`, list: whyWords(x.typo.why) })}`] : []),
+        ...(x.typo ? [`🔁 ${typoText(x.typo)}`] : []),
         ...(x.dateTypo ? [`📅 ${dateTypoText(x.dateTypo)}`] : [])
       ];
       return `<ul class="an-flist">${li.map((l) => `<li>${esc(l)}</li>`).join('')}</ul>`;
@@ -178,7 +183,11 @@
         c.cont !== null && c.cont !== undefined ? `${mark(c.cont)} ${t('an.dt.cont', { d: dShortW(dt.prevEnd) })}` : '',
         c.ws !== null && c.ws !== undefined ? `${mark(c.ws)} ${dt.wsFrom ? t('an.dt.ws', { x: `${dShortW(dt.wsFrom)}–${dShortW(dt.wsTo)}` }) : t('an.dt.wsNo')}` : ''
       ].filter(Boolean).join(' · ');
-      return `${t('an.dt.head', { was: `${dShortW(dt.was?.from)}–${dShortW(dt.was?.to)}`, now: `${dShortW(dt.now?.from)}–${dShortW(dt.now?.to)}` })}${list ? ` — ${list}` : ''}`;
+      const proof = dt.proof ? ` · ✅ ${t(`an.dt.by.${dt.proof.src}`, { n: dt.proof.requestId ? `#${dt.proof.requestId}` : '' })}` : '';
+      // Возврат раньше выдачи: сроков, которые могли иметь в виду, бывает несколько
+      const head = dt.impossible ? t('an.dt.bad', { was: spanW(dt.was), now: (dt.proof ? [dt.now] : dt.options || [dt.now]).map(spanW).join(' / ') })
+        : t('an.dt.head', { was: spanW(dt.was), now: spanW(dt.now) });
+      return `${head}${proof}${list && !(dt.impossible && !dt.proof && dt.options?.length > 1) ? ` — ${list}` : ''}`;
     }
     const dShortW = (d) => (d ? `${String(d).slice(8, 10)}.${String(d).slice(5, 7)}` : '…');
     /** Сообщение группы и как его понял ИИ */
@@ -1187,7 +1196,8 @@
       }
       if (h.kind === 'obs') {
         q = t('an.q.obs', { at: when(x.ts) });
-        opts = [['fix', obsPick(x, 'fix'), true], ['keep', obsPick(x, 'keep'), false]];
+        opts = x.dateTypo?.impossible ? x.dateTypo.options.map((_, i) => [i ? `alt${i}` : 'fix', obsPick(x, i ? `alt${i}` : 'fix'), false])
+          : [['fix', obsPick(x, 'fix'), true], ['keep', obsPick(x, 'keep'), false]];
         sums = obsBlock(x);
       }
       if (h.kind === 'twin') {
@@ -1465,6 +1475,8 @@
       }
       if (a.kind === 'status') return t(d.src === 'group' ? 'an.rs.auto.group' : 'an.rs.auto.portal');
       if (a.kind === 'field') return d.from ? t('an.rs.auto.from', { from: fromName(d.from) }) : '';
+      if (a.kind === 'obs' && d.typo) return typoText(d.typo);
+      if (a.kind === 'obs' && d.dateTypo) return dateTypoText(d.dateTypo);
       if (a.kind === 'obs') return d.aiWhy ? t('an.rs.auto.obs', { why: d.aiWhy, pct: d.aiConf ?? a.confidence }) : '';
       if (a.kind === 'act' && d.mode === 'agent') return d.reasons?.length ? t('an.rs.auto.agent', { list: d.reasons.map((r) => tOr(`an.agw.${r.replace(/:.*/, '')}`, r)).join(', ') }) : '';
       if (a.kind === 'act' && d.src === 'group_date') return t('an.rs.auto.repairGroup', { text: quote(d.text) });

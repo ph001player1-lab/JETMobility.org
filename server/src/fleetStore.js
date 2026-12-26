@@ -68,7 +68,7 @@ export function vehicleUnits(catalog) {
     const model = v.client_model || `${v.brand || ''} ${v.model || ''}`.trim();
     return {
       id: v.id, plate: v.plate, type: catalog?.get(model)?.type || v.type || null, model,
-      brand: v.brand || '', wsName: `${v.brand || ''} ${v.model || ''}`.trim(), parkingId: v.parking_id || null,
+      brand: v.brand || '', wsName: `${v.brand || ''} ${v.model || ''}`.trim(), color: v.color || '', parkingId: v.parking_id || null,
       status: v.repair === 'in_repair' ? 'In Repair' : v.repair === 'needs_repair' ? 'Needs Repair' : 'Free',
       // Ремонт до какого дня (включительно); нет — дату не указали
       repairUntil: v.repair === 'in_repair' ? v.repair_until || null : null,

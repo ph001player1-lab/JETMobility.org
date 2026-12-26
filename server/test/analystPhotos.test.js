@@ -49,7 +49,8 @@ const ai = {
     // С листом номера с 1, без листа — с 0
     return images.map((img, i) => ({ n: sheet ? i + 1 : i, kind: kinds.get(idOf(img)) || 'other' }));
   },
-  read: async (kind, img) => { calls.read += 1; return reads.get(idOf(img)) || null; }
+  read: async (kind, img) => { calls.read += 1; return reads.get(idOf(img)) || null; },
+  colour: async () => null
 };
 
 test('разбор ответа ИИ: тайский год, VIN, пробег', () => {

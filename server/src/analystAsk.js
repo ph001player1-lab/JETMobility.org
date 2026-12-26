@@ -13,6 +13,7 @@ import { DAY_MS } from './util.js';
 import { activeStaff } from './access.js';
 import { todayIso } from './dates.js';
 import { onlyMissing } from './reportProof.js';
+import { hasDate, spanSaid } from './reportDates.js';
 
 // Денежные догадки — бухгалтеру (финансовая группа), остальные — в рабочую группу
 export const ACC_KINDS = new Set(['pay', 'expense', 'money', 'twin', 'cash', 'invpay']);
@@ -60,6 +61,9 @@ export async function groupOptions(h) {
       { key: 'none', label: 'none of these requests' }];
   } else if (h.kind === 'twin') {
     opts = [{ key: 'same', label: 'the same money — count it once' }, { key: 'apart', label: 'different money — count both' }];
+  } else if (h.kind === 'obs' && d.dateTypo?.impossible) {
+    // Возврат раньше выдачи: только возможные сроки, «как написано» — не ответ (решение 26.12)
+    opts = [...d.dateTypo.options.map((x, i) => ({ key: i ? `alt${i}` : 'fix', label: `${dm(x.from)}–${dm(x.to)}` })), { key: OTHER_DATES, label: 'other dates (please write them)' }];
   } else if (h.kind === 'obs' && d.dateTypo) {
     const span = (x) => `${x.from ? dm(x.from) : '…'}–${dm(x.to)}`;
     opts = [{ key: 'fix', label: `${span(d.dateTypo.now)} (wrong month in the report)` }, { key: 'keep', label: `${span(d.dateTypo.was)}, as written` }];
@@ -110,7 +114,7 @@ export function sourceWords(from, note = '') {
     const day = /\d{4}-\d{2}-\d{2}/.exec(note)?.[0];
     return sum ? `paid ${sum}${day ? ` on ${dm(day)}` : ''}` : 'from the expenses';
   }
-  const what = { group: 'group report', dash: 'dashboard photo', book: 'registration book photo', photo: 'photo', fin: 'finance group message' }[src];
+  const what = { group: 'group report', dash: 'dashboard photo', book: 'registration book photo', carphoto: 'vehicle photo', photo: 'photo', fin: 'finance group message' }[src];
   if (!what) return '';
   msgDay ||= db.raw.prepare('SELECT ts FROM wa_messages WHERE id = ?');
   const ts = id ? msgDay.get(id)?.ts : null;
@@ -165,9 +169,13 @@ function yesNoKeys(h, opts) {
   if (h.kind === 'twin') return pair('same', 'apart');
   // «Is it 03.01 (wrong month)?», «Is it #5257?» — на «Which is right?» «да» ничего не значит
   // «I can't see the return date. Is it until 27.12?» — тоже «да / нет»
+  if (h.kind === 'obs' && h.data?.dateTypo?.impossible) return pair('fix', OTHER_DATES);
   if (h.kind === 'obs' && (h.data?.dateTypo || (h.data?.typo && !h.data.typo.swap) || onlyMissing(h.data || {}))) return pair('fix', 'keep');
   return pair('yes', 'no');
 }
+
+// Ни один из возможных сроков не подходит: автор напишет даты сам
+export const OTHER_DATES = 'dates';
 
 const YES = /^(?:yes|yep|yeah|yup|ok|okay|correct|right|sure|да|ага|верно|ใช่|ถูก(?:ต้อง)?|ครับ|ค่ะ|คะ)(?:[\s!.,]|$)/i;
 const NO = /^(?:no|nope|not|нет|неа|ไม่(?:ใช่)?)(?:[\s!.,]|$)/i;
@@ -179,6 +187,12 @@ const NO = /^(?:no|nope|not|нет|неа|ไม่(?:ใช่)?)(?:[\s!.,]|$)/
 export function ruleAnswer(h, opts, text) {
   const t = String(text || '').trim();
   if (!t) return null;
+  // «31.01–13.02», «31 jan to 13 feb»: в ответе сами даты, а не номер варианта
+  if (h.kind === 'obs' && h.data?.dateTypo && hasDate(t)) {
+    const spans = h.data.dateTypo.options || [h.data.dateTypo.now];
+    const hit = spans.map((x, i) => (x.from && spanSaid(x, t) ? i : -1)).filter((i) => i >= 0);
+    return hit.length === 1 ? { key: hit[0] ? `alt${hit[0]}` : 'fix', pct: 95, how: 'dates' } : null;
+  }
   if (t.length > 60) return valueAnswer(opts, t);
   const m = t.match(/^(?:#|№\s*|no\.?\s*|option\s*|вариант\s*|ข้อ\s*)?(\d{1,2})(?:\s*[.)!]?)(?:\s*$|\s*[-–—,:]\s*|\s+\D)/i);
   if (m) {

@@ -69,6 +69,7 @@ import { PHOTO_RULES } from './analystPhotoRules.js';
 import { photoProposals, photoStillValid, photoApply, photoUndo, photoDecide, photoTick } from './analystPhotos.js';
 import { FLEET_RULES, fleetProposals, FLEET_ANSWERS, fleetStillValid, fleetDecide } from './analystFleet.js';
 import { PLATE_RULES, plateProposals, strangerProposals, strangerValid } from './analystPlates.js';
+import { VEHICLE_RULES, vehicleProposals } from './analystVehicle.js';
 import { DATE_RULES, dateTypoProposals } from './analystDateTypos.js';
 import { OBS_RULES, obsStillValid, obsApply, obsUndo, OBS_ANSWERS, obsDecide, obsVerdict, obsGone, observerTick, checkObserver } from './analystObserver.js';
 import { setReader, readMissed } from './groupReader.js';
@@ -121,6 +122,7 @@ export const RULES = {
   ...PHOTO_RULES,
   ...FLEET_RULES,
   ...PLATE_RULES,
+  ...VEHICLE_RULES,
   ...DATE_RULES,
   ...OBS_RULES,
   ...ACT_RULES,
@@ -817,7 +819,7 @@ export async function decideHypothesis(id, answer, staff, reason = '', { formDon
     // Запись Наблюдателя: «как думает ИИ» — исправить (от имени ответившего), «верно у Наблюдателя» — оставить
     const done = obsDecide(h, a, by);
     if (done) h.data.applied = { ...done, by: by.name, at: nowIso() };
-    yes = a === 'fix';
+    yes = a !== 'keep';
   } else if (h.kind === 'act' || h.kind === 'cash') {
     // Ремонт, поломка, доставка, агент — делает от имени ответившего; деньги — только после окна «＋ Операция»
     const r = await actDecide(h, a, by, { formDone });
@@ -901,6 +903,10 @@ export async function scanAnalyst(now = Date.now()) {
     if (tasks.fields) {
       const ask = isDry() ? null : async (row, text) => (await import('./analystQuestions.js')).askAboutMessage(row, text, now);
       await plateProposals(now, props, hyps, { ask }).catch((err) => console.error('Analyst unknown plates:', err.message));
+      // Номера нет, а модель, цвет и даты говорят, какая это машина; номер от машины другой модели
+      const { platelessBookings } = await import('./analystQuestions.js');
+      const upcoming = (() => { try { return platelessBookings(now, portalSnapshotNow()); } catch { return []; } })();
+      await vehicleProposals(now, props, { ask, upcoming }).catch((err) => console.error('Analyst vehicles by model:', err.message));
       // Номер наш, но не того клиента («забрать #6164», а клиент ездит на #3136)
       // ИИ уже спросил об этой записи — второй вопрос не нужен
       try {
@@ -927,7 +933,8 @@ export async function scanAnalyst(now = Date.now()) {
       const conf = confidenceOf(p.rule, p.confidence);
       // Спрашивали, а фактов стало больше (в Автопрокате освободилась, срок вышел) — ответ уже не нужен, делает сам
       const was = q.hypByKey.get(p.key);
-      const sure = was?.state === 'open' && FACT_RULES.has(p.rule) && conf >= thr && !dry;
+      // Даты нашлись в заявке или переписке клиента уже после вопроса — тоже
+      const sure = was?.state === 'open' && (FACT_RULES.has(p.rule) || p.data?.dateTypo?.proof) && conf >= thr && !dry;
       if (q.actionByKey.get(p.key) || (was && !sure) || sameUnderOldKey(p)) continue;
       if (conf < thr) {
         // Не уверен — спросить: варианты «да» (то, что он нашёл) и «нет»
@@ -1040,7 +1047,7 @@ function toHypothesis(p, conf) {
   if (p.kind === 'pay') return { key: p.key, rule: p.rule, kind: 'pay', target: p.target, confidence: conf, data: { pay: d.pay, rentals: d.variants, nonePct: d.nonePct, best: d.rentalKey } };
   if (p.kind === 'expense') return { key: p.key, rule: p.rule, kind: 'expense', target: p.target, confidence: conf, data: { expense: d.expense, cars: d.variants, nonePct: d.nonePct, best: String(d.vehicleId) } };
   if (p.kind === 'invpay') return { key: p.key, rule: p.rule, kind: 'invpay', target: p.target, confidence: conf, data: { pay: d.pay, people: d.people, best: String(d.staffId) } };
-  if (p.kind === 'obs') return { key: p.key, rule: p.rule, kind: 'obs', target: p.target, confidence: conf, data: { ...d, best: 'fix' } };
+  if (p.kind === 'obs') return { key: p.key, rule: p.rule, kind: 'obs', target: p.target, confidence: conf, data: { ...d, best: d.best === undefined ? 'fix' : d.best } };
   if (p.kind === 'act' || p.kind === 'cash') return { key: p.key, rule: p.rule, kind: p.kind, target: p.target, confidence: conf, data: { ...d, best: d.best || 'yes' } };
   return null;
 }

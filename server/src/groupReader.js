@@ -23,6 +23,7 @@ import { statusHistories, contactOf, sameModel, modelKey } from './vehicleStatus
 import { portalSnapshotNow, getPortalSnapshot } from './fleet.js';
 import { recordOf, numberInText, checkObserver, recheckMessage } from './analystObserver.js';
 import { dateInText, isBack, onlyMissing } from './reportProof.js';
+import { saysVehicle } from './vehicleNames.js';
 
 /** Тишина после сообщения: люди шлют отчёт частями и сразу правят */
 export const READ_WAIT_MS = 15000;
@@ -144,8 +145,10 @@ export { dateInText };
 const spanOf = (r) => (isDay(r.dFrom) && isDay(r.dTo) ? dayNum(r.dTo) - dayNum(r.dFrom) : null);
 
 /** Модель из отчёта — про эту машину: «vulcan 650» ≈ «Kawasaki Vulcan S 650» (все слова от 3 знаков есть в названии) */
-function modelFits(said, names) {
+function modelFits(said, names, v, fleet) {
   if (sameModel(said, names)) return true;
+  // Как пишут люди: «Tracer900», «HD Sposter», «адвшка»
+  if (saysVehicle(said, v, fleet)) return true;
   const words = (String(said).toLowerCase().match(/\p{L}+|\d+/gu) || []).filter((w) => w.length >= 3);
   return words.length > 0 && names.some((n) => { const k = modelKey(n); return words.every((w) => k.includes(w)); });
 }
@@ -181,7 +184,7 @@ export function senseOf(row, fix, diff, { now = Date.now() } = {}) {
       const v = fleet.find((x) => canonKey(String(x.plate)) === canonKey(String(p)));
       if (!v) { bad.add('plate'); continue; }
       const model = modelFor(row, fix, p);
-      if (model && !modelFits(model, [nameOf(v), v.clientModel, v.model].filter(Boolean))) bad.add('plate');
+      if (model && !modelFits(model, [nameOf(v), v.clientModel, v.model].filter(Boolean), v, listVehicles())) bad.add('plate');
       // Номера нет в тексте — ИИ догадался по машине: не тот клиент — не догадка, а ошибка
       const named = numberInText(digits(p), text);
       const mine = digits(contactOf(f.contact)?.phone).slice(-8);

@@ -188,7 +188,8 @@ test('строки перевода: счёт и валюта из текста;
   assert.deepEqual(of('Extension: 19,950 thb (transferred to Jet Mobility company account)'), [['company', 'THB', 19950]]);
   assert.deepEqual(of('Received (получено): 5.000 ₽ (@Alexey Rus Card)'), [['alexey', 'RUB', 5000]]);
   assert.deepEqual(of('Received: 27.100 thb (@Boss, Alexey Thai Card)'), [['alexey', 'THB', 27100]]);
-  assert.deepEqual(of('Booking received: 13,750 rub transferred (5,000 thb)'), [['unknown', 'RUB', 13750]]);
+  assert.deepEqual(of('Booking received: 13,750 rub transferred (5,000 thb)'), [['alexey', 'RUB', 13750]], 'рубли переводом — всегда Алексею');
+  assert.deepEqual(of('Booking received: 5,000 thb transferred'), [['unknown', 'THB', 5000]]);
   for (const s of ['Received: 30,000 rub + 300 usd (all in cash by @Nick)', 'Total: 606 usdt (to receive)', 'Left amount: 9,970 thb + deposit', 'Total: 722 usdt (customer will transfer usdt)',
     'No booking payments received.', 'Rent: 20,000 thb', 'Deposit: 300 usdt']) assert.deepEqual(of(s), [], s);
 });

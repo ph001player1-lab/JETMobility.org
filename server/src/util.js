@@ -57,6 +57,15 @@ export function workingMinutes(from, to) {
 /** Календарная дата ± n дней: addDaysIso('2026-12-30', 3) → '2027-01-02' */
 export const addDaysIso = (iso, n) => new Date(Date.parse(`${iso}T00:00:00Z`) + n * DAY_MS).toISOString().slice(0, 10);
 
+/** Тот же день на n месяцев позже (раньше — n < 0); такого дня нет (31.02) — null: shiftMonths('2027-01-13', 1) → '2027-02-13' */
+export function shiftMonths(iso, n) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(iso || ''));
+  if (!m) return null;
+  const at = Number(m[1]) * 12 + (Number(m[2]) - 1) + n;
+  const out = `${Math.floor(at / 12)}-${String((at % 12) + 1).padStart(2, '0')}-${m[3]}`;
+  return new Date(`${out}T00:00:00Z`).toISOString().slice(0, 10) === out ? out : null;
+}
+
 /** Экранирование для HTML и сообщений Telegram (parse_mode HTML): & < > */
 export function escapeHtml(text) {
   return String(text ?? '')

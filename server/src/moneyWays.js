@@ -31,7 +31,7 @@ const DIGITAL = new Set(['RUB', 'USDT']); // без слова «cash» — эт
 
 let nameQ = null;
 /** Имя по упоминанию «@66…» или внутреннему номеру WhatsApp */
-function nameOf(num, people) {
+export function nameOf(num, people) {
   const phone = lidPhones()[num] || num;
   const staff = people.find((s) => { const d = String(s.phone || '').replace(/\D/g, ''); return d.length >= 9 && phone.endsWith(d.slice(-9)); });
   if (staff) return staff.name;
@@ -39,13 +39,18 @@ function nameOf(num, people) {
   return nameQ.get(phone, `lid:${num}`)?.author_name || null;
 }
 
-/** Счёт перевода: alexey — счета Алексея (по валютам), company — счёт компании, unknown — получатель не назван */
+/**
+ * Счёт перевода: alexey — счета Алексея (по валютам), company — счёт компании, unknown — получатель не назван.
+ * Рубли переводом всегда получает Алексей (решение владельца 26.12: «no need to ask every time») — если в строке
+ * прямо не написано «to @кому-то другому»: тогда other — деньги у этого человека
+ */
 export function accountOf(line, currency, people) {
   const cur = /rus\w*\s+(?:card|bank)|rub\s+bank/i.test(line) ? 'RUB' : /usdt/i.test(line) ? 'USDT' : /thai\s+card/i.test(line) ? 'THB' : currency;
   if (COMPANY.test(line)) return { account: 'company', currency: cur };
   const named = /@\D{0,3}(\d{8,})/.exec(line);
   const who = named ? nameOf(named[1], people) : null;
   if (OWNER.test(line) || (who && OWNER.test(who))) return { account: 'alexey', currency: cur };
+  if (cur === 'RUB') return who && /\bto\s*@/i.test(line) ? { account: 'other', currency: cur, who } : { account: 'alexey', currency: cur };
   return { account: 'unknown', currency: cur, ...(who ? { who } : {}) };
 }
 
@@ -116,8 +121,8 @@ export function waysOf(row, m, { prepaid = 0, twins = [], rates, people }) {
     // Предоплата вошла в выручку при выдаче или осталась после отмены: денег в этот день не было
     if (m.prepaidUsed) spread('early', m.prepaidUsed);
     const c = m.inCur?.[0];
-    // Бухгалтер видит только счёт компании: её «перевод» — туда (владелец поправит, если нет)
-    spread(way, Infinity, way === 'transfer' ? { account: 'company', currency: c?.currency || 'THB', amount: c?.amount || null } : {});
+    // Бухгалтер видит только счёт компании: её «перевод» — туда (владелец поправит, если нет). Рубли — всегда Алексею
+    spread(way, Infinity, way === 'transfer' ? { account: c?.currency === 'RUB' ? 'alexey' : 'company', currency: c?.currency || 'THB', amount: c?.amount || null } : {});
     return markWays(out, row.id);
   }
 
@@ -164,7 +169,7 @@ export function waysOf(row, m, { prepaid = 0, twins = [], rates, people }) {
   }
   const onlyTransfers = fresh.length > 0 && !m.cashLike;
   fresh.forEach((x, i) => spread('transfer', onlyTransfers && i === fresh.length - 1 ? Infinity : x.thb, extra(x)));
-  if (!uniq.length && m.transferLike && !m.cashLike && !m.prepaidUsed) spread('transfer', Infinity, { account: 'unknown', currency: m.inCur?.[0]?.currency || 'THB' });
+  if (!uniq.length && m.transferLike && !m.cashLike && !m.prepaidUsed) spread('transfer', Infinity, { account: m.inCur?.[0]?.currency === 'RUB' ? 'alexey' : 'unknown', currency: m.inCur?.[0]?.currency || 'THB' });
   // 5. Остальное — наличные
   spread('cash', Infinity);
   return markWays(out, row.id);

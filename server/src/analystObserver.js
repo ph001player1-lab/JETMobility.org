@@ -44,6 +44,7 @@ import { listVehicles, keyOf } from './fleetStore.js';
 import { contextOf, previousOf, senseOf, selfDoubt, maskPhones, textOf } from './groupReader.js';
 import { provenByText, moneyInText, dateInText, dateStands, endByDays, isBack } from './reportProof.js';
 import { MONEY, moneyKeys, moneyRow, moneyOf, recordOf } from './reportRecord.js';
+import { impossibleProposal } from './analystDateTypos.js';
 export { recordOf };
 
 /** obs_fix — по прочтению ИИ; obs_text — новая запись доказана текстом отчёта (своя точность) */
@@ -99,6 +100,8 @@ const q = () => Q || (Q = {
   addCheck: db.raw.prepare('INSERT OR IGNORE INTO analyst_obs_checks (message_id, at, ts, verdict, rec_status, conf) VALUES (?, ?, ?, ?, ?, ?)'),
   setCheck: db.raw.prepare('UPDATE analyst_obs_checks SET verdict = ? WHERE message_id = ?'),
   dropCheck: db.raw.prepare('DELETE FROM analyst_obs_checks WHERE message_id = ?'),
+  // Даты отчёта исправили — в связи с заявкой они те же
+  linkDates: db.raw.prepare('UPDATE request_links SET date_from = ?, date_to = ? WHERE ref = ?'),
   stats: db.raw.prepare('SELECT verdict, rec_status, COUNT(*) n FROM analyst_obs_checks WHERE ts > ? AND ts <= ? GROUP BY verdict, rec_status'),
   // Открытые вопросы владельцу по старым сообщениям (старше 2 дней)
   oldOpen: db.raw.prepare(`SELECT COUNT(*) n FROM analyst_hypotheses WHERE state = 'open' AND kind IN ('obs', 'act', 'cash')
@@ -558,6 +561,9 @@ async function handle(row, a, now, propose, ctx) {
   // 1. Запись Наблюдателя: вид, номер, даты, суммы, пробег, топливо
   const target = correctedOf(row, a);
   if (target) return mark(await handleCorrection(row, target, a, conf, now, run));
+  // Возврат раньше выдачи: верный срок ищем в заявке и переписке клиента, а не верим догадке ИИ (решение 26.12)
+  const dates = impossibleProposal(row, now, { said: { from: a.from, to: a.to } });
+  if (dates) return mark(await handleDates(row, rec, dates, a, { old, now, ctx, run }));
   const { fix, diff } = aiFix(rec, a, textOf(row), reportFacts(row));
   if (a.verdict === 'fix' && diff.length) {
     if (old && ctx.oldAsked >= OLD_ASK_CAP) return null;   // подождёт: вопросов по старым и так много
@@ -594,6 +600,29 @@ async function handle(row, a, now, propose, ctx) {
   }
   if (verdict) return mark(verdict);
   return mark(a.verdict === 'unclear' ? 'unclear' : 'ok');
+}
+
+/**
+ * Отчёт, где возврат раньше выдачи. Срок подтвердил клиент — исправляет сам, остальное в записи проверяет как обычно.
+ * Нет — вопрос автору с возможными сроками; прочие сомнения ждут ответа (одно сообщение — один вопрос)
+ */
+async function handleDates(row, rec, p, a, { old, now, ctx, run }) {
+  if (p.none) {
+    if (old) return 'unclear';
+    const { askAboutMessage } = await import('./analystQuestions.js');
+    const day = (d) => `${d.slice(8)}.${d.slice(5, 7)}`;
+    const ok = await (ctx.askAuthor || askAboutMessage)(row, `The return date is before the start date (${day(p.from)}–${day(p.to)}). What are the right dates?`, now);
+    return ok ? 'author' : 'unclear';
+  }
+  sameDoubt(row);
+  const r = await run(p);
+  if (r !== 'applied') return r === 'skipped' ? 'unclear' : 'asked';
+  const fresh = { ...q().msg.get(row.id), quoted_text: row.quoted_text };
+  const now2 = recordOf(fresh);
+  const { fix, diff } = aiFix(now2, { ...a, from: now2.dFrom, to: now2.dTo, parts: [] }, textOf(fresh), reportFacts(fresh));
+  if (a.verdict !== 'fix' || !diff.length) return 'fixed';
+  const next = await run(await fixProposal(fresh, now2, fix, diff, a, Math.max(0, Math.min(99, Math.round(Number(a.confidence) || 0))), now));
+  return next === 'asked' || next === 'exists' ? 'asked' : 'fixed';
 }
 
 // Доходы и расходы отчёта в «Финансах» (залог — не доход: он вернётся клиенту)
@@ -759,10 +788,16 @@ export function obsApply(d, by) {
   // не должна вернуть номер из текста обратно
   // Ошибка автора в месяце (analystDateTypos.js) — тоже не ошибка Наблюдателя
   if (d.typo || d.dateTypo) q().addCheck.run(row.id, nowIso(), row.ts, 'ok', row.status, d.aiConf || 0);
+  linkDates(row.id, d.fix);
   // Запись поменялась — статусы машин и парк пересчитать
   invalidateFleet();
   invalidateStatuses();
   return true;
+}
+
+/** Заявка привязана к этому отчёту — даты брони в ней те же, что в отчёте */
+function linkDates(id, rec) {
+  if (rec?.dFrom || rec?.dTo) q().linkDates.run(rec.dFrom || null, rec.dTo || null, `group:${id}`);
 }
 
 /** «Отменить»: вернуть запись Наблюдателя (если с тех пор её никто не менял) */
@@ -770,6 +805,7 @@ export function obsUndo(d) {
   const row = q().msg.get(d.messageId);
   if (row && d.before && row.edited_by === ANALYST && row.data === d.after?.data && row.kind === d.after?.kind) {
     setRecord(row.id, { ...d.before });
+    linkDates(row.id, d.record);
     invalidateFleet();
     invalidateStatuses();
   }
@@ -781,7 +817,10 @@ export function obsGone(d) {
   q().setCheck.run('unclear', d.messageId);
 }
 
-export const OBS_ANSWERS = (h, a) => ['fix', 'keep'].includes(a);
+/** Срок по номеру варианта: 'fix' — первый, 'alt1', 'alt2' — следующие (возможные сроки вместо невозможного) */
+const spanOption = (d, a) => (d.dateTypo?.impossible ? d.dateTypo.options?.[a === 'fix' ? 0 : Number(/^alt(\d)$/.exec(a)?.[1] || 99)] || null : null);
+/** «Как написано» при возврате раньше выдачи — не ответ: так аренды не бывает */
+export const OBS_ANSWERS = (h, a) => (h.data?.dateTypo?.impossible ? Boolean(spanOption(h.data, a)) : ['fix', 'keep'].includes(a));
 
 /** Ответ владельца или админа: 'fix' — как думает ИИ (запись исправлена человеком), 'keep' — Наблюдатель прав */
 export function obsDecide(h, a, by) {
@@ -789,6 +828,8 @@ export function obsDecide(h, a, by) {
   if (a === 'keep' && !swap) { q().setCheck.run('kept', h.data.messageId); return null; }
   if (!obsStillValid(h.data)) throw new HttpError(409, 'gone');
   // Номер верный, клиент пересел: в отчёте появляется прежняя машина («changed from #3136») — её аренда кончилась
+  const span = spanOption(h.data, a);
+  if (span) Object.assign(h.data, { fix: { ...h.data.fix, dFrom: span.from, dTo: span.to }, dateTypo: { ...h.data.dateTypo, now: span } });
   if (swap) Object.assign(h.data, { fix: { ...h.data.record, from: digits(h.data.typo.now) }, diff: ['plateFrom'] });
   obsApply(h.data, by);
   q().setCheck.run(h.data.typo || h.data.dateTypo ? 'ok' : 'wrong', h.data.messageId);

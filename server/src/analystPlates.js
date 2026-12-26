@@ -31,6 +31,7 @@ import { canonKey, aliasOf } from './plateAlias.js';
 import { tail9 } from './agentClients.js';
 import { nearPlate } from './analystFleet.js';
 import { recordOf, sigOf, sig2Of } from './analystObserver.js';
+import { saysVehicle } from './vehicleNames.js';
 
 export const PLATE_RULES = { plate_typo: 90, plate_other: 90, fleet_plate: 80 };
 const SCAN_DAYS = 14;
@@ -68,9 +69,10 @@ function unknownPlate(plate, known, wsKeys) {
  * Что сходится у машины парка с отчётом: модель, даты, клиент, номер назван в тексте.
  * model: true / false / null (в отчёте модели нет)
  */
-function matchOf(v, car, rec, row, f, mentioned) {
+function matchOf(v, car, rec, row, f, mentioned, vehicles) {
   const names = [carName(v), v.clientModel, v.model].filter(Boolean);
-  const model = rec.model ? sameModel(rec.model, names) : null;
+  // Название — и как пишут люди («Tracer900», «адвшка»). Не узнали — это может быть и чужая модель: сами номер не правим
+  const model = rec.model ? sameModel(rec.model, names) || saysVehicle(rec.model, v, vehicles) === true : null;
   const msgDay = dayMs(row.ts);
   const holder = car?.holder || null;
   const until = dayMs(holder?.kind === 'rent' ? holder.to || car?.until : null);
@@ -116,10 +118,13 @@ export async function plateProposals(now, out, hyps, ctx = {}) {
     const inReport = new Set(roles.map(([, p]) => canonKey(p)));
     const cands = vehicles.filter((v) => !inReport.has(plateKey(v.plate)) && !isSold(v.plate))
       .map((v) => ({ v, car: carOf(v), typo: nearPlate(plate, v.plate) }))
-      .map((c) => ({ ...c, m: matchOf(c.v, c.car, rec, row, f, mentioned) }));
+      .map((c) => ({ ...c, m: matchOf(c.v, c.car, rec, row, f, mentioned, vehicles) }));
 
     // 1. Опечатка: одна цифра, модель не противоречит
-    const typos = cands.filter((c) => c.typo && c.m.model !== false);
+    // Похожих несколько — та, что этой модели
+    const near = cands.filter((c) => c.typo && c.m.model !== false);
+    const named = near.filter((c) => c.m.model);
+    const typos = named.length === 1 ? named : near;
     if (typos.length === 1) {
       const { v, m } = typos[0];
       const why = [m.model ? 'model' : null, m.dates ? 'dates' : null, m.client ? 'client' : null, m.mention ? 'mention' : null].filter(Boolean);
@@ -210,7 +215,7 @@ function strangerOf(row, { now, vehicles, hist, ws }) {
   const start = dayMs(rec.dFrom);
   const cands = vehicles.filter((v) => v.id !== own.id).map((v) => ({ v, rents: rentsAt(hist.get(plateKey(v.plate)), ts, row.id) }))
     .filter((c) => c.rents.length)
-    .map((c) => ({ ...c, model: [carName(own), rec.model].filter(Boolean).some((x) => sameModel(x, [carName(c.v), c.v.clientModel, c.v.model].filter(Boolean))),
+    .map((c) => ({ ...c, model: [carName(own), rec.model].filter(Boolean).some((x) => sameModel(x, [carName(c.v), c.v.clientModel, c.v.model].filter(Boolean)) || saysVehicle(x, c.v, vehicles) === true),
       client: Boolean(contact) && c.rents.some((r) => r.phones.includes(contact)),
       dates: row.kind === 'extension' && c.rents.some((r) => near(start, dayMs(r.until)) && (!r.phones.length || !contact || r.phones.includes(contact))) }));
   const known = cands.filter((c) => c.client);

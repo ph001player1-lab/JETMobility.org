@@ -37,6 +37,10 @@ const q = {
   asks: db.raw.prepare("SELECT * FROM request_links WHERE state = 'ask' ORDER BY at, id"),
   byRef: db.raw.prepare("SELECT * FROM request_links WHERE ref = ? AND state = 'linked'"),
   one: db.raw.prepare('SELECT * FROM request_links WHERE request_id = ? AND ref = ?'),
+  withdrawn: db.raw.prepare(`SELECT l.id, l.request_id, l.ref, m.repeat_of FROM request_links l JOIN wa_messages m ON l.ref = 'group:' || m.id
+    WHERE l.state IN ('linked', 'ask') AND m.status = 'ignored'`),
+  moveRef: db.raw.prepare('UPDATE request_links SET ref = ? WHERE id = ?'),
+  drop: db.raw.prepare('DELETE FROM request_links WHERE id = ?'),
   seen: db.raw.prepare('SELECT request_id, ref, kind, state, by_email FROM request_links'),
   add: db.raw.prepare(`INSERT INTO request_links (request_id, ref, kind, plate, model, date_from, date_to, client, state, how, by_email, by_name, at)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -253,6 +257,19 @@ export const openRequests = (now = Date.now()) => q.open.all(new Date(now - OPEN
 /* ------------------------------------------------------------ Обход */
 
 /**
+ * Отчёт, к которому привязана заявка, отозвали или он повтор другого («прислали заново с верными датами»): связь
+ * убираем, у повтора — переводим на сам отчёт. Вернут отчёт — обход привяжет снова
+ */
+function dropWithdrawn() {
+  for (const l of q.withdrawn.all()) {
+    const first = l.repeat_of ? `group:${l.repeat_of}` : null;
+    if (first && !q.one.get(l.request_id, first)) { q.moveRef.run(first, l.id); continue; }
+    q.drop.run(l.id);
+    console.log(`Request #${l.request_id}: link to a ${first ? 'repeated' : 'withdrawn'} report ${l.ref} removed`);
+  }
+}
+
+/**
  * Свежие брони и аренды → открытые заявки: телефон или ник — привязать; только имя — спросить ведущего.
  * Первый запуск смотрит два последних дня
  */
@@ -262,6 +279,7 @@ export async function scanRequestLinks(now = Date.now()) {
     since = new Date(now - 2 * DAY_MS).toISOString();
     db.setSetting('request_links_since', since);
   }
+  dropWithdrawn();
   const open = q.open.all(new Date(now - OPEN_BACK_MS).toISOString());
   // Бронь или аренда — в любой момент после создания заявки (решение 22.12), а не только за последние 2 недели
   const list = await candidates(Math.min(Math.max(Date.parse(since), now - SCAN_BACK_MS), scanSince(open, now)), now);

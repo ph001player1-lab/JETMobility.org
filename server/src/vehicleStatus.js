@@ -25,7 +25,7 @@
  * ============================================================================
  */
 
-import { bangkokDay as dayOf, plainText } from './util.js';
+import { bangkokDay as dayOf, plainText, shiftMonths } from './util.js';
 import * as db from './db.js';
 import { freeFromAt, isFreeBetween } from './ws/timeline.js';
 import { getWsSnapshot } from './ws/sync.js';
@@ -196,6 +196,12 @@ function histories() {
     // Аренда с пересадками: у каждой машины свои дни, даты исправления всего отчёта — только для первой
     const multi = (f.blocks || []).some((b) => b.same);
     Object.assign(f, datesFor(f, r.plate));
+    // Возврат раньше выдачи — ошибка в отчёте, Аналитик её выясняет: пока держим машину до того же числа ближайшего
+    // месяца, а не один день (решение 26.12). Прошедшие аренды не трогаем
+    if (isIso(f.from) && isIso(f.to) && f.to < f.from) {
+      const end = [1, 2, 3].map((n) => shiftMonths(f.to, n)).find((d) => d && d >= f.from);
+      if (end && end >= dayOf()) f.to = end;
+    }
     // Исправление — на весь отчёт или только на одну его машину (group:<id>:<номер>); есть оба — верно последнее
     const whole = fixes.get(`group:${r.id}`);
     const fix = [whole && block?.same ? { ...whole, date_from: null, date_to: null } : whole, fixes.get(`group:${r.id}:${keyOf(r.plate)}`)].filter(Boolean).sort((a, b) => b.at.localeCompare(a.at))[0];

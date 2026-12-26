@@ -54,5 +54,9 @@ export const CHANGES = [
   { key: 'courier-note', version: '5dac913', at: '2026-12-25T07:00:00.000Z', kind: 'code', metric: 'library', title: 'Номер из примечания курьеру — не машина брони', look: true, note: 'в 3 старых записях остался лишний номер' },
   { key: 'changed-from', version: '0c22476', at: '2026-12-25T11:53:00.000Z', kind: 'code', metric: 'library', title: '«changed from #…» в отчёте — это пересадка', topics: { plate: 'пересадка «changed from #…»' } },
   { key: 'swaps', version: '9b3b3a9', at: '2026-12-25T12:28:00.000Z', kind: 'code', metric: 'library', title: 'Бронь с пересадками читается по частям, «1 month» — это аренда', topics: { rent: '«1 month: 12,500 thb»', parts: 'пересадки внутри одной брони', dates: 'даты по частям брони' } },
-  { key: 'inbox', kind: 'code', metric: 'inbox', title: 'Сообщения не теряются, когда сервер перезапускается' }
+  { key: 'inbox', kind: 'code', metric: 'inbox', title: 'Сообщения не теряются, когда сервер перезапускается' },
+  { key: 'dates-request', kind: 'analyst', metric: 'actions', rules: ['date_typo'], title: 'Невозможные даты Аналитик берёт из заявки и переписки клиента', note: 'дат там нет — спрашивает в группе и предлагает только возможные варианты' },
+  { key: 'rub-account', kind: 'code', metric: 'uncertainty', title: 'Перевод в рублях — сразу на счёт «Алексей рубли», без вопроса' },
+  { key: 'car-by-model', kind: 'analyst', metric: 'actions', rules: ['plate_model', 'plate_typo'], title: 'Машину узнаём по номеру, модели и цвету: «серая адвшка»', note: 'названия — по-русски и по-английски, с пробелами и перепутанными буквами' },
+  { key: 'car-colour', kind: 'analyst', metric: 'actions', rules: ['photo_colour'], title: 'Цвет машины Аналитик читает с фото и вносит в карточку' }
 ];

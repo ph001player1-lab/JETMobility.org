@@ -82,7 +82,7 @@ export function paramsOf(kind, d = {}) {
     const docs = froms.map((f) => /^(?:contract|return):(\d+)$/.exec(String(f || ''))).filter(Boolean).map((m) => m[1]);
     // Налог и страховка: сообщение рабочей группы (новая дата или фото документа)
     // VIN, год, цвет, пробег с фото: само сообщение с фото техпаспорта или панели (book:/dash:)
-    const msg = froms.map((f) => /^(?:group|photo|book|dash):(.+)$/.exec(String(f || ''))).find(Boolean)?.[1] || '';
+    const msg = froms.map((f) => /^(?:group|photo|book|dash|carphoto):(.+)$/.exec(String(f || ''))).find(Boolean)?.[1] || '';
     return { plate: d.plate || '', msg, docs };
   }
   if (kind === 'pay') {
@@ -175,6 +175,7 @@ export function optionsOf(h) {
   if (h.kind === 'fleet') return (d.options || []).map((key) => ({ key, label: fleetLabel(d, key) }));
   if (h.kind === 'obs' && d.dateTypo) {
     const t = d.dateTypo;
+    if (t.impossible) return t.options.map((x, i) => ({ key: i ? `alt${i}` : 'fix', ...(t.options.length === 1 ? { pct: d.aiConf } : {}), label: `the right dates are ${spanEn(x)}` }));
     return [{ key: 'fix', pct: d.aiConf, label: `wrong month in the report: the rent is ${spanEn(t.now)}, in rent until ${t.now.to}` },
       { key: 'keep', label: `the dates are right as written: ${spanEn(t.was)}` }];
   }
@@ -229,6 +230,10 @@ function actEn(d) {
 const spanEn = (x) => `${x?.from || '?'}→${x?.to || '?'}`;
 
 /** Проверки ошибки в месяце словами (для ИИ): что сошлось с новыми датами */
+/** Что о датах сказал сам клиент (или автор отчёта) */
+const proofEn = (p) => (!p ? 'the client request and chat do not say which dates are right'
+  : p.src === 'author' ? 'the author wrote the right dates in an answer to the bot'
+    : p.src === 'request' ? `confirmed by the client request${p.requestId ? ` #${p.requestId}` : ''}` : 'confirmed by the chat with the client');
 function dateChecksEn(t) {
   const c = t.checks || {};
   const yn = (v) => (v === true ? 'yes' : v === false ? 'NO' : 'cannot check');
@@ -469,7 +474,9 @@ function factText(f) {
   else if (f.k === 'act') body = `AI reading of the message: ${f.act}${f.why ? ` — ${f.why}` : ''}`;
   else if (f.k === 'agent') body = `agent ${f.name} matches: ${f.reasons}`;
   else if (f.k === 'free') body = `${f.model || ''} #${f.plate} is free${f.from ? ` ${f.from}→${f.to || f.from}` : ''}${f.same ? ' (same model)' : ''}`;
-  else if (f.k === 'datecheck') body = `the report dates ${spanEn(f.was)} look like a wrong month; with the month corrected ${spanEn(f.now)}: ${dateChecksEn(f)}`;
+  else if (f.k === 'datecheck') body = f.impossible
+    ? `the report dates ${spanEn(f.was)} are impossible (return before the start); possible: ${f.options.map(spanEn).join(' or ')}; ${proofEn(f.proof)}`
+    : `the report dates ${spanEn(f.was)} look like a wrong month; with the month corrected ${spanEn(f.now)}: ${dateChecksEn(f)}${f.proof ? `; ${proofEn(f.proof)}` : ''}`;
   else if (f.k === 'overlap') body = f.role === 'rent' ? `RENTAL${span} (${f.via}) — the vehicle was issued: a fact, not in question` : `BOOKING${span} (${f.via}) — in question: what happened to it`;
   else if (f.k === 'clients') body = `the rental client and the booking client are ${f.cmp === 'same' ? 'the SAME person (same phone or name)' : f.cmp === 'different' ? 'DIFFERENT people (different phones or names)' : 'unknown (one side has no phone or name)'}`;
   else if (f.k === 'moved') body = `the booking client (same phone) has a ${f.kind} on ${f.model || ''} #${f.plate}${span}`;
