@@ -4764,6 +4764,8 @@ window.STAFF_I18N.en = {
   "an.obs.typo": "Plate {was} is not in «Fleet», looks like {now} ({list})",
   "an.obs.pick": "No plate in the report — it is {now} ({list})",
   "an.obs.model": "The report says {was}, but that is another model. Looks like {now} ({list})",
+  "an.obs.single": "Plate {was} is not in «Fleet», and there is only one such model — it is {now} ({list})",
+  "an.obs.said": "The report says {was}, the author answered: it is {now} ({list})",
   "an.fl.why.single": "the only one of this model",
   "an.fl.why.colour": "colour",
   "an.fl.why.free": "the others are busy on these dates",

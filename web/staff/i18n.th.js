@@ -4663,6 +4663,8 @@ window.STAFF_I18N.th = {
   "an.obs.typo": "ไม่มีทะเบียน {was} ใน «Fleet» คล้าย {now} ({list})",
   "an.obs.pick": "รายงานไม่มีทะเบียน — คือ {now} ({list})",
   "an.obs.model": "รายงานเขียน {was} แต่เป็นรถคนละรุ่น ใกล้เคียงกับ {now} ({list})",
+  "an.obs.single": "ไม่มีทะเบียน {was} ใน «Fleet» และรุ่นนี้มีคันเดียว — คือ {now} ({list})",
+  "an.obs.said": "รายงานเขียน {was} ผู้เขียนตอบว่าเป็น {now} ({list})",
   "an.fl.why.single": "รุ่นนี้มีคันเดียวในฟลีต",
   "an.fl.why.colour": "สี",
   "an.fl.why.free": "คันอื่นไม่ว่างในวันดังกล่าว",

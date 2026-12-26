@@ -21,7 +21,7 @@ import { listVehicles } from './fleetStore.js';
 import { canonKey } from './plateAlias.js';
 import { statusHistories, contactOf, sameModel, modelKey } from './vehicleStatus.js';
 import { portalSnapshotNow, getPortalSnapshot } from './fleet.js';
-import { recordOf, numberInText, checkObserver, recheckMessage } from './analystObserver.js';
+import { recordOf, numberInText, checkObserver, plateFixOf, recheckMessage } from './analystObserver.js';
 import { dateInText, isBack, onlyMissing } from './reportProof.js';
 import { saysVehicle } from './vehicleNames.js';
 
@@ -106,8 +106,13 @@ export function contextOf(row, { now = Date.now(), snap = portalSnapshotNow() } 
   const hist = statusHistories(now);
   const fleet = listVehicles();
   const near = (from, to) => from < at + 120 * DAY_MS && to > at - 45 * DAY_MS;
+  const fixed = plateFixOf(row.id);
   for (const key of platesOf(row, rec)) {
     const v = fleet.find((x) => canonKey(String(x.plate)) === key);
+    if (fixed?.was && canonKey(String(fixed.was)) === key) {
+      out.push(`#${key} in the text is the author's mistake: the vehicle is #${fixed.now} (already corrected in the record, the plate is right)`);
+      continue;
+    }
     if (!v) {
       const like = fleet.filter((x) => nearPlate(digits(x.plate), key)).slice(0, 4).map((x) => `#${x.plate} ${nameOf(x)}`);
       out.push(`#${key}: no such vehicle in the fleet${like.length ? `; similar plates: ${like.join(', ')}` : ''}`);
@@ -356,6 +361,11 @@ async function readNow() {
   await getPortalSnapshot().catch(() => null);
   reading = true;
   let out;
+  // Номер с ошибкой, а машина ясна — исправляем до ИИ: иначе он спросит автора. Остальное в отчёте ИИ прочитает как обычно
+  const { plateNow } = await import('./analystPlates.js');
+  for (const id of ids) {
+    try { if (await plateNow(id, propose)) recheckMessage(id); } catch (err) { console.error(`Group reader: plate of ${id} failed:`, err.message); }
+  }
   try { out = await checkObserver({ propose, ids, ask: askWith }); } finally { reading = false; }
   // Идёт другая проверка — эти сообщения чуть позже
   if (out?.busy) for (const id of ids) readSoon(id, { wait: BUSY_RETRY_MS });

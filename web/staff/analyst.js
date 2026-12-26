@@ -160,7 +160,7 @@
       : a === 'keep' && x.typo?.swap ? t('an.obs.swapYes', { from: `#${x.typo.now}`, to: `#${x.typo.was}` })
       : a === 'keep' ? t('an.q.obsKeep', { rec: recText(x.record, x.diff) }) : t('an.q.obsFix', { rec: recText(x.fix, x.diff) }));
     /** Номер в отчёте: опечатка, номер от другой модели или номера нет — какая это машина и что совпало */
-    const typoText = (y) => t(y.swap ? 'an.obs.swap' : y.other ? 'an.obs.other' : y.pick ? 'an.obs.pick' : y.model ? 'an.obs.model' : 'an.obs.typo',
+    const typoText = (y) => t(y.swap ? 'an.obs.swap' : y.other ? 'an.obs.other' : y.pick ? 'an.obs.pick' : y.said ? 'an.obs.said' : y.single ? 'an.obs.single' : y.model ? 'an.obs.model' : 'an.obs.typo',
       { was: `#${y.was}`, now: `#${y.now}`, list: whyWords(y.why) });
     /** Сообщение группы, запись Наблюдателя и как прочитал ИИ */
     function obsBlock(x) {

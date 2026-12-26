@@ -94,6 +94,15 @@ function severalModels(text, model, vehicles) {
   return lines.some((l) => { const m = modelsNamed(l, names); return ['exact', 'typo'].includes(m.how) && !m.models.some((x) => own.includes(x)); });
 }
 
+/** Единственная машина этой модели в парке или null: модель не узнали, машин несколько, «X2 …», названы разные машины */
+export function onlyVehicle(row, model, vehicles) {
+  if (/^\s*(?:[x×*]\s*[2-9]|[2-9]\s*[x×*])\s/i.test(model) || severalModels(row.text, model, vehicles)) return null;
+  const { models, how, number } = modelsNamed(model, fleetNames(vehicles));
+  if (!['exact', 'typo'].includes(how) || number === 'off') return null;
+  const list = vehicles.filter((v) => models.includes(vehicleModel(v)) && !isSold(v.plate));
+  return list.length === 1 ? list[0] : null;
+}
+
 /** Возврат, продление, забор без госномера: машина этой модели в аренде у этого клиента (или единственная такая) */
 function rentedOne(row, model, contact, vehicles, hist) {
   const ts = Date.parse(row.ts);

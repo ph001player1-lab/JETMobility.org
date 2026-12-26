@@ -16,12 +16,17 @@
  *  - номер наш, но не того клиента (решение владельца 25.12: «забрать #6164», а клиент ездит на #3136): в отчёте о
  *    заборе, продлении или возврате телефон клиента другой машины, у названной машины такой аренды нет. Модель та
  *    же — переписывает госномер сам при 90% и больше; другая — спрашивает автора, пересел ли клиент (strangerOf);
+ *  - похожего номера нет, но такая модель в парке одна («Honda CR-V #7232», а CR-V одна — #7323): ставит её сам, с
+ *    «Отменить» (решение владельца 26.12). Не ставит, если отчёт этому противоречит: другой цвет, машина на эти даты у
+ *    другого клиента, возврат — а она не в аренде, в отчёте написано о новом номере;
+ *  - автор ответил на вопрос бота номером машины парка («#7323?») и модель не другая — записывает сразу и второй раз не
+ *    спрашивает; пишет о смене номера («new plate») — вопрос «сменили госномер?»;
  *  - не нашёл — спрашивает автора в группе ответом на его сообщение (свежие отчёты, до 2 дней; 4 попытки,
  *    потом задача админу). Ответ дописывается в отчёт, и Аналитик проверяет его заново.
  * ============================================================================
  */
 import * as db from './db.js';
-import { DAY_MS } from './util.js';
+import { DAY_MS, bangkokDay } from './util.js';
 import { plateKey, getPortalSnapshot } from './fleet.js';
 import { listVehicles } from './fleetStore.js';
 import { isSold } from './sold.js';
@@ -30,8 +35,10 @@ import { sameModel, statusHistories, contactOf } from './vehicleStatus.js';
 import { canonKey, aliasOf } from './plateAlias.js';
 import { tail9 } from './agentClients.js';
 import { nearPlate } from './analystFleet.js';
-import { recordOf, sigOf, sig2Of } from './analystObserver.js';
-import { saysVehicle } from './vehicleNames.js';
+import { plateFixOf, recordOf, sigOf, sig2Of } from './analystObserver.js';
+import { stillReading } from './groupReader.js';
+import { colourFits, coloursIn, saysVehicle, vehicleColours } from './vehicleNames.js';
+import { onlyVehicle, vehicleFor } from './analystVehicle.js';
 
 export const PLATE_RULES = { plate_typo: 90, plate_other: 90, fleet_plate: 80 };
 const SCAN_DAYS = 14;
@@ -42,8 +49,12 @@ const RENT_KINDS = new Set(['pickup_task', 'extension', 'return']);
 const KINDS = ['booking', 'issue', 'return', 'pickup_task', 'change_task', 'changed', 'reschedule', 'extension', 'service'];
 
 const q = {
-  msg: db.raw.prepare('SELECT id, ts, author, author_name, text, kind, status, data, edited_by FROM wa_messages WHERE id = ?'),
-  msgs: db.raw.prepare(`SELECT id, ts, author, author_name, text, kind, status, data, edited_by FROM wa_messages
+  msg: db.raw.prepare('SELECT id, ts, author, author_name, text, kind, status, data, edited_by, wa_edit_at, source, repeat_of FROM wa_messages WHERE id = ?'),
+  maybeNew: db.raw.prepare("SELECT data FROM analyst_actions WHERE rule = 'plate_typo' AND state = 'applied' AND at > ? AND json_extract(data, '$.typo.maybeNew') = 1"),
+  // Где этот номер уже заменили на эту машину
+  fixed: db.raw.prepare(`SELECT target FROM analyst_actions WHERE rule = 'plate_typo' AND state = 'applied' AND json_extract(data, '$.typo.vehicleId') = ?
+    AND json_extract(data, '$.typo.was') = ? AND target <> ? ORDER BY id DESC LIMIT 20`),
+  msgs: db.raw.prepare(`SELECT id, ts, author, author_name, text, kind, status, data, edited_by, wa_edit_at FROM wa_messages
     WHERE source = 'live' AND ts > ? AND repeat_of IS NULL AND kind IN (${KINDS.map(() => '?').join(', ')})
       AND instr(COALESCE(text, ''), '[portal ') = 0 AND (edited_by IS NULL OR edited_by = 'ai:analyst')
     ORDER BY ts DESC LIMIT 400`),
@@ -87,88 +98,241 @@ function matchOf(v, car, rec, row, f, mentioned, vehicles) {
   return { model, dates: Boolean(dates), client, mention: mentioned.has(plateKey(v.plate)) };
 }
 
+// «New plate», «old plate 7323», «поменяли номер» — номер машине сменили, это не опечатка
+const RENAMED_RE = /\b(?:new|old|previous|changed?)\s+(?:licen[cs]e\s+)?(?:plate|number)|\b(?:plate|number)\s+(?:is\s+|was\s+)?(?:new|changed)|(?:нов|стар|прежн|смен|помен)\p{L}*\s+(?:гос)?номер|(?:гос)?номер\p{L}*\s+(?:нов|смен|помен)|ป้ายใหม่|ทะเบียนใหม่|ป้ายเก่า|ทะเบียนเก่า/iu;
+
+/** Госномера парка, названные в ответе автора: «#7323?», «it's 7323». Суммы и телефоны — не номера */
+function platesSaid(text, known) {
+  const out = new Set();
+  const body = String(text || '').replace(/\+?\d[\d\s()-]{7,}\d/g, ' ');
+  for (const m of body.matchAll(/(#\s?)?(?<![\d.,/:])(\d{2,5})(?![\d/:]|[.,]\d|\s*(?:thb|baht|usdt?|rub|eur|days?|km|дн|бат|฿|\$|€|₽|%))/gi)) {
+    const k = canonKey(m[2]);
+    if ((m[1] || m[2].length >= 3) && known.has(k)) out.add(k);
+  }
+  return [...out];
+}
+
 /**
- * Предложения по отчётам с неизвестным госномером: опечатка → out (исправить запись), смена номера → hyps
- * (вопрос владельцу), ничего не нашлось → ctx.ask(row, вопрос) автору в группе
+ * Такая модель в парке одна → почему это она (['model', 'single', …]) или null — отчёт этому противоречит.
+ * Бронь и выдача — у машины бронь этого клиента или она свободна; возврат, продление, забор — она в аренде, и клиент
+ * не другой. Цвет в отчёте другой — не она
  */
-export async function plateProposals(now, out, hyps, ctx = {}) {
+function singleOf(row, rec, v, ctx) {
+  const f = parse(row.data, {}).fields || {};
+  const said = coloursIn(rec.model);
+  const own = vehicleColours(v);
+  if (said.length && own.length && !colourFits(said, own)) return null;
+  const contact = tail9(contactOf(f.contact)?.phone);
+  const h = ctx.hist.get(plateKey(v.plate));
+  const ts = Date.parse(row.ts);
+  const why = ['model', 'single'];
+  if (RENT_KINDS.has(row.kind)) {
+    const going = rentsAt(h, ts, row.id);
+    if (!going.length) return null;
+    if (contact && going.some((r) => r.phones.includes(contact))) return [...why, 'client'];
+    return contact && going.every((r) => r.phones.length) ? null : [...why, 'rented'];
+  }
+  if (row.kind === 'service') return why;
+  if (!['booking', 'issue'].includes(row.kind)) return null;
+  const from = rec.dFrom || (row.kind === 'issue' ? bangkokDay(ts) : null);
+  if (!from) return null;
+  const to = rec.dTo || (Number(f.days) > 0 ? bangkokDay(dayMs(from) + Number(f.days) * DAY_MS) : from);
+  // Бронь этого клиента на эти дни уже стоит на ней (в выдаче номер могли написать с ошибкой)
+  const mine = (h?.allBookings || []).filter((b) => !b.cancelled && !(b.src === 'group' && b.ref === row.id) && dayMs(b.from) <= dayMs(to) && dayMs(b.to || b.from) >= dayMs(from));
+  if (contact && mine.some((b) => phoneOf(b) === contact)) return [...why, 'client'];
+  if (dayMs(from) < ctx.now - 2 * DAY_MS) return null;   // срок уже прошёл: свободна ли была, снимок не скажет
+  return vehicleFor({ model: rec.model, from, to }, ctx.snap)?.plate ? why : null;
+}
+
+/** Что нужно правилам: парк, номера, снимки, истории машин */
+async function plateCtx(now) {
   const vehicles = listVehicles();
-  if (!vehicles.length) return;
-  const known = new Set(vehicles.map((v) => plateKey(v.plate)).filter(Boolean));
   const ws = getWsSnapshot();
-  const wsKeys = new Set((ws?.cars || []).map((c) => plateKey(c.plate)).filter(Boolean));
   const snap = await getPortalSnapshot().catch(() => null);
-  const carOf = (v) => (snap?.cars || []).find((c) => c.vehicleId === v.id || plateKey(c.plate) === plateKey(v.plate)) || null;
-  const since = new Date(now - SCAN_DAYS * DAY_MS).toISOString();
-  const asked = new Set();
-  for (const row of q.msgs.all(since, ...KINDS)) {
-    if (row.status === 'ignored') continue;
-    const rec = recordOf(row);
-    const roles = [...rec.main.map((p) => ['main', p]), ['from', rec.from], ['to', rec.to]].filter(([, p]) => p);
-    const bad = roles.filter(([, p]) => unknownPlate(p, known, wsKeys));
-    if (bad.length !== 1) continue;            // несколько неизвестных номеров — не угадываем
-    const [role, plate] = bad[0];
-    const f = parse(row.data, {}).fields || {};
-    // Номера парка, названные в тексте (ответ автора «старый номер 9534» тоже)
-    const mentioned = new Set((parse(row.data, {}).plates || []).map((p) => canonKey(p.plate)).filter((k) => known.has(k)));
-    const fresh = now - Date.parse(row.ts) <= FRESH_MS;
-    const base = { messageId: row.id, ts: row.ts, author: clip(row.author_name, 40) || null, text: maskPhones(clip(row.text, 600)), kind: row.kind };
+  let hist = null;
+  return { now, vehicles, snap, ws, get hist() { return hist || (hist = statusHistories(now)); },
+    known: new Set(vehicles.map((v) => plateKey(v.plate)).filter(Boolean)),
+    wsKeys: new Set((ws?.cars || []).map((c) => plateKey(c.plate)).filter(Boolean)),
+    carOf: (v) => (snap?.cars || []).find((c) => c.vehicleId === v.id || plateKey(c.plate) === plateKey(v.plate)) || null };
+}
 
-    // Кандидаты: машины парка, кроме тех, что уже есть в этом отчёте
-    const inReport = new Set(roles.map(([, p]) => canonKey(p)));
-    const cands = vehicles.filter((v) => !inReport.has(plateKey(v.plate)) && !isSold(v.plate))
-      .map((v) => ({ v, car: carOf(v), typo: nearPlate(plate, v.plate) }))
-      .map((c) => ({ ...c, m: matchOf(c.v, c.car, rec, row, f, mentioned, vehicles) }));
+/** Исправление номера в записи. Сообщение правили в WhatsApp — это уже другой текст: ключ новый (как keyOfMsg) */
+function plateFix(row, rec, { role, plate, v, why, conf, flags = {} }) {
+  const right = plateKey(v.plate);
+  const fix = { ...rec, main: [...rec.main] };
+  if (role === 'main') fix.main = [...new Set(rec.main.map((p) => (p === plate ? right : p)))];
+  else fix[role] = right;
+  return {
+    key: `ptypo:${row.id}:${right}${row.wa_edit_at ? `:${Date.parse(row.wa_edit_at)}` : ''}`, rule: 'plate_typo', kind: 'obs', target: `msg:${row.id}`, confidence: conf,
+    data: { ...baseOf(row), plate: v.plate, model: rec.model || carName(v), record: rec, fix, diff: [role === 'main' ? 'plate' : role === 'from' ? 'plateFrom' : 'plateTo'],
+      aiWhy: null, aiConf: conf, sig: sigOf(rec), sig2: sig2Of(rec), typo: { was: plate, now: v.plate, vehicleId: v.id, why, ...flags } }
+  };
+}
 
-    // 1. Опечатка: одна цифра, модель не противоречит
-    // Похожих несколько — та, что этой модели
-    const near = cands.filter((c) => c.typo && c.m.model !== false);
-    const named = near.filter((c) => c.m.model);
-    const typos = named.length === 1 ? named : near;
-    if (typos.length === 1) {
-      const { v, m } = typos[0];
-      const why = [m.model ? 'model' : null, m.dates ? 'dates' : null, m.client ? 'client' : null, m.mention ? 'mention' : null].filter(Boolean);
-      let conf = 85 + (m.model ? 5 : 0) + (m.dates || m.client || m.mention ? 5 : 0);
-      if (!fresh) conf = Math.min(conf, 85);  // старое сообщение — только вопрос
-      const fix = { ...rec, main: [...rec.main] };
-      if (role === 'main') fix.main = [...new Set(rec.main.map((p) => (p === plate ? plateKey(v.plate) : p)))];
-      else fix[role] = plateKey(v.plate);
-      out.push({
-        key: `ptypo:${row.id}:${plateKey(v.plate)}`, rule: 'plate_typo', kind: 'obs', target: `msg:${row.id}`, confidence: conf,
-        data: { ...base, plate: v.plate, model: rec.model || carName(v), record: rec, fix, diff: [role === 'main' ? 'plate' : role === 'from' ? 'plateFrom' : 'plateTo'],
-          aiWhy: null, aiConf: conf, sig: sigOf(rec), sig2: sig2Of(rec), typo: { was: plate, now: v.plate, vehicleId: v.id, why } }
-      });
-      continue;
-    }
-    if (typos.length > 1) continue;            // похоже на несколько машин — пусть решит человек при проверке
+const baseOf = (row) => ({ messageId: row.id, ts: row.ts, author: clip(row.author_name, 40) || null, text: maskPhones(clip(row.text, 600)), kind: row.kind });
+const rolesOf = (rec) => [...rec.main.map((p) => ['main', p]), ['from', rec.from], ['to', rec.to]].filter(([, p]) => p);
 
-    // 2. Сменили госномер: та же модель и даты, клиент или старый номер в тексте — одна такая машина
-    const changes = cands.filter((c) => c.m.model === true && (c.m.dates || c.m.client || c.m.mention));
-    if (changes.length === 1 && role === 'main') {
-      const { v, car, m } = changes[0];
-      const why = ['model', m.dates ? 'dates' : null, m.client ? 'client' : null, m.mention ? 'mention' : null].filter(Boolean);
-      const conf = 80 + (why.length >= 3 ? 5 : 0);
-      const list = q.byPlate.all(plate, new Date(now - 90 * DAY_MS).toISOString())
-        .map((r) => ({ id: r.id, ts: r.ts, author: clip(r.author_name, 40), text: maskPhones(clip(r.text, 300)) }));
-      const age = (x) => now - Date.parse(x.ts);
-      hyps.push({
-        key: `plate:chg:${canonKey(plate)}:${v.id}`, rule: 'fleet_plate', kind: 'fleet', target: `car:${plateKey(v.plate)}`, confidence: conf,
-        data: { mode: 'plate', ...base, plate: v.plate, newPlate: plate, model: carName(v), vehicleId: v.id,
-          portalStatus: car?.portalStatus || null, until: car?.holder?.kind === 'rent' ? car.holder.to || car.until || null : null,
-          dFrom: rec.dFrom, dTo: rec.dTo, why,
-          msgs: { by: 'plate', n30: list.filter((x) => age(x) <= 30 * DAY_MS).length, n90: list.length, lastAt: list[0]?.ts || null, list: list.slice(0, 5) },
-          best: 'change', options: ['change', 'none'] }
-      });
-      continue;
-    }
+/**
+ * Автор ответил на вопрос бота номером машины парка, модель не другая → исправление записи, иначе null. Записанный
+ * номер при этом под сомнением: его нет в парке или он от другой модели
+ */
+function answeredFix(row, rec, ctx) {
+  const answer = parse(row.data, {}).analystAdd;
+  const roles = rolesOf(rec);
+  if (!answer || !roles.length || RENAMED_RE.test(answer)) return null;
+  const said = platesSaid(answer, ctx.known);
+  if (said.length !== 1 || roles.some(([, p]) => canonKey(p) === said[0])) return null;
+  const nameAt = (p) => (parse(row.data, {}).plates || []).find((x) => canonKey(String(x.plate)) === canonKey(p))?.model || (roles.length === 1 ? rec.model : null);
+  const doubt = roles.filter(([, p]) => {
+    if (unknownPlate(p, ctx.known, ctx.wsKeys)) return true;
+    const own = ctx.vehicles.find((x) => plateKey(x.plate) === canonKey(p));
+    return Boolean(own && nameAt(p)) && saysVehicle(nameAt(p), own, ctx.vehicles) === false;
+  });
+  const v = ctx.vehicles.find((x) => plateKey(x.plate) === said[0]);
+  if (doubt.length !== 1 || !v || isSold(v.plate)) return null;
+  const [role, plate] = doubt[0];
+  const name = nameAt(plate);
+  const same = name ? sameModel(name, [carName(v), v.clientModel, v.model].filter(Boolean)) || saysVehicle(name, v, ctx.vehicles) : null;
+  if (same === false) return null;                    // назвал машину другой модели — пусть уточнит
+  return plateFix(row, rec, { role, plate, v, why: [...(same ? ['model'] : []), 'mention'], conf: 97, flags: { said: true } });
+}
 
-    // 3. Не нашёл — спросить автора (только свежий отчёт, один вопрос на сообщение)
-    if (fresh && ctx.ask && !asked.has(row.id)) {
-      asked.add(row.id);
-      await ctx.ask(row, `Plate #${plate} is not in our fleet. Which vehicle is it? Reply with the correct plate (#1234). If the vehicle got a new plate, write the old plate too.`)
-        .catch((err) => console.error(`Analyst plate question ${row.id}:`, err.message));
+/**
+ * Отчёт с неизвестным госномером: { p } — исправить запись, { hyp } — «сменили госномер?», { ask } — вопрос автору,
+ * null — всё в порядке или решать человеку
+ */
+function plateCase(row, ctx) {
+  if (row.status === 'ignored') return null;
+  const { now, vehicles, known, wsKeys, carOf } = ctx;
+  const rec = recordOf(row);
+  const roles = rolesOf(rec);
+  const bad = roles.filter(([, p]) => unknownPlate(p, known, wsKeys));
+  const answer = parse(row.data, {}).analystAdd || '';
+  if (answer) {
+    const p = answeredFix(row, rec, ctx);
+    if (p) return { p };
+  }
+  if (bad.length !== 1) return null;            // несколько неизвестных номеров — не угадываем
+  const [role, plate] = bad[0];
+  const f = parse(row.data, {}).fields || {};
+  // Номера парка, названные в тексте (ответ автора «старый номер 9534» тоже)
+  const mentioned = new Set([...(parse(row.data, {}).plates || []).map((p) => canonKey(p.plate)).filter((k) => known.has(k)), ...platesSaid(answer, known)]);
+  const fresh = now - Date.parse(row.ts) <= FRESH_MS;
+
+  // Кандидаты: машины парка, кроме тех, что уже есть в этом отчёте
+  const inReport = new Set(roles.map(([, p]) => canonKey(p)));
+  const cands = vehicles.filter((v) => !inReport.has(plateKey(v.plate)) && !isSold(v.plate))
+    .map((v) => ({ v, car: carOf(v), typo: nearPlate(plate, v.plate) }))
+    .map((c) => ({ ...c, m: matchOf(c.v, c.car, rec, row, f, mentioned, vehicles) }));
+
+  // 1. Опечатка: одна цифра, модель не противоречит
+  // Похожих несколько — та, что этой модели
+  const near = cands.filter((c) => c.typo && c.m.model !== false);
+  const named = near.filter((c) => c.m.model);
+  const typos = named.length === 1 ? named : near;
+  if (typos.length === 1) {
+    const { v, m } = typos[0];
+    const why = [m.model ? 'model' : null, m.dates ? 'dates' : null, m.client ? 'client' : null, m.mention ? 'mention' : null].filter(Boolean);
+    let conf = 85 + (m.model ? 5 : 0) + (m.dates || m.client || m.mention ? 5 : 0);
+    if (!fresh) conf = Math.min(conf, 85);  // старое сообщение — только вопрос
+    return { p: plateFix(row, rec, { role, plate, v, why, conf }) };
+  }
+  if (typos.length > 1) return null;            // похоже на несколько машин — пусть решит человек при проверке
+
+  // 2. Похожего номера нет, а такая модель в парке одна — это она (решение владельца 26.12)
+  const only = role === 'main' && roles.length === 1 && rec.model ? onlyVehicle(row, rec.model, vehicles) : null;
+  const renamed = RENAMED_RE.test(`${row.text || ''}\n${answer}`);
+  if (only && fresh && !answer && !renamed && ctx.snap) {
+    const why = singleOf(row, rec, only, ctx);
+    if (why) {
+      // Номер совсем не похож, а клиент или даты её (или так пишут уже о втором клиенте) — номер могли сменить: спросим отдельно
+      const m = cands.find((c) => c.v === only)?.m || {};
+      const maybeNew = !mixedUp(plate, only.plate) && (why.includes('client') || m.client || m.dates || otherClient(row, plate, only));
+      return { p: plateFix(row, rec, { role, plate, v: only, why, conf: 93, flags: { single: true, ...(maybeNew ? { maybeNew: true } : {}) } }) };
     }
   }
+
+  // 3. Сменили госномер: та же модель и даты, клиент или старый номер в тексте — одна такая машина
+  const changes = cands.filter((c) => c.m.model === true && (c.m.dates || c.m.client || c.m.mention || (c.v === only && renamed)));
+  if (changes.length === 1 && role === 'main') {
+    const { v, m } = changes[0];
+    return { hyp: changeHyp(row, rec, plate, v, ['model', m.dates ? 'dates' : null, m.client ? 'client' : null, m.mention ? 'mention' : null, v === only ? 'single' : null].filter(Boolean), ctx) };
+  }
+
+  // 4. Не нашёл — спросить автора (только свежий отчёт, один вопрос на сообщение)
+  return fresh ? { ask: `Plate #${plate} is not in our fleet. Which vehicle is it? Reply with the correct plate (#1234). If the vehicle got a new plate, write the old plate too.` } : null;
+}
+
+/** Вопрос «сменили госномер #старый → #новый?» */
+function changeHyp(row, rec, plate, v, why, { now, carOf }) {
+  const car = carOf(v);
+  const list = q.byPlate.all(plate, new Date(now - 90 * DAY_MS).toISOString())
+    .map((r) => ({ id: r.id, ts: r.ts, author: clip(r.author_name, 40), text: maskPhones(clip(r.text, 300)) }));
+  const age = (x) => now - Date.parse(x.ts);
+  return {
+    key: `plate:chg:${canonKey(plate)}:${v.id}`, rule: 'fleet_plate', kind: 'fleet', target: `car:${plateKey(v.plate)}`, confidence: 80 + (why.length >= 3 ? 5 : 0),
+    data: { mode: 'plate', ...baseOf(row), plate: v.plate, newPlate: plate, model: carName(v), vehicleId: v.id,
+      portalStatus: car?.portalStatus || null, until: car?.holder?.kind === 'rent' ? car.holder.to || car.until || null : null,
+      dFrom: rec.dFrom, dTo: rec.dTo, why,
+      msgs: { by: 'plate', n30: list.filter((x) => age(x) <= 30 * DAY_MS).length, n90: list.length, lastAt: list[0]?.ts || null, list: list.slice(0, 5) },
+      best: 'change', options: ['change', 'none'] }
+  };
+}
+
+/** Цифры те же, только перепутаны («7232» и «7323»): отличается не больше одной, порядок не важен */
+function mixedUp(a, b) {
+  const left = [...plateKey(b)];
+  for (const c of plateKey(a)) { const i = left.indexOf(c); if (i >= 0) left.splice(i, 1); }
+  return plateKey(a).length === plateKey(b).length && left.length <= 1;
+}
+
+/** Этот же номер уже писали в отчёте другого клиента, и мы ставили ту же машину: похоже, номер не ошибка, его сменили */
+function otherClient(row, plate, v) {
+  const mine = tail9(contactOf((parse(row.data, {}).fields || {}).contact)?.phone);
+  return q.fixed.all(v.id, plate, `msg:${row.id}`).some((a) => {
+    const other = q.msg.get(String(a.target).slice(4));
+    const phone = tail9(contactOf((parse(other?.data, {}).fields || {}).contact)?.phone);
+    return Boolean(mine && phone && mine !== phone);
+  });
+}
+
+/** То же исправление человек уже отменил — не навязываем и после правки сообщения (ключ тогда новый) */
+const undoneBefore = (p) => plateFixOf(p.data.messageId, 'undone')?.now === p.data.typo.now;
+
+/**
+ * Предложения по отчётам с неизвестным госномером: опечатка или единственная машина модели → out (исправить запись),
+ * смена номера → hyps, ничего не нашлось → ctx.ask(row, вопрос) автору в группе
+ */
+export async function plateProposals(now, out, hyps, ctx = {}) {
+  const c = await plateCtx(now);
+  if (!c.vehicles.length) return;
+  for (const row of q.msgs.all(new Date(now - SCAN_DAYS * DAY_MS).toISOString(), ...KINDS)) {
+    if (stillReading(row, now)) continue;       // ИИ ещё читает — номер проверим перед ним же (plateNow)
+    const r = plateCase(row, c);
+    if (r?.p && !undoneBefore(r.p)) out.push(r.p);
+    if (r?.hyp) hyps.push(r.hyp);
+    if (r?.ask && ctx.ask) await ctx.ask(row, r.ask).catch((err) => console.error(`Analyst plate question ${row.id}:`, err.message));
+  }
+  // Машину поставили сами, но номер похож на новый — вопрос «сменили госномер?» (один на номер)
+  for (const { data } of q.maybeNew.all(new Date(now - SCAN_DAYS * DAY_MS).toISOString())) {
+    const d = parse(data, {});
+    const row = q.msg.get(d.messageId);
+    const v = c.vehicles.find((x) => x.id === d.typo.vehicleId);
+    if (row && v && unknownPlate(d.typo.was, c.known, c.wsKeys)) hyps.push(changeHyp(row, d.record, d.typo.was, v, d.typo.why, c));
+  }
+}
+
+/**
+ * Одно сообщение, сразу: перед чтением ИИ (пришёл отчёт) и после ответа автора — поставить машину, если она ясна.
+ * true — номер исправлен. Отчёт после этого читают дальше: остальное в нём ещё не проверено
+ */
+export async function plateNow(id, propose, now = Date.now()) {
+  const row = q.msg.get(id);
+  if (!row || !KINDS.includes(row.kind) || row.source !== 'live' || row.repeat_of || (row.edited_by && row.edited_by !== 'ai:analyst')) return false;
+  const p = plateCase(row, await plateCtx(now))?.p;
+  // Не уверены — спросим на обычном обходе
+  if (!p || p.confidence < PLATE_RULES.plate_typo || undoneBefore(p)) return false;
+  return (await propose(p)) === 'applied';
 }
 
 const phoneOf = (x) => tail9((x?.client || x?.contact)?.phone);

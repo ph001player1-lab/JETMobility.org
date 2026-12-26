@@ -74,7 +74,7 @@ test('сообщению больше 2 дней — опечатку не пр�
   assert.equal(p.confidence, 85, 'переставлены две цифры, но старое — ниже порога');
 });
 
-test('номер другой, модель та же и продление с конца её аренды — вопрос «сменили госномер?», «Да» меняет номер машины', async () => {
+test('номер другой, модель в парке одна и продление с конца её аренды — ставит машину сам и спрашивает «сменили госномер?», «Да» меняет номер', async () => {
   reset();
   const v = car('3540', 'Test', 'Atto', 'car');
   addStatusEvent(v, { kind: 'rent', to: bangkokDay(now - 2 * DAY), clientName: 'Test Client' }, admin, now - 6 * DAY);
@@ -83,19 +83,19 @@ test('номер другой, модель та же и продление с �
   const props = [];
   const hyps = [];
   await plateProposals(now, props, hyps);
-  assert.equal(props.filter((x) => x.target === `msg:${id}`).length, 0, 'не опечатка');
-  const h = hyps.find((x) => x.data.messageId === id);
-  assert.ok(h, 'вопрос владельцу');
-  assert.equal(h.kind, 'fleet');
-  assert.equal(h.data.mode, 'plate');
-  assert.equal(h.data.newPlate, '3599');
-  assert.equal(h.data.vehicleId, v.id);
-  assert.deepEqual(h.data.why, ['model', 'dates']);
+  const p = props.find((x) => x.target === `msg:${id}`);
+  assert.deepEqual(p.data.fix.main, ['3540'], 'такая модель в парке одна');
+  assert.deepEqual(p.data.typo.why, ['model', 'single', 'rented']);
+  assert.equal(hyps.length, 0, 'про смену номера — следующим обходом');
 
+  await an.scanAnalyst(now);
+  assert.deepEqual(recordOf(row(id)).main, ['3540']);
   await an.scanAnalyst(now);
   const row0 = db.raw.prepare("SELECT * FROM analyst_hypotheses WHERE rule = 'fleet_plate'").get();
   assert.ok(row0, 'вопрос записан');
   assert.equal(row0.state, 'open');
+  const h = JSON.parse(row0.data);
+  assert.deepEqual([h.mode, h.newPlate, h.vehicleId], ['plate', '3599', v.id]);
   assert.equal(await an.decideHypothesis(row0.id, 'change', admin), true);
   assert.equal(getVehicle(v.id).plate, '3599', 'номер машины сменён');
   assert.equal(aliasOf('3540')?.new_key, '3599', 'старый номер помним');

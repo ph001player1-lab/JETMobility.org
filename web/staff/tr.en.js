@@ -4144,6 +4144,8 @@ window.STAFF_TR.en = {
   "Невозможные даты Аналитик берёт из заявки и переписки клиента": "Impossible dates: the Analyst takes them from the client’s request and chat",
   "дат там нет — спрашивает в группе и предлагает только возможные варианты": "no dates there — it asks in the group and offers only possible options",
   "Перевод в рублях — сразу на счёт «Алексей рубли», без вопроса": "A transfer in roubles goes straight to the “Alexey RUB” account, no question",
+  "Номера нет в парке, а такая модель одна — Аналитик ставит эту машину сам": "The plate is not in the fleet, but there is only one such model — the Analyst sets this vehicle itself",
+  "автор ответил номером машины — записывает сразу и второй раз не спрашивает": "the author answered with a plate — it is recorded at once and not asked again",
   "Машину узнаём по номеру, модели и цвету: «серая адвшка»": "A vehicle is recognised by plate, model and colour: “the grey ADV”",
   "названия — по-русски и по-английски, с пробелами и перепутанными буквами": "names in Russian and English, with odd spaces and mixed-up letters",
   "Цвет машины Аналитик читает с фото и вносит в карточку": "The Analyst reads the vehicle colour from photos and fills the card"

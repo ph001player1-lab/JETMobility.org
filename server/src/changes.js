@@ -58,5 +58,6 @@ export const CHANGES = [
   { key: 'dates-request', kind: 'analyst', metric: 'actions', rules: ['date_typo'], title: 'Невозможные даты Аналитик берёт из заявки и переписки клиента', note: 'дат там нет — спрашивает в группе и предлагает только возможные варианты' },
   { key: 'rub-account', kind: 'code', metric: 'uncertainty', title: 'Перевод в рублях — сразу на счёт «Алексей рубли», без вопроса' },
   { key: 'car-by-model', kind: 'analyst', metric: 'actions', rules: ['plate_model', 'plate_typo'], title: 'Машину узнаём по номеру, модели и цвету: «серая адвшка»', note: 'названия — по-русски и по-английски, с пробелами и перепутанными буквами' },
-  { key: 'car-colour', kind: 'analyst', metric: 'actions', rules: ['photo_colour'], title: 'Цвет машины Аналитик читает с фото и вносит в карточку' }
+  { key: 'car-colour', kind: 'analyst', metric: 'actions', rules: ['photo_colour'], title: 'Цвет машины Аналитик читает с фото и вносит в карточку' },
+  { key: 'only-model', kind: 'analyst', metric: 'actions', rules: ['plate_typo'], title: 'Номера нет в парке, а такая модель одна — Аналитик ставит эту машину сам', note: 'автор ответил номером машины — записывает сразу и второй раз не спрашивает' }
 ];

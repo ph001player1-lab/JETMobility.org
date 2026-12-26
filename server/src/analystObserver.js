@@ -96,6 +96,8 @@ const q = () => Q || (Q = {
   hypByKey: db.raw.prepare("SELECT id FROM analyst_hypotheses WHERE key = ? AND state = 'open'"),
   // Открытые вопросы об этой записи (сообщение с тех пор исправили или автор дописал ответ)
   openObs: db.raw.prepare("SELECT id, data FROM analyst_hypotheses WHERE state = 'open' AND kind = 'obs' AND target = ? AND rule IN ('obs_fix', 'obs_text')"),
+  // Госномер в этом отчёте Аналитик уже исправил (analystPlates.js, analystVehicle.js)
+  plateFix: db.raw.prepare("SELECT data FROM analyst_actions WHERE target = ? AND kind = 'obs' AND state = ? AND json_extract(data, '$.typo.now') IS NOT NULL ORDER BY id DESC LIMIT 1"),
   hypGone: db.raw.prepare("UPDATE analyst_hypotheses SET state = 'gone', decided_at = ? WHERE id = ? AND state = 'open'"),
   addCheck: db.raw.prepare('INSERT OR IGNORE INTO analyst_obs_checks (message_id, at, ts, verdict, rec_status, conf) VALUES (?, ?, ?, ?, ?, ?)'),
   setCheck: db.raw.prepare('UPDATE analyst_obs_checks SET verdict = ? WHERE message_id = ?'),
@@ -253,6 +255,19 @@ export function aiFix(rec, a, text = '', facts = {}) {
   const fuel = num(a.fuel);
   if (fuel && fuel <= 100 && numberInText(fuel, text) && fuel !== rec.fuel && !trusted(rec.fuel)) { fix.fuel = fuel; diff.push('fuel'); }
   return { fix, diff };
+}
+
+/** Как исправлен госномер отчёта: { was, now, … } или null. state: 'applied' — исправил сам, 'undone' — человек отменил */
+export const plateFixOf = (messageId, state = 'applied') => parse(q().plateFix.get(`msg:${messageId}`, state)?.data, {}).typo || null;
+
+/** ИИ читает по тексту и вернул бы номер с ошибкой («#7232» вместо #7323): номер, который уже исправлен, не трогаем */
+function keepPlate(row, rec, { fix, diff }) {
+  const typo = diff.some((k) => ['plate', 'plateFrom', 'plateTo'].includes(k)) ? plateFixOf(row.id) : null;
+  if (!typo?.was) return { fix, diff };
+  const [was, now] = [typo.was, typo.now].map((p) => canonKey(String(p)));
+  const back = { plate: rec.main.includes(now) && fix.main.includes(was), plateFrom: rec.from === now && fix.from === was, plateTo: rec.to === now && fix.to === was };
+  const kept = { ...fix, ...(back.plate ? { main: [...rec.main] } : {}), ...(back.plateFrom ? { from: rec.from } : {}), ...(back.plateTo ? { to: rec.to } : {}) };
+  return { fix: kept, diff: diff.filter((k) => !back[k]) };
 }
 
 /** Данные сообщения по исправленной записи (заметки и прочее — как были) */
@@ -542,6 +557,8 @@ function sameDoubt(row, p = null) {
   return same;
 }
 
+const PLATE_ASK_RE = /\bplate\b|\bwhich\s+(?:vehicle|car|bike|scooter|motorbike)\b|\bin\s+(?:our|the)\s+fleet\b/i;
+
 async function handle(row, a, now, propose, ctx) {
   const rec = recordOf(row);
   const conf = Math.max(0, Math.min(99, Math.round(Number(a.confidence) || 0)));
@@ -564,7 +581,7 @@ async function handle(row, a, now, propose, ctx) {
   // Возврат раньше выдачи: верный срок ищем в заявке и переписке клиента, а не верим догадке ИИ (решение 26.12)
   const dates = impossibleProposal(row, now, { said: { from: a.from, to: a.to } });
   if (dates) return mark(await handleDates(row, rec, dates, a, { old, now, ctx, run }));
-  const { fix, diff } = aiFix(rec, a, textOf(row), reportFacts(row));
+  const { fix, diff } = keepPlate(row, rec, aiFix(rec, a, textOf(row), reportFacts(row)));
   if (a.verdict === 'fix' && diff.length) {
     if (old && ctx.oldAsked >= OLD_ASK_CAP) return null;   // подождёт: вопросов по старым и так много
     const p = await fixProposal(row, rec, fix, diff, a, conf, now);
@@ -594,7 +611,8 @@ async function handle(row, a, now, propose, ctx) {
   if (action === 'ask' && !old && verdict !== 'asked' && clip(a.question, 300)) {
     const { askAboutMessage, asksMissing } = await import('./analystQuestions.js');
     // Чего не хватает в отчёте (номер, даты, контакт) — об этом бот спрашивает сам, второй вопрос не нужен
-    const known = asksMissing(q().msg.get(row.id), now);
+    // Номер уже исправлен — о нём тоже не спрашиваем
+    const known = asksMissing(q().msg.get(row.id), now) || (PLATE_ASK_RE.test(a.question) && Boolean(plateFixOf(row.id)));
     const ok = !known && await (ctx.askAuthor || askAboutMessage)(row, clip(a.question, 300), now);
     if (ok) verdict = verdict || 'author';
   }
@@ -619,7 +637,7 @@ async function handleDates(row, rec, p, a, { old, now, ctx, run }) {
   if (r !== 'applied') return r === 'skipped' ? 'unclear' : 'asked';
   const fresh = { ...q().msg.get(row.id), quoted_text: row.quoted_text };
   const now2 = recordOf(fresh);
-  const { fix, diff } = aiFix(now2, { ...a, from: now2.dFrom, to: now2.dTo, parts: [] }, textOf(fresh), reportFacts(fresh));
+  const { fix, diff } = keepPlate(fresh, now2, aiFix(now2, { ...a, from: now2.dFrom, to: now2.dTo, parts: [] }, textOf(fresh), reportFacts(fresh)));
   if (a.verdict !== 'fix' || !diff.length) return 'fixed';
   const next = await run(await fixProposal(fresh, now2, fix, diff, a, Math.max(0, Math.min(99, Math.round(Number(a.confidence) || 0))), now));
   return next === 'asked' || next === 'exists' ? 'asked' : 'fixed';

@@ -691,7 +691,7 @@ async function freshAnswer(row, d, replies, now) {
   const last = replies[replies.length - 1];
   d.answers.push({ at: last.ts, by: last.author_name || (last.author ? `+${last.author}` : ''), text: clip(text, 500) });
   if (d.kind === 'msg') {
-    msgAnswer(row, d, text);
+    await msgAnswer(row, d, text, now);
     q.answered.run('answered', clip(text, 500), last.id, last.ts, JSON.stringify(d), row.id);
     console.log(`Analyst question ${row.key}: answer added to the message, re-check on the next Observer check`);
     return;
@@ -773,17 +773,29 @@ async function withPart(d, data) {
 const lackOf = (d) => (d.kind === 'msg' ? clip(d.question, 200) : (d.missing || []).map((k) => FIELD_RU[k]).join(', '));
 
 /** Ответ автора (или из портала) дописать в сообщение группы — Наблюдатель перечитает его, Аналитик проверит заново */
-function msgAnswer(row, d, text) {
-  d.result = addToReport(row.msg_id, text) ? 'amended' : 'noted';
+async function msgAnswer(row, d, text, now = Date.now()) {
+  d.result = amendReport(row.msg_id, text) ? 'amended' : 'noted';
+  // Спрашивали, какая это машина, и в ответе её номер — записываем сразу, второй раз не спрашиваем (решение 26.12)
+  try {
+    const [{ plateNow }, { proposeNow }] = [await import('./analystPlates.js'), await import('./analyst.js')];
+    if (await plateNow(row.msg_id, proposeNow, now)) d.result = 'plate';
+  } catch (err) { console.error(`Analyst: plate from the answer to ${row.msg_id} failed:`, err.message); }
+  reread(row.msg_id);
 }
 
-/** Дописать ответ в отчёт и сразу дать ИИ прочитать его заново — вместе с ответом (groupReader.js) */
+/** Дописать ответ в отчёт и сразу дать ИИ прочитать его заново */
 function addToReport(msgId, text) {
   const res = amendReport(msgId, text);
-  if (res) { invalidateStatuses(); invalidateFleet(); }
+  reread(msgId);
+  return Boolean(res);
+}
+
+/** Отчёт изменился — ИИ читает его заново, вместе с ответом автора (groupReader.js) */
+function reread(msgId) {
+  invalidateStatuses();
+  invalidateFleet();
   import('./groupReader.js').then((m) => m.readSoon(msgId, { edited: true, wait: 1000 }) || import('./analystObserver.js').then((o) => o.recheckMessage(msgId)))
     .catch((err) => console.error(`Analyst: re-reading ${msgId} failed:`, err.message));
-  return Boolean(res);
 }
 
 /**
@@ -1990,7 +2002,7 @@ export async function answerInPortal(id, body, staff, now = Date.now()) {
     const text = String(body?.text || '').trim().slice(0, 1000);
     if (!text) throw new HttpError(400, 'text_required');
     if (!q.report.get(row.msg_id)) { q.setState.run('gone', JSON.stringify(d), row.id); return { state: 'gone' }; }
-    msgAnswer(row, d, text);
+    await msgAnswer(row, d, text, now);
     return done('answered', text);
   }
 
@@ -2130,7 +2142,9 @@ export async function scanQuestions(now = Date.now()) {
       // Свежий — только пока отчёту меньше 2 часов; уточнение (после ответа) ждёт до суток
       const stale = d.kind === 'msg' ? (() => {
         const r = q.report.get(row.msg_id);
-        return !r || now - Date.parse(r.ts) > MSG_KEEP_MS;
+        // «Номера #7232 нет в парке», а номер уже исправили — спрашивать не о чем
+        const plate = /^Plate #(\d+) is not in our fleet/.exec(d.question || '')?.[1];
+        return !r || now - Date.parse(r.ts) > MSG_KEEP_MS || Boolean(plate && !(parse(r.data, {}).plates || []).some((p) => String(p.plate) === plate));
       })() : row.fresh ? (() => {
         const r = q.report.get(row.msg_id);
         const late = d.holdTill ? now > Date.parse(d.holdTill) : r && now - Date.parse(r.ts) > (d.next ? DAY_MS : FRESH_MS);

@@ -4765,6 +4765,8 @@ window.STAFF_I18N.ru = {
   "an.obs.typo": "Номера {was} нет в «Парке», похож на {now} ({list})",
   "an.obs.pick": "В отчёте нет номера — это {now} ({list})",
   "an.obs.model": "В отчёте {was}, но это машина другой модели. Похож на {now} ({list})",
+  "an.obs.single": "Номера {was} нет в «Парке», а такая модель одна — это {now} ({list})",
+  "an.obs.said": "В отчёте {was}, автор ответил: это {now} ({list})",
   "an.fl.why.single": "такая модель в парке одна",
   "an.fl.why.colour": "цвет",
   "an.fl.why.free": "остальные на эти даты заняты",
