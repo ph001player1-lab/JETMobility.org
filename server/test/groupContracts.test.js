@@ -1,10 +1,13 @@
 // Договоры из отчётов рабочей группы: что берём из отчёта, бронь → договор, выдача дополняет его,
 // продление → дополнение, возврат закрывает, правка в портале не перезаписывается, разовое создание
 // кнопкой. Данные выдуманные.
-import { test } from 'node:test';
+import { mock, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { Readable } from 'node:stream';
 import { tempDataDir } from './helpers.js';
+
+// В отчётах ниже — точные даты: «сегодня» закреплено, иначе после 26.12.2026 продление окажется раньше самой брони
+mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-12-20T02:00:00.000Z') });
 
 tempDataDir();
 const db = await import('../src/db.js');

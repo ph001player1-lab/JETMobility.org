@@ -386,6 +386,40 @@
       </form>`;
   }
 
+  /* -------------------------------------------------- Самые долгие запросы */
+
+  const tr = (text, vars) => window.trRu(text, vars);
+  // Первое слово адреса → раздел портала
+  const SECTIONS = {
+    dashboard: 'Обзор', attention: 'Обзор', alerts: 'Обзор', factory: 'Обзор', game: 'Игра', pulse: 'Игра', finance: 'Финансы', expenses: 'Финансы', money: 'Финансы',
+    fleet: 'Парк', parkings: 'Парк', models: 'Парк', inventory: 'Инвентаризация', requests: 'Заявки', bots: 'Переписки', dialogs: 'Переписки', wabot: 'WhatsApp', wa: 'WhatsApp',
+    op: '＋ Операция', ops: 'Операции', deal: 'Карточка аренды', deals: 'Карточка аренды', docs: 'Документы', journal: 'Журнал группы', analyst: 'Аналитик', verify: 'Аналитик', wsimport: 'Перенос из Автопроката',
+    crm: 'CRM', clients: 'CRM', marketing: 'Маркетинг', agent: 'Кабинет агента', investor: 'Кабинет инвестора', team: 'Персонал', learning: 'Персонал', service: 'Сервис', home: 'Мой день', logistics: 'Логистика',
+    price: 'Прайс', assistant: 'Помощник', voice: 'Помощник', settings: 'Настройки', access: 'Доступы', backup: 'Копия базы', server: 'Сервер', metrics: 'Схема', login: 'Вход', me: 'Вход'
+  };
+  /** «GET /finance/rent-recon» → «Финансы»; страницы сайта — «Сайт» */
+  function sectionOf(path) {
+    const [, address = ''] = path.split(' ');
+    if (path.includes('/api/public/')) return tr('Сайт');
+    const name = SECTIONS[address.split('/')[1]];
+    if (name) return tr(name);
+    return /^\/api\//.test(address) || !path.startsWith('GET') ? tr('Портал') : tr('Сайт');
+  }
+  const seconds = (ms) => tr('{n} с', { n: num(ms / 1000, 1) });
+
+  function renderSlow(list) {
+    if (!list) return '';
+    const rows = list.map((x) => `
+      <tr><td><b>${h.esc(sectionOf(x.path))}</b><small>${h.esc(x.path)}</small></td>
+        <td>${h.esc(num(x.n, 0))}</td><td>${h.esc(seconds(x.avgMs))}</td><td>${h.esc(seconds(x.maxMs))}<small>${h.esc(h.dateTime(x.maxAt))}</small></td></tr>`).join('');
+    return `
+      <section class="ck-panel">
+        <h3 class="ck-title">${h.esc(tr('Самые долгие запросы'))}<span>${h.esc(tr('дольше 1 секунды, за 7 дней'))}</span></h3>
+        ${rows ? `<div class="ck-slow"><table><thead><tr><th>${h.esc(tr('Раздел'))}</th><th>${h.esc(tr('Раз'))}</th><th>${h.esc(tr('В среднем'))}</th><th>${h.esc(tr('Самый долгий'))}</th></tr></thead><tbody>${rows}</tbody></table></div>` : `<p class="ck-note">${h.esc(tr('Таких запросов не было.'))}</p>`}
+        <p class="ck-note">${h.esc(tr('Сколько сервер готовил ответ. Скачивание фото и файлов, медленный интернет и ожидание ИИ сюда не входят.'))}</p>
+      </section>`;
+  }
+
   /* -------------------------------------------------------------- Всё */
 
   /**
@@ -400,6 +434,7 @@
         ${renderLamps(report, failed)}
         ${renderHost(report)}
         ${renderEngine(report)}
+        ${renderSlow(report.slow)}
         ${renderTraffic(report)}
         <p class="ck-foot">${h.esc(h.t('srv.updated', { time: h.time(report.at) }))}</p>
       </div>`;

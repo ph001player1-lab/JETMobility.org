@@ -72,7 +72,7 @@ import { startPush } from './push.js';
 import { startProblemPush } from './problemPush.js';
 import { startLeadRoute } from './leadRoute.js';
 import { startOneOffFixes } from './oneOffFixes.js';
-import { count, stopwatch, startMetrics } from './metrics.js';
+import { count, noteSlow, stopwatch, startMetrics, watchRequest } from './metrics.js';
 import { startHiddenRentFix } from './statusRepair.js';
 
 const STARTED_AT = new Date();
@@ -141,17 +141,22 @@ function metricKeyOf(method, pathname) {
   return method === 'GET' || method === 'HEAD' ? 'site.page' : null;
 }
 
+// Запросы в минуту и время ответа — для вкладки «Сервер»; портал и сайт — ещё и для «Схемы»
 const server = http.createServer((req, res) => {
-  // Запросы в минуту и время ответа — для вкладки «Сервер»; портал и сайт — ещё и для «Схемы»
-  const started = process.hrtime.bigint();
   const url = new URL(req.url, 'http://localhost');
   const { pathname } = url;
   const metricKey = metricKeyOf(req.method, pathname);
-  res.on('finish', () => {
-    const ms = Number(process.hrtime.bigint() - started) / 1e6;
-    recordRequest(ms, res.statusCode);
-    if (metricKey) count(metricKey, { ok: res.statusCode < 500, ms, error: res.statusCode >= 500 ? `HTTP ${res.statusCode} ${req.method} ${pathname.slice(0, 60)}` : null });
+  return watchRequest(req, res, () => handleRequest(req, res, url), ({ ms, wait, file, status }) => {
+    // Лампа «ОТКЛИК» — как быстро портал готовит ответ: без отдачи фото и файлов и без ожидания ИИ
+    recordRequest(file ? null : ms, status);
+    if (!metricKey) return;
+    count(metricKey, { ok: status < 500, ms: ms + wait, error: status >= 500 ? `HTTP ${status} ${req.method} ${pathname.slice(0, 60)}` : null });
+    if (status < 400) noteSlow(req.method, pathname, ms, wait);
   });
+});
+
+function handleRequest(req, res, url) {
+  const { pathname } = url;
 
   if (pathname.startsWith('/api/staff/') || pathname.startsWith('/api/public/')) {
     const handler = pathname.startsWith('/api/staff/') ? staffRoute(req.method, pathname) : publicRoute(req.method, pathname);
@@ -205,7 +210,7 @@ const server = http.createServer((req, res) => {
   }
 
   return sendJson(res, 404, { error: 'Not found' });
-});
+}
 
 server.listen(config.port, () => {
   console.log(`kokon-bot listening on port ${config.port}`);

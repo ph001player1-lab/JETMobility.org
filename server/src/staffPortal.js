@@ -130,7 +130,7 @@ import { pushKey, pushSubscribe, pushUnsubscribe, pushDevices, attention, attent
 import { noteLogin, loginTroubleRoute, loginTroubles, clearTrouble } from './loginTrouble.js';
 import { avatarsGet, avatarSave } from './avatars.js';
 import { agentCabinet, agentRequest, agentPayoutDelete, ownClientTails, agentCashHandover, agentCashDelete, agentsCash, canAcceptAgentCash, pricesForAgent } from './agent.js';
-import { investorCabinet, investorPayout, investorPayoutDelete, investorList, investorsSummary, vehicleReportRoute } from './investor.js';
+import { investorCabinet, investorBriefRoute, investorPayout, investorPayoutDelete, investorList, investorsSummary, vehicleReportRoute } from './investor.js';
 import { gReport as g } from './groupTexts.js';
 import { escapeHtml } from './format.js';
 import { getJournal, fixEvent, getTimesheet, getReconcile, getMedia, importHistory } from './journal/api.js';
@@ -2362,6 +2362,7 @@ const ROUTES = {
   'POST /api/staff/agent/cash/handover': signedIn(agentCashHandover),
   'POST /api/staff/agent/cash/delete': signedIn(agentCashDelete),
   'GET /api/staff/investor': signedIn(investorCabinet),
+  'GET /api/staff/investor/brief': signedIn(investorBriefRoute),
   'GET /api/staff/finance/investors': signedIn(investorsSummary),
   'GET /api/staff/fleet/money': signedIn(vehicleReportRoute),
   'POST /api/staff/investor/payout': signedIn(investorPayout),

@@ -1956,7 +1956,7 @@
 
     const onInput = (event) => Boolean((daily && daily.onInput(event)) || (acc && acc.onInput(event)));
 
-    return { load, tick, render, onClick, onChange, onSubmit, onInput };
+    return { load, tick, render, onClick, onChange, onSubmit, onInput, showInvestor: (id) => inv?.show(id) };
   }
 
   window.STAFF_FINANCE = { create };

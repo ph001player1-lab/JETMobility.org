@@ -302,7 +302,7 @@
       const m = fleet().photoMarks?.[v.id]?.[field];
       if (!m) return '';
       const fuel = field === 'mileage' && m.fuel ? ` · ⛽ ${esc(t(`vh.fuel.${m.fuel}`))}` : '';
-      const img = m.mediaId ? `<img data-zoom src="${esc(window.WaMedia.url(m.mediaId))}" alt="" loading="lazy">` : '';
+      const img = m.mediaId ? `<img data-zoom src="${esc(window.WaMedia.small(m.mediaId))}" data-full="${esc(window.WaMedia.url(m.mediaId))}" alt="" loading="lazy">` : '';
       return ` <span class="vh-pmark" title="${esc(t('vh.photoMarkHint'))}">${img}📷 ${esc(t('vh.photoMark', { d: dm(new Date(m.at).toLocaleDateString('sv-SE', { timeZone: 'Asia/Bangkok' })) }))}${fuel}</span>`;
     }
 

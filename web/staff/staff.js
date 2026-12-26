@@ -259,7 +259,7 @@
     fleet: null,
     requests: [],
     tab: 'overview',
-    filters: { q: '', type: 'all', status: 'all' },
+    filters: { q: '', type: 'all', status: 'all', investor: 'all' },
     // Свои даты: сколько дней (null — по умолчанию); calAll — «Вся история» (с самой ранней записи)
     calDays: null,
     calAll: false,
@@ -1608,7 +1608,7 @@
       if (!target?.tab) return;
       if (target.tab === 'price' && !isGuest()) { price.show({ q: target.q || '' }); return setTab('price', { viaGame: true }); }
       if (target.tab === 'journal') { setTab('journal', { viaGame: true }); return journal.show({ plate: target.q || '' }); }
-      state.filters = { q: target.q || '', type: 'all', status: 'all' };
+      state.filters = { q: target.q || '', type: 'all', status: 'all', investor: 'all' };
       if (target.tab === 'requests') state.reqFilter = 'new';
       return setTab(target.tab, { viaGame: true });
     },
@@ -2073,6 +2073,18 @@
 
   /* ------------------------------------------------- Вкладка «Инвестор» */
 
+  // «Вся техника · Наши · 📈 инвестор» в «Парке» и «Календаре» — владельцу и админу
+  const parkOwners = window.STAFF_INVESTOR.park({
+    api, esc,
+    isBoss: () => ['owner', 'admin'].includes(state.user?.role),
+    fleet: () => state.fleet,
+    cars: () => cars(),
+    chosen: () => state.filters.investor,
+    openInvestor: (id) => openInvestor(id),
+    openCalc: (id) => { finance.showInvestor(id); setTab('finance'); },
+    rerender: () => { if (['fleet', 'calendar'].includes(state.tab)) render(); }
+  });
+
   const investor = window.STAFF_INVESTOR.create({
     api, t, esc, money, dateTime,
     lang: () => lang,
@@ -2201,7 +2213,7 @@
       if (to === 'dialogs') { bots.show('dialogs'); return setTab('bots'); }
       if (to === 'inventory') return inventory.open();
       if (to === 'learn') { analyst.show('wait'); return setTab('analyst'); }
-      if (to === 'free') { state.filters = { q: '', type: 'all', status: 'free' }; return setTab('fleet'); }
+      if (to === 'free') { state.filters = { q: '', type: 'all', status: 'free', investor: 'all' }; return setTab('fleet'); }
       return setTab(to);
     },
     rerender: () => { if (state.tab === 'factory') $('#view').innerHTML = factory.render(); }
@@ -2785,6 +2797,7 @@
     return cars().filter((car) => {
       if (state.filters.type !== 'all' && car.type !== state.filters.type) return false;
       if (state.filters.status !== 'all' && car.status !== state.filters.status) return false;
+      if (!parkOwners.match(car)) return false;
       if (!q) return true;
       return [car.plate, car.model, car.wsModel, car.renter?.name, car.renter?.phone, ...vehicles.oldPlates(car.vehicleId)].some((v) => String(v || '').toLowerCase().includes(q))
         || String(car.plate).replace(/\D/g, '').includes(q.replace(/\D/g, '') || '\u0000');
@@ -2929,7 +2942,7 @@
       price.show({ q: q || '' });
       return setTab('price');
     }
-    state.filters = { q: q || '', type: 'all', status: 'all' };
+    state.filters = { q: q || '', type: 'all', status: 'all', investor: 'all' };
     if (tab === 'requests') state.reqFilter = 'new';
     return setTab(tab);
   }
@@ -3173,6 +3186,7 @@
         <input class="search" type="search" placeholder="${esc(t(isGuest() ? 'gs.search' : 'fleet.search'))}" value="${esc(f.q)}" data-search autocomplete="off" />
         <div class="chips">${typeChips}</div>
         ${withStatus ? `<div class="chips">${statusChips}</div>` : ''}
+        ${parkOwners.html()}
       </div>`;
   }
 
@@ -3316,7 +3330,7 @@
 
   /** Карточка техники в «Парке»: только она в списке, раскрыта */
   function openVehicle(plate, { viaGame = false } = {}) {
-    state.filters = { q: String(plate || ''), type: 'all', status: 'all' };
+    state.filters = { q: String(plate || ''), type: 'all', status: 'all', investor: 'all' };
     const car = cars().find((c) => c.plate === plate);
     if (car) state.expanded.add(car.id);
     vehicles.showCards();
@@ -4863,6 +4877,7 @@
         if (goto.dataset.gotoSec) rules.setSection(goto.dataset.gotoSec);
         return setTab(goto.dataset.goto);
       }
+      if (parkOwners.onClick(event.target)) return;
       const chip = event.target.closest('[data-filter]');
       if (chip) {
         state.filters[chip.dataset.filter] = chip.dataset.value;

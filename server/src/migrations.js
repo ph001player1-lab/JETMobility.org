@@ -1914,7 +1914,8 @@ export const MIGRATIONS = [
   { version: 83, name: 'Ещё один вход в тот же кабинет: своя почта, имя и WhatsApp', up: secondLogins },
   { version: 84, name: 'Наличные, которых бухгалтер не нашла: вопросы сотрудникам', up: cashAsks },
   { version: 85, name: 'Журнал ошибок, выученные правила чтения отчётов', up: learningTables },
-  { version: 86, name: 'Учёт счетов: Алексей USDT, рубли, баты и счёт компании', up: accountTables }
+  { version: 86, name: 'Учёт счетов: Алексей USDT, рубли, баты и счёт компании', up: accountTables },
+  { version: 87, name: 'Вкладка «Сервер»: самые долгие запросы', up: slowRequestsTable }
 ];
 
 /**
@@ -3302,6 +3303,23 @@ function accountTables(db) {
       at    TEXT NOT NULL,
       state TEXT NOT NULL DEFAULT 'asked',
       data  TEXT NOT NULL
+    );
+  `);
+}
+
+/** Запросы дольше секунды по дням: какой раздел, сколько раз и сколько ждали (metrics.js) */
+function slowRequestsTable(db) {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS metrics_slow (
+      day      TEXT NOT NULL,
+      path     TEXT NOT NULL,
+      n        INTEGER NOT NULL DEFAULT 0,
+      ms_sum   REAL NOT NULL DEFAULT 0,
+      wait_sum REAL NOT NULL DEFAULT 0,
+      ms_max   REAL NOT NULL DEFAULT 0,
+      max_at   TEXT,
+      last_at  TEXT,
+      PRIMARY KEY (day, path)
     );
   `);
 }

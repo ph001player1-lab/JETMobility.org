@@ -31,6 +31,7 @@ import { gReport as g, groupLocale } from './groupTexts.js';
 import { LIMITS } from './dashboard.js';
 import { observerStatus } from './journal/observer.js';
 import { wabotStatus } from './wabot.js';
+import { slowRequests } from './metrics.js';
 
 const SAMPLE_MS = 10 * 1000;
 const HISTORY_MINUTES = 60;
@@ -111,7 +112,7 @@ const minuteKey = (ms) => Math.floor(ms / 60000);
 function bucket(key) {
   let b = minutes.get(key);
   if (!b) {
-    b = { requests: 0, totalMs: 0, maxMs: 0, errors: 0, cpu: [], procCpu: [], memory: [], loopMs: [] };
+    b = { requests: 0, timed: 0, totalMs: 0, maxMs: 0, errors: 0, cpu: [], procCpu: [], memory: [], loopMs: [] };
     minutes.set(key, b);
     for (const k of minutes.keys()) if (k < key - HISTORY_MINUTES) minutes.delete(k);
   }
@@ -122,8 +123,8 @@ function bucket(key) {
 export function recordRequest(ms, status) {
   const b = bucket(minuteKey(Date.now()));
   b.requests++;
-  b.totalMs += ms;
-  b.maxMs = Math.max(b.maxMs, ms);
+  // Отдача файла (ms = null) — запрос, но не время ответа
+  if (ms !== null) { b.timed++; b.totalMs += ms; b.maxMs = Math.max(b.maxMs, ms); }
   if (status >= 500) b.errors++;
 }
 
@@ -263,6 +264,7 @@ function engineReport(now) {
   const recent = [1, 2, 3, 4, 5].map((i) => minutes.get(nowKey - i)).filter(Boolean);
   const requests = recent.reduce((s, b) => s + b.requests, 0);
   const totalMs = recent.reduce((s, b) => s + b.totalMs, 0);
+  const timed = recent.reduce((s, b) => s + b.timed, 0);
   const mem = process.memoryUsage();
   return {
     version,
@@ -272,7 +274,7 @@ function engineReport(now) {
     cpu: round(current.procCpu),
     memory: { rss: mem.rss, heapUsed: mem.heapUsed },
     requestsPerMinute: round(requests / 5),
-    responseMs: requests ? Math.round(totalMs / requests) : null,
+    responseMs: timed ? Math.round(totalMs / timed) : null,
     maxResponseMs: recent.length ? Math.round(Math.max(...recent.map((b) => b.maxMs))) : null,
     errors5m: recent.reduce((s, b) => s + b.errors, 0),
     loopDelayMs: round(avg(minutes.get(nowKey)?.loopMs || recent[0]?.loopMs || [])),
@@ -292,7 +294,7 @@ function history(now) {
       procCpu: round(avg(b?.procCpu || [])),
       memory: round(avg(b?.memory || [])),
       requests: b ? b.requests : 0,
-      responseMs: b?.requests ? Math.round(b.totalMs / b.requests) : null
+      responseMs: b?.timed ? Math.round(b.totalMs / b.timed) : null
     });
   }
   return rows;
@@ -355,7 +357,7 @@ function requireAdmin(staff, perm) {
 /** GET /api/staff/server */
 export function serverReport(staff, req, res) {
   requireAdmin(staff, 'server.view');
-  sendJson(res, 200, { ...collectServerReport(), settings: trafficSettings() });
+  sendJson(res, 200, { ...collectServerReport(), slow: slowRequests(), settings: trafficSettings() });
 }
 
 /** GET /api/staff/server/status — горят ли лампы (значок на вкладке «Сервер») */

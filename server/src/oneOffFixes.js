@@ -1525,6 +1525,44 @@ export async function investorStart546() {
 }
 
 /**
+ * Инвестор «Влад» и шесть его машин (решение владельца 26.12): 65 % ему, 35 % нам, считаем с 1 января 2027 —
+ * декабрь остаётся нашим. Почту и телефон впишут в «Доступах», когда пришлют: до этого войти он не сможет.
+ * Строго: машины те же, что видели, и ничьи; инвестора с таким именем ещё нет.
+ */
+export async function investorVlad590() {
+  const FLAG = 'fix:investor-vlad-590';
+  if (db.getSetting(FLAG)) return;
+  const NAME = 'Влад';
+  const SINCE = '2027-01';
+  const CARS = { 6594: /jolion/i, 5129: /jolion/i, 3961: /jolion/i, 4039: /ranger/i, 7323: /cr-?v/i, 3954: /x-?adv/i };
+  const cars = Object.keys(CARS).map((n) => listVehicles().find((v) => digits(v.plate) === n));
+  const asSeen = cars.every((v) => v && !v.investorId && CARS[digits(v.plate)].test(`${v.brand} ${v.model}`)) && !allStaff().some((s) => s.name.trim().toLowerCase() === NAME.toLowerCase());
+  if (!asSeen) {
+    db.setSetting(FLAG, `skipped ${new Date().toISOString()}: data differs`);
+    console.log('One-off: investor Vlad — skipped, data differs');
+    return;
+  }
+  let id = null;
+  db.raw.exec('BEGIN');
+  try {
+    id = saveStaff({ name: NAME, roleId: 'investor', investorPercent: '65', investorNegative: 'carry' }, FIXER.name, { isAdminEmail: () => false }).id;
+    db.raw.prepare('UPDATE access_staff SET investor_since = ? WHERE id = ?').run(SINCE, id);
+    for (const v of cars) {
+      db.raw.prepare('UPDATE fleet_vehicles SET investor_id = ?, investor_percent = NULL WHERE id = ? AND investor_id IS NULL').run(id, v.id);
+      db.raw.prepare('INSERT INTO fleet_log (at, by, plate, action, details) VALUES (?, ?, ?, ?, ?)')
+        .run(new Date().toISOString(), FIXER.name, v.plate, 'investor', JSON.stringify({ investor: `— → ${id}`, percent: '— → —' }));
+    }
+    db.setSetting(FLAG, `done ${new Date().toISOString()}: staff #${id}, from ${SINCE}`);
+    db.raw.exec('COMMIT');
+  } catch (err) {
+    db.raw.exec('ROLLBACK');
+    throw err;
+  }
+  await resetAll();
+  console.log(`One-off: investor Vlad — staff #${id}, ${cars.length} vehicles, share counted from ${SINCE}`);
+}
+
+/**
  * Вопрос об инвентаризации в рабочей группе — убрать (решение владельца 25.12: 15 машин одним сообщением — слишком много).
  * Закрываем (без напоминаний) и удаляем сообщение бота у всех. Номер компании после выкатки ещё подключается — пробуем
  * несколько раз; не вышло — ещё раз при следующем запуске, пока WhatsApp даёт удалить (двое суток)
@@ -1786,7 +1824,7 @@ export async function rent4198Zero581() {
 
 const FIXES = [fixRequest47, mergeRequests48to50, presetAvatars, markRequest83Staff, glueRepeats, fixAnalystIssued, closeTestRequest82, fixPlate9534,
   fixBooking4039Parts, fixJolionPeak, rereadMultiBlockReports, adsAgentSource, agentCommission10, markRent198Agent, mergeAgentDuplicates75,
-  fixAgentAdvance5257, markPartners434, linkAgentMarks437, reapplyBookingAnswers440, fixBooking3961Moved, restoreContacts475, fixTwoOrders479, fixOldTwoOrders483, archiveMoneyRequests484, fixSwap486, rereadReports488, forgetBotQuestions489, provenReports494, investorsFromNovember499, delivery1367Euro499, rental3961ToRequest107, reportQuestions514, aiLimit100, booking1788Note519, rent744November525, splitRent276On527, returnFiveRents528, sharedCabinet544, investorStart546, inventoryQuestion550, stockCheck554, swapBookings558, portalTagPlates568, linkMoney575, rent4198Zero581];
+  fixAgentAdvance5257, markPartners434, linkAgentMarks437, reapplyBookingAnswers440, fixBooking3961Moved, restoreContacts475, fixTwoOrders479, fixOldTwoOrders483, archiveMoneyRequests484, fixSwap486, rereadReports488, forgetBotQuestions489, provenReports494, investorsFromNovember499, delivery1367Euro499, rental3961ToRequest107, reportQuestions514, aiLimit100, booking1788Note519, rent744November525, splitRent276On527, returnFiveRents528, sharedCabinet544, investorStart546, inventoryQuestion550, stockCheck554, swapBookings558, portalTagPlates568, linkMoney575, rent4198Zero581, investorVlad590];
 export const _oneOffFixes = FIXES;
 
 export function startOneOffFixes() {

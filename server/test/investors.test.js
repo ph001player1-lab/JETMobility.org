@@ -530,3 +530,52 @@ test('Счёт с середины месяца: деньги и расходы 
   run("INSERT INTO investor_payouts (staff_id, amount, paid_on, by_email, by_name, created_at) VALUES (?, 1000, '2026-12-05', 't', 't', '2026-12-05T00:00:00.000Z')", mid.id);
   assert.equal(account(mid).debt, 5000);
 });
+
+/* ---- Начало расчётов в будущем (решение владельца 26.12: машины отметили заранее, считаем с 1 января) */
+
+let pavel = null;
+const JAN = Date.parse('2027-01-20T05:00:00.000Z');
+
+test('Начало впереди: до него машина наша — доли, долга и вычета из прибыли нет, в кабинете только машины и дата', async () => {
+  pavel = investor('Test Pavel', 65);
+  run("UPDATE access_staff SET investor_since = '2027-01', created_at = '2026-12-18T05:00:00.000Z' WHERE id = ?", pavel.id);
+  car('7020', pavel.id);
+  issue('7020', '2026-12-10T05:00:00.000Z', { rent: 10000, delivery: 1000 }, '2026-12-10', '2026-12-14');
+  note('2026-12-11T05:00:00.000Z', 'Expense: 700 THB repair #7020');
+  invalidateDeals(); invalidateStatuses();
+  const p = staffById(pavel.id);
+  assert.equal(p.createdAt, '2026-12-18T05:00:00.000Z');
+  assert.deepEqual(inv.investorBrief(p.id, NOW), { id: p.id, name: 'Test Pavel', percent: 65, start: '2027-01-01', upcoming: true, month: '2026-12', rent: 10000, expected: 0, debt: 0, advance: 0 });
+  const d = await inv.investorCabinetData({ staffId: p.id, role: 'investor', investorPercent: 65 }, new URL('http://x/'), NOW);
+  assert.deepEqual([d.upcoming, d.rows.length, d.fleet.map((x) => x.plate), d.totals.rent], [true, 0, ['7020'], 0]);
+  const shares = inv.investorShareByDay('2026-12-10', '2026-12-10', NOW);
+  assert.equal(JSON.stringify(shares instanceof Map ? [...shares.values()] : shares).includes('6500'), false);
+  // Отчёт по машине за декабрь: всё наше, инвестор — строкой с датой начала
+  const r = await inv.vehicleReport('7020', '2026-12-01', '2026-12-31', NOW);
+  assert.equal(r.investor, null);
+  assert.deepEqual(r.investorFrom, { name: 'Test Pavel', percent: 65, start: '2027-01-01' });
+  assert.equal(r.profit, 10000 + 1000 - 700);
+});
+
+test('Расчёты начались: декабрь остаётся нашим, январь — по доле', async () => {
+  issue('7020', '2027-01-05T05:00:00.000Z', { rent: 20000 }, '2027-01-05', '2027-01-09');
+  note('2027-01-06T05:00:00.000Z', 'Expense: 1000 THB repair #7020');
+  invalidateDeals(); invalidateStatuses();
+  const b = inv.investorBrief(pavel.id, JAN);
+  assert.deepEqual([b.upcoming, b.month, b.rent, b.expected, b.debt], [false, '2027-01', 20000, 12000, 0]);
+  const d = await inv.investorCabinetData({ staffId: pavel.id, role: 'investor', investorPercent: 65 }, new URL('http://x/'), JAN);
+  assert.deepEqual([d.upcoming, d.totals.rent, d.totals.share, d.totals.costs], [false, 20000, 13000, 1000]);
+  assert.ok(!d.months.some((m) => m.month < '2027-01' && m.amount), 'декабрьской аренды в кабинете нет');
+  const both = await inv.vehicleReport('7020', '2026-12-01', '2027-01-31', JAN);
+  assert.equal(both.profit, 10000 + 1000 - 700 + 7000, 'декабрь целиком наш, из января — 35 %');
+  // У инвесторов, которых завели после начала, отчёт прежний
+  assert.equal((await inv.vehicleReport('7001', '2026-11-01', '2026-11-30', NOW)).investorFrom ?? null, null);
+});
+
+test('Строка инвестора в «Парке» — только владельцу и админу', () => {
+  const res = { writeHead(s) { this.status = s; }, setHeader() {}, end(b) { this.body = b; } };
+  for (const role of ['manager', 'finance', 'investor', 'agent', 'guest', 'service', 'courier']) assert.throws(() => inv.investorBriefRoute({ role }, {}, res, new URL(`http://x/?id=${pavel.id}`)), { status: 403 }, role);
+  inv.investorBriefRoute(OWNER, {}, res, new URL(`http://x/?id=${pavel.id}`));
+  assert.equal(JSON.parse(res.body).name, 'Test Pavel');
+  assert.throws(() => inv.investorBriefRoute(OWNER, {}, res, new URL('http://x/?id=9999')), { status: 404 });
+});

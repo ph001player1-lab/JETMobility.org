@@ -30,9 +30,11 @@
  *   metrics_minute — по минутам, хранится 2 часа  («за час»)
  *   metrics_hour   — по часам, хранится 35 дней   («за день», «за неделю»)
  *   metrics_error  — последняя ошибка станции (без телефонов, почты и ключей)
+ *   metrics_slow   — запросы дольше 1 секунды: раздел, сколько раз, самое долгое время; хранится 14 дней
  * ============================================================================
  */
 
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { performance } from 'node:perf_hooks';
 import * as db from './db.js';
 import { HttpError, sendJson } from './http.js';
@@ -43,6 +45,15 @@ const KEEP_MINUTES = 120;
 const KEEP_HOURS = 35 * 24;
 const KEY = /^[a-z][a-z0-9_.-]{0,39}$/;
 export const RANGES = { hour: 60, day: 24 * 60, week: 7 * 24 * 60 };
+
+// Запрос дольше — в список «Самые долгие запросы» (вкладка «Сервер»)
+export const SLOW_MS = 1000;
+const KEEP_SLOW_DAYS = 14;
+const SLOW_REPORT_DAYS = 7;
+
+// Сколько внутри запроса ждали ИИ и распознавание речи: это не скорость портала
+const scope = new AsyncLocalStorage();
+const WAITS = /^(ai\.|stt$)/;
 
 // `${key}|${minute}` → сумма за минуту, ещё не записанная в базу
 const live = new Map();
@@ -79,6 +90,7 @@ function errorText(error) {
  */
 export function count(key, { ok = true, ms = null, error = null, at = Date.now() } = {}) {
   if (!KEY.test(key)) return;
+  if (typeof ms === 'number' && WAITS.test(key)) { const request = scope.getStore(); if (request) request.wait += ms; }
   const minute = Math.floor(at / 60000);
   const id = `${key}|${minute}`;
   let b = live.get(id);
@@ -117,6 +129,64 @@ export function stopwatch(key) {
   return (ok = true, error = null) => count(key, { ok, ms: performance.now() - started, error });
 }
 
+/* ------------------------------------------------------- Время ответа */
+
+const FILE = /^(image|video|audio|font)\/|^application\/(?!json|xml|xhtml)/i;
+
+/**
+ * Следить за одним запросом. run — его обработка; finish({ ms, wait, file, status }) — когда ответ ушёл:
+ *   ms   — сколько сервер готовил ответ: от полученного запроса до начала ответа. Медленный интернет сотрудника
+ *          (долго отправляет фото, долго скачивает) сюда не входит; ожидание ИИ — отдельно, в wait;
+ *   file — отдали файл (фото, видео, PDF), а не данные.
+ */
+export function watchRequest(req, res, run, finish) {
+  const started = performance.now();
+  const request = { wait: 0 };
+  let received = null;
+  let ready = null;
+  let type = '';
+  req.once('end', () => { received = performance.now(); });
+  const writeHead = res.writeHead;
+  res.writeHead = function (...args) {
+    ready ??= performance.now();
+    const headers = args.find((x) => x && typeof x === 'object' && !Array.isArray(x)) || {};
+    type = String(headers['Content-Type'] || headers['content-type'] || res.getHeader('content-type') || '');
+    return writeHead.apply(this, args);
+  };
+  res.on('finish', () => {
+    const end = ready ?? performance.now();
+    const all = end - (received !== null && received <= end ? received : started);
+    const wait = Math.min(request.wait, all);
+    finish({ ms: all - wait, wait, file: FILE.test(type), status: res.statusCode });
+  });
+  return scope.run(request, run);
+}
+
+// `${day}|${path}` → запросы дольше SLOW_MS, ещё не записанные в базу
+const slow = new Map();
+const dayKey = (at) => new Date(at + 7 * 3600000).toISOString().slice(0, 10);
+
+/** Запомнить долгий запрос. Адрес — без параметров: в них бывают номера и телефоны */
+export function noteSlow(method, pathname, ms, wait = 0, at = Date.now()) {
+  if (!(ms >= SLOW_MS)) return;
+  const path = `${method} ${pathname.replace(/^\/api\/staff/, '')}`.replace(/\d{5,}/g, '…').slice(0, 80);
+  const id = `${dayKey(at)}|${path}`;
+  const iso = new Date(at).toISOString();
+  const x = slow.get(id) || slow.set(id, { day: dayKey(at), path, n: 0, sum: 0, wait: 0, max: 0, maxAt: iso, lastAt: iso }).get(id);
+  x.n++;
+  x.sum += ms;
+  x.wait += wait;
+  x.lastAt = iso;
+  if (ms > x.max) { x.max = ms; x.maxAt = iso; }
+}
+
+/** Самые долгие запросы за 7 дней: сначала те, что отняли больше всего времени */
+export function slowRequests(now = Date.now(), limit = 12) {
+  flush(now);
+  return prepared().slowList.all(dayKey(now - (SLOW_REPORT_DAYS - 1) * 86400000), limit)
+    .map((r) => ({ path: r.path, n: r.n, avgMs: Math.round(r.sum / r.n), maxMs: Math.round(r.max), waitMs: Math.round(r.wait / r.n), maxAt: r.max_at, lastAt: r.last_at }));
+}
+
 /* ------------------------------------------------------------ База */
 
 let stmts = null;
@@ -131,6 +201,13 @@ function prepared() {
     hour: upsert('metrics_hour', 'hour'),
     error: db.raw.prepare(`INSERT INTO metrics_error (key, at, message) VALUES (?, ?, ?)
       ON CONFLICT (key) DO UPDATE SET at = excluded.at, message = excluded.message WHERE excluded.at >= metrics_error.at`),
+    slow: db.raw.prepare(`INSERT INTO metrics_slow (day, path, n, ms_sum, wait_sum, ms_max, max_at, last_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT (day, path) DO UPDATE SET n = n + excluded.n, ms_sum = ms_sum + excluded.ms_sum, wait_sum = wait_sum + excluded.wait_sum,
+        max_at = CASE WHEN excluded.ms_max > ms_max THEN excluded.max_at ELSE max_at END, ms_max = MAX(ms_max, excluded.ms_max), last_at = excluded.last_at`),
+    pruneSlow: db.raw.prepare('DELETE FROM metrics_slow WHERE day < ?'),
+    // max_at берётся из строки с самым долгим временем (так SQLite считает MAX)
+    slowList: db.raw.prepare(`SELECT path, SUM(n) AS n, SUM(ms_sum) AS sum, SUM(wait_sum) AS wait, MAX(ms_max) AS max, max_at, MAX(last_at) AS last_at
+      FROM metrics_slow WHERE day >= ? GROUP BY path ORDER BY sum DESC LIMIT ?`),
     pruneMinutes: db.raw.prepare('DELETE FROM metrics_minute WHERE minute < ?'),
     pruneHours: db.raw.prepare('DELETE FROM metrics_hour WHERE hour < ?'),
     sumMinutes: db.raw.prepare(`SELECT key, SUM(calls) calls, SUM(errors) errors, SUM(ms_sum) ms_sum, SUM(ms_n) ms_n, MAX(ms_max) ms_max
@@ -144,8 +221,10 @@ function prepared() {
 
 /** Записать накопленное в базу (раз в 30 секунд и при остановке) */
 export function flush(now = Date.now()) {
-  if (!live.size && !pendingErrors.size) return;
+  if (!live.size && !pendingErrors.size && !slow.size) return;
   const s = prepared();
+  const slowRows = [...slow.values()];
+  slow.clear();
   const buckets = [...live.values()];
   const errors = [...pendingErrors];
   live.clear();
@@ -160,6 +239,8 @@ export function flush(now = Date.now()) {
       s.hour.run(b.key, Math.floor(b.minute / 60), ...row);
     }
     for (const [key, e] of errors) s.error.run(key, e.at, e.message);
+    for (const x of slowRows) s.slow.run(x.day, x.path, x.n, x.sum, x.wait, x.max, x.maxAt, x.lastAt);
+    if (slowRows.length) s.pruneSlow.run(dayKey(now - KEEP_SLOW_DAYS * 86400000));
     s.pruneMinutes.run(nowMinute - KEEP_MINUTES);
     s.pruneHours.run(Math.floor(nowMinute / 60) - KEEP_HOURS);
     db.raw.exec('COMMIT');

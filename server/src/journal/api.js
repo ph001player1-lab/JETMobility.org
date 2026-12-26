@@ -6,7 +6,7 @@
  *   POST /api/staff/journal/fix        { id, kind, plate, plateFrom, plateTo, status }
  *   GET  /api/staff/journal/timesheet?month=2026-11 — табель (Admin)
  *   GET  /api/staff/journal/reconcile
- *   GET  /api/staff/journal/media?id=  — фото (Admin, Editor)
+ *   GET  /api/staff/journal/media?id=&s=1  — фото (Admin, Editor); s=1 — маленькая копия
  *   POST /api/staff/journal/import     { text } — история из «Экспорта чата» (Admin)
  * Без права journal.private (Viewer) — без фото, контактов клиентов и исходного текста.
  * ============================================================================
@@ -21,6 +21,7 @@ import * as journal from './journal.js';
 import { reconcile } from './reconcile.js';
 import { observerStatus } from './observer.js';
 import { blacklisted } from '../crm.js';
+import { smallPhoto } from '../smallPhoto.js';
 
 const FEED_KINDS = [...journal.OPERATION_KINDS, ...journal.SHIFT_KINDS, 'question', 'note', 'media'];
 const MAX_IMPORT_BYTES = 30 * 1024 * 1024;
@@ -98,6 +99,11 @@ export async function getMedia(staff, req, res, url) {
   need(staff, 'journal.private');
   const file = journal.mediaFile(url.searchParams.get('id'));
   if (!file) throw new HttpError(404, 'not_found');
+  // s=1 — маленькая копия для плиток
+  if (url.searchParams.get('s') === '1' && String(file.mime || 'image/jpeg').startsWith('image/')) {
+    const small = await smallPhoto(file.path);
+    if (small !== file.path) Object.assign(file, { path: small, mime: 'image/jpeg' });
+  }
   const size = fs.statSync(file.path).size;
   // Только в браузере сотрудника, не в общих кэшах
   const head = { 'Content-Type': file.mime || 'image/jpeg', 'Cache-Control': 'private, max-age=86400', 'Accept-Ranges': 'bytes' };

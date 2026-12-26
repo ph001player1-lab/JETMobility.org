@@ -24,6 +24,7 @@ import * as db from '../db.js';
 import { parseMessage as parseRaw, parseAmended as parseAmendedRaw, contactIn, fillParts } from './parse.js';
 import { canonParsed, canonKey } from '../plateAlias.js';
 import { parseExport } from './exportImport.js';
+import { smallPath } from '../smallPhoto.js';
 
 // Разбор отчёта: сменённый госномер (plateAlias.js) сразу ведёт к нынешнему номеру машины
 const parseMessage = (text, ref) => canonParsed(parseRaw(text, ref));
@@ -514,7 +515,8 @@ export function applyMediaRetention(now = Date.now()) {
     .all(new Date(now).toISOString());
   const remove = db.raw.prepare('DELETE FROM wa_media WHERE id = ?');
   for (const row of expired) {
-    try { fs.rmSync(path.join(mediaDir, row.file), { force: true }); } catch { /* уже нет */ }
+    // Вместе с маленькой копией
+    for (const file of [row.file, smallPath(row.file)]) try { fs.rmSync(path.join(mediaDir, file), { force: true }); } catch { /* уже нет */ }
     remove.run(row.id);
   }
   return expired.length;

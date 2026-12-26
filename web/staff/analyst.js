@@ -1175,7 +1175,7 @@
       }
       // Фото рабочей группы, с которого прочитано, — сразу в вопросе (открывается крупно)
       if (h.kind === 'field' && x.photo?.mediaId && window.WaMedia) {
-        sums = `<p class="an-qphoto" data-zoom-group><img data-zoom src="${esc(window.WaMedia.url(x.photo.mediaId))}" alt="" loading="lazy"></p>${sums}`;
+        sums = `<p class="an-qphoto" data-zoom-group><img data-zoom src="${esc(window.WaMedia.small(x.photo.mediaId))}" data-full="${esc(window.WaMedia.url(x.photo.mediaId))}" alt="" loading="lazy"></p>${sums}`;
       }
       if (h.kind === 'fleet') {
         const nm = plateCar(x);

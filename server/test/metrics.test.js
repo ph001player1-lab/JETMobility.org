@@ -86,3 +86,59 @@ test('cleanError убирает почту, телефоны и ключи', () 
   assert.ok(!s.includes('abcdefghijk'));
   assert.ok(!s.includes('999'));
 });
+
+/* ---- Время ответа и самые долгие запросы (решение владельца 26.12) */
+
+const http = await import('node:http');
+const wait = (ms) => new Promise((ok) => setTimeout(ok, ms));
+/** Настоящий сервер на один запрос: что увидел watchRequest */
+async function watched(handler, { body = null, slowBody = 0 } = {}) {
+  let seen;
+  const finished = new Promise((ok) => { seen = ok; });
+  const server = http.createServer((req, res) => m.watchRequest(req, res, () => handler(req, res), seen));
+  await new Promise((ok) => server.listen(0, '127.0.0.1', ok));
+  await new Promise((ok, fail) => {
+    const req = http.request({ port: server.address().port, host: '127.0.0.1', method: body ? 'POST' : 'GET', headers: { Connection: 'close' } }, (res) => { res.resume(); res.on('end', ok); });
+    req.on('error', fail);
+    if (body) req.write(body);
+    setTimeout(() => req.end(), slowBody);
+  });
+  server.close();
+  return finished;
+}
+
+test('Время ответа — только работа сервера: долгая отдача, долгая отправка фото и ожидание ИИ не входят', async () => {
+  const work = await watched(async (req, res) => { await wait(60); res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' }); res.end('{}'); });
+  assert.ok(work.ms >= 50 && work.ms < 1000, String(work.ms));
+  assert.deepEqual([work.file, work.status], [false, 200]);
+  // Ответ начали сразу, а отдавали долго (медленный интернет сотрудника)
+  const sending = await watched(async (req, res) => { res.writeHead(200, { 'Content-Type': 'image/jpeg' }); res.write('x'); await wait(250); res.end('y'); });
+  assert.ok(sending.ms < 200, String(sending.ms));
+  assert.equal(sending.file, true);
+  // Сотрудник долго отправлял фото
+  const upload = await watched(async (req, res) => { for await (const c of req) void c; res.writeHead(200, { 'Content-Type': 'application/json' }); res.end('{}'); }, { body: 'photo', slowBody: 250 });
+  assert.ok(upload.ms < 200, String(upload.ms));
+  // Ждали ИИ
+  const ai = await watched(async (req, res) => { await m.timed('ai.portal', () => wait(250)); res.writeHead(200, { 'Content-Type': 'application/json' }); res.end('{}'); });
+  assert.ok(ai.ms < 200 && ai.wait >= 200, JSON.stringify(ai));
+  // Обычное ожидание (Автопрокат, база) — время портала
+  const ws = await watched(async (req, res) => { await m.timed('ws', () => wait(80)); res.writeHead(200, { 'Content-Type': 'text/html' }); res.end('ok'); });
+  assert.ok(ws.ms >= 70 && ws.wait === 0 && ws.file === false, JSON.stringify(ws));
+});
+
+test('Самые долгие запросы: быстрые не пишем, адрес без параметров и длинных номеров, 7 дней в списке, 14 — в базе', () => {
+  m._resetLive();
+  m.noteSlow('GET', '/api/staff/game/state', 400, 0, T);
+  m.noteSlow('GET', '/api/staff/game/state', 3000, 0, T - 5 * MIN);
+  m.noteSlow('GET', '/api/staff/game/state', 1000, 500, T);
+  m.noteSlow('POST', '/api/staff/crm/66812345678', 1500, 0, T);
+  m.noteSlow('GET', '/api/staff/old', 9000, 0, T - 8 * 86400000);
+  m.noteSlow('GET', '/api/staff/older', 9000, 0, T - 20 * 86400000);
+  let list = m.slowRequests(T);
+  assert.deepEqual(list.map((x) => [x.path, x.n, x.avgMs, x.maxMs, x.waitMs]), [['GET /game/state', 2, 2000, 3000, 250], ['POST /crm/…', 1, 1500, 1500, 0]]);
+  assert.equal(list[0].maxAt, new Date(T - 5 * MIN).toISOString());
+  // Записано в базу — новые досчитываются
+  m.noteSlow('GET', '/api/staff/game/state', 5000, 0, T + MIN);
+  list = m.slowRequests(T + MIN);
+  assert.deepEqual([list[0].n, list[0].avgMs, list[0].maxMs, list[0].maxAt], [3, 3000, 5000, new Date(T + MIN).toISOString()]);
+});

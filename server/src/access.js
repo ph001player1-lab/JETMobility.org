@@ -599,6 +599,8 @@ const publicStaff = (row) => ({
   // Инвестор: доля, % от аренды машины (null — не инвестор)
   investorPercent: row.investor_percent ?? null, investorSince: row.investor_since || null,
   investorNegative: row.investor_negative === 'zero' ? 'zero' : 'carry',
+  // Когда завели: инвестор, заведённый до начала расчётов, — до этого дня его машины были нашими (investor.js)
+  createdAt: row.created_at || null,
   // «Игра» открыта (админу — всегда, галочка у него не действует)
   game: row.game !== 0,
   // Внешность персонажа в «Игре» (avatars.js); null — подбирает игра

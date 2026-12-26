@@ -793,6 +793,12 @@ button.problem:hover { background: var(--surface-2); }
   .brow { grid-template-columns: minmax(0, 1fr) auto 42px; }
   .brow__bar { grid-column: 1 / -1; grid-row: 2; }
 }
+.ck-slow { overflow-x: auto; }
+.ck-slow table { width: 100%; border-collapse: collapse; font-size: 13px; font-variant-numeric: tabular-nums; }
+.ck-slow th { padding: 0 8px 6px; font-size: 12px; font-weight: 600; text-align: right; color: var(--ck-dim); }
+.ck-slow td { padding: 7px 8px; border-top: 1px solid var(--ck-line); text-align: right; vertical-align: top; white-space: nowrap; }
+.ck-slow th:first-child, .ck-slow td:first-child { padding-left: 0; text-align: left; white-space: normal; overflow-wrap: anywhere; }
+.ck-slow small { display: block; font-size: 11px; color: var(--ck-dim); }
 .ck-note { margin: 10px 0 0; font-size: 12px; color: var(--ck-dim); }
 .ck-note--warn { color: var(--ck-amber); font-size: 14px; }
 .ck-foot { margin: 0; font-size: 12px; color: var(--ck-dim); text-align: right; }
@@ -2011,7 +2017,7 @@ button.fin-cl__v:disabled { cursor: default; }
 .iv-list, .iv-cars { display: grid; gap: 12px; min-width: 0; }
 @media (min-width: 900px) { .iv-list, .inv .iv-cars { grid-template-columns: repeat(auto-fit, minmax(360px, 1fr)); align-items: start; } }
 .iv-card--open { grid-column: 1 / -1; }
-.iv-card { padding: 14px 16px; display: grid; gap: 8px; min-width: 0; }
+.iv-card { scroll-margin-top: 120px; padding: 14px 16px; display: grid; gap: 8px; min-width: 0; }
 .iv-card h3, .iv-card h4 { margin: 0; font-size: 16px; overflow-wrap: anywhere; }
 .iv-card h3 { font-size: 17px; }
 .iv-card hr { width: 100%; margin: 2px 0; border: 0; border-top: 1px solid var(--line); }
@@ -2105,6 +2111,14 @@ button.iv-bar:hover { filter: brightness(.94); }
   /* «Финансы» на телефоне: машина — без рамки внутри карточки инвестора, чтобы таблице хватило места */
   .iv-card .iv-car { padding: 12px 0 0; border: 0; border-top: 1px solid var(--line); border-radius: 0; }
 }
+/* «Парк» и «Календарь»: чьи машины показывать и строка выбранного инвестора */
+.chips.iv-owners { flex-wrap: wrap; overflow: visible; }
+.iv-park { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; padding: 10px 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); }
+.iv-park p { margin: 0; flex: 1 1 260px; min-width: 0; font-size: 14px; line-height: 1.45; }
+.iv-park__go { display: flex; flex-wrap: wrap; gap: 6px; }
+.iv-soon ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; font-size: 14px; }
+.iv-soon li { display: flex; justify-content: space-between; align-items: baseline; gap: 14px; }
+.iv-soon li b { white-space: nowrap; font-weight: 600; }
 .sheet.iv-sheet { width: min(640px, calc(100% - 16px)); }
 .iv-sheet .sheet__body { max-height: calc(100dvh - 16px); overflow-y: auto; overscroll-behavior: contain; }
 .iv-sheet .sheet__head p { margin: 0; }
