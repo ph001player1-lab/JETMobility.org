@@ -185,6 +185,12 @@ export function setPostError(id, channel, message) {
   db.prepare(`UPDATE requests SET ${column} = ? WHERE id = ?`).run(message ? String(message).slice(0, 300) : null, Number(id));
 }
 
+/** Новые заявки с sinceIso, карточка которых не дошла до группы WhatsApp: [{ id, wa_post_error }] */
+export function requestsWithoutWaCard(sinceIso) {
+  return db.prepare(`SELECT id, wa_post_error FROM requests WHERE status = 'new' AND archived_at IS NULL AND merged_into IS NULL
+    AND wa_group_message_id IS NULL AND wa_post_error IS NOT NULL AND created_at >= ? ORDER BY id`).all(String(sinceIso));
+}
+
 /** Открытая заявка клиента WhatsApp: новая или взятая после sinceIso (последняя) */
 export function openRequestForClient(chatId, phone, sinceIso, { skipTest = false } = {}) {
   // skipTest — без заявок из теста сотрудника («🧪 Тест», staffSender.js)

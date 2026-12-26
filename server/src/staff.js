@@ -22,7 +22,7 @@ import { tg, sendMessage, sendPhoto, inlineKeyboard, answerCallback, displayName
 import { sendMorningSummary } from './morning.js';
 import { g } from './groupTexts.js';
 import { withSender, isTestRequest } from './staffSender.js';
-import { postRequestToWaGroup, noteTakenInWaGroup, noteInWaGroup, wabotSend, wabotSettings, waGroupChosen, markStatusKnown, wordOf } from './wabot.js';
+import { postRequestToWaGroup, noteTakenInWaGroup, noteInWaGroup, wabotSend, wabotSettings, waGroupChosen, linkReady, noteCardWaits, markStatusKnown, wordOf } from './wabot.js';
 import { staffNameByTelegram } from './staffUsers.js';
 import { logOut, firstName, setChatBlocked, chatByAddress, quietOf } from './botChats.js';
 import { isStale } from './autoSend.js';
@@ -78,11 +78,13 @@ export async function publishRequest(input) {
     return true;
   }
   // Каждый канал отдельно: не дошла — запоминаем причину (видно в «Обзоре»)
+  // Сервер только что запустился — секунду-другую ждём отметки бота. Не на связи — карточка уйдёт, как подключится
   let inWhatsApp = false;
+  await linkReady(5000);
   if (waGroupChosen()) {
     try {
       inWhatsApp = await postRequestToWaGroup(request);
-      if (!inWhatsApp) db.setPostError(request.id, 'wa', 'WhatsApp-бот не на связи');
+      if (!inWhatsApp) noteCardWaits(request.id);
     } catch (err) {
       console.error(`Request #${request.id}: WhatsApp group post failed:`, err.message);
       db.setPostError(request.id, 'wa', err.code || err.message);

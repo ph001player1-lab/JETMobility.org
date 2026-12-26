@@ -1218,6 +1218,11 @@ async function handOver(chat, lang, reply, note, keep = null, { priority = 'ques
   const full = noteWithQuestions(note, chat.key);
   if (chat.onManager) return chat.onManager(lang, { reply, note: full, priority, sender });
   await chat.ui.send(reply ? withHours(chat.key, lang, reply) : tWork(chat.key, lang, 'manager_soon'));
+  await questionForManager(chat, full, { lang, priority, sender });
+}
+
+/** Вопрос клиента — менеджеру: комментарием в открытую заявку или новым вопросом в рабочую группу. Клиенту не пишет */
+export async function questionForManager(chat, full, { lang = db.getChatLanguage(chat.key) || 'en', priority = 'question', sender = null } = {}) {
   // Открытая заявка клиента есть — вопрос комментарием в неё (новой карточки нет)
   const open = await questionToOpen(whoOfChat(chat), full).catch((err) => { console.error(`Question of ${chat.key} not added to the open request:`, err.message); return null; });
   if (open) {

@@ -54,6 +54,7 @@ const q = {
   touch: db.raw.prepare(`UPDATE bot_chats SET last_at = :at, last_who = :who, last_text = :text,
     last_client_at = CASE WHEN :who = 'client' THEN :at ELSE last_client_at END,
     last_human_at = CASE WHEN :who = 'manager' THEN :at ELSE last_human_at END WHERE chat_key = :key`),
+  clientSaid: db.raw.prepare("SELECT id FROM bot_messages WHERE chat_key = ? AND ext_id = ? AND who = 'client'"),
   add: db.raw.prepare('INSERT INTO bot_messages (chat_key, at, who, by_email, by_name, text, media, ext_id, media_ref, ext_to, media_name, auto) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'),
   forDelete: db.raw.prepare('SELECT id, chat_key, at, who, by_email, by_name, ext_id, ext_to, deleted_at FROM bot_messages WHERE id = ?'),
   markDeleted: db.raw.prepare('UPDATE bot_messages SET deleted_at = ?, deleted_by = ? WHERE id = ? AND deleted_at IS NULL'),
@@ -177,9 +178,11 @@ export function quietOf(c, now = Date.now()) {
   return at ? { why: 'undelivered', at } : null;
 }
 
-/** Сообщение клиента (WhatsApp или Telegram) */
+/** Сообщение клиента (WhatsApp или Telegram). То же сообщение после перезапуска (inbox.js) второй раз не пишем */
 export function logClientIn({ channel, key, address, name = '', phone = null, text = '', media = null, extId = null }) {
   try {
+    const known = extId ? q.clientSaid.get(key, String(extId)) : null;
+    if (known) return known.id;
     q.upsert.run({ key, channel, address: String(address), name: clean(name, 80), phone: phone ? clean(phone, 30) : null, at: nowIso() });
     if (channel === 'telegram') setChatBlocked(address, false);
     noteStop(key, text);

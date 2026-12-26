@@ -158,8 +158,12 @@ export function inlineKeyboard(rows) {
   return { inline_keyboard: rows };
 }
 
+/** Нажатие кнопки: Telegram ждёт ответа около минуты. Опоздали (сервер перезапускался) — не ошибка: главное — сам ответ в чате */
 export function answerCallback(query, text) {
-  return tg('answerCallbackQuery', { callback_query_id: query.id, ...(text ? { text } : {}) });
+  return tg('answerCallbackQuery', { callback_query_id: query.id, ...(text ? { text } : {}) }).catch((err) => {
+    if (/query is too old|query ID is invalid/i.test(err.message)) return null;
+    throw err;
+  });
 }
 
 /** Имя пользователя Telegram для показа сотрудникам: «Николай Б.» или @username */

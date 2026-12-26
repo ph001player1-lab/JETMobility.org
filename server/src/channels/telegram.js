@@ -7,35 +7,41 @@ import * as db from '../db.js';
 import { escapeHtml } from '../format.js';
 import { tg, sendMessage, sendPhoto, inlineKeyboard, answerCallback, downloadFile } from '../telegram/api.js';
 import { sttConfigured, transcribe } from '../stt.js';
-import { handleClientText, handleClientChoice, isCommandText, mediaForManager, staffMessage, staffTestCommand } from '../client.js';
+import { handleClientText, handleClientChoice, isCommandText, mediaForManager, questionForManager, staffMessage, staffTestCommand } from '../client.js';
 import { senderOf, clientTestOf, isTestStart, isTestStop } from '../staffSender.js';
 import { collectBurst, flushBurst } from '../burst.js';
 import { inChatOrder } from '../chatQueue.js';
+import { beginIncoming, postponeIncoming, workOn } from '../inbox.js';
 import { logClientIn, logOut, heldBy, noteTranscript, attachImageLater } from '../botChats.js';
 import { clientWaits } from '../leadRoute.js';
 import { accountsTelegram } from '../accounts.js';
 import { guardIntake, guardStops } from '../botGuard.js';
+import { noReplyNeeded } from '../thanksText.js';
 import { gReport as g } from '../groupTexts.js';
 
-function telegramUi(chatId, query = null) {
-  // Всё, что бот пишет клиенту, — и в журнал переписки (вкладка «Боты»)
+function telegramUi(chatId, query = null, inId = null) {
+  // Всё, что бот пишет клиенту, — и в журнал переписки (вкладка «Боты»), когда сообщение ушло:
+  // по журналу видно, ответил ли бот (inbox.js после перезапуска не отвечает второй раз)
   const log = (text, extra = '', media = null, image = null) => logOut({ key: `tg:${chatId}`, text: [text, extra].filter(Boolean).join('\n'), media, image });
   return {
     b: (text) => `<b>${escapeHtml(text)}</b>`,
     esc: escapeHtml,
-    send: (text, { removeKeyboard = false } = {}) => {
+    send: async (text, { removeKeyboard = false } = {}) => {
+      const sent = await sendMessage(chatId, text, removeKeyboard ? { reply_markup: { remove_keyboard: true } } : {});
       log(text);
-      return sendMessage(chatId, text, removeKeyboard ? { reply_markup: { remove_keyboard: true } } : {});
+      return sent;
     },
     // Просьба о номере: кнопка Telegram «поделиться номером» (номер в одно нажатие) и «Пропустить» —
     // обычная клавиатура внизу; убирается следующим сообщением бота (send с removeKeyboard)
-    askContact: (text, { share, skip }) => {
+    askContact: async (text, { share, skip }) => {
+      const sent = await sendMessage(chatId, text, { reply_markup: { keyboard: [[{ text: share, request_contact: true }], [{ text: skip }]], resize_keyboard: true, one_time_keyboard: true } });
       log(text, `▫️ ${share}\n▫️ ${skip}`);
-      return sendMessage(chatId, text, { reply_markup: { keyboard: [[{ text: share, request_contact: true }], [{ text: skip }]], resize_keyboard: true, one_time_keyboard: true } });
+      return sent;
     },
-    choices: (text, options) => {
+    choices: async (text, options) => {
+      const sent = await sendMessage(chatId, text, { reply_markup: inlineKeyboard(options.map((o) => [{ text: o.title, callback_data: o.id }])) });
       log(text, options.map((o) => `▫️ ${o.title}`).join('\n'));
-      return sendMessage(chatId, text, { reply_markup: inlineKeyboard(options.map((o) => [{ text: o.title, callback_data: o.id }])) });
+      return sent;
     },
     // Фото техники; button {id, title} — кнопка под фото («Хочу этот»)
     photos: true,
@@ -50,8 +56,9 @@ function telegramUi(chatId, query = null) {
           console.error(`Telegram bot: photo to ${chatId} not sent:`, err.message);
         }
       }
+      const sent = await sendMessage(chatId, caption, markup);
       log(caption, button ? `▫️ ${button.title}` : '');
-      return sendMessage(chatId, caption, markup);
+      return sent;
     },
     ack: (text) => (query ? answerCallback(query, text) : Promise.resolve()),
     // Подпись или текст сообщения, на кнопке которого нажали (модель под фото — первая строка)
@@ -63,15 +70,23 @@ function telegramUi(chatId, query = null) {
           chat_id: chatId,
           message_id: query.message.message_id,
           reply_markup: { inline_keyboard: [] }
+        }).catch((err) => {
+          // Кнопки уже убраны (нажатие обрабатываем ещё раз после перезапуска) — не ошибка
+          if (!/message is not modified/i.test(err.message)) throw err;
         });
       }
-      if (note) { log(note); await sendMessage(chatId, note); }
+      if (note) {
+        await sendMessage(chatId, note);
+        log(note);
+        // «Вы выбрали…» — ещё не ответ: сам ответ бот пишет следом
+        beginIncoming(inId);
+      }
     },
     restartHint: () => '/start'
   };
 }
 
-function telegramChat(chatId, from, query = null) {
+function telegramChat(chatId, from, query = null, inId = null) {
   return {
     channel: 'telegram',
     key: `tg:${chatId}`,
@@ -80,7 +95,7 @@ function telegramChat(chatId, from, query = null) {
     // Ник (@…) — в заявку: телефон в Telegram не спрашиваем
     username: from?.username || null,
     phone: null,
-    ui: telegramUi(chatId, query)
+    ui: telegramUi(chatId, query, inId)
   };
 }
 
@@ -116,7 +131,7 @@ function refreshNick(chat) {
   try { db.refreshRequestUsername(chat.id, chat.username); } catch (err) { console.error(`Telegram: nick of ${chat.key} not saved:`, err.message); }
 }
 
-export async function handleTelegramPrivateMessage(msg) {
+export async function handleTelegramPrivateMessage(msg, inId = null) {
   // Владелец или админ просит отчёт лично: /report — за день, /report week — прошлая неделя
   // Привязка Telegram для отчётов: ссылка из портала t.me/<бот>?start=rep_<код>
   const repLink = /^\/start\s+rep_([\w-]{6,40})\s*$/.exec(String(msg.text || '').trim());
@@ -159,19 +174,20 @@ export async function handleTelegramPrivateMessage(msg) {
     clientWaits(chat.key, { text: msg.text || msg.caption || spoken || '', media });
     return undefined;
   }
-  // Сотрудник (курьер, механик…) пишет боту — коротко, без продаж и без охранника (staffSender.js)
+  // Сотрудник (курьер, механик…) пишет боту — коротко, без продаж и без охранника (staffSender.js).
+  // Мы уже в очереди этого чата (index.js): отвечаем сразу, ещё раз в неё не встаём — иначе ждали бы сами себя
   let staff = null;
   try { staff = senderOf({ channel: 'telegram', chatId: msg.chat.id, telegramId: msg.from?.id }); } catch (err) { console.error(`Telegram: staff check of ${chat.key} failed:`, err.message); }
   // «тест» — 2 часа бот говорит с сотрудником как с клиентом (меню, даты, модели), «стоп тест» — раньше
   const testing = staff?.kind === 'staff' && Boolean(clientTestOf({ channel: 'telegram', chatId: msg.chat.id }));
   if (staff?.kind === 'staff' && !media && (isTestStart(msg.text) || isTestStop(msg.text))) {
     await flushBurst(chat.key, true);
-    return inChatOrder(chat.key, () => staffTestCommand(chat, msg.text));
+    return staffTestCommand(chat, msg.text);
   }
   // Агент («Доступы» или «🤝 Это агент» в заявке) — так же: без продаж и «Передать?», сразу менеджеру
   if ((staff?.kind === 'staff' && !testing) || staff?.kind === 'agent') {
     if (['photo', 'video', 'document', 'location'].includes(media) && await mediaForManager(chat, { media, caption: msg.caption || '', image })) return undefined;
-    return inChatOrder(chat.key, () => staffMessage(chat, msg.text || msg.caption || spoken || (media ? `📎 ${media}` : ''), staff));
+    return staffMessage(chat, msg.text || msg.caption || spoken || (media ? `📎 ${media}` : ''), staff);
   }
   // 🛡 Охранник: робот, попытка взломать бота или выведать чужие данные — бот молчит, решает админ
   // Голосовое — проверяем слова расшифровки, как обычный текст. Сотрудника в тесте не проверяет
@@ -181,10 +197,11 @@ export async function handleTelegramPrivateMessage(msg) {
   // но сначала ответ на уже накопленное (мы уже в очереди этого чата — отвечаем без очереди)
   const text = String(msg.text || '').trim();
   if (text && !media && !contact && !text.startsWith('/') && !isCommandText(text)) {
-    collectBurst(chat.key, text, (parts, direct) => {
-      const go = () => (heldBy(chat.key) || guardStops(chat.key) ? undefined : handleClientText(chat, parts.join('\n')));
+    postponeIncoming(inId);
+    collectBurst(chat.key, text, (parts, direct, ids) => {
+      const go = () => workOn(ids, async () => (heldBy(chat.key) || guardStops(chat.key) ? undefined : handleClientText(chat, parts.join('\n'))));
       return direct ? go() : inChatOrder(chat.key, go);
-    });
+    }, inId);
     return undefined;
   }
   await flushBurst(chat.key, true);
@@ -193,15 +210,34 @@ export async function handleTelegramPrivateMessage(msg) {
   return handleClientText(chat, msg.text || msg.caption || spoken || '', contact);
 }
 
-export function handleTelegramClientCallback(query, action, value) {
+export function handleTelegramClientCallback(query, action, value, inId = null) {
   const chatId = query.message?.chat?.id;
   if (!chatId) return answerCallback(query);
   const title = query.message?.reply_markup?.inline_keyboard?.flat().find((b) => b.callback_data === query.data)?.text;
-  logClientIn({ channel: 'telegram', key: `tg:${chatId}`, address: chatId, name: query.from?.first_name || '', text: `🔘 ${title || value || action}` });
+  logClientIn({ channel: 'telegram', key: `tg:${chatId}`, address: chatId, name: query.from?.first_name || '', text: `🔘 ${title || value || action}`, extId: `cb${query.id}` });
   if (heldBy(`tg:${chatId}`)) return answerCallback(query);
-  const chat = telegramChat(chatId, query.from, query);
+  const chat = telegramChat(chatId, query.from, query, inId);
   refreshNick(chat);
   // 🛡 Охранник: нажатия кнопок тоже считаются (сотня нажатий в минуту — робот)
   return guardIntake(chat.key, { text: `🔘 ${title || value || action}` })
     .then((stop) => (stop ? answerCallback(query) : Promise.resolve(flushBurst(`tg:${chatId}`, true)).then(() => handleClientChoice(chat, action, value))));
+}
+
+/**
+ * Бот уже не ответит (inbox.js: прошло больше 3 часов или не вышло дважды) — клиента ведёт человек: ведущему лично,
+ * без ведущего — вопросом в рабочую группу. Клиенту отсюда ничего не пишем
+ */
+export async function telegramWaits(update) {
+  const msg = update.message;
+  const query = update.callback_query;
+  const chatId = msg?.chat?.id ?? query?.message?.chat?.id;
+  const from = msg?.from || query?.from;
+  if (!chatId || !from) return;
+  const key = `tg:${chatId}`;
+  const text = msg ? String(msg.text || msg.caption || '').trim()
+    : String(query.message?.reply_markup?.inline_keyboard?.flat().find((b) => b.callback_data === query.data)?.text || '').trim();
+  const media = msg && !text ? 'photo' : null;
+  if (clientWaits(key, { text, media })) return;
+  if (senderOf({ channel: 'telegram', chatId, telegramId: from.id }) || (msg && !media && noReplyNeeded(text)) || text.startsWith('/')) return;
+  await questionForManager(telegramChat(chatId, from), text || '📎');
 }

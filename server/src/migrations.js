@@ -1915,7 +1915,8 @@ export const MIGRATIONS = [
   { version: 84, name: 'Наличные, которых бухгалтер не нашла: вопросы сотрудникам', up: cashAsks },
   { version: 85, name: 'Журнал ошибок, выученные правила чтения отчётов', up: learningTables },
   { version: 86, name: 'Учёт счетов: Алексей USDT, рубли, баты и счёт компании', up: accountTables },
-  { version: 87, name: 'Вкладка «Сервер»: самые долгие запросы', up: slowRequestsTable }
+  { version: 87, name: 'Вкладка «Сервер»: самые долгие запросы', up: slowRequestsTable },
+  { version: 88, name: 'Необработанные входящие: после перезапуска ни один диалог не теряется', up: inboxTable }
 ];
 
 /**
@@ -3320,6 +3321,22 @@ function slowRequestsTable(db) {
       max_at   TEXT,
       last_at  TEXT,
       PRIMARY KEY (day, path)
+    );
+  `);
+}
+
+/** Сообщения, на которые сервер ещё не ответил (inbox.js) */
+function inboxTable(db) {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS inbox (
+      id         INTEGER PRIMARY KEY AUTOINCREMENT,
+      kind       TEXT NOT NULL,
+      ref        TEXT NOT NULL UNIQUE,
+      chat_key   TEXT,
+      at         TEXT NOT NULL,
+      started_at TEXT,
+      tries      INTEGER NOT NULL DEFAULT 0,
+      body       TEXT NOT NULL
     );
   `);
 }

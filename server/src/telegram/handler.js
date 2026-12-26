@@ -8,24 +8,25 @@ import { handleGroupMessage, handleStaffCallback, handleMyChatMember } from '../
 import { answerCallback } from './api.js';
 import { accountsCallback } from '../accounts.js';
 
-export async function handleUpdate(update) {
-  if (update.callback_query) return handleCallbackQuery(update.callback_query);
+/** inId — номер обновления в inbox.js (ещё не обработанные сообщения переживают перезапуск) */
+export async function handleUpdate(update, inId = null) {
+  if (update.callback_query) return handleCallbackQuery(update.callback_query, inId);
   if (update.my_chat_member) return handleMyChatMember(update.my_chat_member);
 
   const msg = update.message;
   if (!msg || !msg.from) return;
 
   const chatType = msg.chat.type;
-  if (chatType === 'private') return handleTelegramPrivateMessage(msg);
+  if (chatType === 'private') return handleTelegramPrivateMessage(msg, inId);
   if (chatType === 'group' || chatType === 'supergroup') return handleGroupMessage(msg);
 }
 
-async function handleCallbackQuery(query) {
+async function handleCallbackQuery(query, inId) {
   // «pick:MG ZS» — значение всё, что после первого двоеточия
   const [action, ...rest] = String(query.data || '').split(':');
   const value = rest.join(':');
 
-  if (['lang', 'type', 'model', 'heard', 'back', 'pick', 'when', 'confirm', 'fu'].includes(action)) return handleTelegramClientCallback(query, action, value);
+  if (['lang', 'type', 'model', 'heard', 'back', 'pick', 'when', 'confirm', 'fu'].includes(action)) return handleTelegramClientCallback(query, action, value, inId);
   if (action === 'take' || action === 'decline') return handleStaffCallback(query, action, Number(value));
 
   // «↩ Отменить» под записью о счетах

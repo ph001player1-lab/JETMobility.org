@@ -45,6 +45,10 @@ import { startRequestLinks } from './requestLinks.js';
 import { startAnalyst } from './analyst.js';
 import { startUncertainty } from './uncertainty.js';
 import { startLearning } from './learning.js';
+import { startWabotLink, wabotInbox } from './wabot.js';
+import { keepIncoming, startInbox, inboxBusy, workOn } from './inbox.js';
+import { pauseBursts } from './burst.js';
+import { telegramWaits } from './channels/telegram.js';
 import { startAnalystQuestions } from './analystQuestions.js';
 import { startInventory } from './inventory.js';
 import { startGroupContracts } from './groupContracts.js';
@@ -98,18 +102,29 @@ async function handleTelegramWebhook(req, res) {
     return sendJson(res, 400, { error: 'Bad request' });
   }
 
-  // Отвечаем Telegram сразу, иначе при медленной обработке он пришлёт обновление повторно
+  // Отвечаем Telegram сразу, иначе при медленной обработке он пришлёт обновление повторно.
+  // Обновление лежит в inbox, пока его не обработали: перезапуск сервера его не сотрёт
+  const { chatId, type } = chatOfUpdate(update);
+  const inId = keepIncoming('tg', `tg:${update.update_id}`, type === 'private' && chatId != null ? `tg:${chatId}` : null, update);
   sendJson(res, 200, { ok: true });
+  if (inId !== 0) runUpdate(update, inId);
+}
 
-  // Сообщения одного чата — по очереди (быстрые сообщения клиента не перемешиваются)
-  const chatId = update.message?.chat?.id ?? update.callback_query?.message?.chat?.id ?? update.callback_query?.from?.id ?? update.my_chat_member?.chat?.id;
+/** Чат обновления и его вид */
+const chatOfUpdate = (u) => ({
+  chatId: u.message?.chat?.id ?? u.callback_query?.message?.chat?.id ?? u.callback_query?.from?.id ?? u.my_chat_member?.chat?.id,
+  type: u.message?.chat?.type ?? u.callback_query?.message?.chat?.type ?? u.my_chat_member?.chat?.type ?? 'private'
+});
+
+/** Обработать обновление Telegram: сообщения одного чата — по очереди (быстрые сообщения клиента не перемешиваются) */
+function runUpdate(update, inId = null) {
+  const { chatId, type } = chatOfUpdate(update);
   // Счётчик схемы: из лички (клиенты и сотрудники) или из групп; время — обработка обновления
-  const chatType = update.message?.chat?.type ?? update.callback_query?.message?.chat?.type ?? update.my_chat_member?.chat?.type ?? 'private';
-  const metricKey = chatType === 'private' ? 'tg.in.client' : 'tg.in.group';
+  const metricKey = type === 'private' ? 'tg.in.client' : 'tg.in.group';
   inChatOrder(chatId != null ? `tg:${chatId}` : null, async () => {
     const done = stopwatch(metricKey);
     try {
-      await handleUpdate(update);
+      await workOn(inId, () => handleUpdate(update, inId));
       done(true);
     } catch (err) {
       done(false, err);
@@ -216,6 +231,11 @@ server.listen(config.port, () => {
   console.log(`kokon-bot listening on port ${config.port}`);
   // Очищенные копии загруженных фото моделей (белый фон между спицами и у руля)
   try { applyPhotoFixes(); } catch (err) { console.error('Photo fixes failed:', err.message); }
+  // WhatsApp: рабочую группу помним, о связи спрашиваем бота сразу — ответы «+» после перезапуска не теряются
+  startWabotLink();
+  // 📥 Сообщения, на которые не успели ответить до перезапуска
+  startInbox({ wa: wabotInbox.wa, wa_group: wabotInbox.wa_group, tg: (update, inId) => { if (telegramEnabled) runUpdate(update, inId); } },
+    (row, body) => (row.kind === 'tg' ? telegramWaits(body) : wabotInbox.people(body)));
   warmUpFleet();
   startWsSync();
   // Разовое исправление: аренды, спрятанные за «Верно: Автопрокат» или не закрытые возвратом
@@ -288,7 +308,21 @@ server.listen(config.port, () => {
 });
 
 // Docker останавливает контейнер сигналом SIGTERM — закрываемся аккуратно
-process.on('SIGTERM', () => server.close(() => process.exit(0)));
+// и дописываем начатые ответы клиентам (до 8 секунд: Docker ждёт 10). Остальное лежит в inbox и будет сделано после запуска
+let stopping = false;
+process.on('SIGTERM', () => {
+  if (stopping) return;
+  stopping = true;
+  pauseBursts();
+  let closed = false;
+  server.close(() => { closed = true; });
+  const until = Date.now() + 8000;
+  const tick = () => {
+    if ((closed && !inboxBusy()) || Date.now() > until) process.exit(0);
+    setTimeout(tick, 100);
+  };
+  tick();
+});
 
 // Ошибка в фоне, которую никто не поймал (промис без catch): в журнал и админам (раз в 6 ч), сервер
 // работает дальше — без этого Node остановил бы весь сервер

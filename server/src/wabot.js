@@ -29,6 +29,8 @@ import { can, roleOf } from './roles.js';
 import * as db from './db.js';
 import { handleClientText, handleClientChoice, isRestartText, isCommandText, answerInThread, tWork, hoursNote, withHours, modelOfCaption, pickByReply, staffTestCommand, pendingReply, leadInThread } from './client.js';
 import { collectBurst, flushBurst } from './burst.js';
+import { keepIncoming, doneIncoming, workOn } from './inbox.js';
+import { noReplyNeeded } from './thanksText.js';
 import { aiReady, aiLeads } from './botAi.js';
 import { linkUnknown } from './botHandoff.js';
 import { wabotUi, pickChoice, clearChoices } from './channels/wabot.js';
@@ -216,7 +218,90 @@ function flushOutbox() {
   }, 5000).unref?.();
 }
 
-function saveStatus(body) {
+/* ------------------------------------------------ Первые минуты после перезапуска */
+
+// Рабочая группа — в настройке: сервер помнит её после перезапуска и не ждёт отметки бота (заявка №139, 26.12)
+const GROUP_KEY = 'wabot_group';
+const ASK_EVERY_MS = 3000;
+const LINK_WAIT_MS = 3 * 60 * 1000;
+let waiting = [];
+// До какого времени ждём первой отметки бота; позже — не ждём: значит, бот и правда не на связи
+let waitUntil = 0;
+
+/** Бот уже отметился после запуска сервера? Нет — ждём (не дольше ms) и отвечаем, дождались ли */
+export function linkReady(ms = LINK_WAIT_MS) {
+  const left = Math.min(ms, waitUntil - Date.now());
+  if (status.lastSeenAt || !(left > 0)) return Promise.resolve(Boolean(status.lastSeenAt));
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => { waiting = waiting.filter((x) => x !== done); resolve(false); }, left);
+    timer.unref?.();
+    const done = () => { clearTimeout(timer); resolve(true); };
+    waiting.push(done);
+  });
+}
+
+function rememberGroup() {
+  const json = JSON.stringify({ id: status.groupId, subject: status.groupSubject });
+  if (db.getSetting(GROUP_KEY) !== json) db.setSetting(GROUP_KEY, json);
+}
+
+/**
+ * Запуск сервера: вспомнить рабочую группу и сразу спросить бота, на связи ли он. Сам он отмечается раз в 2 минуты —
+ * за это время «+139» и новая заявка терялись. Не отвечает — спрашиваем каждые 3 секунды, пока не отметится
+ */
+export function startWabotLink({ everyMs = ASK_EVERY_MS, forMs = LINK_WAIT_MS } = {}) {
+  if (!wabotConfigured) return;
+  try {
+    const saved = JSON.parse(db.getSetting(GROUP_KEY) || 'null');
+    if (saved?.id && !status.groupId) Object.assign(status, { groupId: String(saved.id), groupSubject: saved.subject || null });
+  } catch { /* узнаем от бота */ }
+  waitUntil = Date.now() + forMs;
+  const ask = async () => {
+    if (status.lastSeenAt) return;
+    try {
+      const live = await wabotCall('GET', '/status');
+      // Пока спрашивали, бот отметился сам — его отметка свежее
+      if (!status.lastSeenAt) saveStatus({ ...live, connected: live.status === 'connected' }, { sync: false });
+      console.log(`WhatsApp bot after a restart: ${live.status}, group ${status.groupId ? 'known' : 'not chosen'}`);
+    } catch {
+      if (Date.now() < waitUntil) setTimeout(ask, everyMs).unref?.();
+    }
+  };
+  ask();
+}
+
+const CARD_MAX_AGE_MS = 12 * 3600000;
+const OFFLINE = 'WhatsApp-бот не на связи';
+let posting = false;
+
+/** Заявка не ушла карточкой в группу, потому что бот не был на связи: отметка, по ней карточка уйдёт позже */
+export const noteCardWaits = (id) => db.setPostError(id, 'wa', OFFLINE);
+
+/** Бот снова на связи: карточки новых заявок, которые его ждали (не старше 12 часов и ещё никем не взятые) */
+export async function postWaitingCards(now = Date.now()) {
+  if (posting) return 0;
+  posting = true;
+  let sent = 0;
+  try {
+    for (const { id, wa_post_error: why } of db.requestsWithoutWaCard(new Date(now - CARD_MAX_AGE_MS).toISOString())) {
+      if (why !== OFFLINE && !waitsForBot(why)) continue;
+      const request = db.getRequest(id);
+      if (!request || request.status !== 'new' || request.wa_group_message_id || isTestRequest(request)) continue;
+      try {
+        if (!(await postRequestToWaGroup(request))) break;
+        db.setPostError(id, 'wa', null);
+        sent += 1;
+        console.log(`Request #${id}: card sent to the WhatsApp group late — the bot was offline`);
+      } catch (err) {
+        console.error(`Request #${id}: late card failed:`, err.code || err.message);
+        break;
+      }
+    }
+  } finally { posting = false; }
+  return sent;
+}
+
+function saveStatus(body, { sync = true } = {}) {
   Object.assign(status, {
     connected: Boolean(body.connected), status: String(body.status || ''),
     me: body.me?.id ? { id: digits(body.me.id), name: body.me.name ? String(body.me.name).slice(0, 80) : null } : null,
@@ -228,11 +313,14 @@ function saveStatus(body) {
     limitedAt: body.limitedAt || null,
     down: body.connected ? null : downOf(body, null)
   });
+  rememberGroup();
+  for (const done of waiting.splice(0)) done();
   // Ответы в группе для скидок бот должен читать — сверяем список групп с настройками
-  syncWatch(Array.isArray(body.watch) ? body.watch : []);
+  if (sync) syncWatch(Array.isArray(body.watch) ? body.watch : []);
   if (status.connected) {
-    // Снова на связи — отчёты, которые ждали бота, уходят в группы
+    // Снова на связи — отчёты и карточки заявок, которые ждали бота, уходят в группы
     if (outboxSize()) flushOutbox();
+    postWaitingCards().catch((err) => console.error('Waiting request cards failed:', err.message));
     db.setSetting('wabot_last_ok', status.lastSeenAt);
     // Номер для ссылок wa.me во вкладке «Маркетинг» — номер бота, если ещё не задан
     if (status.me?.id && !marketingSettings().waNumber) saveMarketingSettings({ waNumber: status.me.id });
@@ -483,9 +571,9 @@ function inChat(key, task) {
  * Несколько сообщений подряд — один ответ на все (burst.js): обычный текст копим, пока клиент
  * пишет; цифру варианта, «старт», ссылку с сайта, фото и голосовое — сразу, но после накопленного
  */
-function receiveClient(c, body) {
+function receiveClient(c, body, inId = null) {
   const text = String(body.text || '').trim();
-  const answer = (bodies) => inChat(c.key, () => {
+  const answer = (bodies, direct, ids = []) => inChat(c.key, () => workOn(ids, async () => {
     // Пока клиент писал, разговор взял менеджер из портала — бот молчит (сообщения уже в портале);
     // или охранник остановил бота в этом диалоге
     if (heldBy(c.key) || (guardStops(c.key) && !staffOf(c))) return undefined;
@@ -496,14 +584,62 @@ function receiveClient(c, body) {
       ...bodies[bodies.length - 1], text: bodies.map((b) => String(b.text || '').trim()).join('\n'),
       quotedId: quoted.quotedId || null, quotedText: quoted.quotedText || '', quotedPhoto: Boolean(quoted.quotedPhoto), quotedOwn: Boolean(quoted.quotedOwn)
     });
-  });
+  }));
   if (text && !body.media && !isCommandText(text) && !hasSourceMark(text)) {
-    collectBurst(c.key, body, answer);
+    collectBurst(c.key, body, answer, inId);
     return;
   }
   flushBurst(c.key);
-  inChat(c.key, () => handleClient(c, body));
+  inChat(c.key, () => workOn(inId, () => handleClient(c, body)));
 }
+
+/**
+ * Сообщение клиента принято и записано в переписку — отвечаем (или молчим, если разговор ведёт сотрудник).
+ * inId — номер в inbox.js: сюда же сообщение приходит ещё раз, если сервер перезапустили до ответа
+ */
+function takeClient(c, body, inId = null) {
+  const held = heldBy(c.key);
+  if (held) {
+    // Разговор ведёт менеджер из портала — бот молчит; сообщение видно в портале, ему — лично (leadRoute.js)
+    console.log(`WhatsApp bot: ${c.key} is handled by «${held.name}» in the portal — bot is silent`);
+    const thread = openThread(c);
+    // Голосовое — тоже текстом (менеджер прочитает его в портале и в группе)
+    inChat(c.key, () => workOn(inId, async () => {
+      const withText = await withTranscript(c, body);
+      if (thread) await forwardToGroup(c, thread, withText, { human: true }).catch((err) => console.error('WhatsApp bot: forwarding failed:', err.message));
+      // Заявки нет, а разговор держит сотрудник — клиент ждёт его (страховка 30 минут)
+      else clientWaits(c.key, withText);
+    }));
+    return;
+  }
+  // Сотрудник — охранник его не останавливает
+  if (staffOf(c)) {
+    receiveClient(c, body, inId);
+    return;
+  }
+  // 🛡 Охранник: робот, попытка взломать бота или выведать чужие данные — бот молчит, решает админ
+  // (не сработал — решение готово сразу, и порядок сообщений тот же, что без охранника)
+  guardIntake(c.key, { text: body.media ? '' : String(body.text || '').trim() })
+    .then((stop) => { if (stop) doneIncoming(inId); else receiveClient(c, body, inId); })
+    .catch((err) => { console.error(`WhatsApp bot: guard failed for ${c.key}:`, err.message); receiveClient(c, body, inId); });
+}
+
+/** Запуск сервера (inbox.js): сообщения, на которые не успели ответить. Сначала ждём WhatsApp-бота */
+export const wabotInbox = {
+  wa: async (body, inId) => {
+    await linkReady();
+    const c = acceptClient(body);
+    if (c) takeClient(c, body, inId); else doneIncoming(inId);
+  },
+  wa_group: (body, inId) => workOn(inId, () => handleGroupReply(body)).catch((err) => console.error('WhatsApp group reply failed:', err.message)),
+  // Бот уже не ответит (прошло больше 3 часов или не вышло дважды) — ведущему лично или вопросом в группу; клиенту не пишем
+  people: async (body) => {
+    const c = acceptClient(body);
+    if (!c || staffOf(c) || clientWaits(c.key, body)) return;
+    if (!body.media && noReplyNeeded(body.text)) return;
+    await askManager(c, db.getChatLanguage(c.key) || 'en', { note: String(body.text || '').trim().slice(0, 500) || g(MEDIA_KEYS[body.media] || 'wa.media.other') });
+  }
+};
 
 const whoOf = (c) => [c.name, c.phone ? `+${c.phone}` : null].filter(Boolean).join(' · ') || c.jid;
 /** «Заявка» / «Вопрос» (и «Заявку» — для «уже взял(а)») */
@@ -959,6 +1095,8 @@ export async function noteTakenInWaGroup(request, via = 'tg') {
  * просто «+» → единственная невзятая за последние 3 часа (несколько — спросим номер).
  */
 async function handleGroupReply(body) {
+  // Сразу после перезапуска: ждём отметки бота, а не пропускаем ответ (заявка №139: «+139» потерялся)
+  if (!(await linkReady())) console.error(`WhatsApp group: a reply came, but the bot has not reported its status yet (group ${status.groupId ? 'known' : 'unknown'})`);
   const groupId = status.groupId;
   // Финансовая группа: ответ бухгалтера на вопрос Аналитика (analystQuestions.js)
   const fin = wabotSettings().financeGroup;
@@ -968,7 +1106,10 @@ async function handleGroupReply(body) {
     if (typeof financeReply === 'function') await financeReply(body);
     return;
   }
-  if (body.groupId && body.groupId !== groupId) return;
+  if (body.groupId && body.groupId !== groupId) {
+    console.log(`WhatsApp group: a reply from another group skipped${groupId ? '' : ' — the work group is not chosen'}`);
+    return;
+  }
   const text = String(body.text || '').trim();
   const author = digits(body.author);
   let name = body.authorName ? String(body.authorName).slice(0, 80) : author ? `+${author}` : 'WhatsApp';
@@ -1061,8 +1202,10 @@ export async function handleWabotInternal(req, res, url) {
       return sendJson(res, 200, { ok: true });
     }
     if (body.kind === 'group') {
+      const inId = keepIncoming('wa_group', `wag:${body.id || Date.now()}`, null, body);
       sendJson(res, 200, { ok: true });
-      handleGroupReply(body).catch((err) => console.error('WhatsApp group reply failed:', err.message));
+      if (inId === 0) return undefined;
+      workOn(inId, () => handleGroupReply(body)).catch((err) => console.error('WhatsApp group reply failed:', err.message));
       return undefined;
     }
     if (body.kind === 'client') {
@@ -1085,35 +1228,12 @@ export async function handleWabotInternal(req, res, url) {
         // Фото клиента — сохраняем, пока WhatsApp-бот его помнит (в портале — миниатюра)
         if (body.media === 'photo' && body.id) attachImageLater(logged, () => waMedia(body.id), `photo from ${key}`);
       }
-      const held = heldBy(key);
       const c = acceptClient(body);
+      // Ответ клиенту — следом; до него сообщение лежит в inbox: перезапуск сервера его не сотрёт
+      const inId = c ? keepIncoming('wa', `wa:${body.id || `${key}:${Date.now()}`}`, c.key, body) : null;
       // Отвечаем сразу: что бот ответит клиенту, решено; сам ответ — следом
       sendJson(res, 200, { ok: true, read: Boolean(c) });
-      if (c && held) {
-        // Разговор ведёт менеджер из портала — бот молчит; сообщение видно в портале, ему — лично (leadRoute.js)
-        console.log(`WhatsApp bot: ${key} is handled by «${held.name}» in the portal — bot is silent`);
-        const thread = openThread(c);
-        // Голосовое — тоже текстом (менеджер прочитает его в портале и в группе)
-        inChat(c.key, async () => {
-          const withText = await withTranscript(c, body);
-          if (thread) await forwardToGroup(c, thread, withText, { human: true }).catch((err) => console.error('WhatsApp bot: forwarding failed:', err.message));
-          // Заявки нет, а разговор держит сотрудник — клиент ждёт его (страховка 30 минут)
-          else clientWaits(c.key, withText);
-        });
-        return undefined;
-      }
-      if (c && staffOf(c)) {
-        // Сотрудник — охранник его не останавливает
-        receiveClient(c, body);
-        return undefined;
-      }
-      if (c) {
-        // 🛡 Охранник: робот, попытка взломать бота или выведать чужие данные — бот молчит, решает админ
-        // (не сработал — решение готово сразу, и порядок сообщений тот же, что без охранника)
-        guardIntake(c.key, { text: body.media ? '' : String(body.text || '').trim() })
-          .then((stop) => { if (!stop) receiveClient(c, body); })
-          .catch((err) => { console.error(`WhatsApp bot: guard failed for ${c.key}:`, err.message); receiveClient(c, body); });
-      }
+      if (c && inId !== 0) takeClient(c, body, inId);
       return undefined;
     }
     return sendJson(res, 400, { error: 'bad_kind' });
@@ -1189,6 +1309,7 @@ export async function wabotPortalConfig(staff, req, res) {
   const result = await wabotCall('POST', '/config', { groupId: groupId ? String(groupId) : null });
   status.groupId = result.groupId || null;
   status.groupSubject = result.groupSubject || null;
+  rememberGroup();
   sendJson(res, 200, result);
 }
 
