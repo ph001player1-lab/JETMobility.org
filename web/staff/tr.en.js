@@ -1432,6 +1432,8 @@ window.STAFF_TR.en = {
   "выплата владельцу": "payout to owner",
   "покупка техники": "vehicle purchase",
   "личные": "personal",
+  "дубль": "duplicate",
+  "записано дважды, вторая запись не считается": "entered twice, the second entry is not counted",
   "прочее": "other",
   "аренда": "rent",
   "доп. услуги": "extras",

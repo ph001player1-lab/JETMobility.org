@@ -1822,9 +1822,23 @@ export async function rent4198Zero581() {
   console.log(`One-off: rent of #4198 is 14 300 THB — fixed ${done.length} report(s)`);
 }
 
+/**
+ * 3954, 23.12: расход 179 ฿ внесён дважды за 11 минут — «доставка» (x171) и «прочее» (x172). «Прочее» бухгалтер убрал из
+ * Daily Report, но в «Финансах» считались обе (решение владельца 26.12): «прочее» не считаем, «↩ Отменить» — в «Заменено»
+ */
+export async function dupExpense3954() {
+  const FLAG = 'fix:dup-expense-3954-613';
+  if (db.getSetting(FLAG)) return;
+  const { dropDupExpense } = await import('./analyst.js');
+  const ok = db.raw.prepare("SELECT 1 FROM expenses WHERE id = 172 AND plate = '3954' AND date = '2026-12-23' AND thb = 179 AND category = 'other'").get()
+    ? dropDupExpense('x172', 'x171') : false;
+  db.setSetting(FLAG, `done ${new Date().toISOString()}: ${ok ? 'x172' : 'nothing'}`);
+  console.log(`One-off: duplicate expense 179 THB of #3954 — ${ok ? 'not counted' : 'nothing to do'}`);
+}
+
 const FIXES = [fixRequest47, mergeRequests48to50, presetAvatars, markRequest83Staff, glueRepeats, fixAnalystIssued, closeTestRequest82, fixPlate9534,
   fixBooking4039Parts, fixJolionPeak, rereadMultiBlockReports, adsAgentSource, agentCommission10, markRent198Agent, mergeAgentDuplicates75,
-  fixAgentAdvance5257, markPartners434, linkAgentMarks437, reapplyBookingAnswers440, fixBooking3961Moved, restoreContacts475, fixTwoOrders479, fixOldTwoOrders483, archiveMoneyRequests484, fixSwap486, rereadReports488, forgetBotQuestions489, provenReports494, investorsFromNovember499, delivery1367Euro499, rental3961ToRequest107, reportQuestions514, aiLimit100, booking1788Note519, rent744November525, splitRent276On527, returnFiveRents528, sharedCabinet544, investorStart546, inventoryQuestion550, stockCheck554, swapBookings558, portalTagPlates568, linkMoney575, rent4198Zero581, investorVlad590];
+  fixAgentAdvance5257, markPartners434, linkAgentMarks437, reapplyBookingAnswers440, fixBooking3961Moved, restoreContacts475, fixTwoOrders479, fixOldTwoOrders483, archiveMoneyRequests484, fixSwap486, rereadReports488, forgetBotQuestions489, provenReports494, investorsFromNovember499, delivery1367Euro499, rental3961ToRequest107, reportQuestions514, aiLimit100, booking1788Note519, rent744November525, splitRent276On527, returnFiveRents528, sharedCabinet544, investorStart546, inventoryQuestion550, stockCheck554, swapBookings558, portalTagPlates568, linkMoney575, rent4198Zero581, investorVlad590, dupExpense3954];
 export const _oneOffFixes = FIXES;
 
 export function startOneOffFixes() {

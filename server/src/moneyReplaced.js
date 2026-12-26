@@ -15,6 +15,9 @@
  * «заменена…», поэтому её пропускают все расчёты: «Финансы», сверка, касса, баланс, карточка машины.
  * Она остаётся в журнале «Финансов» с пометкой «заменена» и кнопкой «↩ Отменить»; отменили — Аналитик
  * эту запись больше не трогает. Суммы и сам Daily Report не меняются, в группы ничего не пишем.
+ *
+ * «Дубль» (d.dup) — та же сумма внесена дважды под разными статьями. Сам Аналитик такие не ищет: только по решению
+ * владельца (oneOffFixes.js), пометка и «↩ Отменить» — те же.
  * ============================================================================
  */
 import * as db from './db.js';
@@ -109,7 +112,7 @@ const money = (x) => `${Number(x.amount).toLocaleString('ru-RU')} ${x.currency =
 /** Не считать старую запись (by — Аналитик) */
 export function replacedApply(d, by) {
   if (!replacedValid(d)) return false;
-  const reason = `заменена: бухгалтер внёс заново ${money(d.next)}`;
+  const reason = d.dup ? `дубль: ${money(d.next)} уже внесены другой записью` : `заменена: бухгалтер внёс заново ${money(d.next)}`;
   const at = new Date().toISOString();
   const done = d.expense ? q().delExpense.run(at, by?.name || 'Аналитик', reason, d.id).changes === 1 : cancelMove(d.id, by, reason);
   if (!done) return false;
@@ -117,6 +120,16 @@ export function replacedApply(d, by) {
     && q().opOff.run(at, by?.name || 'Аналитик', reason, JSON.stringify({ quiet: true, replacedBy: d.next.ref }), d.opId).changes === 1;
   console.log(`Money entry ${d.ref} replaced by ${d.next.ref}`);
   return true;
+}
+
+/** Дубль расхода: записи ref и keep — одни и те же деньги под разными статьями. null — записи не те или уже отменены */
+export function dupExpense(ref, keep) {
+  const old = entry(ref);
+  const next = entry(keep);
+  if (!old || !next || old.deleted_at || next.deleted_at || old.date !== next.date || old.vehicle_id !== next.vehicle_id
+    || old.amount !== next.amount || (old.currency || 'THB') !== (next.currency || 'THB') || q().closed.get(old.date.slice(0, 7))) return null;
+  return { ...view(ref, old), dup: true, day: old.date, plate: old.plate || '', vehicleId: old.vehicle_id || null, opId: old.op_id || null,
+    expense: true, dir: 'out', what: old.category, by: old.by_name || old.by_email || '', next: { ...view(keep, next), what: next.category } };
 }
 
 /** «↩ Отменить»: старая запись снова считается */

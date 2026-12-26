@@ -115,3 +115,24 @@ test('залог, который по брони ещё только должн�
   await moneyProposals(Date.parse(at('2026-12-19')), [], hyps, {});
   assert.equal(hyps.filter((h) => h.kind === 'twin' && String(h.key).includes(`:${dep}:`)).length, 0);
 });
+
+test('дубль расхода под другой статьёй не считаем один раз по решению владельца; «Отменить» возвращает', async () => {
+  const F = '2026-12-19';
+  const spend = (thb, category, hm, plate = '8407') => Number(run(`INSERT INTO expenses (date, amount, currency, thb, category, plate, method, by_email, by_name, created_at)
+    VALUES (?, ?, 'THB', ?, ?, ?, 'cash', 'acc@test', 'Test Accountant', ?)`, F, thb, thb, category, plate, at(F, hm)).lastInsertRowid);
+  const keep = spend(179, 'delivery', '12:41');
+  const dup = spend(179, 'other', '12:52');
+  const other = spend(180, 'other', '12:55');
+  const total = async () => (await fin.financeReport({ from: F, to: F }, Date.parse(at('2026-12-20')))).expenses.total;
+  const before = await total();
+  assert.equal(analyst.dropDupExpense(`x${other}`, `x${keep}`), false, 'другая сумма — не дубль');
+  assert.equal(analyst.dropDupExpense(`x${dup}`, `x${keep}`), true);
+  assert.equal(before - await total(), 179);
+  const row = (await fin.financeReport({ from: F, to: F }, Date.parse(at('2026-12-20')))).replaced.find((x) => x.ref === `x${dup}`);
+  assert.equal(row.dup, true);
+  assert.equal(row.next.what, 'delivery');
+  assert.match(get('SELECT deleted_reason r FROM expenses WHERE id = ?', dup).r, /^дубль/);
+  await analyst.undoAction(rep.replacedAction(`x${dup}`), { email: 'boss@test', name: 'Boss' });
+  assert.equal(await total(), before);
+  assert.equal(analyst.dropDupExpense(`x${dup}`, `x${keep}`), false, 'отменённое человеком не повторяем');
+});

@@ -349,7 +349,7 @@
       if (kind === 'obs') return t('an.do.obs', { was: recText(d.record, d.diff), now: recText(d.fix, d.diff) });
       if (kind === 'act' || kind === 'cash') return actText(kind, d);
       if (kind === 'twin') return t('an.do.twin', twinVars(d));
-      if (kind === 'replaced') return t('an.do.replaced', { car: car(d) || '—', cat: tOr(`fin.pc.${d.what}`, catName(d.what)), sum: thb(d.thb), next: thb(d.next?.thb), day: day(d.day) });
+      if (kind === 'replaced') return t(d.dup ? 'an.do.dupentry' : 'an.do.replaced', { other: d.dup ? tOr(`fin.pc.${d.next?.what}`, catName(d.next?.what)) : '', car: car(d) || '—', cat: tOr(`fin.pc.${d.what}`, catName(d.what)), sum: thb(d.thb), next: thb(d.next?.thb), day: day(d.day) });
       if (kind === 'invpay') return t('an.do.invpay', { sum: thb(d.pay?.thb), day: day(d.pay?.day), name: d.name || '—' });
       // Бронь перенесена из Автопроката по скриншоту
       if (kind === 'wsimport') {
@@ -1464,7 +1464,7 @@
     function autoWhy(a) {
       const d = a.data || {};
       if (a.kind === 'link') return d.why?.length ? t('an.rs.auto.match', { list: whyText(d.why) }) : '';
-      if (a.kind === 'replaced') return t('an.rs.auto.replaced', { by: d.by || '—', at: atText(d.at), nextAt: atText(d.next?.at) });
+      if (a.kind === 'replaced') return t(d.dup ? 'an.rs.auto.dupentry' : 'an.rs.auto.replaced', { by: d.by || '—', at: atText(d.at), nextAt: atText(d.next?.at) });
       if (a.kind === 'merge') return t('an.rs.auto.merge', { main: `#${d.mainId}` });
       if (a.kind === 'status' && d.mode === 'service_done' && d.why === 'rent') {
         const src = t(`an.end.${d.endSrc}`) + (d.text ? ` — ${quote(d.text)}` : d.endSrc === 'job' && d.jobId ? ` S-${d.jobId}` : '');

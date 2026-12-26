@@ -65,6 +65,7 @@ const TEXTS = {
     'w.field': '{car}: {field} = {value}', 'w.fieldAsk': '{car}: какое значение {field}?',
     'w.pay': 'деньги {what} → аренда {car}', 'w.payAsk': 'деньги {what} — к какой аренде?', 'w.expense': 'расход {what} → {car}', 'w.expenseAsk': 'расход {what} — на какую машину?',
     'w.replaced': '{what}: бухгалтер внёс заново {next} — старая запись не считается',
+    'w.dupentry': '{what}: записано дважды — вторая запись не считается',
     'w.invpay': 'выплата инвестору {what} → {name}', 'w.invpayAsk': 'выплата инвестору {what} — кому?',
     'w.money': 'аренда {what}: какая сумма верна?', 'w.twin': '{what}: в портале и в отчёте группы — одни и те же деньги', 'w.twinAsk': '{what}: в портале и в отчёте группы — одни и те же деньги?', 'w.portal': '{car}: «Верно: портал»', 'w.rentUntil': '{car}: внёс дату возврата {date}, как в Автопрокате', 'w.svcDone': '{car}: ремонт снят с {at}', 'w.svcDoneRent': '{car}: ремонт снят с {at} — машину уже выдали клиенту и получили деньги',
     'h.needsCheck': '⏳ сверит группу, портал и Автопрокат через 3 рабочих часа после расхождения: уверен — исправит сам, нет — спросит вас',
@@ -138,6 +139,7 @@ const TEXTS = {
     'w.field': '{car}: {field} = {value}', 'w.fieldAsk': '{car}: which {field}?',
     'w.pay': 'money {what} → rental {car}', 'w.payAsk': 'money {what} — which rental?', 'w.expense': 'expense {what} → {car}', 'w.expenseAsk': 'expense {what} — which vehicle?',
     'w.replaced': '{what}: the accountant entered it again as {next} — the old entry is not counted',
+    'w.dupentry': '{what}: entered twice — the second entry is not counted',
     'w.invpay': 'payout to investor {what} → {name}', 'w.invpayAsk': 'payout to an investor {what} — to whom?',
     'w.money': 'rental {what}: which sum is right?', 'w.twin': '{what}: the portal entry and the group report are the same money', 'w.twinAsk': '{what}: are the portal entry and the group report the same money?', 'w.portal': '{car}: «Correct: portal»', 'w.rentUntil': '{car}: entered the return date {date}, as in Avtoprokat', 'w.svcDone': '{car}: repair ended at {at}', 'w.svcDoneRent': '{car}: repair ended at {at} — the vehicle is already with a client and paid',
     'h.needsCheck': '⏳ will check the group, portal and Avtoprokat 3 working hours after the mismatch: sure — fixes it, not sure — asks you',
@@ -211,6 +213,7 @@ const TEXTS = {
     'w.field': '{car}: {field} = {value}', 'w.fieldAsk': '{car}: {field} ค่าไหน?',
     'w.pay': 'เงิน {what} → การเช่า {car}', 'w.payAsk': 'เงิน {what} — การเช่าไหน?', 'w.expense': 'ค่าใช้จ่าย {what} → {car}', 'w.expenseAsk': 'ค่าใช้จ่าย {what} — รถคันไหน?',
     'w.replaced': '{what}: บัญชีบันทึกใหม่เป็น {next} — รายการเดิมไม่นับ',
+    'w.dupentry': '{what}: บันทึกซ้ำ — ไม่นับรายการที่สอง',
     'w.invpay': 'จ่ายให้นักลงทุน {what} → {name}', 'w.invpayAsk': 'จ่ายให้นักลงทุน {what} — ให้ใคร?',
     'w.money': 'การเช่า {what}: ยอดไหนถูก?', 'w.twin': '{what}: รายการในพอร์ทัลกับรายงานกลุ่มเป็นเงินก้อนเดียวกัน', 'w.twinAsk': '{what}: รายการในพอร์ทัลกับรายงานกลุ่มเป็นเงินก้อนเดียวกันไหม?', 'w.portal': '{car}: «ถูก: พอร์ทัล»', 'w.rentUntil': '{car}: บันทึกวันคืน {date} ตาม Avtoprokat', 'w.svcDone': '{car}: จบการซ่อมเมื่อ {at}', 'w.svcDoneRent': '{car}: จบการซ่อมเมื่อ {at} — รถส่งให้ลูกค้าและได้รับเงินแล้ว',
     'h.needsCheck': '⏳ จะตรวจกลุ่ม พอร์ทัล และ Avtoprokat หลังไม่ตรงกัน 3 ชั่วโมงทำงาน: มั่นใจ — แก้เอง ไม่มั่นใจ — ถามคุณ',
@@ -399,7 +402,7 @@ function actionWhat(kind, d, tx) {
   if (kind === 'expense') return tx.t('w.expense', { what: moneyWhat('expense', d), car: carOf(d) });
   if (kind === 'twin') return tx.t('w.twin', { what: moneyWhat('twin', d) });
   if (kind === 'invpay') return tx.t('w.invpay', { what: moneyWhat('invpay', d), name: d.name || '—' });
-  if (kind === 'replaced') return tx.t('w.replaced', { what: moneyWhat('replaced', d), next: `${Math.round(d.next?.thb || 0).toLocaleString('ru-RU')} ฿` });
+  if (kind === 'replaced') return tx.t(d.dup ? 'w.dupentry' : 'w.replaced', { what: moneyWhat('replaced', d), next: `${Math.round(d.next?.thb || 0).toLocaleString('ru-RU')} ฿` });
   if (kind === 'obs' && d.dateTypo) return tx.t('w.dateTypoFixed', { at: tx.at(d.ts), car: carOf(d) || '—', ...typoSpans(d.dateTypo) });
   if (kind === 'obs' && d.typo?.now && !d.typo.swap) return tx.t(d.typo.pick ? 'w.platePick' : 'w.plateFix', { at: tx.at(d.ts), car: carOf(d) || '—', was: `#${d.typo.was}` });
   if (kind === 'obs') return tx.t('w.obsFixed', { at: tx.at(d.ts), car: carOf(d) || '—' });

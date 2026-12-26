@@ -64,6 +64,7 @@ import { staleProposals, staleOpen, closeStale, issuedAfterClose } from './analy
 import { issueStale, undoIssued, issuedUndone } from './analystIssued.js';
 import { repairCostOpen } from './repairCosts.js';
 import { MONEY_RULES, MONEY_KINDS, FIN_KINDS, isAccountant, mayAnswerKind, moneyProposals, moneyStillValid, moneyApply, moneyUndo, MONEY_ANSWERS, moneyDecide, moneyVerdict, moneyWhat } from './analystMoney.js';
+import { dupExpense } from './moneyReplaced.js';
 import { DOC_RULES, docProposals, renewalValid, writeDoc, undoDoc } from './analystDocs.js';
 import { PHOTO_RULES } from './analystPhotoRules.js';
 import { photoProposals, photoStillValid, photoApply, photoUndo, photoDecide, photoTick } from './analystPhotos.js';
@@ -599,6 +600,17 @@ function saveAction(p, conf, state) {
   const info = q.addAction.run(at, p.key, p.rule, p.kind, p.target || null, JSON.stringify(p.data), conf, state, state === 'applied' ? at : null);
   if (state === 'applied') bump(p.rule, 'applied');
   return Number(info.lastInsertRowid);
+}
+
+/** Дубль расхода не считать (решение владельца) — запись в «Сделал сам» с «Отменить»; false — не то или уже решали */
+export function dropDupExpense(ref, keep) {
+  const key = `repl:${ref}`;
+  const data = q.actionByKey.get(key) ? null : dupExpense(ref, keep);
+  if (!data) return false;
+  const p = { key, rule: 'replaced', kind: 'replaced', target: key, data };
+  if (!moneyApply(p, BY)) return false;
+  saveAction(p, confidenceOf('replaced'), 'applied');
+  return true;
 }
 
 /**

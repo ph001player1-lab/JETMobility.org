@@ -1684,10 +1684,12 @@
     function renderReplaced(list, can) {
       const msg = st.replMsg ? `<div class="fin-twin__msg">${esc(st.replMsg)}</div>` : '';
       if (!list.length) return msg;
+      const cat = (x, what) => [x.expense ? trRu('расход') : '', REPL_CAT[what] || !x.expense ? trRu(REPL_CAT[what] || 'прочее') : x.dup ? trRu('прочее') : ''].filter(Boolean).join(', ');
       return `<details class="fin-glued" open><summary>↺ <b>${trRu('Заменено:')} ${list.length}</b> · ${esc(baht(list.reduce((x, r) => x + r.thb, 0)))} —
-          ${trRu('бухгалтер внёс сумму заново, старая запись не считается')}</summary>
-        <ul>${list.map((x) => `<li><span class="plate">#${esc(x.plate || '—')}</span> <s>${esc(baht(x.thb))}</s> → ${esc(baht(x.next.thb))} (${esc([x.expense ? trRu('расход') : '', REPL_CAT[x.what] || !x.expense ? trRu(REPL_CAT[x.what] || 'прочее') : ''].filter(Boolean).join(', '))})
-          · ${esc(x.by || '—')}, ${esc(when(x.at))} → ${esc(when(x.next.at))} <span class="pill">${trRu('заменена')}</span>
+          ${trRu(list.every((x) => x.dup) ? 'записано дважды, вторая запись не считается' : 'бухгалтер внёс сумму заново, старая запись не считается')}</summary>
+        <ul>${list.map((x) => `<li><span class="plate">#${esc(x.plate || '—')}</span> <s>${esc(baht(x.thb))}</s> ${x.dup
+          ? `(${esc(cat(x, x.what))}) = ${esc(baht(x.next.thb))} (${esc(cat(x, x.next.what))})` : `→ ${esc(baht(x.next.thb))} (${esc(cat(x, x.what))})`}
+          · ${esc(x.by || '—')}, ${esc(when(x.dup ? x.next.at : x.at))} → ${esc(when(x.dup ? x.at : x.next.at))} <span class="pill">${trRu(x.dup ? 'дубль' : 'заменена')}</span>
           ${can ? ` <button type="button" class="link" data-fin-repl="${esc(x.ref)}">↩ ${trRu('Отменить')}</button>` : ''}</li>`).join('')}</ul>${msg}</details>`;
     }
 
