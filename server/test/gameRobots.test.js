@@ -18,7 +18,9 @@ const { worldScope } = await import('../src/game.js');
 
 const opts = { isAdminEmail: () => false };
 const anna = access.saveStaff({ name: 'Test Anna', email: 'anna@test.dev', roleId: 'manager', active: true }, 'test', opts);
-const ago = (min) => new Date(Date.now() - min * 60000).toISOString();
+// «Сегодня» в карточке робота — по Пхукету: сразу после полуночи «3 минуты назад» не должно стать вчера
+const today = Date.parse(`${new Date(Date.now() + 7 * 3600000).toISOString().slice(0, 10)}T00:00:00+07:00`);
+const ago = (min) => new Date(Math.max(today, Date.now() - min * 60000)).toISOString();
 const run = (sql, ...args) => db.raw.prepare(sql).run(...args);
 
 run("INSERT INTO bot_messages (chat_key, at, who, text) VALUES ('wa:66000000001', ?, 'bot', 'hi')", ago(3));
