@@ -1,16 +1,17 @@
 /**
  * ============================================================================
- * 📉 Ошибки и обучение (решение владельца 25.12: «чтобы система сама обучалась на них… во что-то твёрдое на сервере»)
+ * 🧠 Обучение (решение владельца 25.12: «чтобы система сама обучалась на них… во что-то твёрдое на сервере»)
  * ============================================================================
- * Собирает вместе пять частей:
+ * Собирает вместе шесть частей:
  *  - errorLog.js      журнал ошибок: что было, что стало, повторилась ли;
  *  - reportLibrary.js библиотека проверенных отчётов: каждая новая версия читает их заново;
  *  - dictionary.js    словарь, который пополняется сам;
  *  - sanityCheck.js   ночная проверка здравого смысла;
- *  - selfcheck.js     замок на выкатку (запускает deploy/update.sh).
+ *  - selfcheck.js     замок на выкатку (запускает deploy/update.sh);
+ *  - learningHistory.js, changes.js  что поменяли и что это дало: было → стало по версиям, дням и темам.
  * Расписание: словарь подключается сразу при запуске; журнал, библиотека и словарь пересчитываются раз в час, ночная
  * проверка — в 03:30 по Пхукету. Клиентам и в группы отсюда ничего не отправляется.
- * Видят владелец и админ — «🔎 Аналитик → 📉 Ошибки и обучение»; включать и выключать правила словаря могут они же.
+ * Видят владелец и админ — «Настройки → 🧠 Обучение»; включать и выключать правила словаря могут они же.
  * ============================================================================
  */
 import fs from 'node:fs';
@@ -26,6 +27,7 @@ import { collectErrors, byWeek, byType, lastErrors, logLost } from './errorLog.j
 import { rememberRun, lastRun } from './reportLibrary.js';
 import { loadDictionary, rebuildDictionary, dictionaryRules, switchRule } from './dictionary.js';
 import { runSanity, openOddities, closedOddities } from './sanityCheck.js';
+import { noteRun, learningHistory } from './learningHistory.js';
 
 const HOUR_MS = 3600000;
 const NIGHT = { hour: 3, minute: 30 };
@@ -54,6 +56,7 @@ export async function learnPass() {
   const run = await step('library', () => {
     const r = rememberRun(version.commit);
     if (r.lost.length) logLost(r.lost, version.commit);
+    noteRun(version.commit, r, r.pair, r.at);
     return r;
   });
   const errors = await step('errors', () => collectErrors());
@@ -115,7 +118,8 @@ export function learningRoute(staff, req, res) {
     odd: withText(openOddities()),
     oddClosed: closedOddities(),
     night: db.getSetting(NIGHT_KEY) || null,
-    deploy: lastCheck()
+    deploy: lastCheck(),
+    history: learningHistory()
   });
 }
 

@@ -137,6 +137,11 @@ export function startInbox(how, toPeople, now = Date.now()) {
   // Сначала решаем по всем строкам, потом запускаем: первый же ответ бота не должен закрыть остальные
   const go = (quiet('read', () => q().all.all()) || []).map((row) => step(row, now, out)).filter(Boolean);
   for (const run of go) quiet('again', run);
+  // Сколько спасли за всё время — видно в «🧠 Обучении»
+  if (out.again || out.people) quiet('saved', () => {
+    const s = JSON.parse(db.getSetting('inbox.saved') || '{}');
+    db.setSetting('inbox.saved', JSON.stringify({ again: (s.again || 0) + out.again, people: (s.people || 0) + out.people }));
+  });
   if (out.again || out.answered || out.people) console.log(`Inbox after a restart: ${out.again} handled again, ${out.answered} already answered, ${out.people} left to people`);
   return out;
 }

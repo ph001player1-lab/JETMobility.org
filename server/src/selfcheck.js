@@ -153,7 +153,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   } else {
     const r = await selfCheck();
     for (const l of r.lines) console.log(l);
-    // Итог читает работающий портал («Аналитик → Ошибки и обучение»)
+    // Итог читает работающий портал («Настройки → 🧠 Обучение → Проверка версии»)
     try {
       const file = path.join(process.env.DATA_DIR || '/data', 'selfcheck.json');
       fs.writeFileSync(file, JSON.stringify({ at: new Date().toISOString(), version: process.env.APP_VERSION || 'dev', ...r }));

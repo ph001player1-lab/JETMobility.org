@@ -740,7 +740,7 @@
       const col = shownCol(c);
       // Компьютер: доска из 4 колонок и журнал; телефон: одна колонка (или журнал) — по плитке
       // 🎯 Цель — 0 (решение 14.12): ⚠, пустые поля, неуверенность в ฿ и «не нашли оплату»
-      return `${off}${ctx.unc ? ctx.unc.render('analyst') : ''}${ctx.learn ? ctx.learn.render() : ''}${renderTiles(c, log, col)}${ctx.wsi ? ctx.wsi.block() : ''}${msg}${renderDry()}${renderFam()}
+      return `${off}${ctx.unc ? ctx.unc.render('analyst') : ''}${ctx.learn ? ctx.learn.link() : ''}${renderTiles(c, log, col)}${ctx.wsi ? ctx.wsi.block() : ''}${msg}${renderDry()}${renderFam()}
         <div class="an-main" data-col="${col}">${renderBoard(c, col)}${renderLog(log)}</div>
         ${renderExtra()}`;
     }

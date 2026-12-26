@@ -10,10 +10,10 @@
 (function () {
   'use strict';
 
-  const VIEWS = [['links', trRu('🔌 Связь')], ['pay', trRu('💳 Сервисы и оплаты')], ['domains', trRu('🌐 Домены и сайты')], ['site', trRu('📞 Сайт: контакты')], ['keys', trRu('🔑 Ключи')], ['ai', trRu('🤖 ИИ-боты')], ['cats', trRu('💰 Статьи платежей')], ['care', trRu('🔧 ТО техники')], ['reports', trRu('📊 Отчёты')], ['tasks', trRu('🗂 Внутренние заявки')], ['look', trRu('🎨 Вид портала')], ['backup', trRu('💾 Резервная копия')]];
-  // Владелец (не админ) видит в «Настройках» контакты сайта, статьи платежей, ТО техники (с «Подготовкой к выдаче»), отчёты и резервную копию.
+  const VIEWS = [['links', trRu('🔌 Связь')], ['pay', trRu('💳 Сервисы и оплаты')], ['domains', trRu('🌐 Домены и сайты')], ['site', trRu('📞 Сайт: контакты')], ['keys', trRu('🔑 Ключи')], ['ai', trRu('🤖 ИИ-боты')], ['cats', trRu('💰 Статьи платежей')], ['care', trRu('🔧 ТО техники')], ['reports', trRu('📊 Отчёты')], ['learn', trRu('🧠 Обучение')], ['tasks', trRu('🗂 Внутренние заявки')], ['look', trRu('🎨 Вид портала')], ['backup', trRu('💾 Резервная копия')]];
+  // Владелец (не админ) видит в «Настройках» контакты сайта, статьи платежей, ТО техники (с «Подготовкой к выдаче»), отчёты, обучение и резервную копию.
   // База знаний, доставка, скидки и расчётный час — во вкладке «📚 Правила»
-  const OWNER_VIEWS = ['site', 'cats', 'care', 'reports', 'backup'];
+  const OWNER_VIEWS = ['site', 'cats', 'care', 'reports', 'learn', 'backup'];
   const KIND = { server: trRu('🖥 Сервер'), domain: trRu('🌐 Домен'), subscription: trRu('🔁 Подписка'), service: trRu('🧩 Сервис'), other: trRu('📦 Другое') };
   const PERIOD = { month: trRu('в месяц'), quarter: trRu('в квартал'), half: trRu('раз в полгода'), year: trRu('в год'), once: trRu('разово') };
   const AHEAD = { month: trRu('месяц'), quarter: trRu('квартал'), half: trRu('полгода'), year: trRu('год') };
@@ -134,7 +134,7 @@
       if (onlySite()) {
         if (!st.site) return ('<div class="set"><div class="card empty">' + trRu('Загрузка…') + '</div></div>');
         const own = VIEWS.filter(([id]) => OWNER_VIEWS.includes(id)).map(([id, title]) => `<button type="button" class="chip" data-set-view="${id}" aria-pressed="${st.view === id}">${esc(title)}</button>`).join('');
-        return `<div class="set"><div class="chips set-views">${own}</div>${st.view === 'backup' ? renderBackup() : st.view === 'care' ? renderCare() : st.view === 'cats' ? renderCats() : st.view === 'reports' ? renderReports() : renderSite()}</div>`;
+        return `<div class="set"><div class="chips set-views">${own}</div>${st.view === 'backup' ? renderBackup() : st.view === 'care' ? renderCare() : st.view === 'cats' ? renderCats() : st.view === 'reports' ? renderReports() : st.view === 'learn' ? ctx.learn.render() : renderSite()}</div>`;
       }
       if (!st.data) return ('<div class="set"><div class="card empty">' + trRu('Загрузка…') + '</div></div>');
       const d = st.data;
@@ -156,6 +156,7 @@
       if (st.view === 'ai') body = renderAi();
       if (st.view === 'tasks') body = renderTasks();
       if (st.view === 'reports') body = renderReports();
+      if (st.view === 'learn') body = ctx.learn.render();
       if (st.view === 'care') body = renderCare();
       if (st.view === 'cats') body = renderCats();
       if (st.view === 'look') body = renderLook();
@@ -960,6 +961,7 @@ bash /opt/kokon/app/deploy/update.sh</pre>
     function onClick(event) {
       const el = event.target;
       if (!el.closest('.set')) return false;
+      if (ctx.learn?.onClick(event)) return true;
       const copy = el.closest('[data-set-copy]');
       if (copy) {
         navigator.clipboard?.writeText(copy.dataset.setCopy).then(() => { st.finMsg = { kind: 'ok', text: trRu('Почта робота скопирована.') }; ctx.rerender(); }).catch(() => null);

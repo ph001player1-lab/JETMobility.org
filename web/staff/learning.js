@@ -1,13 +1,12 @@
 /*
- * 📉 Ошибки и обучение (решение владельца 25.12; сервер — server/src/learning.js).
- * Блок во вкладке «🔎 Аналитик», видят владелец и админ. Свёрнут: в заголовке — ошибок на 100 отчётов за эту неделю и
- * прошлую. Внутри шесть частей:
- *  - по неделям: сколько отчётов прочли, сколько неверно, на 100 отчётов;
- *  - виды ошибок: сколько было, сколько код уже читает верно, повторялись ли;
- *  - последние: было → стало, с текстом отчёта;
- *  - словарь: чему научились сами; правило можно выключить и вернуть;
- *  - ночная проверка: что в данных не похоже на правду;
- *  - выкатка: что показала самопроверка новой версии.
+ * 🧠 Обучение системы (решения владельца 25.12 и 26.12; сервер — server/src/learning.js, learningHistory.js, changes.js).
+ * «Настройки → 🧠 Обучение», видят владелец и админ. Части:
+ *  - Графики и лента: три графика ошибок и список «что поменяли и что это дало», номера связывают ленту с графиками;
+ *  - По темам: чему код научился, а чему нет;
+ *  - Словарь: чему научились сами; правило можно выключить и вернуть;
+ *  - Ночная проверка: что в данных не похоже на правду;
+ *  - Журнал ошибок: по неделям, по видам и последние с текстом отчёта;
+ *  - Проверка версии: что показала самопроверка и как читали отчёты прежние версии.
  * Тексты — trRu (словари tr.<язык>.js), названия правил Аналитика — an.r.* (i18n).
  */
 (function () {
@@ -36,13 +35,24 @@
     money_day: 'Деньги за день: группа и бухгалтер расходятся', money_twice: 'Деньги за день: в группе вдвое больше, чем у бухгалтера'
   };
   const MONEY = { revenue: 'доход', prepaid: 'предоплата', deposit: 'залог взяли', returned: 'залог вернули' };
-  const PARTS = [['weeks', 'По неделям'], ['types', 'Виды ошибок'], ['last', 'Последние'], ['dict', 'Словарь'], ['odd', 'Ночная проверка'], ['deploy', 'Выкатка']];
+  const PARTS = [['feed', 'Графики и лента'], ['topics', 'По темам'], ['dict', 'Словарь'], ['odd', 'Ночная проверка'], ['log', 'Журнал ошибок'], ['deploy', 'Проверка версии']];
+  // Лента: чьё изменение и что оно дало
+  const WHO = { code: 'правило в коде', analyst: 'правило Аналитика', self: 'выучил сам', version: 'новая версия' };
+  const VERDICT = {
+    helped: ['ok', '↓ помогло'], less: ['ok', '↓ стало меньше'], worse: ['bad', '↑ стало хуже'], more: ['mid', '↑ стало больше'], same: ['mid', 'без изменений'],
+    look: ['mid', '? разобрать'], idle: ['mid', '— пока не пригодилось'], soon: ['mid', '… ещё считаем'], off: ['mid', 'выключено']
+  };
+  const TOPIC = {
+    dates: 'Даты', plate: 'Номер машины', deposit: 'Залог', delivery: 'Доставка', rent: 'Сумма аренды', parts: 'Машины по дням', km: 'Пробег и топливо', kind: 'Вид отчёта'
+  };
+  const FEED_SHORT = 12;
+  const BARS = 11;
   const STALE_MS = 5 * 60 * 1000;
 
   function create(ctx) {
     const { api, esc } = ctx;
     const tr = (s, p) => window.trRu(s, p);
-    const st = { data: null, loading: false, failed: false, at: 0, open: false, part: 'weeks', more: new Set(), busy: null, msg: '' };
+    const st = { data: null, loading: false, failed: false, at: 0, part: 'feed', more: new Set(), busy: null, msg: '' };
     const locale = window.STAFF_LOCALE || 'ru-RU';
     const num = (n) => new Intl.NumberFormat(locale, { maximumFractionDigits: 1 }).format(n || 0);
     const fmtAt = new Intl.DateTimeFormat(locale, { timeZone: 'Asia/Bangkok', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
@@ -171,28 +181,205 @@
       return `${lead}<p><b>${esc(tr(title))}</b> <span class="muted">${esc(when(c.at))}</span></p><ul class="lrn-list">${(c.lines || []).map((l) => `<li>${esc(l)}</li>`).join('')}</ul>`;
     }
 
-    const VIEW = { weeks, types, last, dict, odd, deploy };
+    /* ---------------------------------------------------- Графики и лента */
 
+    const bkkDay = (at) => new Date(Date.parse(at) + 7 * 3600000).toISOString().slice(0, 10);
+    const fmtLong = new Intl.DateTimeFormat(locale, { timeZone: 'UTC', day: 'numeric', month: 'long' });
+    const long = (day) => fmtLong.format(new Date(`${day}T00:00:00Z`));
+    const thb = (n) => `${num(Math.round(n))} ฿`;
+    const rate = (r) => (r.total ? (100 * r.bad) / r.total : 0);
+    // Поле графика в единицах viewBox
+    const W = 300; const H = 150; const L = 8; const R = 12; const T = 26; const B = 24;
+    const BASE = H - B;
+    const yOf = (v, max) => T + (1 - v / (max || 1)) * (BASE - T);
+    const txt = (x, y, s, anchor = 'start', cls = '') => `<text x="${x.toFixed(1)}" y="${y.toFixed(1)}" text-anchor="${anchor}"${cls ? ` class="${cls}"` : ''}>${esc(s)}</text>`;
+    const badge = (x, y, n) => `<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="8" class="lh-mark"/>${txt(x, y + 3.5, String(n), 'middle', 'lh-mark__n')}`;
+    const svg = (label, body) => `<svg class="lh-chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(label)}"><line x1="${L}" x2="${W - R}" y1="${BASE}" y2="${BASE}" class="lh-zero"/>${body}</svg>`;
+    const few = () => `<p class="muted jr-small">${esc(tr('Данных пока мало.'))}</p>`;
+
+    /** Какие версии показать столбиками: первую, те, после которых отчёты читаются иначе, и сегодняшнюю */
+    function versionBars(runs) {
+      const steps = runs.filter((r, i) => i && r.was != null && r.was !== r.now);
+      const last = runs[runs.length - 1];
+      const body = [runs[0], ...steps.filter((r) => r !== last).slice(-BARS)].filter((r) => r !== last);
+      return [...body, last];
+    }
+
+    /** Номера: у точки графика и у строк ленты один и тот же, по порядку времени. Слипшиеся точки остаются без номера */
+    function numbering(h, bars) {
+      const days = h.uncertainty;
+      const step = days.length > 1 ? (W - L - R) / (days.length - 1) : 0;
+      const marks = new Map();
+      let n = 0;
+      let lastX = -99;
+      for (const c of [...h.changes].reverse()) {
+        if (!c.point) continue;
+        const id = c.point.day || c.point.version;
+        if (marks.has(id)) continue;
+        if (c.point.chart === 'uncertainty') {
+          const i = days.findIndex((d) => d.day === id);
+          if (i < 0 || i * step - lastX < 17) continue;
+          lastX = i * step;
+        } else if (!bars.some((r) => r.version === id)) continue;
+        n += 1;
+        marks.set(id, n);
+      }
+      return marks;
+    }
+
+    function chartUncertainty(days, marks) {
+      if (days.length < 2) return few();
+      const max = Math.max(1, ...days.map((d) => d.thb));
+      const x = (i) => L + (i * (W - L - R)) / (days.length - 1);
+      const y = (v) => yOf(v, max);
+      const last = days.length - 1;
+      const line = days.map((d, i) => `${i ? 'L' : 'M'}${x(i).toFixed(1)},${y(d.thb).toFixed(1)}`).join(' ');
+      const dots = days.map((d, i) => (marks.has(d.day) ? `<line x1="${x(i).toFixed(1)}" x2="${x(i).toFixed(1)}" y1="${(y(d.thb) + 8).toFixed(1)}" y2="${BASE}" class="lh-drop"/>${badge(x(i), y(d.thb), marks.get(d.day))}` : '')).join('');
+      const w = (W - L - R) / days.length;
+      const hits = days.map((d, i) => `<rect x="${(x(i) - w / 2).toFixed(1)}" y="0" width="${w.toFixed(1)}" height="${BASE}" class="lh-hit"><title>${esc(`${ddmm(d.day)} · ${thb(d.thb)}`)}</title></rect>`).join('');
+      // Подпись последней точки — над ней; если там номер, то выше номера
+      const lift = marks.has(days[last].day) || marks.has(days[last - 1]?.day) ? 26 : 12;
+      return svg(tr('Неуверенность по дням'), `<path d="${line} L${x(last).toFixed(1)},${BASE} L${L},${BASE} Z" class="lh-area"/><path d="${line}" class="lh-line"/>
+        ${dots}${marks.has(days[last].day) ? '' : `<circle cx="${x(last).toFixed(1)}" cy="${y(days[last].thb).toFixed(1)}" r="4" class="lh-dot"/>`}
+        ${txt(L, 13, thb(days[0].thb))}${txt(W - 2, Math.max(13, y(days[last].thb) - lift), thb(days[last].thb), 'end', 'lh-strong')}
+        ${txt(L, H - 8, ddmm(days[0].day))}${txt(W - R, H - 8, ddmm(days[last].day), 'end')}${hits}`);
+    }
+
+    /** Столбики: { v, title, mark } — последний выделен */
+    function chartBars(label, items, from, to) {
+      if (!items.length) return few();
+      const max = Math.max(1, ...items.map((d) => d.v));
+      const w = (W - L - R) / items.length;
+      const gap = items.length > 8 ? 1 : 7;
+      return svg(label, `${items.map((d, i) => {
+        const x = L + i * w + gap;
+        const bw = w - gap * 2;
+        const y = Math.min(BASE - 2, yOf(d.v, max));
+        const r = Math.min(4, BASE - y);
+        const end = i === items.length - 1;
+        return `<path d="M${x.toFixed(1)},${BASE} V${(y + r).toFixed(1)} q0,-${r} ${r},-${r} h${(bw - 2 * r).toFixed(1)} q${r},0 ${r},${r} V${BASE} Z" class="lh-bar${end ? ' is-now' : ''}"><title>${esc(d.title)}</title></path>
+          ${txt(x + bw / 2, y - 5, num(d.v), 'middle', end || !i ? 'lh-strong' : 'lh-val')}${d.mark ? badge(x + bw / 2, BASE - 12, d.mark) : ''}`;
+      }).join('')}${txt(L, H - 8, from)}${txt(W - R, H - 8, to, 'end')}`);
+    }
+
+    const tile = (title, big, side, tone, chart, note) => `<section class="card lh-tile"><h3>${esc(tr(title))}</h3>
+      <p class="lh-big"><b>${esc(big)}</b>${side ? ` <span class="lh-${tone}">${esc(side)}</span>` : ''}</p>${chart}<p class="lh-note">${esc(tr(note))}</p></section>`;
+    /** «↓ 79 % с 14 декабря» */
+    function since(was, now, day) {
+      if (!was || was === now) return ['', 'mid'];
+      const p = Math.round((100 * Math.abs(now - was)) / was);
+      if (!p) return ['', 'mid'];
+      return now < was ? [tr('↓ {n} % с {d}', { n: p, d: long(day) }), 'ok'] : [tr('↑ {n} % с {d}', { n: p, d: long(day) }), 'bad'];
+    }
+
+    function charts(d, h, bars, marks) {
+      const days = h.uncertainty;
+      const u = days[days.length - 1];
+      const [uSide, uTone] = u ? since(days[0].thb, u.thb, days[0].day) : ['', 'mid'];
+      const last = bars[bars.length - 1];
+      const [lSide, lTone] = last ? since(rate(bars[0]), rate(last), bkkDay(bars[0].at)) : ['', 'mid'];
+      const weeks = [...d.weeks].reverse().filter((w) => w.per100 != null);
+      const w = weeks[weeks.length - 1];
+      const prev = weeks[weeks.length - 2];
+      const best = weeks.length > 2 && weeks.slice(0, -1).every((x) => x.per100 > w.per100);
+      return `<div class="lh-tiles">
+        ${tile('Неуверенность данных', u ? thb(u.thb) : '—', uSide, uTone, chartUncertainty(days, marks), 'Сколько денег Аналитик не может подтвердить')}
+        ${tile('Код не прочёл бы сам', last ? tr('{n} из {m}', { n: num(last.bad), m: num(last.total) }) : '—', lSide, lTone, last ? chartBars(tr('Ошибок на 100 проверенных отчётов'), bars.map((r) => ({
+    v: rate(r), mark: r === last && !(r.was != null && r.was !== r.now) ? 0 : marks.get(r.version),
+    title: `${ddmm(bkkDay(r.at))} · ${r.version} · ${tr('{n} из {m}', { n: num(r.bad), m: num(r.total) })}`
+  })), ddmm(bkkDay(bars[0].at)), tr('сегодня')) : few(), 'Ошибок на 100 проверенных отчётов у разных версий кода')}
+        ${tile('Ошибки в новых отчётах', w ? tr('{n} на 100', { n: num(w.per100) }) : '—', prev ? tr('на прошлой неделе {n}', { n: num(prev.per100) }) : '', 'mid', chartBars(tr('Ошибок на 100 отчётов по неделям'), weeks.map((x) => ({
+    v: x.per100, title: `${ddmm(x.week)}–${ddmm(plus6(x.week))} · ${tr('{n} из {m}', { n: num(x.wrong), m: num(x.reports) })}`
+  })), weeks.length ? ddmm(weeks[0].week) : '', tr('эта неделя')), best ? 'Лучшая неделя за всё время' : 'Пока без явного спада')}
+      </div>`;
+    }
+
+    /** Строка ленты: что стало с ошибками и на чём проверено */
+    function outcome(c) {
+      const notes = [];
+      let main = '';
+      if (c.metric === 'library' && c.was != null) {
+        main = `${num(c.was)} → ${num(c.now)}`;
+        notes.push(c.verdict === 'look' && c.note ? '' : tr('отчётов с ошибкой, проверено на {n}', { n: num(c.compared) }));
+        if (c.shared) notes.push(tr('вместе с другими изменениями этой выкатки'));
+      }
+      if (c.metric === 'uncertainty' && c.was != null) { main = `${num(c.was)} → ${thb(c.now)}`; notes.push(tr('совпало по времени: влияют и ответы людей')); }
+      if (c.metric === 'actions') main = c.done + c.undone ? tr('решений: {n}, отменено: {m}', { n: num(c.done + c.undone), m: num(c.undone) }) : tr('решений ещё не было');
+      if (c.metric === 'inbox') { main = tr('доделано сообщений: {n}', { n: num(c.done) }); notes.push(tr('после перезапусков сервера')); }
+      if (c.metric === 'dictionary') {
+        main = c.on ? tr('срабатываний: {n}', { n: num(c.used) }) : '';
+        notes.push(c.on ? tr('включился после 3 верных отчётов') : c.by ? tr('выключил(а) {who}', { who: c.by }) : tr('выключился сам: начал ошибаться'));
+      }
+      if (c.note) notes.push(tr(c.note));
+      return `<b>${esc(main)}</b><small>${esc(notes.filter(Boolean).join(' · '))}</small>`;
+    }
+    const titleOf = (c) => (c.metric === 'dictionary' ? tr(c.model ? 'Словарь: названия моделей ({n})' : 'Словарь: подписи и строки ({n})', { n: c.n }) : c.kind === 'version' ? tr('Новая версия {v}', { v: c.version }) : tr(c.title));
+
+    function feed(d) {
+      const h = d.history;
+      const bars = h.runs.length ? versionBars(h.runs) : [];
+      const marks = numbering(h, bars);
+      const all = st.more.has('feed');
+      const list = all ? h.changes : h.changes.slice(0, FEED_SHORT);
+      return `${charts(d, h, bars, marks)}
+        <section class="card lh-feed"><h3>${esc(tr('Что поменяли и что это дало'))}</h3><ul>${list.map((c) => {
+    const [tone, word] = VERDICT[c.verdict] || VERDICT.soon;
+    // Стрелка — только там, где ошибок стало меньше или больше; у решений и сообщений её нет
+    const said = c.verdict === 'helped' && c.metric !== 'library' ? '✓ помогает' : word;
+    const n = c.point ? marks.get(c.point.day || c.point.version) : 0;
+    return `<li><span class="lh-n">${n ? `<i>${n}</i>` : ''}</span><span class="lh-d">${esc(ddmm(bkkDay(c.at)))}</span><span class="lh-w"><b>${esc(titleOf(c))}</b><small>${esc(tr(WHO[c.kind] || c.kind))}</small></span><span class="lh-r">${outcome(c)}</span><span class="lh-v lh-${tone}">${esc(tr(said))}</span></li>`;
+  }).join('')}</ul>${all || list.length === h.changes.length ? '' : `<button type="button" class="lrn-link" data-lrn-more="feed">${esc(tr('показать все'))} (${h.changes.length})</button>`}</section>`;
+    }
+
+    /* ---------------------------------------------------- По темам */
+
+    function topics(d) {
+      const t = d.history.topics;
+      if (!t) return `<section class="card">${few()}</section>`;
+      const per = (n, total) => (total ? (100 * n) / total : 0);
+      const rows = t.list.filter((x) => x.was || x.now).map((x) => ({ ...x, a: per(x.was, t.first.total), b: per(x.now, t.last.total) }));
+      const max = Math.max(0.1, ...rows.flatMap((x) => [x.a, x.b]));
+      const at = (v) => ((100 * v) / max).toFixed(1);
+      const word = (x) => (!x.now ? ['ok', '✓ научился'] : x.b <= x.a * 0.6 ? ['ok', '↓ меньше'] : x.b > x.a * 1.15 ? ['bad', '↑ больше'] : ['mid', 'почти так же']);
+      return `<section class="card lh-topics"><h3>${esc(tr('Чему код уже научился, а чему нет'))}</h3>
+        <p class="lh-note">${esc(tr('Ошибок на 100 проверенных отчётов: у версии {d} и у сегодняшней. Сейчас в проверке {n}.', { d: long(bkkDay(t.first.at)), n: num(t.last.total) }))}</p>
+        <p class="lh-key"><span><i class="is-was"></i>${esc(long(bkkDay(t.first.at)))}</span><span><i></i>${esc(tr('сегодня'))}</span></p>
+        <ul>${rows.map((x) => {
+    const [tone, w] = word(x);
+    const hint = x.typo ? tr('{n} из {m} — опечатки авторов: верного номера в тексте нет', { n: x.typo, m: x.now }) : x.hints.map((s) => tr(s)).join(', ');
+    return `<li><span class="lh-w"><b>${esc(tr(TOPIC[x.key]))}</b>${hint ? `<small>${esc(hint)}</small>` : ''}</span>
+          <span class="lh-track" title="${esc(tr('{a} → {b} отчётов с ошибкой', { a: x.was, b: x.now }))}"><span class="lh-track__in"><s style="left:${at(Math.min(x.a, x.b))}%;width:${at(Math.abs(x.a - x.b))}%"></s><i class="is-was" style="left:${at(x.a)}%"></i><i style="left:${at(x.b)}%"></i></span></span>
+          <span class="lh-ab">${num(x.a)} → <b>${num(x.b)}</b></span><span class="lh-v lh-${tone}">${esc(tr(w))}</span></li>`;
+  }).join('')}</ul></section>`;
+    }
+
+    /* ---------------------------------------------------- Сборка */
+
+    const log = (d) => [['По неделям', weeks], ['Виды ошибок', types], ['Последние', last]].map(([title, fn]) => `<h3>${esc(tr(title))}</h3>${fn(d)}`).join('');
+    /** Как читали отчёты последние версии: видно, что выкатка ничего не испортила */
+    function versions(runs) {
+      const list = runs.slice(-10).reverse();
+      if (!list.length) return '';
+      return `<h4>${esc(tr('Как версии читают отчёты'))}</h4><ul class="lrn-list">${list.map((r) => `<li><span class="muted">${esc(when(r.at))}</span> <b>${esc(r.version)}</b> · ${r.was == null || r.was === r.now
+        ? esc(tr('ошибок {n} из {m}', { n: num(r.bad), m: num(r.total) }))
+        : `<span class="lh-${r.now < r.was ? 'ok' : 'bad'}">${esc(tr('ошибок {a} → {b}, проверено на {n}', { a: num(r.was), b: num(r.now), n: num(r.compared) }))}</span>`}</li>`).join('')}</ul>`;
+    }
+    const inCard = (fn) => (d) => `<section class="card lrn-body">${fn(d)}</section>`;
+    const VIEW = { feed, topics, dict: inCard(dict), odd: inCard(odd), log: inCard(log), deploy: inCard((d) => deploy(d) + versions(d.history.runs)) };
+
+    /** Вкладка «Настройки → 🧠 Обучение» */
     function render() {
       ensure();
       const d = st.data;
-      if (!d) return st.failed ? '' : `<section class="card lrn"><p class="muted">📉 ${esc(tr('Считаем ошибки…'))}</p></section>`;
-      const [now, prev] = d.weeks;
-      const on = d.rules.filter((r) => r.state === 'on').length;
-      const head = [
-        now && now.per100 != null ? tr('на этой неделе {n} на 100 отчётов', { n: num(now.per100) }) : '',
-        prev && prev.per100 != null ? tr('на прошлой {n}', { n: num(prev.per100) }) : '',
-        on ? tr('правил в словаре: {n}', { n: on }) : '',
-        d.odd.length ? tr('ночная проверка: {n}', { n: d.odd.length }) : ''
-      ].filter(Boolean).join(' · ');
-      const count = { dict: on, odd: d.odd.length };
-      const body = st.open ? `<div class="chips lrn-parts" role="group" aria-label="${esc(tr('Ошибки и обучение'))}">${PARTS.map(([k, l]) => `<button type="button" class="chip" data-lrn-part="${k}" aria-pressed="${st.part === k}">${esc(tr(l))}${count[k] ? ` <b>${count[k]}</b>` : ''}</button>`).join('')}</div>
-        <div class="lrn-body">${VIEW[st.part](d)}</div>` : '';
-      return `<section class="card lrn">
-        <button type="button" class="lrn__head" data-lrn-toggle aria-expanded="${st.open}"><span><b>📉 ${esc(tr('Ошибки и обучение'))}</b><small class="muted">${esc(head)}</small></span><span class="muted" aria-hidden="true">${st.open ? '▴' : '▾'}</span></button>
-        ${body}
-      </section>`;
+      if (!d) return `<div class="lrn"><section class="card"><p class="muted">${esc(tr(st.failed ? 'Не получилось загрузить. Обновите страницу.' : 'Считаем ошибки…'))}</p></section></div>`;
+      const count = { dict: d.rules.filter((r) => r.state === 'on').length, odd: d.odd.length };
+      return `<div class="lrn"><div class="chips lrn-parts" role="group" aria-label="${esc(tr('🧠 Обучение'))}">${PARTS.map(([k, l]) => `<button type="button" class="chip" data-lrn-part="${k}" aria-pressed="${st.part === k}">${esc(tr(l))}${count[k] ? ` · ${count[k]}` : ''}</button>`).join('')}</div>
+        ${VIEW[st.part](d)}</div>`;
     }
+
+    /** В «Аналитике» — только вход сюда */
+    const link = () => `<p class="lrn lrn-go"><button type="button" class="lrn-link" data-lrn-go>🧠 ${esc(tr('Чему система научилась и где ошибается'))}</button></p>`;
+    const show = (part) => { if (VIEW[part]) st.part = part; };
 
     async function toggleRule(id, on) {
       st.busy = id;
@@ -206,7 +393,7 @@
     function onClick(event) {
       const el = event.target;
       if (!el.closest('.lrn')) return false;
-      if (el.closest('[data-lrn-toggle]')) { st.open = !st.open; ctx.rerender(); return true; }
+      if (el.closest('[data-lrn-go]')) { ctx.openTab(); return true; }
       const part = el.closest('[data-lrn-part]');
       if (part) { st.part = part.dataset.lrnPart; ctx.rerender(); return true; }
       const more = el.closest('[data-lrn-more]');
@@ -225,7 +412,7 @@
       return false;
     }
 
-    return { render, onClick };
+    return { render, link, show, onClick };
   }
 
   window.STAFF_LEARN = { create };

@@ -1934,15 +1934,21 @@
       else if (state.tab === 'analyst') $('#view').innerHTML = analyst.render();
     }
   }) : null;
-  // 📉 Ошибки и обучение (решение 25.12): владелец и админ, во вкладке «Аналитик»
+  // 🧠 Обучение (решения 25.12 и 26.12): владелец и админ, «Настройки → 🧠 Обучение»; в «Аналитике» — вход
   const learn = window.STAFF_LEARN ? window.STAFF_LEARN.create({
     api, esc,
     ruleName: (rule) => { const s = t(`an.r.${rule}`); return s === `an.r.${rule}` ? rule : s; },
     hasCar: (plate) => cars().some((c) => c.plate === plate),
     openCar: (plate) => openVehicle(plate),
     openDeal: (id) => deals.open(Number(id)),
-    rerender: () => { if (state.tab === 'analyst') $('#view').innerHTML = analyst.render(); }
+    openTab: () => openLearning('feed'),
+    rerender: () => { if (state.tab === 'settings') $('#view').innerHTML = settings.render(); }
   }) : null;
+  function openLearning(part) {
+    learn.show(part);
+    settings.show('learn');
+    setTab('settings');
+  }
   const seesUnc = () => ['owner', 'admin', 'finance'].includes(state.user?.role);
 
   /* ------------------------------------------------------ Вкладка «Финансы» */
@@ -2212,7 +2218,7 @@
     go: (to) => {
       if (to === 'dialogs') { bots.show('dialogs'); return setTab('bots'); }
       if (to === 'inventory') return inventory.open();
-      if (to === 'learn') { analyst.show('wait'); return setTab('analyst'); }
+      if (to === 'learn') return openLearning('odd');
       if (to === 'free') { state.filters = { q: '', type: 'all', status: 'free', investor: 'all' }; return setTab('fleet'); }
       return setTab(to);
     },
@@ -2613,7 +2619,7 @@
   /* ----------------------------------------------- Вкладка «Настройки» (админ) */
 
   const settings = window.STAFF_SETTINGS.create({
-    api, esc, dateTime,
+    api, esc, dateTime, learn,
     isAdmin: () => can('access.admin'),
     // Поменяли вид портала себе — обновить профиль и кнопки
     refreshMe: async () => { try { const r = await api('/me'); state.user = r.user; renderOpButton(); } catch { /* в следующий раз */ } },

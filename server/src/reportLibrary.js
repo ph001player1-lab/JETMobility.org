@@ -51,18 +51,42 @@ export function worse(right, got) {
   return KEYS.filter((k) => { const a = flat(k, right[k]); return a !== flat(k, got[k]) && !EMPTY.has(a); });
 }
 
-/** Прогон всей библиотеки нынешним кодом: { total, good, bad: { id: ['deposit'] } } */
+// О чём ошибка: поле записи → тема («Настройки → 🧠 Обучение → По темам»)
+const TOPIC = { kind: 'kind', main: 'plate', from: 'plate', to: 'plate', parts: 'parts', dFrom: 'dates', dTo: 'dates', rent: 'rent', deposit: 'deposit', delivery: 'delivery', km: 'km', fuel: 'km' };
+/** Верного номера в тексте нет вовсе: опечатка автора, код тут ни при чём */
+const plateTypo = (text, right, diff) => ['main', 'from', 'to'].some((k) => diff.includes(k) && [].concat(right[k] || []).some((p) => !text.includes(p)));
+
+/**
+ * Прогон всей библиотеки нынешним кодом: { total, good, bad: { id: ['deposit'] }, topics: { deposit: 4 }, typo }.
+ * topics — отчётов с ошибкой по темам, typo — из них с номером, которого в тексте нет
+ */
 export function runLibrary(rows = trustedRows()) {
   const bad = {};
+  const topics = {};
+  let typo = 0;
   for (const row of rows) {
-    const diff = worse(recordOf(row), readNow(row));
-    if (diff.length) bad[row.id] = diff;
+    const right = recordOf(row);
+    const diff = worse(right, readNow(row));
+    if (!diff.length) continue;
+    bad[row.id] = diff;
+    if (plateTypo(row.text, right, diff)) typo += 1;
+    for (const t of new Set(diff.map((k) => TOPIC[k]))) topics[t] = (topics[t] || 0) + 1;
   }
-  return { total: rows.length, good: rows.length - Object.keys(bad).length, bad };
+  return { total: rows.length, good: rows.length - Object.keys(bad).length, bad, topics, typo };
 }
 
 /** Последний прогон работающей версии: { version, at, total, good, bad } или null */
 export const lastRun = () => parse(db.getSetting(LAST) || 'null', null);
+
+/** Отчёт был и в прошлом прогоне, и верный ответ с тех пор не меняли */
+const sameAnswer = (row, prev) => row.ts <= prev.at && (row.edited_at || '') <= prev.at && (row.checked_at || '') <= prev.at;
+
+/** Ошибки прошлой и этой версии на одних и тех же отчётах: { was, now, compared } */
+export function pairOf(prev, run, rows) {
+  if (!prev?.bad) return null;
+  const same = rows.filter((r) => sameAnswer(r, prev));
+  return { was: same.filter((r) => prev.bad[r.id]).length, now: same.filter((r) => run.bad[r.id]).length, compared: same.length };
+}
 
 /**
  * Что разучились читать по сравнению с прошлым прогоном: [{ id, fields }]. Записи, которые с тех пор проверили или
@@ -72,14 +96,14 @@ export function regressions(prev, run, rows = trustedRows()) {
   if (!prev) return [];
   const out = [];
   for (const row of rows) {
-    if (!run.bad[row.id] || row.ts > prev.at || (row.edited_at || '') > prev.at || (row.checked_at || '') > prev.at) continue;
+    if (!run.bad[row.id] || !sameAnswer(row, prev)) continue;
     const fields = run.bad[row.id].filter((k) => !(prev.bad?.[row.id] || []).includes(k));
     if (fields.length) out.push({ id: row.id, ts: row.ts, fields });
   }
   return out;
 }
 
-/** Прогнать и запомнить (раз в час и ночью): с этим сравнит себя следующая версия */
+/** Прогнать и запомнить (раз в час и ночью): с этим сравнит себя следующая версия. pair — для истории версий */
 export function rememberRun(version) {
   const rows = trustedRows();
   const run = runLibrary(rows);
@@ -87,5 +111,5 @@ export function rememberRun(version) {
   const lost = prev && prev.version !== version ? regressions(prev, run, rows) : [];
   const value = { version, at: nowIso(), ...run };
   db.setSetting(LAST, JSON.stringify(value));
-  return { ...value, lost };
+  return { ...value, lost, pair: pairOf(prev, run, rows) };
 }

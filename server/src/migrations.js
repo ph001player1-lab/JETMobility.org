@@ -16,6 +16,8 @@
  * ============================================================================
  */
 
+import { PAST_RUNS, PAST_TOTAL } from './changes.js';
+
 /** Колонки, добавленные к таблице позже: дописать те, которых в базе нет */
 function addColumns(db, table, columns) {
   const have = new Set(db.prepare(`PRAGMA table_info(${table})`).all().map((c) => c.name));
@@ -1916,7 +1918,8 @@ export const MIGRATIONS = [
   { version: 85, name: 'Журнал ошибок, выученные правила чтения отчётов', up: learningTables },
   { version: 86, name: 'Учёт счетов: Алексей USDT, рубли, баты и счёт компании', up: accountTables },
   { version: 87, name: 'Вкладка «Сервер»: самые долгие запросы', up: slowRequestsTable },
-  { version: 88, name: 'Необработанные входящие: после перезапуска ни один диалог не теряется', up: inboxTable }
+  { version: 88, name: 'Необработанные входящие: после перезапуска ни один диалог не теряется', up: inboxTable },
+  { version: 89, name: 'Обучение: что показала каждая версия на проверенных отчётах', up: learningRunsTable }
 ];
 
 /**
@@ -3339,4 +3342,26 @@ function inboxTable(db) {
       body       TEXT NOT NULL
     );
   `);
+}
+
+/** Что показала каждая версия на библиотеке проверенных отчётов; прошлое — с 14 ноября (learningHistory.js) */
+function learningRunsTable(db) {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS learning_runs (
+      id       INTEGER PRIMARY KEY AUTOINCREMENT,
+      version  TEXT NOT NULL,
+      at       TEXT NOT NULL,
+      last_at  TEXT NOT NULL,
+      total    INTEGER NOT NULL,
+      bad      INTEGER NOT NULL,
+      topics   TEXT NOT NULL,
+      typo     INTEGER NOT NULL DEFAULT 0,
+      was      INTEGER,
+      now      INTEGER,
+      compared INTEGER
+    );
+  `);
+  if (db.prepare('SELECT 1 FROM learning_runs LIMIT 1').get()) return;
+  const add = db.prepare('INSERT INTO learning_runs (version, at, last_at, total, bad, topics, typo, was, now, compared) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)');
+  PAST_RUNS.forEach((r, i) => add.run(r.version, r.at, r.at, PAST_TOTAL, r.bad, JSON.stringify(r.topics), r.typo, i ? PAST_RUNS[i - 1].bad : null, i ? r.bad : null, i ? PAST_TOTAL : null));
 }
