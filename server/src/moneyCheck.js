@@ -178,6 +178,8 @@ export function askedBefore(prev, m) {
     // Бухгалтер сказал, какая сумма верна: портал до неё дошёл — готово; ещё нет — ждём, пока внесёт
     const right = d.right?.thb ?? (p.state === 'yes' ? d[p.answer === 'portal' ? 'received' : p.answer] : null);
     if (right != null && (fits(right, m.received, Math.max(d.slack || 0, right * CUR_TOL)) || d.need)) return 'done';
+    // У бухгалтера и в договоре всё по-прежнему, а портал просто пересчитал своё и от верной суммы дальше не ушёл — ответ уже есть
+    if (right != null && ['contract', 'acc'].every((k) => closeTo(d[k], m[k])) && Math.abs(m.received - right) <= Math.abs((d.received || 0) - right) + MIN_TOL) return 'done';
   }
   return null;
 }

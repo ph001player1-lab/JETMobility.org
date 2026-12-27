@@ -180,6 +180,27 @@ function otherClient(b, it) {
   return !(near(b.from, it.from || dayOf(it.ts)) && near(b.to, it.to));
 }
 
+/**
+ * Срок и клиент на новой машине после пересадки, если в отчёте их не написали (решение владельца 28.12: байк после
+ * пересадки остался «в аренде без даты возврата»). Дата из отчёта или из карточки всегда главнее.
+ * Комбо — отдельно: там пересадки запланированы, у второй машины своя бронь этого клиента на эти дни, и срок — её.
+ * Иначе срок прежней аренды: клиент только сменил машину. Прошедший срок не переносим — продлил ли клиент, неизвестно.
+ */
+function swapTerms(it, st, before) {
+  const one = before.length && before.every((x) => x.until === before[0].until) ? before[0] : null;
+  const who = { ...(it.client || it.contact || !one ? {} : { client: one.client || null, contact: one.contact || null }),
+    // С какой машины пересел — для предупреждения «дальше она забронирована» («Обзор»)
+    ...(before.length === 1 ? { swapFrom: before[0].plate } : {}) };
+  if (it.to) return who;
+  const day = dayOf(it.ts);
+  const me = { ...it, ...who };
+  const combo = st.bookings.find((b) => b.from <= addDays(day, 1) && b.to >= day && (sameClient(b, me) || (one && sameClient(b, one)) || ((b.multi || COMBO_NOTE.test(b.note || '')) && !otherClient(b, me))));
+  if (combo) return { ...who, to: combo.to };
+  return one?.until && one.until >= day ? { ...who, to: one.until } : who;
+}
+// Брони комбо, внесённые в портале, — с этой пометкой (opsRegistry.js)
+const COMBO_NOTE = /🔀|\bcombo\b/i;
+
 /** Все события по госномерам (отчёты группы + события портала) → состояние каждой техники */
 function histories() {
   const items = [];
@@ -234,9 +255,13 @@ function histories() {
       opId: e.op_id || null, note: e.note || null,
       past: e.kind === 'past' ? { price: Number(e.price) || 0, unknown: e.price === null, reason: e.reason || '', note: e.note || '', by: e.by_name || e.by_email, at: e.at } : null });
   }
-  items.sort((a, b) => a.ts - b.ts);
+  // Пересадка: сначала машина, с которой пересели (её аренда даёт срок и клиента), потом — на которую
+  const taken = (it) => (it.kind === 'changed' && it.role === 'to' ? 1 : 0);
+  items.sort((a, b) => a.ts - b.ts || taken(a) - taken(b));
 
   const byPlate = new Map();
+  // Прежние аренды пересадок: отчёт → [{ plate, until, client, contact }]
+  const swapped = new Map();
   const stateOf = (plate) => {
     if (!byPlate.has(plate)) byPlate.set(plate, { rent: null, rents: [], bookings: [], undated: [], allBookings: [], last: null, log: [] });
     return byPlate.get(plate);
@@ -257,7 +282,8 @@ function histories() {
       // Кто арендует: событие портала (клиент, договор) или отчёт группы (клиент — по CRM)
       // Начало аренды — время отчёта или исправленная дата (полдень)
       st.rent = { start: it.fixFrom ? dayStart(it.fixFrom) + 12 * 3600000 : it.ts, until: it.to, src: it.src, ref: it.ref, client: it.client || null, contact: it.contact || null,
-        docId: it.docId || null, fixed: it.fixed || false, fixAt: it.fixAt || null, opener: stepOf(it), steps: [stepOf(it)], bookings: [] };
+        docId: it.docId || null, fixed: it.fixed || false, fixAt: it.fixAt || null, opener: stepOf(it), steps: [stepOf(it)], bookings: [],
+        ...(it.swapFrom ? { swapFrom: it.swapFrom } : {}) };
       // Выдача по брони: бронь на эти дни выполнена. Выдали другому клиенту — чужая бронь остаётся живой вместе
       // с её предоплатой (решение владельца 24.12: бронь клиента пропала, когда байк выдали другому)
       const day = dayOf(it.ts);
@@ -305,8 +331,13 @@ function histories() {
       case 'return': close(); break;
       case 'p_free': close(); st.closedFix = it.fixAt || null; break;
       case 'changed':
-        if (it.role === 'from') close();
-        else if (it.role === 'to') open();
+        if (it.role === 'from') {
+          if (st.rent && !otherClient(st.rent, it)) swapped.set(it.ref, [...(swapped.get(it.ref) || []), { plate: it.plate, until: st.rent.until, client: st.rent.client, contact: st.rent.contact }]);
+          close();
+        } else if (it.role === 'to') {
+          Object.assign(it, swapTerms(it, st, swapped.get(it.ref) || []));
+          open();
+        }
         break;
       case 'booking': case 'p_reserve':
         if (it.role === 'main' || it.src === 'portal') {
@@ -698,7 +729,7 @@ function planOf(h, bookings, u, wsSegs, now, wsRightAt = null) {
   if (wsRightAt !== null) {
     bookings = bookings.filter((b) => !wrong(dayStart(b.from), dayStart(b.to) + DAY_MS));
   }
-  if (h.rent && !wrong(h.rent.start, Infinity)) plan.push({ kind: 'rent', from: dayOf(h.rent.start), to: h.rent.until || null, src: h.rent.src, ref: h.rent.ref, client: who(h.rent), docId: h.rent.docId || null, fixed: h.rent.fixed || false, active: true, startTs: h.rent.start, at: h.rent.opener?.ts || h.rent.start, madeAt: madeAtOf(h.rent) });
+  if (h.rent && !wrong(h.rent.start, Infinity)) plan.push({ kind: 'rent', from: dayOf(h.rent.start), to: h.rent.until || null, src: h.rent.src, ref: h.rent.ref, client: who(h.rent), docId: h.rent.docId || null, fixed: h.rent.fixed || false, active: true, startTs: h.rent.start, at: h.rent.opener?.ts || h.rent.start, madeAt: madeAtOf(h.rent), ...(h.rent.swapFrom ? { swapFrom: h.rent.swapFrom } : {}) });
   for (const b of bookings) plan.push({ kind: 'reserve', from: b.from, to: b.to, src: b.src, ref: b.ref, client: who(b), docId: b.docId || null, fixed: b.fixed || false, active: b.from <= today, at: Math.max(b.at || 0, b.fixAt || 0) || null, madeAt: b.at || null, opId: b.opId || null, ...(b.multi ? { multi: true } : {}), ...(b.part ? { part: b.part } : {}), ...(b.dups?.length ? { dups: b.dups } : {}) });
   if (u.status === 'In Repair' && wsRightAt === null) {
     const until = isIso(u.repairUntil) ? (u.repairUntil < today ? today : u.repairUntil) : null;

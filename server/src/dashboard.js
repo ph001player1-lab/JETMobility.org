@@ -218,8 +218,11 @@ function bookingOverlapProblems(tx, snapshot) {
       const what = (p) => `${tx.t(p.kind === 'rent' ? 'bookingOverlap.rent' : 'bookingOverlap.reserve')} ${dm(p.from)}–${dm(p.to)}`;
       problems.push({
         group: 'bookings', code: 'booking_overlap', level: 'error', target: { tab: 'fleet', q: car.plate }, plate: car.plate,
-        title: tx.t('bookingOverlap.title', { car: carName(car) }),
-        detail: tx.t(x.kind === 'rent' ? 'bookingOverlap.detailRent' : 'bookingOverlap.detail', { a: what(x), b: what(y) })
+        // Клиента пересадили на эту машину, а дальше она забронирована (решение 28.12): вернуть его или перенести бронь
+        ...(x.swapFrom && x.kind === 'rent' ? { swapFrom: x.swapFrom, title: tx.t('bookingOverlap.titleSwap', { car: carName(car) }),
+          detail: tx.t('bookingOverlap.detailSwap', { from: `#${x.swapFrom}`, to: dm(x.to), b: `${dm(y.from)}–${dm(y.to)}`, day: dm(y.from) }) }
+          : { title: tx.t('bookingOverlap.title', { car: carName(car) }),
+            detail: tx.t(x.kind === 'rent' ? 'bookingOverlap.detailRent' : 'bookingOverlap.detail', { a: what(x), b: what(y) }) })
       });
     }
   }

@@ -45,7 +45,7 @@ import { movesOfOp } from './cashMoves.js';
 import {
   addBookingCheck, removeBookingCheck, editEvent, getEvent, setStatusFix, getStatusFix, clearStatusFix,
   setBookingMark, undoEvent, redoEvent, ignoreWsBooking, cancelledBookings, invalidateStatuses,
-  addStatusEvent, freeOnDates, modelKey
+  addStatusEvent, freeOnDates, modelKey, statusHistories
 } from './vehicleStatus.js';
 import { spansFor } from './journal/parse.js';
 
@@ -191,7 +191,7 @@ function datesProposal(car, c) {
 
 const clientOf = (c) => (c && (c.name || c.phone) ? { name: String(c.name || '').trim().slice(0, 80), phone: String(c.phone || '').trim().slice(0, 40) } : null);
 const itemOf = (p) => ({ kind: p.kind, src: p.src, ref: p.ref, from: p.from, to: p.to || null, at: p.at ? new Date(p.at).toISOString() : null, opId: p.opId || null,
-  client: clientOf(p.client), docId: p.docId || null, ...(p.multi ? { multi: true } : {}),
+  client: clientOf(p.client), docId: p.docId || null, ...(p.multi ? { multi: true } : {}), ...(p.swapFrom ? { swapFrom: p.swapFrom } : {}),
   ...(p.dups?.length ? { dups: p.dups.map((x) => ({ src: x.src, ref: x.ref, ...(x.opId ? { opId: x.opId } : {}) })) } : {}) });
 const refOf = (x) => `${x.src}:${x.ref}`;
 /** Бронь из «＋ Операция» — сама или её повтор (отчёт группы пришёл раньше, бронь портала стала повтором) */
@@ -280,6 +280,34 @@ function bookedElsewhere(cars, car, b) {
   return null;
 }
 
+/**
+ * Клиент взял на эти дни несколько машин сразу: на компанию или комбо (решение 28.12). Другая его машина тогда — не перенос,
+ * и снимать бронь нельзя. Признаки: у него на эти дни ещё 2 машины и больше, часть комбо, или обе брони внесли
+ * в один приём (12 часов), даже если вторую уже выдали
+ */
+const TOGETHER_MS = 12 * 3600000;
+function bookedTogether(car, b) {
+  const me = personOf(b.client)?.phone;
+  if (!me) return false;
+  if (b.multi) return true;
+  const from = addDay(b.from, -3);
+  const to = addDay(b.to || b.from, 3);
+  const hist = statusHistories();
+  const own = plateKey(car.plate);
+  const at = (hist.get(own)?.allBookings || []).find((x) => x.src === b.src && String(x.ref) === String(b.ref))?.at || msOf(b.at);
+  const others = new Set();
+  for (const [key, h] of hist) {
+    if (key === own) continue;
+    for (const x of h.allBookings || []) {
+      if (x.cancelled || x.from > to || x.to < from || personOf(x.client || x.contact)?.phone !== me) continue;
+      if (x.multi || (at && Math.abs(x.at - at) <= TOGETHER_MS)) return true;
+      others.add(key);
+    }
+    if ([...(h.rents || []), ...(h.rent ? [h.rent] : [])].some((r) => dayOf(r.start) <= to && (!r.until || r.until >= from) && personOf(r.client || r.contact)?.phone === me)) others.add(key);
+  }
+  return others.size > 1;
+}
+
 /** Договор, подготовленный на бронь (не выдан): та же машина, начало в день брони ± сутки */
 function bookingDraft(plate, b) {
   if (b.docId) return { id: b.docId, number: null };
@@ -308,7 +336,7 @@ function rentOverlap(car, x, now, cars) {
   const same = sameClientOf(a.client, b.client);
   if (same === true) return { ...base, rule: 'booking_same_client', confidence: BOOKING_RULES.booking_same_client, data: { ...data, case: 'same', best: 'done', auto: 'done' } };
   if (same === false) {
-    const moved = bookedElsewhere(cars, car, b);
+    const moved = bookedTogether(car, b) ? null : bookedElsewhere(cars, car, b);
     // Бронь из «＋ Операция» с деньгами отменяют только в «Операциях» — тогда вопрос с её номером
     // Ключ свой (решение 22.12): прежнее «нужна другая машина» по этой паре не мешает снять бронь, когда клиент нашёлся
     if (moved) {
@@ -324,7 +352,7 @@ function rentOverlap(car, x, now, cars) {
     // «куда переносим?» со свободными машинами (ключ свой: прежние «нужна другая машина» тоже станут вопросом)
     const alt = aheadAlts({ ...data, a, b }, cars);
     return { ...base, key: `bahead:${key}:${x.key}`, rule: 'booking_ahead', confidence: BOOKING_RULES.booking_ahead, ask: true,
-      data: { ...data, case: 'ahead', alts: alt.alts, combo: alt.combo, best: alt.alts[0] ? `to:${plateKey(alt.alts[0].plate)}` : alt.combo ? 'combo' : 'other' } };
+      data: { ...data, case: 'ahead', alts: alt.alts, combo: alt.combo, best: a.swapFrom ? 'back' : alt.alts[0] ? `to:${plateKey(alt.alts[0].plate)}` : alt.combo ? 'combo' : 'other' } };
   }
   // Клиента не понять: бронь внесли до выдачи и она внутри аренды — скорее тот же клиент приехал раньше
   const tA = msOf(a.at);
@@ -590,12 +618,14 @@ export function bookingOptions(d) {
  */
 function aheadOptions(d) {
   const b = d.b || {};
+  // Клиента пересадили сюда с другой машины (решение 28.12): вернётся на неё до брони — переносить нечего
+  const back = d.a?.swapFrom ? [{ key: 'back', status: 'b_back', from: b.from, to: b.to, plate: d.a.swapFrom, srcs: [], act: 'book_other' }] : [];
   const opts = (d.alts || []).map((x) => ({ key: `to:${plateKey(x.plate)}`, status: 'b_to', from: b.from, to: b.to, plate: x.plate, model: x.model,
     vehicleId: x.vehicleId, srcs: [], act: 'book_plate' }));
   if (d.combo?.segs?.length === 2) opts.push({ key: 'combo', status: 'b_combo', from: b.from, to: b.to, segs: d.combo.segs, srcs: [], act: 'book_combo' });
   opts.push({ key: 'other', status: 'b_pick', from: b.from, to: b.to, srcs: [], act: 'book_other' });
   opts.push({ key: 'cancel', status: 'b_cancel', from: b.from, to: b.to, srcs: [], act: moneyOpOf(b) ? 'form' : 'book_dropped', op: moneyOpOf(b) });
-  return opts;
+  return [...back, ...opts];
 }
 
 /**
@@ -634,6 +664,7 @@ export function bookingLabel(o) {
     const [x, y] = o.segs || [];
     return `combo: ${[x?.model, `#${x?.plate}`].filter(Boolean).join(' ')} ${dmy(x?.from)}–${dmy(x?.to)}, then #${y?.plate} ${dmy(y?.from)}–${dmy(y?.to)}`;
   }
+  if (o.status === 'b_back') return `this client goes back to #${o.plate} before ${dmy(o.from)}`;
   if (o.status === 'b_pick') return 'another vehicle — write its plate number';
   if (o.status === 'b_cancel') return `the client cancelled the booking ${dmy(o.from)}–${dmy(o.to)}`;
   return span;

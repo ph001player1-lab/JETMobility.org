@@ -33,8 +33,9 @@ import { invalidateFleet, plateKey } from './fleet.js';
 import { activeStaff } from './access.js';
 import { roleOf } from './roles.js';
 import { todayIso } from './dates.js';
+import { SWAP_RULES, swapProposals } from './analystSwap.js';
 
-export const ACT_RULES = { act_msg: 90, repair_group_date: 92, repair_overlap: 60, agent_detect: 92, cash_msg: 80 };
+export const ACT_RULES = { act_msg: 90, repair_group_date: 92, repair_overlap: 60, agent_detect: 92, cash_msg: 80, ...SWAP_RULES };
 export const ACT_MODES = ['repair_until', 'repair_done', 'service_book', 'breakdown', 'delivery', 'repair_overlap', 'agent'];
 const BY = { email: 'ai:analyst', name: '🔎 Аналитик' };
 const OK_AFTER_MS = 7 * DAY_MS;
@@ -158,7 +159,7 @@ export async function repairUntilIn(text, ts) {
   return null;
 }
 
-const ENDS_REPAIR = new Set(['rent_ends_repair', 'group_service_done']);
+const ENDS_REPAIR = new Set(['rent_ends_repair', 'group_service_done', 'swap_back']);
 
 /**
  * Ремонт без даты — ищет дату в группе (сообщения о технике после начала ремонта): нашёл — ставит сам (92);
@@ -169,6 +170,8 @@ export async function repairProposals(snap, now, props, hyps) {
   const starts = repairStarts();
   const today = todayIso(new Date(now));
   const cat = catalogMap();
+  // Пересадка: первая машина ушла в сервис, клиента вернули на неё — ремонт закончен (analystSwap.js)
+  try { swapProposals(snap, now, props); } catch (err) { console.error('Analyst swaps:', err.message); }
   // Ремонт этой машины Аналитик снимает сам на этом же обходе — ни даты, ни «задевает аренду» не спрашиваем
   const ending = new Set(props.filter((p) => ENDS_REPAIR.has(p.rule) && !q().actKey.get(p.key)).map((p) => p.target));
   for (const car of snap?.cars || []) {
@@ -306,13 +309,15 @@ export function actStillValid(d, snap = null) {
 /** Сделать (by — Аналитик или ответивший владелец / админ). В d — что нужно для «Отменить». true — сделано */
 export async function actApply(d, by, answer = null) {
   const v = d.vehicleId ? getVehicle(d.vehicleId) : null;
-  const note = `🔎 Аналитик: в рабочей группе «${clip(d.text, 120)}»`;
+  const note = `🔎 Аналитик: в рабочей группе «${clip(d.text, 120)}»${d.about ? ' · срок примерный' : ''}`;
   if (d.mode === 'repair_until') {
     if (!v || !isDay(d.until)) return false;
+    // После пересадки машина в сервисе с этого отчёта, а не с проверки (секунда — чтобы аренду закрыла пересадка)
+    const began = d.src === 'swap' && Date.parse(d.ts) ? Date.parse(d.ts) + 1000 : null;
     d.before = { repair: v.repair, until: v.repairUntil || null };
     if (v.repair !== 'in_repair') {
       try {
-        const ev = addStatusEvent(v, { kind: 'service', to: d.until, note }, by);
+        const ev = addStatusEvent(v, { kind: 'service', to: d.until, note }, by, began || Date.now());
         setEventWa(ev.id, 'off');
         d.eventId = ev.id;
       } catch (err) {
@@ -321,7 +326,7 @@ export async function actApply(d, by, answer = null) {
       }
     }
     // Ремонт уже стоял: дату люди назвали в час сообщения, а не сейчас (после него машину могли выдать)
-    d.logId = setRepair(v.id, 'in_repair', by.email, d.until, v.repair === 'in_repair' && by.email === BY.email ? d.ts || null : null) || null;
+    d.logId = setRepair(v.id, 'in_repair', by.email, d.until, began ? new Date(began).toISOString() : v.repair === 'in_repair' && by.email === BY.email ? d.ts || null : null) || null;
     d.logBy = by.email;
     invalidateFleet();
     invalidateStatuses();

@@ -62,9 +62,8 @@ test('«+N» пришёл раньше первой отметки бота: ж�
   assert.equal(wabot.waGroupChosen(), false, 'группа после перезапуска неизвестна');
   wabot.startWabotLink({ everyMs: 30 });
   assert.equal(await plus(r.id), 200);
-  await pause(80);
+  assert.ok(await until(() => asked > 1), 'сервер сам спрашивает бота');
   assert.equal(db.getRequest(r.id).status, 'new', 'бот ещё не отметился');
-  assert.ok(asked > 1, 'сервер сам спрашивает бота');
   up = true;
   assert.ok(await until(() => db.getRequest(r.id).status === 'taken'), 'заявка взята');
   assert.equal(db.getRequest(r.id).taken_by_name, 'Test Nick');

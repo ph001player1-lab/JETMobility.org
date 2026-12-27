@@ -217,7 +217,7 @@ function actEn(d) {
   if (d.amount) return `${d.dir === 'in' ? 'income' : 'expense'} ${d.amount} ${d.currency || 'THB'}, ${d.category || 'other'}, ${car}, ${d.day || ''}`;
   return {
     repair_until: `${car} in repair until ${d.until}`,
-    repair_done: `${car} repair finished`,
+    repair_done: `${car} repair finished${d.swapBack ? ' (a client was moved back to it)' : ''}`,
     repair_cost: `${car} was in repair ${d.from || ''}–${d.to || ''}, no repair cost found`,
     service_book: `${car} service book: ${(d.works || []).join(', ') || '—'}${d.km ? `, ${d.km} km` : ''}${d.nextKm ? `, next at ${d.nextKm} km` : ''}`,
     breakdown: `${car} broke down at a client: task to a manager (replace the vehicle), then a repair job for the mechanic`,

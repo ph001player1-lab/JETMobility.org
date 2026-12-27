@@ -1,0 +1,38 @@
+{
+  "service": [
+    { "from": "6131", "to": "1367", "fromName": "Haval H6", "toName": "Haval Jolion", "say": "Haval #6131 cannot start and it will be at the GWM service station." },
+    { "from": "4329", "to": "1367", "fromName": "Haval Jolion", "toName": "Haval Jolion", "back": true, "say": "We will give back Haval #4329 after The regular service check is done." },
+    { "from": "7400", "to": "278", "fromName": "Honda Forza 300", "toName": "Yamaha XMAX", "back": true, "say": "@~Mechanic, need to fix the high beam on the Forza #7400.\nWe will change back the bikes tomorrow after service." },
+    { "from": "715", "to": "8209", "fromName": "Honda CBR650R", "toName": "Honda CB650R", "say": "@~Mechanic, pls check and fix the CBR650R #715 ASAP." },
+    { "from": "6109", "to": "5129", "fromName": "Ford Ranger", "toName": "Ford Ranger", "say": "LCC workshop  cannot fix it as its LED headlights.  They suggested to fix it at the authorised dealer, or electrical repair shops." },
+    { "from": "3114", "to": "7323", "fromName": "Ford EcoSport", "toName": "Honda CR-V", "say": "Ford EcoSport #3114\nOverheating problem was found, need to change the rubber pipe line which is leaking." },
+    { "from": "5951", "to": "284", "fromName": "Honda ADV 350", "toName": "Honda ADV 350", "say": "Honda ADV350 #5951 needs repairing, V belt and clutch needs to be replaced." },
+    { "from": "9346", "to": "5738", "fromName": "Triumph Trident 660", "toName": "Yamaha XSR900", "say": "Trident660 has been delivered to Mechanic for service, and bike will be ready soon." },
+    { "from": "1455", "to": "1788", "fromName": "Ducati Monster", "toName": "Honda CB650R", "say": "Ducati Monster #1455 has charging problem, we already changed with a new battery and still not ok.\nNeed to check and fix the charging module and wiring." },
+    { "from": "3954", "to": "284", "fromName": "Honda X-ADV 750", "toName": "Honda ADV 350", "back": true, "say": "We will change the bikes after service for xadv750 is done." }
+  ],
+  "typos": [
+    "We will change the bikes afer servise for xadv750 is done.",
+    "we wil change back after ser vice",
+    "Will give him back the xadv when repair is finished",
+    "xadv750 need repare",
+    "Поменяем обратно после сервиса",
+    "посли ремонта поменяем назад",
+    "Когда починим - поменяем обратно",
+    "Xadv 750 отдали в сервис"
+  ],
+  "other": [
+    { "from": "3652", "to": "6907", "say": "R.E can be give to another customer, no serious problem." },
+    { "from": "181", "to": "3954", "say": "We cannot rent ADV350 #181 to other customer, this customer will get back this adv350 on 19.11." },
+    { "from": "1198", "to": "5813", "say": "We need to give him CBR500R #5145 when the bike is ready." },
+    { "from": "5813", "to": "715", "say": "Customer booked the Honda CBR500R #5145. But the bike is not ready yet." },
+    { "from": "7400", "to": "1174", "say": "@~Mechanic, pls finish service for Forza #7051 quick." },
+    { "from": "7400", "to": "1174", "say": "He got *2 forza, #7051 & #7400 and they both have problems." },
+    { "from": "5129", "to": "6109", "say": "We will change the head light when we can find a shop with reasonable price." },
+    { "from": "2474", "to": "8444", "say": "Customer reported endless problems about MG3.  and had some battery problems, while we already rented the MG3 to another customer for a month." },
+    { "from": "3954", "to": "284", "say": "He can extend as long as he wants, now he got our company Xadv750 #3954." },
+    { "from": "744", "to": "5257", "say": "Customer already agreed to deduct the cost of the tyre for MG ZS." },
+    { "from": "744", "to": "5257", "say": "Customer will come get the new tax documents at the office." },
+    { "from": "5129", "to": "6109", "say": "Customer will transfer 23,390 thb tomorrow to get back his passport." }
+  ]
+}

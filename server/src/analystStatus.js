@@ -74,7 +74,7 @@ const q = {
   jobMade: db.raw.prepare("SELECT MAX(created_at) AS at FROM service_jobs WHERE kind = 'repair' AND vehicle_id = ? AND auto_key IS NULL AND created_at > ?"),
   // «Отменить» снятие ремонта — правилами по этой машине или по сообщению группы (analystActs.js)
   undone: db.raw.prepare(`SELECT MAX(undone_at) AS at FROM analyst_actions WHERE state = 'undone' AND undone_at > ?
-    AND ((target = ? AND rule IN ('rent_ends_repair', 'group_service_done'))
+    AND ((target = ? AND rule IN ('rent_ends_repair', 'group_service_done', 'swap_back'))
       OR (rule = 'act_msg' AND json_extract(data, '$.mode') = 'repair_done' AND json_extract(data, '$.vehicleId') = ?))`)
 };
 let wsStateQ = null;

@@ -54,7 +54,7 @@ const TEXTS = {
     'st.two': 'две разные брони (вторая {x})', 'st.b_done': 'бронь {x} выполнена — клиент взял раньше', 'st.b_keep': 'верна бронь {x}, другая — дубль',
     'st.b_other': 'разные клиенты — нужна другая машина', 'st.b_none': 'брони нет — клиент отменил',
     'st.b_noshow': 'клиент брони {x} не пришёл — отменить бронь', 'st.b_moved': 'бронь {x} перенесли на {to} — отменить здесь', 'st.b_twin': 'бронь {x} записана дважды — это одна бронь', 'w.ovTwin': '{car}: бронь {x} была записана дважды, объединил в одну', 'st.b_swap': 'брони поменялись машинами: бронь {x} — на {to}', 'st.b_both': 'у клиента две машины — обе брони нужны ({to} тоже)',
-    'st.b_to': 'перенести бронь {x} на {to}', 'st.b_combo': 'комбо: {to}, дальше эта машина', 'st.b_pick': 'другая машина — назовут номер',
+    'st.b_to': 'перенести бронь {x} на {to}', 'st.b_combo': 'комбо: {to}, дальше эта машина', 'st.b_pick': 'другая машина — назовут номер', 'st.b_back': 'клиент вернётся на {to} до брони {x}',
     'st.b_cancel': 'клиент брони {x} отменил',
     'w.ovDone': '{car}: бронь {x} выполнена — тот же клиент взял раньше', 'w.ovMoved': '{car}: бронь {x} снята — клиент взял {to}',
     'w.ovOther': '{car}: бронь {x} — другой клиент, нужна другая машина (подберёт менеджер)',
@@ -101,7 +101,7 @@ const TEXTS = {
     'w.platePick': '{car}: номера в отчёте от {at} не было — поставлен по модели, цвету и датам', 'w.plateFix': 'В отчёте от {at} исправлен номер: {was} → {car}',
     'w.dateBad': '{car}: в отчёте от {at} возврат раньше выдачи ({was}). Верно {list}?', 'w.dateTypo': '{car}: в отчёте от {at} ошибка в месяце? {was} → {now}', 'w.dateTypoFixed': '{car}: в отчёте от {at} исправлен месяц: {was} → {now}', 'w.obs': '{car}: запись Наблюдателя от {at} — исправить?', 'w.obsFixed': '{car}: запись Наблюдателя от {at} исправлена',
     'w.cash': 'деньги {x} — внести в «Финансы»?', 'w.cashDone': 'деньги {x} внесены в «Финансы»',
-    'a.repair_until': '{car}: ремонт до {x}', 'a.repair_done': '{car}: ремонт закончен', 'a.repair_cost': '{car}: были ли затраты на ремонт?', 'a.service_book': '{car}: запись в сервисную книжку',
+    'a.repair_until': '{car}: ремонт до {x}', 'a.repair_done': '{car}: ремонт закончен', 'a.repair_back': '{car}: ремонт закончен — на неё пересадили клиента', 'a.repair_cost': '{car}: были ли затраты на ремонт?', 'a.service_book': '{car}: запись в сервисную книжку',
     'a.breakdown': '{car}: поломка у клиента — задача менеджеру (замена), потом механику', 'a.delivery': '{car}: доставка — задача курьеру',
     'a.repair_overlap': '{car}: ремонт задевает бронь — перенести бронь или сократить ремонт?', 'a.agent': '{car}: бронь от агента — какого?',
     'a.agentSet': '{car}: бронь от агента {x}',
@@ -128,7 +128,7 @@ const TEXTS = {
     'st.two': 'two different bookings (the second one {x})', 'st.b_done': 'booking {x} is done — the client took it earlier', 'st.b_keep': 'booking {x} is right, the other one is a duplicate',
     'st.b_other': 'different clients — another vehicle is needed', 'st.b_none': 'no booking — the client cancelled',
     'st.b_noshow': 'the booking {x} client did not come — cancel the booking', 'st.b_moved': 'booking {x} moved to {to} — cancel it here', 'st.b_twin': 'booking {x} is written twice — it is one booking', 'w.ovTwin': '{car}: booking {x} was written twice, merged into one', 'st.b_swap': 'the bookings swapped vehicles: booking {x} goes to {to}', 'st.b_both': 'the client takes two vehicles — both bookings stay ({to} too)',
-    'st.b_to': 'move booking {x} to {to}', 'st.b_combo': 'combo: {to}, then this vehicle', 'st.b_pick': 'another vehicle — they name the plate',
+    'st.b_to': 'move booking {x} to {to}', 'st.b_combo': 'combo: {to}, then this vehicle', 'st.b_pick': 'another vehicle — they name the plate', 'st.b_back': 'the client goes back to {to} before the booking {x}',
     'st.b_cancel': 'the booking {x} client cancelled',
     'w.ovDone': '{car}: booking {x} done — the same client took it earlier', 'w.ovMoved': '{car}: booking {x} removed — the client took {to}',
     'w.ovOther': '{car}: booking {x} — another client, another vehicle is needed (the manager picks one)',
@@ -175,7 +175,7 @@ const TEXTS = {
     'w.platePick': '{car}: the report of {at} had no plate — set by model, colour and dates', 'w.plateFix': 'Plate fixed in the report of {at}: {was} → {car}',
     'w.dateBad': '{car}: the report of {at} has the return before the start ({was}). Is it {list}?', 'w.dateTypo': '{car}: wrong month in the report of {at}? {was} → {now}', 'w.dateTypoFixed': '{car}: month fixed in the report of {at}: {was} → {now}', 'w.obs': '{car}: Observer record of {at} — fix it?', 'w.obsFixed': '{car}: Observer record of {at} fixed',
     'w.cash': 'money {x} — enter into «Finance»?', 'w.cashDone': 'money {x} entered into «Finance»',
-    'a.repair_until': '{car}: repair until {x}', 'a.repair_done': '{car}: repair finished', 'a.repair_cost': '{car}: were there repair costs?', 'a.service_book': '{car}: service book entry',
+    'a.repair_until': '{car}: repair until {x}', 'a.repair_done': '{car}: repair finished', 'a.repair_back': '{car}: repair finished — a client was moved to it', 'a.repair_cost': '{car}: were there repair costs?', 'a.service_book': '{car}: service book entry',
     'a.breakdown': '{car}: breakdown at the client — task to a manager (replacement), then to the mechanic', 'a.delivery': '{car}: delivery — task to a courier',
     'a.repair_overlap': '{car}: repair hits a booking — move the booking or shorten the repair?', 'a.agent': '{car}: booking from an agent — which one?',
     'a.agentSet': '{car}: booking from agent {x}',
@@ -202,7 +202,7 @@ const TEXTS = {
     'st.two': 'การจองสองรายการ (รายการที่สอง {x})', 'st.b_done': 'การจอง {x} เสร็จแล้ว — ลูกค้ารับรถก่อน', 'st.b_keep': 'การจอง {x} ถูก อีกรายการซ้ำ',
     'st.b_other': 'ลูกค้าต่างกัน — ต้องใช้รถคันอื่น', 'st.b_none': 'ไม่มีการจอง — ลูกค้ายกเลิก',
     'st.b_noshow': 'ลูกค้าการจอง {x} ไม่มา — ยกเลิกการจอง', 'st.b_moved': 'การจอง {x} ย้ายไป {to} — ยกเลิกที่นี่', 'st.b_twin': 'การจอง {x} ถูกบันทึกสองครั้ง — เป็นการจองเดียว', 'w.ovTwin': '{car}: การจอง {x} ถูกบันทึกสองครั้ง รวมเป็นรายการเดียวแล้ว', 'st.b_swap': 'การจองสลับรถกัน: การจอง {x} ย้ายไป {to}', 'st.b_both': 'ลูกค้าเช่าสองคัน — เก็บการจองทั้งสอง ({to} ด้วย)',
-    'st.b_to': 'ย้ายการจอง {x} ไป {to}', 'st.b_combo': 'คอมโบ: {to} แล้วกลับมาคันนี้', 'st.b_pick': 'รถคันอื่น — แจ้งทะเบียน',
+    'st.b_to': 'ย้ายการจอง {x} ไป {to}', 'st.b_combo': 'คอมโบ: {to} แล้วกลับมาคันนี้', 'st.b_pick': 'รถคันอื่น — แจ้งทะเบียน', 'st.b_back': 'ลูกค้าจะกลับไปใช้ {to} ก่อนการจอง {x}',
     'st.b_cancel': 'ลูกค้าการจอง {x} ยกเลิก',
     'w.ovDone': '{car}: การจอง {x} เสร็จแล้ว — ลูกค้าคนเดิมรับรถก่อน', 'w.ovMoved': '{car}: ยกเลิกการจอง {x} — ลูกค้ารับ {to}',
     'w.ovOther': '{car}: การจอง {x} — คนละลูกค้า ต้องใช้รถคันอื่น (ผู้จัดการเลือก)',
@@ -249,7 +249,7 @@ const TEXTS = {
     'w.platePick': '{car}: รายงานเมื่อ {at} ไม่มีทะเบียน — ระบุจากรุ่น สี และวันที่', 'w.plateFix': 'แก้ทะเบียนในรายงานเมื่อ {at}: {was} → {car}',
     'w.dateBad': '{car}: รายงานเมื่อ {at} วันคืนอยู่ก่อนวันเริ่ม ({was}) ที่ถูกคือ {list}?', 'w.dateTypo': '{car}: รายงานเมื่อ {at} เดือนผิดหรือไม่? {was} → {now}', 'w.dateTypoFixed': '{car}: แก้เดือนในรายงานเมื่อ {at} แล้ว: {was} → {now}', 'w.obs': '{car}: บันทึกของ Observer เมื่อ {at} — แก้ไหม?', 'w.obsFixed': '{car}: แก้บันทึกของ Observer เมื่อ {at} แล้ว',
     'w.cash': 'เงิน {x} — ลงใน «การเงิน» ไหม?', 'w.cashDone': 'ลงเงิน {x} ใน «การเงิน» แล้ว',
-    'a.repair_until': '{car}: ซ่อมถึง {x}', 'a.repair_done': '{car}: ซ่อมเสร็จ', 'a.repair_cost': '{car}: มีค่าซ่อมไหม?', 'a.service_book': '{car}: บันทึกในสมุดบริการ',
+    'a.repair_until': '{car}: ซ่อมถึง {x}', 'a.repair_done': '{car}: ซ่อมเสร็จ', 'a.repair_back': '{car}: ซ่อมเสร็จ — ลูกค้าเปลี่ยนมาใช้คันนี้', 'a.repair_cost': '{car}: มีค่าซ่อมไหม?', 'a.service_book': '{car}: บันทึกในสมุดบริการ',
     'a.breakdown': '{car}: รถเสียที่ลูกค้า — งานให้ผู้จัดการ (เปลี่ยนรถ) แล้วให้ช่าง', 'a.delivery': '{car}: ส่งรถ — งานให้คนส่งรถ',
     'a.repair_overlap': '{car}: การซ่อมทับการจอง — ย้ายการจองหรือซ่อมให้สั้นลง?', 'a.agent': '{car}: การจองจากเอเจนต์ — คนไหน?',
     'a.agentSet': '{car}: การจองจากเอเจนต์ {x}',
@@ -313,6 +313,7 @@ function statusText(o, tx) {
   if (o.status === 'b_swap') return tx.t('st.b_swap', { x: span(o.from, o.to), to: [o.model, `#${o.plate}`].filter(Boolean).join(' ') });
   if (o.status === 'b_combo') return tx.t('st.b_combo', { to: `#${o.segs?.[0]?.plate || '?'} ${span(o.segs?.[0]?.from, o.segs?.[0]?.to)}` });
   if (o.status === 'b_pick') return tx.t('st.b_pick');
+  if (o.status === 'b_back') return tx.t('st.b_back', { x: span(o.from, o.to), to: `#${o.plate}` });
   if (o.status === 'b_cancel') return tx.t('st.b_cancel', { x: span(o.from, o.to) });
   return [tx.t(`st.${o.status}`), o.from ? tx.t('from', { x: tx.at(o.from) }) : '', o.to ? tx.t('until', { x: tx.at(o.to) }) : ''].filter(Boolean).join(' ');
 }
@@ -356,6 +357,7 @@ function actWhat(kind, d, tx, done = false) {
   if (kind === 'cash' && d.mode !== 'repair_cost') return tx.t(done ? 'w.cashDone' : 'w.cash', { x: moneyLine(d) });
   if (d.mode === 'agent' && done && d.agentName) return tx.t('a.agentSet', { car, x: d.agentName });
   if (d.mode === 'repair_until') return tx.t('a.repair_until', { car, x: tx.at(d.until) });
+  if (d.swapBack) return tx.t('a.repair_back', { car });
   return tx.t(`a.${d.mode}`, { car });
 }
 const moneyLine = (d) => [`${Number(d.amount || 0).toLocaleString('en-US')} ${d.currency || 'THB'}`, d.category || '', d.plate ? `#${d.plate}` : ''].filter(Boolean).join(' · ');

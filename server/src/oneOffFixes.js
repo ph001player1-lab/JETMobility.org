@@ -1842,9 +1842,40 @@ export async function correctionQuestions647() {
   console.log(`One-off: plate corrections understood — ${done.join(', ') || 'none'}; ${texts} queued question(s) reworded`);
 }
 
+/**
+ * Пересадка 24.12 с 3954 на 284 (решение владельца 28.12): 3954 ушла в сервис («after service for xadv750 is done»), а портал
+ * показал её «свободна». Ставим в сервис тем же правилом (analystSwap.js); срок 284 теперь считает сам расчёт статусов.
+ * Вопрос «3954 свободна или в аренде?» снимаем молча: люди ничего не делают. Денежные вопросы не трогаем
+ */
+export async function swap3954To284On654() {
+  const FLAG = 'fix:swap-3954-284-654';
+  if (db.getSetting(FLAG)) return;
+  const now = Date.now();
+  const { swapProposals } = await import('./analystSwap.js');
+  const { proposeNow } = await import('./analyst.js');
+  const { getPortalSnapshot, invalidateFleet } = await import('./fleet.js');
+  const { vehicleByPlate } = await import('./fleetStore.js');
+  const props = [];
+  swapProposals(await getPortalSnapshot(), now, props);
+  const p = props.find((x) => x.rule === 'swap_service' && x.data.plate === '3954');
+  const how = p ? await proposeNow(p) : 'none';
+  let closed = 0;
+  if (vehicleByPlate('3954')?.repair === 'in_repair') {
+    const at = new Date(now).toISOString();
+    for (const h of db.raw.prepare("SELECT id FROM analyst_hypotheses WHERE state = 'open' AND kind = 'status' AND target = 'car:3954' AND json_extract(data, '$.mode') IS NULL").all()) {
+      db.raw.prepare("UPDATE analyst_hypotheses SET state = 'gone', decided_at = ? WHERE id = ?").run(at, h.id);
+      closed += Number(db.raw.prepare("UPDATE analyst_questions SET state = 'gone' WHERE state IN ('queued', 'asked', 'escalated') AND deal = ?").run(`hyp:${h.id}`).changes);
+    }
+  }
+  invalidateFleet();
+  (await import('./dashboard.js')).resetProblemsCache();
+  db.setSetting(FLAG, `done ${new Date(now).toISOString()}: service ${how}, questions closed ${closed}`);
+  console.log(`One-off: swap 3954 → 284 — service ${how}, questions closed: ${closed}`);
+}
+
 const FIXES = [fixRequest47, mergeRequests48to50, presetAvatars, markRequest83Staff, glueRepeats, fixAnalystIssued, closeTestRequest82, fixPlate9534,
   fixBooking4039Parts, fixJolionPeak, rereadMultiBlockReports, adsAgentSource, agentCommission10, markRent198Agent, mergeAgentDuplicates75,
-  fixAgentAdvance5257, markPartners434, linkAgentMarks437, reapplyBookingAnswers440, fixBooking3961Moved, restoreContacts475, fixTwoOrders479, fixOldTwoOrders483, archiveMoneyRequests484, fixSwap486, rereadReports488, forgetBotQuestions489, provenReports494, delivery1367Euro499, rental3961ToRequest107, reportQuestions514, aiLimit100, booking1788Note519, rent744November525, splitRent276On527, returnFiveRents528, inventoryQuestion550, stockCheck554, swapBookings558, portalTagPlates568, linkMoney575, rent4198Zero581, dupExpense3954, fixMileageScore616, fixMileage3652, askDebt3782, cancelBooking9546On636, rent4198Reread643, wsStatusesToPortal643, correctionQuestions647];
+  fixAgentAdvance5257, markPartners434, linkAgentMarks437, reapplyBookingAnswers440, fixBooking3961Moved, restoreContacts475, fixTwoOrders479, fixOldTwoOrders483, archiveMoneyRequests484, fixSwap486, rereadReports488, forgetBotQuestions489, provenReports494, delivery1367Euro499, rental3961ToRequest107, reportQuestions514, aiLimit100, booking1788Note519, rent744November525, splitRent276On527, returnFiveRents528, inventoryQuestion550, stockCheck554, swapBookings558, portalTagPlates568, linkMoney575, rent4198Zero581, dupExpense3954, fixMileageScore616, fixMileage3652, askDebt3782, cancelBooking9546On636, rent4198Reread643, wsStatusesToPortal643, correctionQuestions647, swap3954To284On654];
 export const _oneOffFixes = FIXES;
 
 export function startOneOffFixes() {

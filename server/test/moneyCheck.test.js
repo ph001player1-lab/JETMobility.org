@@ -88,4 +88,8 @@ test('один раз спросили — больше не спрашивае�
   assert.equal(askedBefore(q('yes', { right: { src: 'acc', thb: 5000 } }, 'acc'), { ...m, received: 5000, acc: 4000 }), 'done');
   assert.equal(askedBefore(q('yes', { right: { src: 'acc', thb: 9000 }, need: { thb: 6000 } }, 'acc'), { ...m, received: 4000 }), 'done');
   assert.equal(askedBefore(q('yes', { right: { src: 'acc', thb: 9000 } }, 'acc'), { ...m, received: 20000, acc: 12000 }), null, 'цифры другие — спросить');
+  // Портал после выкатки пересчитал доставку, бухгалтер ничего не меняла: второй раз её не спрашиваем; ушёл дальше от верной суммы — спросим
+  const said = [{ key: 'old', state: 'yes', answer: 'contract', data: { contract: 14000, group: 10000, received: 15800, acc: 11000, right: { src: 'contract', thb: 14000 } } }];
+  assert.equal(askedBefore(said, { contract: 14000, group: 15000, received: 15400, acc: 11010 }), 'done');
+  assert.equal(askedBefore(said, { contract: 14000, group: 15000, received: 19000, acc: 11010 }), null);
 });

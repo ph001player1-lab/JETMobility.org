@@ -4220,5 +4220,14 @@ window.STAFF_TR.en = {
   "ответ на альбом фото — это ответ на отчёт с этими фото; понимает опечатки, русский и английский": "a reply to a photo album is a reply to the report with these photos; understands typos, Russian and English",
   "Перед вопросом код ищет ответ в сообщении, в исходном отчёте и в портале": "Before asking, the code looks for the answer in the message, the original report and the portal",
   "вопрос с непонятным текстом людям не уходит, а попадает в этот список ошибок": "a question with unclear text is not sent to people, it goes to this list of errors",
-  "Доставка попадает в выручку, даже если остаток записан как «Rent + delivery»": "Delivery is counted in revenue even if the remainder is written as “Rent + delivery”"
+  "Доставка попадает в выручку, даже если остаток записан как «Rent + delivery»": "Delivery is counted in revenue even if the remainder is written as “Rent + delivery”",
+  "Пересадка: новая машина получает срок и клиента прежней аренды": "Bike swap: the new vehicle takes the return date and the client of the previous rental",
+  "запланированное комбо это не трогает: там срок берётся из брони второй машины": "a planned combo is not affected: there the date comes from the booking of the second vehicle",
+  "«Поменяем после сервиса»: первую машину Аналитик сам ставит в ремонт": "“We will change back after service”: the Analyst puts the first vehicle into repair by itself",
+  "клиента вернули на неё — ремонт закрывается сам; понимает опечатки, русский и английский": "when the client is moved back to it, the repair closes by itself; typos, Russian and English are understood",
+  "Пересадили на машину, которую ждёт другой клиент, — сразу предупреждение в «Обзоре»": "A client is moved to a vehicle another client has booked: a warning in Overview at once",
+  "в вопросе группе первый вариант — вернуть клиента на его машину": "the first option in the group question is to move the client back to their own vehicle",
+  "Клиент забронировал несколько машин сразу — его брони больше не «переезжают»": "A client booked several vehicles at once: the bookings no longer “move” to one another",
+  "раньше Аналитик мог сам снять одну из таких броней как перенесённую": "before, the Analyst could remove one of them by itself as moved",
+  "Бухгалтера второй раз не спрашиваем, если портал только пересчитал свои суммы": "The accountant is not asked twice when the portal only recalculated its own sums"
 };

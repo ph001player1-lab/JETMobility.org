@@ -23,7 +23,7 @@
   const CAL_SHIFT = 14;
   const Q_ICON = { queued: '🕒', asked: '❓', answered: '✅', unclear: '🤔', expired: '⌛', escalated: '📨' };
   // Вопрос о статусе — варианты словами: значок статуса и источники, которые за него
-  const ST_ICON = { free: '✅', service: '🔧', rent: '🔑', reserve: '📅', none: '🚫', r_none: '🚫', two: '📅📅', b_done: '✔️', b_keep: '📅', b_other: '🔀', b_none: '❌', b_noshow: '🚫', b_moved: '➡️', b_swap: '🔀', b_twin: '🧩', b_both: '📅📅', b_to: '➡️', b_combo: '🔀', b_pick: '✏️', b_cancel: '❌' };
+  const ST_ICON = { free: '✅', service: '🔧', rent: '🔑', reserve: '📅', none: '🚫', r_none: '🚫', two: '📅📅', b_done: '✔️', b_keep: '📅', b_other: '🔀', b_none: '❌', b_noshow: '🚫', b_moved: '➡️', b_swap: '🔀', b_twin: '🧩', b_both: '📅📅', b_to: '➡️', b_combo: '🔀', b_pick: '✏️', b_back: '↩️', b_cancel: '❌' };
   // Вопросы о броне: даты разные (портал, Автопрокат, группа), бронь пересекается с арендой или другой бронью
   const BOOK_MODES = new Set(['booking_dates', 'book_overlap']);
   const SRC_ICON = { group: '💬', portal: '🟦', ws: '🟧', money: '💰' };
@@ -266,6 +266,7 @@
         return `${ic} ${t('an.st.bCombo', { a: `#${s1?.plate || '?'} ${dates(bkDay(s1?.from), bkDay(s1?.to))}`, b: `#${s2?.plate || '?'} ${dates(bkDay(s2?.from), bkDay(s2?.to))}` })}`;
       }
       if (o.status === 'b_pick') return `${ic} ${t('an.st.bPick')}`;
+      if (o.status === 'b_back') return `${ic} ${t('an.st.bBack', { to: `#${o.plate}`, d: day(bkDay(o.from)) })}`;
       if (o.status === 'b_cancel') return `${ic} ${t('an.st.bCancel', { x: dates(bkDay(o.from), bkDay(o.to)) })}`;
       const parts = [tOr(`an.st.${o.status}`, statusName(o.status))];
       if (o.from) parts.push(t('an.st.from', { x: atText(o.from) }));
@@ -396,7 +397,7 @@
       if (d.mode === 'service_book') return t('an.do.svcBook', vars) + (vars.km ? ` · ${vars.km}` : '') + (vars.next ? ` · ${t('an.do.next', vars)}` : '');
       if (d.mode === 'breakdown') return t('an.do.breakdown', vars) + (d.taskId ? ` · ${t(d.jobId ? 'an.do.jobMade' : 'an.do.taskMade', { n: d.taskId })}` : '');
       if (d.mode === 'delivery') return t('an.do.delivery', vars) + (vars.sum ? ` · ${t('an.do.collect', vars)}` : '');
-      return tOr(`an.do.act.${d.mode}`, d.mode, vars);
+      return tOr(`an.do.act.${d.swapBack ? 'repair_back' : d.mode}`, d.mode, vars);
     }
 
     /* ------------------------------------------------ Основание для решения */
@@ -1301,6 +1302,7 @@
       if (o.act === 'book_plate') return t('an.chg.bookPlate', { x: dates(bkDay(o.from), bkDay(o.to)), to: `#${o.plate}` });
       if (o.act === 'book_combo') return t('an.chg.bookCombo', { a: `#${o.segs?.[0]?.plate || '?'}`, b: `#${o.segs?.[1]?.plate || '?'}` });
       if (o.status === 'b_pick') return t('an.chg.bookPick');
+      if (o.status === 'b_back') return t('an.chg.bookBack', { to: `#${o.plate}` });
       if (o.act === 'book_dropped') return t('an.chg.bookDropped', { x: dates(bkDay(o.from), bkDay(o.to)) });
       if (o.act === 'book_noshow') return t('an.chg.bookNoShow', { x: dates(bkDay(o.from), bkDay(o.to)) });
       if (o.act === 'book_moved') return t('an.chg.bookMoved', { x: dates(bkDay(o.from), bkDay(o.to)), to: o.elsewhere?.plate ? `#${o.elsewhere.plate}` : '—' });

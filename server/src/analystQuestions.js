@@ -1704,7 +1704,10 @@ export async function plateAnswer(h, text) {
     return !(word && modelPairs.has(`${word.toLowerCase()} ${m[2]}`));
   }).map((m) => m[2]);
   const hit = [...new Set(nums.filter((n) => keys.has(n)))];
-  return hit.length === 1 ? { key: `to:${hit[0]}`, pct: 95, how: 'plate' } : null;
+  if (hit.length !== 1) return null;
+  // Назвали машину, с которой клиента пересадили: он вернётся на неё, а бронь остаётся здесь
+  if (hit[0] === plateKey(h.data?.a?.swapFrom)) return { key: 'back', pct: 95, how: 'plate' };
+  return { key: `to:${hit[0]}`, pct: 95, how: 'plate' };
 }
 
 /** Ответы на вопрос: на сам вопрос, на отчёт, о котором он, и на напоминания / «не понял» */
@@ -2393,6 +2396,7 @@ export function hypQuestionText(h) {
   }
   if (h.kind === 'status' && d.mode === 'book_overlap' && d.type === 'rent' && d.case === 'ahead') {
     // Аренда другого клиента поверх брони впереди (решение 22.12): куда переносим бронь — свободные машины в вариантах
+    if (d.a?.swapFrom) return `${carEn(d)}: a client was moved here from #${d.a.swapFrom} and rides it until ${dm(d.a?.to)}. This vehicle is booked ${dm(d.b?.from)}–${dm(d.b?.to)} for another client. Will the client go back to #${d.a.swapFrom} before ${dm(d.b?.from)}, or where do we move the booking?`;
     return `${carEn(d)} is rented since ${dm(d.a?.from)} until ${dm(d.a?.to)}. It also has a booking ${dm(d.b?.from)}–${dm(d.b?.to)} for another client. Where do we move the booking?`;
   }
   // Повтор отчёта с той же предоплатой на другой машине (аренды поверх нет): перенесли или клиенту нужны обе
