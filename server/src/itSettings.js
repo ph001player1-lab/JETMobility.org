@@ -577,10 +577,67 @@ export function aiBotsMonthUsd(now = Date.now()) {
   return out;
 }
 
+/* ------------------------------------------------- Деньги на счёте Anthropic */
+
+const NO_CREDIT_KEY = 'ai.no_credit';
+/** После отказа «на счёте нет денег» ИИ не зовём 5 минут, потом один запрос проверяет, пополнили ли счёт */
+export const NO_CREDIT_WAIT_MS = 5 * 60000;
+// Счёт у каждого ключа свой: у бота может быть отдельный ключ
+const creditSlot = (bot) => { const name = botDef(bot || 'docs').keyName; return bot && process.env[name] ? name : 'common'; };
+const creditMarks = () => { try { return JSON.parse(db.getSetting(NO_CREDIT_KEY) || '{}') || {}; } catch { return {}; } };
+
+/** Нет денег на счёте Anthropic: с какого времени (ISO) — или null */
+export const noCreditSince = (bot = null) => creditMarks()[creditSlot(bot)]?.since || null;
+
+/** Claude отказал из-за денег: остальные запросы подождут; владельцу и админу — одно предупреждение */
+export function noteNoCredit(bot, detail = '', now = Date.now()) {
+  const marks = creditMarks();
+  const slot = creditSlot(bot);
+  marks[slot] = { since: marks[slot]?.since || new Date(now).toISOString(), at: now, detail: String(detail).slice(0, 200) };
+  db.setSetting(NO_CREDIT_KEY, JSON.stringify(marks));
+  tellNoCredit(slot, now).catch((err) => console.error('No-credit alert failed:', err.message));
+}
+
+/** Claude ответил — деньги есть. Кончатся снова (не те же минуты) — предупредим снова */
+function clearNoCredit(bot, now = Date.now()) {
+  const marks = creditMarks();
+  const slot = creditSlot(bot);
+  if (!marks[slot]) return;
+  if (now - Date.parse(marks[slot].since) > 10 * 60000) db.setSetting(`${NO_CREDIT_KEY}.told.${slot}`, '0');
+  delete marks[slot];
+  db.setSetting(NO_CREDIT_KEY, JSON.stringify(marks));
+  console.log(`AI balance is back (${slot})`);
+}
+
+/** Владельцу и админам в Telegram и на телефон — один раз, а не на каждый отказ; не пополнили — раз в сутки */
+async function tellNoCredit(slot, now) {
+  const key = `${NO_CREDIT_KEY}.told.${slot}`;
+  if (now - Number(db.getSetting(key) || 0) < 86400000) return;
+  db.setSetting(key, String(now));
+  const whose = slot === 'common' ? '' : ` (ключ ${slot})`;
+  const text = `🤖 На счёте Anthropic кончились деньги${whose}: ИИ не отвечает.
+Сообщения о платежах ждут в очереди и разберутся сами после пополнения. Клиентам отвечает обычный бот с меню.
+Пополнить: console.anthropic.com → Billing.`;
+  console.error(`AI balance is empty (${slot})`);
+  const [{ candidates }, { sendMessage }, { pushToBosses }] = await Promise.all([import('./dailyReports.js'), import('./telegram/api.js'), import('./push.js')]);
+  await pushToBosses((lang) => ({ ...NO_CREDIT_PUSH[lang] || NO_CREDIT_PUSH.ru, tag: 'ai-credit', url: '/?open=finance:ai' }))
+    .catch((err) => console.error('No-credit push failed:', err.message));
+  if (!telegramEnabled) return;
+  for (const person of candidates().filter((c) => c.telegramId)) {
+    await sendMessage(person.telegramId, text, { disable_web_page_preview: true })
+      .catch((err) => console.error(`No-credit alert to ${person.role} failed:`, err.message));
+  }
+}
+const NO_CREDIT_PUSH = {
+  ru: { title: '🤖 На счёте ИИ кончились деньги', body: 'Сообщения о платежах ждут пополнения счёта Anthropic' },
+  en: { title: '🤖 The AI account is out of money', body: 'Payment messages wait until the Anthropic account is topped up' },
+  th: { title: '🤖 เงินในบัญชี AI หมด', body: 'ข้อความการชำระเงินรอจนกว่าจะเติมเงินบัญชี Anthropic' }
+};
+
 /**
  * Можно ли сейчас звать ИИ. Без аргумента — общее: ключ задан и общий лимит не исчерпан.
  * С задачей или ботом — этот бот: включён, есть ключ (свой или общий), общий лимит и свой бюджет не исчерпаны.
- * Коды: ai_no_key, ai_limit (общий лимит), ai_bot_off, ai_bot_budget, ai_task_off (задача закрыта ролью бота ②).
+ * Коды: ai_no_key, ai_limit (общий лимит), ai_no_credit (на счёте Anthropic нет денег), ai_bot_off, ai_bot_budget, ai_task_off (задача закрыта ролью бота ②).
  */
 export function aiAllowed(purposeOrBot = null) {
   const bot = purposeOrBot ? aiBotSettings(purposeOrBot) : null;
@@ -589,6 +646,8 @@ export function aiAllowed(purposeOrBot = null) {
   if (bot ? !bot.keySet : !process.env.ANTHROPIC_API_KEY) return { ok: false, code: 'ai_no_key' };
   const { limitUsd } = aiSettings();
   if (limitUsd > 0 && aiMonth().usd >= limitUsd) return { ok: false, code: 'ai_limit' };
+  const empty = creditMarks()[creditSlot(bot?.id)];
+  if (empty && Date.now() - empty.at < NO_CREDIT_WAIT_MS) return { ok: false, code: 'ai_no_credit', bot: bot?.id };
   if (!bot) return { ok: true };
   // Бот ②: задача закрыта его ролью («Доступы» → «📄 ИИ: распознавание»)
   if (bot.id === 'docs' && purposeOrBot !== 'docs' && !aiDocsTaskAllowed(purposeOrBot)) return { ok: false, code: 'ai_task_off', bot: bot.id };
@@ -676,6 +735,7 @@ export function recordAiUsage({ model, inputTokens = 0, outputTokens = 0, purpos
   q.aiInsert.run(new Date().toISOString(), model, inputTokens, outputTokens, usd, purpose, by);
   const bot = purpose ? aiBotOf(purpose) : null;
   if (bot) checkBotBudget(bot);
+  clearNoCredit(purpose ? botDef(purpose).id : null);
   const { limitUsd } = aiSettings();
   if (limitUsd > 0) {
     const m = aiMonth();

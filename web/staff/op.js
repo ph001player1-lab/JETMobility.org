@@ -1810,6 +1810,13 @@
     }
 
     // Подтвердить
+    /** Предупреждение сервера перед сохранением: продление на чужую бронь, залога возвращают больше взятого */
+    function warnLine(w) {
+      const cash = (n, cur) => (cur === 'THB' ? ctx.money(n) : `${new Intl.NumberFormat('en-US', { maximumFractionDigits: 2 }).format(n)} ${cur}`);
+      return t(`op.warn.${w.code}`, w.code === 'refund_over' ? { refund: cash(w.refund, w.refundCur), taken: cash(w.taken, w.takenCur) }
+        : { from: dm(w.from), to: w.to ? dm(w.to) : '…', client: w.client ? ` · ${w.client}` : '', newTo: dm(st.draft?.form?.newTo) });
+    }
+
     function onSubmit(event) {
       if (!event.target.matches?.('#op-dialog [data-op-form]')) return;
       event.preventDefault();
@@ -1882,11 +1889,13 @@
         try {
           r = await api('/op/draft/apply', { body });
         } catch (err) {
-          // Такая же операция уже есть за сутки — спросить, не дубль ли
-          if (err.code !== 'duplicate') throw err;
-          const d = err.data?.duplicate || {};
-          if (!window.confirm(t('op.dupAsk', { no: d.no || '', time: ctx.dateTime(d.at), by: d.by || '' }))) {
-            st.msg = { kind: 'ok', text: t('op.dupKept') };
+          // Такая же операция уже есть за сутки, продление на чужую бронь, залога больше взятого — спросить
+          if (!['duplicate', 'warning'].includes(err.code)) throw err;
+          const d = err.data?.duplicate;
+          const warns = (err.data?.warnings || []).map(warnLine);
+          const ask = d ? t('op.dupAsk', { no: d.no || '', time: ctx.dateTime(d.at), by: d.by || '' }) : t('op.warn.ask');
+          if (!window.confirm([...warns, ask].join('\n\n'))) {
+            st.msg = { kind: 'ok', text: t(warns.length ? 'op.warn.kept' : 'op.dupKept') };
             return;
           }
           r = await api('/op/draft/apply', { body: { ...body, force: true } });

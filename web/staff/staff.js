@@ -660,6 +660,8 @@
     if (/^deal:\d+$/.test(opening)) setTimeout(() => deals.open(Number(opening.slice(5))), 0);
     // Push «Клиент пропал 2-й раз — «Проблемный»?» — карточка клиента в CRM
     if (/^crm:\d+$/.test(opening) && tabs().some((x) => x.id === 'crm')) setTimeout(() => openClient(Number(opening.slice(4))), 0);
+    // Push про деньги (кончились деньги на ИИ, запрос выплаты агента) — «Финансы», нужный раздел
+    if (/^finance:[a-z]+$/.test(opening) && tabs().some((x) => x.id === 'finance')) setTimeout(() => goProblem('finance', opening.slice(8)), 0);
     loadData();
     if (state.tab === 'site') loadModels();
     if (state.tab === 'server') startServerPolling();

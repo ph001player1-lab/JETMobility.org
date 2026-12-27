@@ -19,6 +19,7 @@ import { listVehicles, keyOf } from './fleetStore.js';
 import { isSold } from './sold.js';
 import { todayIso } from './dates.js';
 import { investorPlateKeys } from './investor.js';
+import { AI_WAIT_CODES } from './ai/codes.js';
 
 /** Сколько моделей оценить за ночь и за один проход */
 const PER_NIGHT = 40;
@@ -261,7 +262,7 @@ export function valuesStatus() {
 }
 
 /** Ошибки, при которых дальше в этот раз не идём (ключ, лимит, бот выключен, поиск недоступен) */
-const STOP_CODES = new Set(['ai_bot_off', 'ai_no_key', 'ai_limit', 'ai_task_off', 'ai_bad_key', 'ai_bad_request', 'ai_busy', 'ai_unreachable']);
+const STOP_CODES = new Set([...AI_WAIT_CODES, 'ai_bad_key', 'ai_bad_request', 'ai_busy', 'ai_unreachable']);
 
 let running = false;
 

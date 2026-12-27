@@ -19,7 +19,7 @@
 import { digits, nowIso, bangkokDay as bangkokIso } from './util.js';
 import * as db from './db.js';
 import { readFirstSheet } from './xlsx.js';
-import { moneyOf, withoutRepeats, findDebts, currentRates } from './finance.js';
+import { moneyOf, withoutRepeats, openDebts, currentRates } from './finance.js';
 import { groupStatusByPlate } from './journal/reconcile.js';
 import { getFleet, plateKey } from './fleet.js';
 import { cancelledBookings } from './vehicleStatus.js';
@@ -394,7 +394,6 @@ async function buildIndexNow(now) {
   // Отчёты группы
   const reports = withoutRepeats(db.raw.prepare(`SELECT id, ts, kind, author, author_name, text, data FROM wa_messages
     WHERE kind IN (${REPORT_KINDS.map(() => '?').join(',')}) AND status != 'ignored' ORDER BY ts`).all(...REPORT_KINDS));
-  const parsed = [];
   const agentTails = agentPhoneTails();
   const open = new Map(); // госномер → аренда, которая сейчас идёт
   const reportClient = new Map();
@@ -405,7 +404,6 @@ async function buildIndexNow(now) {
   const cancelled = cancelledBookings();
   for (const row of reports) {
     const m = moneyOf(row, rates);
-    parsed.push({ row, m });
     const contact = parseJson(row.data, {}).fields?.contact;
     const ckeys = contact ? contactKeys(contact) : null;
     const byAgent = Boolean(ckeys) && agentContact(ckeys, agentTails);
@@ -482,7 +480,7 @@ async function buildIndexNow(now) {
     }
   }
   // Долги — тот же расчёт, что в «Финансах»
-  for (const d of findDebts(parsed, now, who)) {
+  for (const d of openDebts(rates, now, who)) {
     const cid = reportClient.get(d.id);
     if (cid && clients.has(cid)) clients.get(cid).debts.push(d);
   }

@@ -34,7 +34,7 @@ import { staffPhones } from './staffUsers.js';
 import fs from 'node:fs';
 import { lidPhones, mediaFile } from './journal/journal.js';
 import { currentRates } from './finance.js';
-import { aiBotModel } from './itSettings.js';
+import { aiBotModel, aiAllowed } from './itSettings.js';
 import { aiLedgerTaskAllowed } from './access.js';
 import { readGroupFinance, readGroupFinanceBatch } from './ai/groupFinance.js';
 import { RENT_CATEGORIES } from './payCategories.js';
@@ -42,6 +42,7 @@ import { incomeNature } from './incomeNature.js';
 import { cashOnHand, cashBook, cashSince, itemView, invalidateCash, dayIso } from './cashOnHand.js';
 import { cashAsOf } from './finDaily.js';
 import { depositsHeldOn } from './finClose.js';
+import { AI_WAIT_CODES } from './ai/codes.js';
 
 const SCAN_MS = 30 * 1000;
 const BACKFILL_DAYS = 3;
@@ -135,8 +136,7 @@ async function people() {
 /* ------------------------------------------------------------ Очередь и ИИ */
 
 let busy = false;
-let blocked = null; // нет ключа / лимит — показать в «Финансах»
-const BLOCK_CODES = ['ai_no_key', 'ai_limit', 'ai_bot_off', 'ai_bot_budget', 'ai_task_off'];
+let blocked = null; // нет ключа / лимит / нет денег на счёте — показать в «Финансах»
 const atPhuket = (ts) => new Date(Date.parse(ts) + 7 * 3600000).toISOString().slice(0, 16).replace('T', ' ');
 const quotedOf = (messageId) => {
   const msg = db.raw.prepare('SELECT quoted_id FROM wa_messages WHERE id = ?').get(messageId);
@@ -182,10 +182,10 @@ function loadPhotos(list) {
   return images;
 }
 
-// Ошибка запроса к ИИ: блокирующая (нет ключа, лимит, выключен) — ждём; иначе — попытка не удалась
+// Ошибка запроса к ИИ: блокирующая (нет ключа, лимит, на счёте нет денег, выключен) — ждём; иначе — попытка не удалась
 function failRows(rows, err) {
   const code = err.code || 'ai_failed';
-  if (BLOCK_CODES.includes(code)) { blocked = code; return true; }
+  if (AI_WAIT_CODES.includes(code)) { blocked = code; return true; }
   for (const row of rows) {
     const attempts = (row.attempts || 0) + 1;
     q.failed.run(attempts >= MAX_ATTEMPTS ? 'error' : 'queued', code, new Date().toISOString(), row.message_id);
@@ -470,7 +470,7 @@ export async function financeAiLog(staff, req, res, url) {
   });
   const portal = items.filter((it) => it.portal && it.at >= fromIso && it.at < toIso).map((it) => ({ at: it.at, ...view(it) })).reverse();
   const counts = Object.fromEntries(q.counts.all(since()).map((c) => [c.status, { n: c.n, usd: Math.round(c.usd * 100) / 100 }]));
-  sendJson(res, 200, { since: since(), blocked, counts, balances: company ? { ...company, items: company.items.map(itemView) } : balancesOf(items), entries, portal: portal.slice(0, 100), canEdit: can(staff, 'finance.view') });
+  sendJson(res, 200, { since: since(), blocked: blocked || aiAllowed('group_finance').code || null, counts, balances: company ? { ...company, items: company.items.map(itemView) } : balancesOf(items), entries, portal: portal.slice(0, 100), canEdit: can(staff, 'finance.view') });
 }
 
 /** POST /api/staff/finance/ai-log/ignore { id, ignored } — «не учитывать» / «учитывать снова» */

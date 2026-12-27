@@ -5,7 +5,7 @@
  */
 
 import Anthropic from '@anthropic-ai/sdk';
-import { aiAllowed, recordAiUsage, aiBotKey, aiBotModel, aiBotOf, aiBotSettings, inputTokensOf, SONNET } from '../itSettings.js';
+import { aiAllowed, recordAiUsage, noteNoCredit, aiBotKey, aiBotModel, aiBotOf, aiBotSettings, inputTokensOf, SONNET } from '../itSettings.js';
 import { withAdditions } from '../teamJobs.js';
 import { timed } from '../metrics.js';
 
@@ -56,8 +56,22 @@ function apiMessage(err) {
   return String(msg).replace(/\s+/g, ' ').trim().slice(0, 300);
 }
 
+// Отказ из-за денег приходит по-разному: 402, а при пустом счёте и своём потолке расходов — 400 или 429 с текстом
+const NO_CREDIT = /credit balance is too low|API usage limits|monthly spend cap|spend limit/i;
+/** Claude отказал, потому что на счёте нет денег (или достигнут потолок расходов в кабинете Anthropic) */
+export function outOfCredit(err) {
+  if (!(err instanceof Anthropic.APIError)) return false;
+  const e = err.error?.error || {};
+  return err.status === 402 || e.type === 'billing_error' || e.details?.error_code === 'enforced_spend_limit_reached'
+    || ([400, 403, 429].includes(err.status) && NO_CREDIT.test(apiMessage(err)));
+}
+
 /** Ошибка SDK → AiError с понятным кодом и текстом от Claude */
-function aiErrorOf(err) {
+function aiErrorOf(err, bot = null) {
+  if (outOfCredit(err)) {
+    noteNoCredit(bot, apiMessage(err));
+    return new AiError('ai_no_credit', apiMessage(err));
+  }
   if (err instanceof Anthropic.AuthenticationError || err instanceof Anthropic.PermissionDeniedError) return new AiError('ai_bad_key');
   if (err instanceof Anthropic.RateLimitError) return new AiError('ai_busy');
   if (err instanceof Anthropic.APIConnectionError) return new AiError('ai_unreachable');
@@ -140,13 +154,13 @@ async function askOnce({ system, content, schema, purpose, staff, model: wanted 
     } catch (err) {
       // Запрос с запасной моделью отклонён (400) — ещё раз тот же запрос без неё: эта возможность
       // может быть недоступна для ключа или модели
-      if (!(useFallback && err instanceof Anthropic.BadRequestError)) throw aiErrorOf(err);
+      if (!(useFallback && err instanceof Anthropic.BadRequestError) || outOfCredit(err)) throw aiErrorOf(err, bot);
       console.error(`Claude 400 with fallbacks (${apiMessage(err)}) — retrying without`);
       useFallback = false;
       try {
         return await send(false);
       } catch (err2) {
-        throw aiErrorOf(err2);
+        throw aiErrorOf(err2, bot);
       }
     }
   };

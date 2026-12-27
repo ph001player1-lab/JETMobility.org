@@ -19,6 +19,7 @@ import { guardState } from './botGuard.js';
 import { can } from './roles.js';
 import { HttpError, sendJson, readJson } from './http.js';
 import { AiError } from './ai/claude.js';
+import { AI_WAIT_CODES } from './ai/codes.js';
 import { unsentDrafts } from './siteDrafts.js';
 import { isStaffDialog } from './staffSender.js';
 
@@ -298,7 +299,7 @@ export async function dialogsAnalyzeRoute(staff, req, res) {
   try {
     out = await analyzeNow(paramsOf(body || {}), staff);
   } catch (err) {
-    if (err instanceof AiError) throw Object.assign(new HttpError(['ai_no_key', 'ai_limit', 'ai_bot_off', 'ai_bot_budget', 'ai_task_off'].includes(err.code) ? 409 : 502, err.code), { detail: err.detail || '' });
+    if (err instanceof AiError) throw Object.assign(new HttpError(AI_WAIT_CODES.includes(err.code) ? 409 : 502, err.code), { detail: err.detail || '' });
     badPeriod(err);
   }
   let view;

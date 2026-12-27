@@ -677,7 +677,7 @@ bash /opt/kokon/app/deploy/update.sh</pre>
         ${c?.items ? `<p class="md-status is-${bad ? 'error' : 'ok'}" role="status">${bad ? `${trRu('Есть ошибки:')} ${bad}` : trRu('Все анкеты работают.')}</p><ul class="set-aicheck">${rows}</ul>` : ''}`;
     }
     const AI_ERR = {
-      ai_no_key: 'Ключ ANTHROPIC_API_KEY не задан.', ai_bad_key: 'Ключ ИИ не подходит.', ai_limit: 'Достигнут месячный лимит расходов.',
+      ai_no_key: 'Ключ ANTHROPIC_API_KEY не задан.', ai_bad_key: 'Ключ ИИ не подходит.', ai_limit: 'Достигнут месячный лимит расходов.', ai_no_credit: 'На счёте Anthropic кончились деньги: console.anthropic.com → Billing.',
       ai_busy: 'ИИ перегружен — попробуйте позже.', ai_unreachable: 'Нет связи с ИИ.', ai_bad_request: 'ИИ не принял анкету.',
       ai_too_big: 'Слишком большой запрос.', ai_refused: 'ИИ отказался отвечать.', ai_bot_off: 'Бот выключен.', ai_bot_budget: 'Бюджет бота на месяц исчерпан.', ai_task_off: 'Задача закрыта роли бота («Доступы»).'
     };

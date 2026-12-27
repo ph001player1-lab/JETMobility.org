@@ -32,6 +32,7 @@ import { plateKey, getPortalSnapshot } from './fleet.js';
 import { aiAllowed } from './itSettings.js';
 import { statusOptions, bestKey } from './analystStatus.js';
 import { isBookingMode, bookingLabel } from './analystBookings.js';
+import { AI_WAIT_CODES } from './ai/codes.js';
 
 export const SOURCE_ORDER = ['group', 'portal', 'acc', 'doc', 'ws'];
 const LANGS = new Set(['ru', 'en', 'th']);
@@ -40,7 +41,7 @@ const MONEY_SRC = ['contract', 'group', 'portal', 'acc'];
 const DEEP_DAYS = 60;
 const TEXT_MAX = 300;
 // ИИ выключен, нет ключа, исчерпан лимит или бюджет — обычное дело, не ошибка в журнале сервера
-const QUIET_AI = new Set(['ai_bot_off', 'ai_no_key', 'ai_limit', 'ai_bot_budget', 'ai_task_off']);
+const QUIET_AI = new Set(AI_WAIT_CODES);
 // Кто смотрит основание для ИИ: без права на фото (фото ИИ не отправляем)
 const SYSTEM = { email: 'ai:analyst', name: '🔎 Аналитик', role: 'ai_analyst' };
 

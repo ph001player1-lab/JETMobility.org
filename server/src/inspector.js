@@ -41,6 +41,7 @@ import { docState } from './vehicleCare.js';
 import { canSeeJobs, canLeadJobs, openPartsByVehicle } from './serviceJobs.js';
 import { todayIso } from './dates.js';
 import { readReturnNote } from './ai/inspector.js';
+import { AI_WAIT_CODES } from './ai/codes.js';
 
 const DAY = 86400000;
 export const DOC_DAYS = 14;
@@ -67,7 +68,7 @@ const TICK_MS = 10 * 60000;
 const PER_TICK = 5;
 const MAX_TRIES = 3;
 // Ошибки, при которых заметка ждёт (бот выключен, нет ключа, лимит) — не «не удалось»
-const WAIT_CODES = new Set(['ai_no_key', 'ai_limit', 'ai_bot_off', 'ai_bot_budget', 'ai_task_off']);
+const WAIT_CODES = new Set(AI_WAIT_CODES);
 // Похоже на рассказ о состоянии техники — только такие заметки уходят ИИ
 export const NOTE_RE = /\bnote\b|scratch|damag|broken|break|crack|dent|mirror|missing|\blost\b|bad condition|repair|\bfix|flat|puncture|tyre|tire|\blights?\b|brake|bump|accident|crash|\bfell\b|\bfall|chip|torn|stain|leak|noise|deduct|ขูด|เสีย|แตก|บุบ|ชน|царап|слом|повре|вмят|скол|разбит|трещ|авари|упал/i;
 

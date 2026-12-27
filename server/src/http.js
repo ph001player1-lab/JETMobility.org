@@ -60,11 +60,19 @@ export async function readJson(req, limit = MAX_JSON_BYTES) {
   }
 }
 
+/** Адрес запроса; не разобрали — null (ответ 400) */
+export function requestUrl(req) {
+  try { return new URL(req.url, 'http://localhost'); } catch { return null; }
+}
+
 export function parseCookies(req) {
   const cookies = {};
   for (const part of String(req.headers.cookie || '').split(';')) {
     const i = part.indexOf('=');
-    if (i > 0) cookies[part.slice(0, i).trim()] = decodeURIComponent(part.slice(i + 1).trim());
+    if (i <= 0) continue;
+    const value = part.slice(i + 1).trim();
+    // Битая кодировка (чужая cookie) — берём как есть
+    try { cookies[part.slice(0, i).trim()] = decodeURIComponent(value); } catch { cookies[part.slice(0, i).trim()] = value; }
   }
   return cookies;
 }

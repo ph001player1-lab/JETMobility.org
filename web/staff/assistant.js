@@ -345,7 +345,7 @@
     }
 
     // Почему Помощник не отвечает: общий лимит, нет ключа, бот ③ выключен или его бюджет исчерпан
-    const AI_BLOCK = { ai_limit: 'as.limit', ai_no_key: 'as.noKey', ai_bot_off: 'as.off', ai_bot_budget: 'as.budget' };
+    const AI_BLOCK = { ai_limit: 'as.limit', ai_no_credit: 'as.noCredit', ai_no_key: 'as.noKey', ai_bot_off: 'as.off', ai_bot_budget: 'as.budget' };
 
     function bar() {
       if (!st.ready) return `<p class="md-status is-error bt-nowrite">${esc(t(AI_BLOCK[st.reason] || 'as.noKey'))}</p>`;

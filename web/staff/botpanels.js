@@ -140,7 +140,7 @@
     /* ------------------------------------------------------ ① Консультант */
 
     /** Почему ИИ бота не отвечает — ключ перевода */
-    const blockKey = (reason) => ({ ai_limit: 'bt.aiLimit', bot_ai_budget: 'bt.aiBudgetOut' }[reason] || 'bt.aiNoKey');
+    const blockKey = (reason) => ({ ai_limit: 'bt.aiLimit', ai_no_credit: 'bt.aiNoCredit', bot_ai_budget: 'bt.aiBudgetOut' }[reason] || 'bt.aiNoKey');
 
     /** Ответы ИИ сегодня: сколько, к менеджеру, расход, последняя ошибка */
     function aiLine(ai) {

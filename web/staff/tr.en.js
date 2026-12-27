@@ -420,7 +420,7 @@ window.STAFF_TR.en = {
   "Ожидается": "Expected",
   "Всего должны": "Owed in total",
   "Долгов нет.": "No debts.",
-  "На сегодня, за последние 90 дней: «Left amount» и «To collect» в выдаче, продлении и оплате, после которых по этой машине не было отчёта с полученными деньгами.": "As of today, for the last 90 days: «Left amount» and «To collect» in hand-over, extension and payment reports with no later report for this vehicle with money received.",
+  "На сегодня, за последние 90 дней: «Left amount» и «To collect» в выдаче, продлении и оплате, которые этот клиент ещё не доплатил. Оплата другого клиента за ту же машину его долг не закрывает.": "As of today, for the last 90 days: «Left amount» and «To collect» in hand-over, extension and payment reports that this client has not paid yet. Another client’s payment for the same vehicle does not close the debt.",
   "продана": "sold",
   "простаивает, кредит идёт": "idle, loan running",
   "простаивает": "idle",
@@ -4159,5 +4159,9 @@ window.STAFF_TR.en = {
   "старую строку он убрал из Daily Report; запись остаётся в «Финансах» с пометкой «заменена»": "the old line was removed from the Daily Report; the entry stays in Finance marked “replaced”",
   "Залог в долларах сверяется в долларах, а ещё не полученный по брони — ни с чем": "A deposit taken in dollars is compared in dollars; a booking deposit not yet received is not compared at all",
   "Пробег с фото: немного больше — Аналитик ставит сам, скачок или меньше — спрашивает": "Mileage from a photo: a little higher — the Analyst enters it, a jump or lower — asks",
-  "панель соседней машины, попавшую в чужой отчёт, узнаёт и не спрашивает": "recognises the dashboard of another vehicle sent with the wrong report and does not ask"
+  "панель соседней машины, попавшую в чужой отчёт, узнаёт и не спрашивает": "recognises the dashboard of another vehicle sent with the wrong report and does not ask",
+  "Долг клиента — по каждой аренде": "Client debt is counted for each rental",
+  "оплата следующего клиента чужой долг больше не закрывает, часть оплаты — уменьшает": "the next client's payment no longer closes someone else's debt; a partial payment reduces it",
+  "На счёте Anthropic кончились деньги — сообщения ждут в очереди и разберутся сами после пополнения (console.anthropic.com → Billing).": "The Anthropic account is out of money — messages wait in the queue and will be processed after a top-up (console.anthropic.com → Billing).",
+  "На счёте Anthropic кончились деньги: console.anthropic.com → Billing.": "The Anthropic account is out of money: console.anthropic.com → Billing."
 };

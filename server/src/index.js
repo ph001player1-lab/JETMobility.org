@@ -20,7 +20,7 @@ import http from 'node:http';
 import net from 'node:net';
 import crypto from 'node:crypto';
 import { config } from './config.js';
-import { HttpError, sendJson, readBody } from './http.js';
+import { HttpError, sendJson, readBody, requestUrl } from './http.js';
 import { staffRoute } from './staffPortal.js';
 import { publicRoute } from './publicApi.js';
 import { handleSite } from './site/index.js';
@@ -158,10 +158,11 @@ function metricKeyOf(method, pathname) {
 
 // Запросы в минуту и время ответа — для вкладки «Сервер»; портал и сайт — ещё и для «Схемы»
 const server = http.createServer((req, res) => {
-  const url = new URL(req.url, 'http://localhost');
+  const url = requestUrl(req);
+  if (!url) return sendJson(res, 400, { error: 'bad_request' });
   const { pathname } = url;
   const metricKey = metricKeyOf(req.method, pathname);
-  return watchRequest(req, res, () => handleRequest(req, res, url), ({ ms, wait, file, status }) => {
+  return watchRequest(req, res, () => safeRequest(req, res, url), ({ ms, wait, file, status }) => {
     // Лампа «ОТКЛИК» — как быстро портал готовит ответ: без отдачи фото и файлов и без ожидания ИИ
     recordRequest(file ? null : ms, status);
     if (!metricKey) return;
@@ -169,6 +170,16 @@ const server = http.createServer((req, res) => {
     if (status < 400) noteSlow(req.method, pathname, ms, wait);
   });
 });
+
+/** Ошибка в обработке одного запроса — ответ 500 и строка в журнале */
+function safeRequest(req, res, url) {
+  try {
+    return handleRequest(req, res, url);
+  } catch (err) {
+    console.error(`${req.method} ${url.pathname} failed:`, err);
+    if (!res.headersSent) sendJson(res, 500, { error: 'internal_error' });
+  }
+}
 
 function handleRequest(req, res, url) {
   const { pathname } = url;

@@ -21,8 +21,8 @@ import { betaTool } from '@anthropic-ai/sdk/helpers/beta/json-schema';
 import * as db from './db.js';
 import { HttpError, sendJson, readJson, rateLimiter } from './http.js';
 import { can, roleOf } from './roles.js';
-import { claudeClient } from './ai/claude.js';
-import { AGENT_DEPTS, AGENT_DEPTHS, aiAllowed, aiBotModel, aiBotSettings, aiBotsView, recordAiUsage, inputTokensOf } from './itSettings.js';
+import { claudeClient, outOfCredit } from './ai/claude.js';
+import { AGENT_DEPTS, AGENT_DEPTHS, aiAllowed, aiBotModel, aiBotSettings, aiBotsView, recordAiUsage, noteNoCredit, inputTokensOf } from './itSettings.js';
 import { toolsFor } from './assistant.js';
 import { collectPeriod } from './dailyReports.js';
 import { periodOf, dialogsView } from './dialogs.js';
@@ -573,6 +573,7 @@ async function askAgent(agent, person, { text, period, brief = false, batch = nu
     done(false, err);
     // Шаги до ошибки уже стоили денег — учитываем их в лимите бота
     if (inTok || outTok) recordAiUsage({ model, inputTokens: inTok, outputTokens: outTok, purpose: agent.purpose, by: person.email });
+    if (outOfCredit(err)) noteNoCredit(agent.id, err.message);
     throw err;
   }
   done(Boolean(last) && last.stop_reason !== 'refusal', !last ? 'ai_failed' : last.stop_reason === 'refusal' ? 'ai_refused' : null);
@@ -589,6 +590,7 @@ async function askAgent(agent, person, { text, period, brief = false, batch = nu
 
 const errCode = (err) => {
   if (err instanceof HttpError) return err.code;
+  if (outOfCredit(err)) return 'ai_no_credit';
   if (err instanceof Anthropic.RateLimitError) return 'ai_busy';
   if (err instanceof Anthropic.AuthenticationError || err instanceof Anthropic.PermissionDeniedError) return 'ai_bad_key';
   return 'ai_failed';

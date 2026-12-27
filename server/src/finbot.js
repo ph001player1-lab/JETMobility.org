@@ -25,6 +25,7 @@ import * as db from './db.js';
 import { config } from './config.js';
 import { HttpError, sendJson, readJson, readBody } from './http.js';
 import { askStructured, AiError } from './ai/claude.js';
+import { AI_WAIT_CODES } from './ai/codes.js';
 import { obj, str } from './ai/recognize.js';
 import { moneyByDay, currentRates, cashNotesBetween } from './finance.js';
 import { portalExpensesBetween } from './operations.js';
@@ -218,14 +219,19 @@ async function parse(id) {
     console.log(`Finance report #${id}: ${result.isReport ? `day ${day}, ${result.income.length} income, ${result.expenses.length} expense lines` : 'not a report'}`);
   } catch (err) {
     const code = err instanceof AiError ? err.code : 'failed';
+    // ИИ не может читать, пока не поправят (кончились деньги, лимит, выключен) — отчёт ждёт в очереди
+    if (AI_WAIT_CODES.includes(code)) return;
     q.setStatus.run('error', code, id);
     console.error(`Finance report #${id} failed: ${err.message}`);
   }
 }
 
-/** После перезапуска — дочитать то, что не успели */
+const RETRY_MS = 10 * 60000;
+/** После перезапуска и раз в 10 минут — дочитать то, что не успели (ИИ был недоступен) */
 export function startFinBot() {
-  for (const r of q.pending.all()) queueParse(r.id);
+  const tick = () => { for (const r of q.pending.all()) queueParse(r.id); };
+  tick();
+  setInterval(tick, RETRY_MS).unref();
 }
 
 /* ------------------------------------------------------------ Сверка */

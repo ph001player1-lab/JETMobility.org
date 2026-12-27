@@ -167,7 +167,7 @@ export function aiRoster() {
   return AI_STAFF.map((def) => {
     const status = aiStatus(def);
     const code = def.bot && status === 'active' ? aiAllowed(def.bot).code : null;
-    return { id: def.id, kind: def.kind, tier: def.tier || 'script', dept: def.dept, n: def.n || null, status, budget: code === 'ai_bot_budget' || code === 'ai_limit' };
+    return { id: def.id, kind: def.kind, tier: def.tier || 'script', dept: def.dept, n: def.n || null, status, budget: ['ai_bot_budget', 'ai_limit', 'ai_no_credit'].includes(code) };
   });
 }
 

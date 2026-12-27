@@ -67,6 +67,7 @@ import { recognizeOperation, OP_KINDS, SERVICE_ACTIONS } from './ai/operation.js
 import { EXPENSE_CATEGORIES, PAY_METHODS } from './expenseCategories.js';
 import { payCategories, payCategoryKeys, payCategoryName } from './payCategories.js';
 import { AiError } from './ai/claude.js';
+import { AI_WAIT_CODES } from './ai/codes.js';
 import { vehicleByPhoto, carNow, contractProposal, photoList, vehicleName, dayPart, sameName, VEHICLE_CAPTION } from './ai/proposal.js';
 import { aiLang, warnText } from './ai/aiLang.js';
 import { saveClient, clientByContact, clientForPrepay } from './crm.js';
@@ -80,6 +81,7 @@ import { comboSegmentFor, comboSwapDone } from './opsRegistry.js';
 import { markOwnBooking } from './agentMarks.js';
 import { addServiceRecord, dropServiceOfOp, CareError } from './vehicleCare.js';
 import { takesLast } from './requestSnatched.js';
+import { extendClash, depositTaken, refundOver } from './opWarnings.js';
 
 const EXPENSES_DIR = path.join(config.dataDir, 'expenses');
 const DRAFTS_DIR = path.join(config.dataDir, 'op-drafts');
@@ -748,7 +750,7 @@ async function aiCall(fn) {
   try {
     return await fn();
   } catch (err) {
-    if (err instanceof AiError) throw Object.assign(new HttpError(['ai_no_key', 'ai_limit', 'ai_bot_off', 'ai_bot_budget', 'ai_task_off'].includes(err.code) ? 409 : 502, err.code), { detail: err.detail || '' });
+    if (err instanceof AiError) throw Object.assign(new HttpError(AI_WAIT_CODES.includes(err.code) ? 409 : 502, err.code), { detail: err.detail || '' });
     throw err;
   }
 }
@@ -1624,7 +1626,27 @@ function similarOp(kind, form, selfId, now = Date.now()) {
   return null;
 }
 
-/** POST /api/staff/op/draft/apply { id, form, force? } — подтвердить: выполнить, черновик закрыть, фото удалить */
+/** Что не так с операцией, хотя провести её можно: [{ code: 'extend_booked' | 'refund_over', … }] (opWarnings.js) */
+async function opWarnings(kind, f, staff) {
+  if (!['extend', 'return', 'deposit_refund'].includes(kind)) return [];
+  // Договор и техника — те же, что возьмёт applyOp (у возврата залога они внутри income)
+  const inc = kind === 'deposit_refund' ? f.income || {} : {};
+  const contractId = Number(inc.contractId || f.contractId) || 0;
+  const contract = contractId ? contractById(contractId) : null;
+  const vehicle = getVehicle(Number(inc.vehicleId || f.vehicleId || contract?.data.vehicleId) || 0);
+  if (kind === 'extend') {
+    const newTo = /^\d{4}-\d{2}-\d{2}$/.test(String(f.newTo || '')) ? f.newTo : null;
+    if (!vehicle || !newTo) return [];
+    const { car, renter } = await carNow(vehicle.id);
+    const clash = car ? extendClash(car, contract ? contract.data.renter : renter, newTo) : null;
+    // Агенту вне офиса чужого клиента не называем
+    return clash ? [{ code: 'extend_booked', ...clash, ...(isExternal(staff) ? { client: null } : {}) }] : [];
+  }
+  const over = refundOver(depositTaken({ contract, plate: vehicle?.plate }), f.refundAmount, refundCurrency(f, contract));
+  return over ? [{ code: 'refund_over', ...over }] : [];
+}
+
+/** POST /api/staff/op/draft/apply { id, form, force? } — подтвердить (409 duplicate / warning — сначала спросить): выполнить, черновик закрыть, фото удалить */
 export async function opDraftApply(staff, req, res) {
   const body = await readJson(req, 256 * 1024);
   const row = myDraft(staff, body.id, false);
@@ -1652,10 +1674,12 @@ export async function opDraftApply(staff, req, res) {
     form.income = { ...inc, vehicleId: form.vehicleId || inc.vehicleId || null, contractId: form.contractId || inc.contractId || null };
     if (!form.income.payer && form.clientName) form.income.payer = form.clientName;
   }
-  // Похожая операция уже проведена за сутки (та же техника и сумма) — сначала спросить, не дубль ли
+  // Похожая операция уже проведена за сутки (та же техника и сумма), продление на чужую бронь, лишний залог —
+  // сначала спросить; с force: true проводим
   if (!body.force) {
     const twin = similarOp(kind, form, row.id);
-    if (twin) return sendJson(res, 409, { error: 'duplicate', duplicate: twin });
+    const warnings = await opWarnings(kind, form, staff).catch((err) => { console.error(`Operation warnings «${kind}» failed:`, err.message); return []; });
+    if (twin || warnings.length) return sendJson(res, 409, { error: twin ? 'duplicate' : 'warning', ...(twin ? { duplicate: twin } : {}), warnings });
   }
   if (!q.claim.run(new Date().toISOString(), row.id).changes) throw new HttpError(409, 'op_in_progress');
   // Возврат: фото техники, уже бывшее при выдаче, не проводим (снять новое)

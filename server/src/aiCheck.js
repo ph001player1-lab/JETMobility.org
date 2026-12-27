@@ -65,10 +65,10 @@ export async function checkAiSchemas(staff) {
     while (next < list.length) {
       const i = next++;
       items[i] = await one(list[i], staff);
-      // Общий лимит исчерпан — остальные не спрашиваем: ответ будет тот же.
+      // Общий лимит исчерпан или на счёте нет денег — остальные не спрашиваем: ответ будет тот же.
       // Нет ключа, ключ не подходит, бот выключен или его бюджет исчерпан — это про один бот
       // (у ботов могут быть свои ключи), поэтому остальные анкеты проверяем дальше
-      if (items[i].error === 'ai_limit') {
+      if (['ai_limit', 'ai_no_credit'].includes(items[i].error)) {
         for (let k = next; k < list.length; k++) items[k] = { id: list[k].id, label: list[k].label, model: list[k].model, ok: false, error: items[i].error, ms: 0 };
         next = list.length;
       }

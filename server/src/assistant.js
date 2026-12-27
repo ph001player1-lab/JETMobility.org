@@ -25,8 +25,8 @@ import * as db from './db.js';
 import { HttpError, sendJson, readJson, rateLimiter } from './http.js';
 import { can, roleNameOf } from './roles.js';
 import { isOwnerOrAdmin } from './opPerms.js';
-import { claudeClient } from './ai/claude.js';
-import { aiAllowed, recordAiUsage, aiBotModel, aiBotSettings, inputTokensOf } from './itSettings.js';
+import { claudeClient, outOfCredit } from './ai/claude.js';
+import { aiAllowed, recordAiUsage, noteNoCredit, aiBotModel, aiBotSettings, inputTokensOf } from './itSettings.js';
 import { getPortalSnapshot, getFleet, findAvailableModels, botCatalog, plateKey } from './fleet.js';
 import { quotePlate } from './pricing.js';
 import { parkingMap } from './parkings.js';
@@ -471,6 +471,7 @@ async function ask(person, { text, files = [], tab }) {
     done(false, err);
     // Шаги до ошибки уже стоили денег — учитываем их в лимите бота
     if (inTok || outTok) recordAiUsage({ model, inputTokens: inTok, outputTokens: outTok, purpose: 'assistant', by: staff.email });
+    if (outOfCredit(err)) noteNoCredit('assistant', err.message);
     throw err;
   }
   done(Boolean(last) && last.stop_reason !== 'refusal', !last ? 'ai_failed' : last.stop_reason === 'refusal' ? 'ai_refused' : null);
@@ -524,6 +525,7 @@ export async function assistantAsk(staff, req, res) {
     out = await ask(staff, { text, files, tab: body.tab });
   } catch (err) {
     if (err instanceof HttpError) throw err;
+    if (outOfCredit(err)) throw new HttpError(503, 'ai_no_credit');
     if (err instanceof Anthropic.RateLimitError) throw new HttpError(503, 'ai_busy');
     if (err instanceof Anthropic.AuthenticationError || err instanceof Anthropic.PermissionDeniedError) throw new HttpError(503, 'ai_bad_key');
     console.error(`Assistant failed for ${staff.email}:`, err.status || '', err.message);

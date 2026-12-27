@@ -30,6 +30,7 @@ import { getVehicle } from './fleetStore.js';
 import { teamRules, offHours } from './teamRules.js';
 import { BANGKOK_MS } from './util.js';
 import { readCourierNote, NOTE_KINDS } from './ai/dispatcher.js';
+import { AI_WAIT_CODES } from './ai/codes.js';
 
 const DAY_MS = 86400000;
 const TAIL_MS = 5 * 3600000;          // до 5 утра — ещё прошлый рабочий день
@@ -38,7 +39,7 @@ const NOTE_DAYS = 2;                  // ИИ читает только свеж
 const TICK_MS = 10 * 60000;
 const PER_TICK = 10;
 const MAX_TRIES = 3;
-const WAIT_CODES = new Set(['ai_no_key', 'ai_limit', 'ai_bot_off', 'ai_bot_budget', 'ai_task_off']);
+const WAIT_CODES = new Set(AI_WAIT_CODES);
 const TRIP_KINDS = ['issue', 'return', 'changed'];
 const OP_TRIPS = { issue: 'issue', return: 'return', swap: 'changed' };
 // Не для диспетчера: благодарности, «ок», приветствия, одни смайлы — ИИ не зовём
