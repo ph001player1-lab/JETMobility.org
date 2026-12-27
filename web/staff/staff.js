@@ -69,7 +69,7 @@
     'invalid_email', 'invalid_code', 'too_many_attempts', 'wait_a_minute', 'too_many_codes', 'too_many_requests',
     'mail_not_configured', 'mail_failed', 'no_access', 'read_only', 'model_not_found', 'bad_image', 'image_required',
     'too_many_uploads', 'body_too_large', 'unknown_photo', 'too_many_photos', 'sheets_not_configured',
-    'admin_only', 'invalid_settings', 'no_section_access'
+    'admin_only', 'invalid_settings', 'no_section_access', 'spec_conflict'
   ]);
 
   const ICONS = {
@@ -4706,6 +4706,18 @@
     }
   }
 
+  /** Число не как в проверенных данных (бот назовёт его клиенту) — сервер отвечает spec_conflict, переспрашиваем */
+  async function saveDescriptions(model, descriptions) {
+    try {
+      return await api('/models/description', { body: { model, descriptions } });
+    } catch (err) {
+      if (err.code !== 'spec_conflict') throw err;
+      const { what, given, known } = err.data;
+      if (!window.confirm(t(`md.spec.${what}`, { model, given, known }))) throw err;
+      return api('/models/description', { body: { model, descriptions, sure: true } });
+    }
+  }
+
   async function saveModel() {
     const ed = state.editing;
     const m = (state.models || []).find((x) => x.model === ed?.model);
@@ -4734,7 +4746,7 @@
       const saved = m.descriptions || { en: m.description || '' };
       if (DESC_LANGS.some((l) => descriptions[l] !== (saved[l] || ''))) {
         setModelStatus(t('md.savingDesc'));
-        const data = await api('/models/description', { body: { model: ed.model, descriptions } });
+        const data = await saveDescriptions(ed.model, descriptions);
         m.descriptions = { ...saved, ...data.descriptions };
         m.description = m.descriptions.en;
       }

@@ -20,67 +20,23 @@ export const STORIES = new Map(fs.readdirSync(DIR).filter((f) => f.endsWith('.js
   .map((f) => [f.slice(0, -5), JSON.parse(fs.readFileSync(new URL(f, DIR), 'utf8'))]));
 
 /**
- * Цвет страницы и карточки: на нём техника с вырезанного фото хорошо видна.
- * photoFirst — чёрная техника на почти чёрном: первым кадром ставим обычное фото.
- * stock — в каталоге фото для примера, не наша техника (пишем об этом под фото).
- * ownPhoto — главное фото каталога показывает другую машину, а дальше в галерее настоящие:
- * берём только их, и на карточку тоже.
+ * Сайт чёрно-оранжевый (решение владельца, #671). Свой цвет — только у первого экрана страницы
+ * весёлых скутеров; главная, списки и остальные модели — на чёрном.
+ *   color      цвет первого экрана страницы модели;
+ *   photoFirst чёрная техника на чёрном: первым кадром ставим обычное фото;
+ *   stock      в каталоге фото для примера, не наша техника (пишем об этом под фото);
+ *   ownPhoto   главное фото каталога показывает другую машину, а дальше в галерее настоящие:
+ *              берём только их, и на карточку тоже.
  */
 export const LOOKS = {
-  // Скутеры
   'honda-click-160': { color: '#ffcf1f' },
   'yamaha-grand-filano': { color: '#f5a8a2' },
   'lambretta-v200': { color: '#0fb3c4' },
-  'honda-adv-160': { color: '#1b8046' },
-  'honda-forza-300': { color: '#4a2fd0' },
-  'honda-forza-350': { color: '#0b5c8a', stock: true },
-  'honda-adv-350': { color: '#d8c48a' },
-  'yamaha-xmax': { color: '#ff7a2b' },
-  'honda-x-adv-750': { color: '#f2b705' },
-  // Мотоциклы
-  'honda-cb150r': { color: '#ffd24a' },
-  'yamaha-xsr155': { color: '#17756a' },
-  'cyclone-400': { color: '#efe3cb' },
-  'honda-rebel-300': { color: '#ff6a45' },
-  'honda-rebel-500': { color: '#f2708f' },
-  'royal-enfield-meteor-350': { color: '#a9d3c5' },
-  'honda-cb500f': { color: '#8ec5ff', stock: true },
-  'honda-cb650r': { color: '#c79a5b' },
-  'honda-cbr500r': { color: '#e8e337' },
-  'honda-cbr650r': { color: '#5b2bd9' },
-  'kawasaki-versys-650': { color: '#e07a4f' },
-  'kawasaki-vulcan-s-650': { color: '#2b59c3' },
-  'suzuki-boulevard': { color: '#a81c2a' },
-  'triumph-trident-660': { color: '#0f5a3c' },
-  'triumph-bobber': { color: '#d08a32' },
-  'yamaha-tracer-9-gt': { color: '#ffb21a' },
-  'yamaha-xsr900': { color: '#ffc600' },
-  'yamaha-niken-gt': { color: '#ff6fab' },
-  'ducati-hypermotard-950': { color: '#35d0ba' },
-  'ducati-monster-937': { color: '#f4f1ea' },
-  'ducati-xdiavel-1260': { color: '#b5121b' },
-  'harley-davidson-sportster-s-1250': { color: '#101214', photoFirst: true },
-  'harley-davidson-breakout': { color: '#d6a12a' },
-  // Машины
-  'honda-city': { color: '#ff7657', ownPhoto: true },
-  mg3: { color: '#4fb0ff' },
-  'toyota-corolla-altis': { color: '#ffcf9e' },
-  'byd-atto': { color: '#12805a' },
-  'ford-ecosport': { color: '#bfe3ff' },
-  'mg-zs': { color: '#7fd3a8' },
-  'toyota-c-hr': { color: '#d7d2ff' },
-  'mg-hs': { color: '#f07a68' },
-  'haval-jolion': { color: '#1c4fd7' },
-  'honda-cr-v': { color: '#466b4c' },
-  'toyota-veloz': { color: '#7cc6fe' },
-  'ford-ranger-4wd': { color: '#0e4a54' },
-  'ford-ranger-expedition-ultra': { color: '#dccaa3' },
-  'ford-everest-titanium': { color: '#86b96f' },
-  'deepal-s07': { color: '#cbe52a' },
-  'hyundai-staria': { color: '#b7a6ff' },
-  'chevrolet-captiva': { color: '#f2a65a' },
-  'chevrolet-cruze': { color: '#ff9550' },
-  'nissan-sylphy': { color: '#9ad0ec', stock: true }
+  'harley-davidson-sportster-s-1250': { photoFirst: true },
+  'honda-forza-350': { stock: true },
+  'honda-cb500f': { stock: true },
+  'nissan-sylphy': { stock: true },
+  'honda-city': { ownPhoto: true }
 };
 
 /** Подборки главной «по характеру»: в них — все модели парка, у которых есть история. Первая — на фото. */
@@ -115,15 +71,15 @@ export function storyOf(ctx, slug) {
   return text ? { ...text, alt: story.alt || [], look: LOOKS[slug] || {} } : null;
 }
 
-/** Переменные цвета для style="…" (пусто — у модели нет своего цвета) */
+/** Переменные цвета для style="…" первого экрана (пусто — страница чёрная, как весь сайт) */
 export function lookStyle(slug) {
   const color = LOOKS[slug]?.color;
   return color ? `--f:${color};--t:${inkFor(color)}` : '';
 }
 
 /**
- * Каталог для jetmobility.org (страницы и подбор по датам): короткая характеристика и цвет —
- * из истории модели, фото — только нашей техники. kokoncar.com получает каталог как есть.
+ * Каталог для jetmobility.org (страницы и подбор по датам): короткая характеристика — из
+ * истории модели, фото — только нашей техники. kokoncar.com получает каталог как есть.
  */
 export function withStories(models) {
   return models.map((m) => {
@@ -132,7 +88,7 @@ export function withStories(models) {
     const descriptions = Object.fromEntries(Object.entries(story.lang).map(([l, x]) => [l, x.spec]));
     const own = LOOKS[m.slug]?.ownPhoto ? (m.gallery || []).filter((g) => isFullPhoto(g.src)) : [];
     return {
-      ...m, descriptions, description: descriptions.en, look: lookStyle(m.slug),
+      ...m, descriptions, description: descriptions.en,
       ...(own.length ? { photo: own[0].src, gallery: own } : {})
     };
   });

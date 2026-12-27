@@ -1,15 +1,15 @@
 /**
- * Блоки jetmobility.org из историй моделей (stories.js): цветной первый экран страницы
+ * Блоки jetmobility.org из историй моделей (stories.js): первый экран страницы
  * модели, рассказ, «коротко / кому подойдёт / вопросы» и подборки «по характеру» на главной,
  * где собраны названия всех страниц. Страницы собирает classic.js, стили — web/site/stories.css.
  */
 
 import { esc, icon, crumbs, galleryBlock, isFullPhoto, photoTag, modelCrumbs, modelUrl, tgLink, waLink } from './common.js';
-import { MOODS, STORIES, LOOKS } from './stories.js';
+import { MOODS, STORIES, LOOKS, lookStyle } from './stories.js';
 
 const baht = (n) => `${new Intl.NumberFormat('en-US').format(n)}฿`;
 
-/** Чёрная техника на почти чёрном фоне: первым кадром — обычное фото, а не вырезанное */
+/** Чёрная техника на чёрном фоне: первым кадром — обычное фото, а не вырезанное */
 function photosFor(item, look) {
   if (!look.photoFirst || !item.gallery?.length) return item;
   const first = item.gallery.find((g) => isFullPhoto(g.src));
@@ -18,6 +18,7 @@ function photosFor(item, look) {
 
 export function storyHero(ctx, item, story, { hasPrices, similarId }) {
   const { brand, t } = ctx;
+  const color = lookStyle(item.slug);
   const book = item.soldOut
     ? similarId ? `<a class="cl-btn cl-btn--big st-btn" href="#${similarId}">${esc(t('model.similar'))}</a>` : ''
     : `<button class="cl-btn cl-btn--big st-btn" type="button" data-book="${esc(item.model)}" data-type="${esc(item.type)}">${esc(t('card.book'))}</button>`;
@@ -25,7 +26,7 @@ export function storyHero(ctx, item, story, { hasPrices, similarId }) {
     ? `<div class="cl-model__soldout"><b>${esc(t('model.soldOut'))}</b><p>${esc(t('model.soldOutText'))}</p></div>`
     : `<p class="st-price"><b>${item.priceFrom ? esc(t('cl.from', { price: baht(item.priceFrom) })) : esc(t('card.ask'))}</b>${hasPrices ? ` <a href="#prices">${esc(t('calc.jump'))}</a>` : ''}</p>`;
   return `
-    <section class="st-hero" style="${item.look}">
+    <section class="st-hero"${color ? ` style="${color}"` : ''}>
       <div class="cl-wrap">
         ${crumbs(ctx, modelCrumbs(ctx, item))}
         <div class="st-hero__grid">
@@ -95,10 +96,10 @@ export function moods(ctx, data) {
   const tiles = MOODS.map(({ key, models }) => ({ key, items: models.map((slug) => bySlug.get(slug)).filter(Boolean) }))
     .filter((x) => x.items.length)
     .map(({ key, items }) => {
-      // На плитке — вырезанное фото: на цвете обычное смотрелось бы заплаткой
+      // На плитке — вырезанное фото: обычное смотрелось бы заплаткой
       const lead = items.find((m) => m.photo && !isFullPhoto(m.photo) && !LOOKS[m.slug]?.photoFirst) || items[0];
       return `
-        <article class="st-mood" style="${lead.look}" data-reveal>
+        <article class="st-mood" data-reveal>
           <div class="st-mood__text">
             <h3>${esc(t(`mood.${key}`))}</h3>
             <p>${esc(t(`mood.${key}.text`))}</p>

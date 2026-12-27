@@ -23,11 +23,11 @@ const numbers = (list) => [...new Set((list.join(' | ').replace(/(\d)[,  ](?=\d{
   .match(/\d+(?:\.\d+)?/g) || []).map(Number).filter((n) => n > 20))].sort((a, b) => a - b);
 
 test('Тексты: у каждой модели все поля на четырёх языках, нужной длины и по правилам', () => {
-  assert.deepEqual([...STORIES.keys()].sort(), Object.keys(LOOKS).sort(), 'рассказ есть у каждой модели, у которой есть цвет');
+  assert.deepEqual([...STORIES.keys()].sort(), MOODS.flatMap((m) => m.models).sort(), 'рассказ и место на главной есть у каждой модели');
   for (const [slug, story] of STORIES) {
     assert.deepEqual(Object.keys(story.lang).sort(), [...LANGS].sort(), slug);
     assert.ok(story.sources?.length, `${slug}: нет источников чисел`);
-    assert.ok(story.alt?.length && story.alt.every((s) => LOOKS[s] && s !== slug), `${slug}: alt ${story.alt}`);
+    assert.ok(story.alt?.length && story.alt.every((s) => STORIES.has(s) && s !== slug), `${slug}: alt ${story.alt}`);
     for (const lang of LANGS) {
       const x = story.lang[lang];
       const at = `${slug}/${lang}`;
@@ -62,12 +62,13 @@ test('Слоганы и заголовки не повторяются у раз
   }
 });
 
-test('Цвета: текст читается на любом; каждая модель — ровно в одной подборке главной', () => {
-  for (const [slug, { color }] of Object.entries(LOOKS)) assert.ok(contrast(color, inkFor(color)) >= 4.5, `${slug}: ${color}`);
+test('Каждая модель — ровно в одной подборке главной; цвет — только у весёлых скутеров, текст на нём читается', () => {
   const placed = MOODS.flatMap((m) => m.models);
   assert.equal(new Set(placed).size, placed.length);
-  assert.deepEqual([...placed].sort(), Object.keys(LOOKS).sort());
-  for (const slug of STORIES.keys()) assert.ok(LOOKS[slug], `${slug}: нет цвета и места на главной`);
+  for (const slug of Object.keys(LOOKS)) assert.ok(STORIES.has(slug), slug);
+  const bright = Object.entries(LOOKS).filter(([, x]) => x.color);
+  assert.deepEqual(bright.map(([slug]) => slug).sort(), ['honda-click-160', 'lambretta-v200', 'yamaha-grand-filano']);
+  for (const [slug, { color }] of bright) assert.ok(contrast(color, inkFor(color)) >= 4.5, `${slug}: ${color}`);
 });
 
 const MODELS = [['7951', 'scooter', 'Lambretta', 'Lambretta V200'], ['7952', 'car', 'Deepal', 'Deepal S07'], ['7953', 'scooter', 'Test', 'Test Story 125']];
@@ -123,6 +124,9 @@ test('Главная: подборки по характеру — только 
   assert.ok(body.includes('/ru/scooters/lambretta-v200') && body.includes('/ru/cars/deepal-s07'));
   assert.ok(!body.includes('/ru/motorbikes/ducati'));
   assert.ok(!/>(?:st|mood|moods)\.[a-z]/.test(body), 'нет перевода у подписи');
+  // Главная, списки и страницы остальных моделей — на чёрном (#671)
+  for (const path of ['/ru', '/ru/scooters', '/ru/cars/deepal-s07']) assert.ok(!(await page('jetmobility.org', path)).body.includes('--f:#'), path);
+  assert.ok((await page('jetmobility.org', '/ru/cars/deepal-s07')).body.includes('class="st-hero">'));
 });
 
 test('kokoncar.com — прежний вид и тексты каталога, без рассказов', async () => {
@@ -133,12 +137,11 @@ test('kokoncar.com — прежний вид и тексты каталога, �
   }
 });
 
-test('Подбор по датам: характеристика и цвет из рассказа — только на jetmobility.org', async () => {
+test('Подбор по датам: характеристика из рассказа — только на jetmobility.org', async () => {
   const catalog = async (host) => JSON.parse((await ask(publicRoute('GET', '/api/public/catalog'), host, '/api/public/catalog')).body).models.find((m) => m.slug === 'lambretta-v200');
   const jet = await catalog('jetmobility.org');
   assert.equal(jet.descriptions.ru, STORIES.get('lambretta-v200').lang.ru.spec);
-  assert.equal(jet.look, '--f:#0fb3c4;--t:#0b1416');
-  assert.equal((await catalog('www.kokoncar.com')).look, undefined);
+  assert.notEqual((await catalog('www.kokoncar.com')).descriptions?.ru, jet.descriptions.ru);
 });
 
 test.after(() => db.closeDb?.());

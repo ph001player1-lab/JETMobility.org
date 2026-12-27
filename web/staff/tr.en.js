@@ -4264,5 +4264,7 @@ window.STAFF_TR.en = {
   "Заявка из переписки всегда получает источник клиента": "A request from a chat always gets the client's source",
   "раньше вопрос менеджеру создавался без него; сайт узнаём и по тексту кнопки, если метку стёрли": "a question to the manager used to be created without it; the site is also recognised by the button text if the tag was erased",
   "Два сайта: по каждой аренде видно, откуда клиент": "Two sites: every rental shows where the client came from",
-  "неизвестные считаем будто с kokoncar.com — раньше времени «можно отключать» портал не скажет": "unknown ones count as kokoncar.com, so the portal will not say “you can switch it off” too early"
+  "неизвестные считаем будто с kokoncar.com — раньше времени «можно отключать» портал не скажет": "unknown ones count as kokoncar.com, so the portal will not say “you can switch it off” too early",
+  "Описание модели сверяется с проверенными данными: сила мотора, объём, гибрид": "Model description is compared with checked data: engine power, size, hybrid",
+  "неверное число портал больше не сохраняет молча, а переспрашивает: эти слова бот называет клиентам": "the portal no longer saves a wrong number silently but asks: the bot tells clients these words"
 };

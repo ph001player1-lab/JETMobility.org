@@ -3,7 +3,9 @@
  * Сайт сотрудников: фото и описания моделей для публичного сайта
  * ============================================================================
  *   GET  /api/staff/models                    — модели из каталога портала (fleetStore.js)
- *   POST /api/staff/models/description        { model, descriptions: { en, ru, th, zh } }
+ *   POST /api/staff/models/description        { model, descriptions: { en, ru, th, zh }, sure? }
+ *                                             409 spec_conflict — мощность, объём или «гибрид» не как
+ *                                             в проверенных данных; sure: true — сохранить всё равно
  *   POST /api/staff/models/photo?model=…      тело — картинка webp/jpeg/png
  *                                             (браузер заранее уменьшает её);
  *                                             главное фото, а с &gallery=1 —
@@ -28,6 +30,7 @@ import { getFleet, invalidateFleet } from './fleet.js';
 import { catalogEntry, setCatalogFields } from './fleetStore.js';
 import { resetCatalog } from './publicApi.js';
 import { slugify, TYPE_ORDER } from './site/urls.js';
+import { specConflict } from './site/specCheck.js';
 import { safePhoto, parseGallery, MAX_GALLERY } from './photos.js';
 import { can } from './roles.js';
 
@@ -100,6 +103,9 @@ export async function saveDescription(staff, req, res) {
   const given = body.descriptions && typeof body.descriptions === 'object' ? body.descriptions : { en: body.description };
   const descriptions = Object.fromEntries(Object.keys(DESCRIPTION_FIELDS).filter((l) => l in given).map((l) => [l, clean(given[l])]));
   const found = findCatalogRow(model);
+  // Эти слова бот называет клиентам: неверное число — переспросить (#670)
+  const conflict = body.sure === true ? null : specConflict(model, descriptions);
+  if (conflict) return sendJson(res, 409, { error: 'spec_conflict', ...conflict });
   const values = {};
   for (const [lang, text] of Object.entries(descriptions)) values[DESCRIPTION_FIELDS[lang]] = text;
   await writeFields(model, values, staff, found);

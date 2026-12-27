@@ -319,7 +319,7 @@
       ? `<img src="${esc(info.photo)}" alt="${esc(option.model)}" loading="lazy" width="320" height="220" data-icon="${TYPE_ICON[info.type] || '🚘'}" />`
       : `<span class="vcard__placeholder" aria-hidden="true">${TYPE_ICON[info.type] || '🚘'}</span>`;
     return `
-      <article class="cl-card"${info.look ? ` style="${esc(info.look)}"` : ''}>
+      <article class="cl-card">
         <${href ? `a href="${esc(href)}"` : 'div'} class="cl-card__media${isFullPhoto(info.photo) ? ' is-photo' : ''}"><span class="badge badge--free">${esc(t('badge.dates'))}</span>${photo}</${href ? 'a' : 'div'}>
         <h3 class="cl-card__title">${href ? `<a href="${esc(href)}">` : '<span>'}<b>${esc(words.slice(0, n).join(' '))}</b> <span>${esc(words.slice(n).join(' ')) || '&nbsp;'}</span>${href ? '</a>' : '</span>'}</h3>
         <ul class="cl-card__pills">${descOf(info) ? `<li>${ICON_SPEC}<span>${esc(descOf(info))}</span></li>` : '<li class="is-empty" aria-hidden="true"></li>'}${price}</ul>
@@ -479,7 +479,7 @@
       ? `<img src="${esc(info.photo)}" alt="${esc(item.model)}" loading="lazy" width="320" height="220" data-icon="${TYPE_ICON[info.type] || '🚘'}" />`
       : `<span class="vcard__placeholder" aria-hidden="true">${TYPE_ICON[info.type] || '🚘'}</span>`;
     return `
-      <article class="cl-card is-busy"${info.look ? ` style="${esc(info.look)}"` : ''}>
+      <article class="cl-card is-busy">
         <${href ? `a href="${esc(href)}"` : 'div'} class="cl-card__media${isFullPhoto(info.photo) ? ' is-photo' : ''}">${badge}${photo}</${href ? 'a' : 'div'}>
         <h3 class="cl-card__title">${href ? `<a href="${esc(href)}">` : '<span>'}<b>${esc(words.slice(0, n).join(' '))}</b> <span>${esc(words.slice(n).join(' ')) || '&nbsp;'}</span>${href ? '</a>' : '</span>'}</h3>
         <ul class="cl-card__pills">${descOf(info) ? `<li>${ICON_SPEC}<span>${esc(descOf(info))}</span></li>` : '<li class="is-empty" aria-hidden="true"></li>'}<li class="cl-card__when"><span>${esc(when)}</span></li></ul>

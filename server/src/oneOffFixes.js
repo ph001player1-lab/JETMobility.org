@@ -29,7 +29,7 @@ import fs from 'node:fs';
 import { invalidateStatuses, statusHistories, closeHiddenRent, clearStatusFix, setStatusFix, setEventWa, addCheck, addStatusEvent, addPastRent, storeOldCheck, storeWsRepair } from './vehicleStatus.js';
 import { getWsSnapshot } from './ws/sync.js';
 import { checkoutTime } from './rentRules.js';
-import { getVehicle, listVehicles, setVehicleField } from './fleetStore.js';
+import { catalogEntry, getVehicle, listVehicles, setCatalogFields, setVehicleField } from './fleetStore.js';
 import { changePlate } from './plateAlias.js';
 import { archivePhotos } from './vehicleMedia.js';
 
@@ -1965,9 +1965,49 @@ export function requestSources663() {
   console.log(`One-off: request sources — ${done.join(', ') || 'nothing to fill'}`);
 }
 
+/** Верные характеристики моделей (#670): модель → [было по-английски, стало en, ru, th, zh] */
+const SPECS_670 = {
+  MG3: ['Hybrid', '1.5L petrol · 106 h.p.', 'Бензин 1,5 л · 106 л.с.', 'เบนซิน 1.5 ลิตร · 106 แรงม้า', '1.5升汽油 · 106马力'],
+  'Suzuki Boulevard': ['900 cm³', '805 cm³', '805 см³', '805 ซีซี', '805 cc'],
+  'Lambretta V200': ['200 cm³', '169 cm³', '169 см³', '169 ซีซี', '169 cc'],
+  'Yamaha XSR900': ['890 cm³', '847 cm³', '847 см³', '847 ซีซี', '847 cc'],
+  'Yamaha Tracer 9 GT': ['890 cm³', '847 cm³', '847 см³', '847 ซีซี', '847 cc'],
+  'Hyundai Staria': ['249 h.p. · 9–11 seats', '177 h.p. · 9–11 seats', '177 л.с. · 9–11 мест', '177 แรงม้า · 9–11 ที่นั่ง', '177马力 · 9–11座'],
+  'Toyota C-HR': ['150 h.p. · Hybrid', '122 h.p. · Hybrid', '122 л.с. · Гибрид', '122 แรงม้า · ไฮบริด', '122马力 · 混合动力'],
+  'Ford EcoSport': ['150 h.p.', '110 h.p.', '110 л.с.', '110 แรงม้า', '110马力'],
+  'Haval Jolion': ['200 h.p. · Hybrid', '190 h.p. · Hybrid', '190 л.с. · Гибрид', '190 แรงม้า · ไฮบริด', '190马力 · 混合动力'],
+  'MG HS': ['169 h.p.', '162 h.p.', '162 л.с.', '162 แรงม้า', '162马力'],
+  'MG ZS': ['120 h.p.', '114 h.p.', '114 л.с.', '114 แรงม้า', '114马力']
+};
+
+/**
+ * Неверная мощность, объём и «гибрид» в каталоге: бот называл их клиентам дословно (#670). Меняем, только если
+ * в каталоге всё ещё прежнее описание: исправили в портале раньше — не трогаем. Было и стало — в журнале каталога
+ */
+export async function catalogSpecs670() {
+  const FLAG = 'fix:catalog-specs-670';
+  if (db.getSetting(FLAG)) return;
+  const done = [];
+  const left = [];
+  for (const [model, [was, description, descriptionRu, descriptionTh, descriptionZh]] of Object.entries(SPECS_670)) {
+    const row = catalogEntry(model);
+    if (!row || String(row.desc_en).trim() !== was) { if (row) left.push(model); continue; }
+    for (const c of setCatalogFields(model, { description, descriptionRu, descriptionTh, descriptionZh })) {
+      db.logCatalogChange({ model, field: c.field, oldValue: c.oldValue, newValue: c.newValue, email: 'system', name: 'Разовая правка' });
+    }
+    done.push(model);
+  }
+  if (done.length) {
+    (await import('./fleet.js')).invalidateFleet();
+    (await import('./publicApi.js')).resetCatalog();
+  }
+  db.setSetting(FLAG, `done ${new Date().toISOString()}: ${done.join(', ') || 'nothing'}${left.length ? `; left: ${left.join(', ')}` : ''}`);
+  console.log(`One-off: catalogue specs — ${done.length} fixed${left.length ? `, left as is: ${left.join(', ')}` : ''}`);
+}
+
 const FIXES = [fixRequest47, mergeRequests48to50, presetAvatars, markRequest83Staff, glueRepeats, fixAnalystIssued, closeTestRequest82, fixPlate9534,
   fixBooking4039Parts, fixJolionPeak, rereadMultiBlockReports, adsAgentSource, agentCommission10, markRent198Agent, mergeAgentDuplicates75,
-  fixAgentAdvance5257, markPartners434, linkAgentMarks437, reapplyBookingAnswers440, fixBooking3961Moved, restoreContacts475, fixTwoOrders479, fixOldTwoOrders483, archiveMoneyRequests484, fixSwap486, rereadReports488, forgetBotQuestions489, provenReports494, delivery1367Euro499, rental3961ToRequest107, reportQuestions514, aiLimit100, booking1788Note519, rent744November525, splitRent276On527, returnFiveRents528, inventoryQuestion550, stockCheck554, swapBookings558, portalTagPlates568, linkMoney575, rent4198Zero581, dupExpense3954, fixMileageScore616, fixMileage3652, askDebt3782, cancelBooking9546On636, rent4198Reread643, wsStatusesToPortal643, correctionQuestions647, swap3954To284On654, twoCarsOrder660, requestSources663];
+  fixAgentAdvance5257, markPartners434, linkAgentMarks437, reapplyBookingAnswers440, fixBooking3961Moved, restoreContacts475, fixTwoOrders479, fixOldTwoOrders483, archiveMoneyRequests484, fixSwap486, rereadReports488, forgetBotQuestions489, provenReports494, delivery1367Euro499, rental3961ToRequest107, reportQuestions514, aiLimit100, booking1788Note519, rent744November525, splitRent276On527, returnFiveRents528, inventoryQuestion550, stockCheck554, swapBookings558, portalTagPlates568, linkMoney575, rent4198Zero581, dupExpense3954, fixMileageScore616, fixMileage3652, askDebt3782, cancelBooking9546On636, rent4198Reread643, wsStatusesToPortal643, correctionQuestions647, swap3954To284On654, twoCarsOrder660, requestSources663, catalogSpecs670];
 export const _oneOffFixes = FIXES;
 
 export function startOneOffFixes() {

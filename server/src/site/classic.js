@@ -215,7 +215,7 @@ function card(ctx, item) {
   const href = modelUrl(lang, item);
   const { brand: make, name } = splitName(item.model);
   return `
-        <article class="cl-card"${item.look ? ` style="${item.look}"` : ''} data-reveal>
+        <article class="cl-card" data-reveal>
           <a class="cl-card__media${isFullPhoto(item.photo) ? ' is-photo' : ''}" href="${esc(href)}" tabindex="-1" aria-hidden="true">${badge(ctx, item)}${photoTag(item)}</a>
           <h3 class="cl-card__title"><a href="${esc(href)}"><b>${esc(make)}</b> <span>${name ? esc(name) : '&nbsp;'}</span></a></h3>
           <ul class="cl-card__pills">
