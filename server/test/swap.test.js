@@ -24,7 +24,7 @@ const journal = await import('../src/journal/journal.js');
 const bk = await import('../src/analystBookings.js');
 const { hypQuestionText, plateAnswer } = await import('../src/analystQuestions.js');
 const { swapService } = await import('../src/journal/swapText.js');
-const { serviceTermIn } = await import('../src/analystSwap.js');
+const { serviceTermIn, serviceBySwap } = await import('../src/analystSwap.js');
 const { addStatusEvent, invalidateStatuses, statusHistories } = await import('../src/vehicleStatus.js');
 const { saveVehicle, getVehicle, setRepair } = await import('../src/fleetStore.js');
 const { getPortalSnapshot, invalidateFleet } = await import('../src/fleet.js');
@@ -113,6 +113,8 @@ test('случай 3954 → 284: срок и клиент прежней аре�
   assert.equal((await car('3954')).repairUntil ?? getVehicle((await car('3954')).vehicleId).repairUntil, day(6), 'срок примерный — конец аренды клиента');
   assert.equal(actions('booking_moved').length, 0);
   assert.ok((await car('284')).plan.some((p) => p.kind === 'reserve'), 'чужая бронь на месте');
+  assert.equal(serviceBySwap(await car('3954')), true, 'сервис назвали в группе — «в ремонте или в аренде?» не спрашиваем (решение 27.12)');
+  assert.equal(serviceBySwap(await car('284')), false);
 
   const h = db.raw.prepare("SELECT * FROM analyst_hypotheses WHERE target = 'car:284' AND state = 'open'").get();
   const d = JSON.parse(h.data);

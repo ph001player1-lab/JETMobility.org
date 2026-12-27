@@ -30,6 +30,7 @@ const BKK_MS = 7 * 3600000;
 
 let Q = null;
 const q = () => Q || (Q = {
+  swapDone: db.raw.prepare("SELECT json_extract(data, '$.ts') ts FROM analyst_actions WHERE rule = 'swap_service' AND state = 'applied' AND target = ? ORDER BY id DESC LIMIT 1"),
   swaps: db.raw.prepare(`SELECT id, ts, text, author_name FROM wa_messages WHERE kind = 'changed' AND status != 'ignored' AND ts > ?
     AND instr(COALESCE(text, ''), '[portal ') = 0 ORDER BY ts DESC LIMIT 60`),
   plates: db.raw.prepare('SELECT plate, role FROM wa_message_plates WHERE message_id = ?'),
@@ -45,6 +46,17 @@ const dayOf = (ms) => new Date(ms + BKK_MS).toISOString().slice(0, 10);
 const addDays = (day, n) => new Date(Date.parse(`${day}T00:00:00Z`) + n * DAY_MS).toISOString().slice(0, 10);
 const modelOf = (v) => (v ? v.clientModel || [v.brand, v.model].filter(Boolean).join(' ') : '');
 const digits = (p) => String(p || '').replace(/\D/g, '');
+
+/**
+ * «В сервисе» записано по словам группы о пересадке, и с тех пор статус не меняли: клиент ездит на второй машине, портал
+ * прав. Вопрос «в ремонте или в аренде?» не нужен (решение 27.12): ответ уже был в группе
+ */
+export function serviceBySwap(car) {
+  if (car?.portalStatus !== 'service' || car.source?.kind !== 'portal' || !car.source.at) return false;
+  // Ремонт записан временем сообщения группы: другое время — статус уже поменяли
+  const said = q().swapDone.get(`car:${plateKey(car.plate)}`)?.ts;
+  return Boolean(said) && Math.abs(Date.parse(said) - Date.parse(car.source.at)) < 5 * 60000;
+}
 
 /** Срок, названный в самой фразе: «tomorrow after service», «until 29.12», «in 3 days», «через 2 дня» */
 export function serviceTermIn(say, ts) {

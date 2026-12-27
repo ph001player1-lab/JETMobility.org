@@ -4510,7 +4510,7 @@ function chartHtml(p) {
     const x0 = pad + i * step + (step - bw) / 2;
     const y0 = d.profit >= 0 ? zero - h : zero;
     const label = Number(d.day.slice(8, 10));
-    return `<rect x="${x0.toFixed(1)}" y="${y0.toFixed(1)}" width="${bw.toFixed(1)}" height="${h.toFixed(1)}" rx="1.5" fill="${d.profit >= 0 ? '#4ee07a' : '#ff6b5e'}"><title>${esc(dayRu(d.day))}: ${trRu('прибыль')} ${esc(signedMoney(d.profit))} (${trRu('выручка')} ${esc(money(d.revenue))}, ${trRu('расходы')} ${esc(money(d.expenses))})</title></rect>`
+    return `<rect x="${x0.toFixed(1)}" y="${y0.toFixed(1)}" width="${bw.toFixed(1)}" height="${h.toFixed(1)}" rx="1.5" fill="${d.profit >= 0 ? '#4ee07a' : '#ff6b5e'}"><title>${esc(dayRu(d.day))}: ${trRu('прибыль')} ${esc(signedMoney(d.profit))} (${trRu('выручка')} ${esc(money(d.revenue))}, ${trRu('расходы')} ${esc(money(d.expenses))}${d.investors ? `, ${trRu('доля инвесторов')} ${esc(money(d.investors))}` : ''})</title></rect>`
       + (label === 1 || label % 5 === 0 || i === days.length - 1 ? `<text x="${(x0 + bw / 2).toFixed(1)}" y="${H - 2}" text-anchor="middle">${label}</text>` : '');
   }).join('');
   const done = finInfo.audit && finInfo.audit.done;

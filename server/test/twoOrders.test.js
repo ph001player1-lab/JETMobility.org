@@ -119,9 +119,11 @@ test('деньги: второй заказ на потом и не оплаче
   assert.equal(m.prepaid, 2000);
   assert.equal(shareOf(m, '9813').revenue, 9500);
   assert.equal(shareOf(m, '9814').revenue, 0);
-  // Уже оплачен целиком — это деньги этого дня
+  // Уже оплачен целиком, а выдадут потом — предоплата за неё, выручкой станет в день выдачи (решение 27.12)
   const paid = moneyOf(row(NEXT.replace('(not received yet)', '\nReceived: 12,000 thb'), '2026-11-26T11:01:00Z'), RATES);
-  assert.equal(paid.revenue, 21500);
+  assert.equal(paid.revenue, 9500);
+  assert.equal(paid.ahead, 12000);
+  assert.deepEqual(paid.next.map((x) => x.plate), ['9814']);
   // Две брони одним отчётом: предоплаты складываются
   const two = moneyOf(row('Booking\nFrom: 03.01.27\nTo: 31.01.27\n1. Honda Xadv750 #9813\nRent: 42,500 thb\nBooking received: 10,000 thb in cash\n××××-××××-××××\nYamaha Tracer900 #9814\nRent: 44,500 thb\nBooking received: 10,000 thb in cash\nContact\n+66 80 000 0004', '2026-12-08T10:58:00Z'), RATES);
   assert.equal(two.prepaid, 20000);

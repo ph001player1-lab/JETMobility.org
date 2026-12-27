@@ -1873,9 +1873,59 @@ export async function swap3954To284On654() {
   console.log(`One-off: swap 3954 → 284 — service ${how}, questions closed: ${closed}`);
 }
 
+/**
+ * Заказ на две машины 26.12 (решение владельца 27.12): 276 выдана, 1193 — с 4 января. Портал записал сумму 1193 на 276, а
+ * отчёт «Booking» — второй выдачей. Здесь теми же правилами, что и для новых отчётов: «Booking» снова бронь
+ * (analystSameRent.js), отчёт о выдаче перечитан (journal/parse.js), номер 1193 — из её брони, лишний договор убран.
+ * Люди ничего не делают
+ */
+export async function twoCarsOrder660() {
+  const FLAG = 'fix:two-cars-660';
+  if (db.getSetting(FLAG)) return;
+  const [BOOKED, RENTED] = ['ACC92D424FDC63D83386040817E335CF', 'AC1AEF288B8591CE1234F7B6FDCE7B14'];
+  const done = [];
+  const { foldSameRents } = await import('./analystSameRent.js');
+  const { proposeNow } = await import('./analyst.js');
+  const { orderPlates } = await import('./analystQuestions.js');
+  const get = db.raw.prepare('SELECT * FROM wa_messages WHERE id = ?');
+  await foldSameRents(proposeNow);
+  done.push(`booking ${get.get(BOOKED)?.kind || 'not found'}`);
+
+  const row = get.get(RENTED);
+  const p = row && row.kind === 'issue' && row.status !== 'ignored' ? parseMessage(row.text, new Date(row.ts)) : null;
+  if (p?.kind === 'issue' && p.fields.blocks?.length === 1 && p.fields.blocks[0].own && !JSON.parse(row.data || '{}').fields?.blocks?.length) {
+    const data = JSON.parse(row.data || '{}');
+    setRecord(row.id, { kind: row.kind, status: row.status, data: { ...data, plates: p.plates, fields: p.fields }, editedBy: 'ai:analyst', editedAt: new Date().toISOString() });
+    invalidateStatuses();
+    done.push(`issue re-read, second vehicle ${orderPlates(row.id) ? 'set' : 'not found'}`);
+  } else done.push('issue left');
+
+  // Второй договор на ту же аренду портал сделал сам; подпись, деньги, скидки к нему не привязаны — убираем
+  const mark = db.raw.prepare('SELECT * FROM group_contracts WHERE ref = ?').get(`group:${RENTED}`);
+  const first = db.raw.prepare('SELECT * FROM group_contracts WHERE ref = ?').get(`group:${BOOKED}`);
+  const { contractById, deleteDocument } = await import('./documents.js');
+  const extra = mark?.state === 'created' && first?.doc_id && first.doc_id !== mark.doc_id ? contractById(mark.doc_id) : null;
+  const used = extra && ['SELECT 1 FROM cash_moves WHERE contract_id = ?', 'SELECT 1 FROM vehicle_events WHERE doc_id = ?', 'SELECT 1 FROM documents WHERE contract_id = ?', 'SELECT 1 FROM discounts WHERE doc_id = ?']
+    .some((sql) => db.raw.prepare(sql).get(mark.doc_id));
+  if (extra && extra.source === 'group' && !extra.issued && !extra.signed && !extra.data.group?.manual && !used) {
+    deleteDocument(mark.doc_id, { role: ADMIN_ROLE });
+    db.raw.prepare('DELETE FROM group_contracts WHERE ref = ?').run(mark.ref);
+    const { scanGroupContracts } = await import('./groupContracts.js');
+    scanGroupContracts();
+    done.push(`extra contract ${mark.doc_id} removed`);
+  } else done.push('contracts left');
+
+  (await import('./deals.js')).invalidateDeals();
+  (await import('./fleet.js')).invalidateFleet();
+  (await import('./dashboard.js')).resetProblemsCache();
+  (await import('./sanityCheck.js')).runSanity();
+  db.setSetting(FLAG, `done ${new Date().toISOString()}: ${done.join(', ')}`);
+  console.log(`One-off: order of two vehicles — ${done.join(', ')}`);
+}
+
 const FIXES = [fixRequest47, mergeRequests48to50, presetAvatars, markRequest83Staff, glueRepeats, fixAnalystIssued, closeTestRequest82, fixPlate9534,
   fixBooking4039Parts, fixJolionPeak, rereadMultiBlockReports, adsAgentSource, agentCommission10, markRent198Agent, mergeAgentDuplicates75,
-  fixAgentAdvance5257, markPartners434, linkAgentMarks437, reapplyBookingAnswers440, fixBooking3961Moved, restoreContacts475, fixTwoOrders479, fixOldTwoOrders483, archiveMoneyRequests484, fixSwap486, rereadReports488, forgetBotQuestions489, provenReports494, delivery1367Euro499, rental3961ToRequest107, reportQuestions514, aiLimit100, booking1788Note519, rent744November525, splitRent276On527, returnFiveRents528, inventoryQuestion550, stockCheck554, swapBookings558, portalTagPlates568, linkMoney575, rent4198Zero581, dupExpense3954, fixMileageScore616, fixMileage3652, askDebt3782, cancelBooking9546On636, rent4198Reread643, wsStatusesToPortal643, correctionQuestions647, swap3954To284On654];
+  fixAgentAdvance5257, markPartners434, linkAgentMarks437, reapplyBookingAnswers440, fixBooking3961Moved, restoreContacts475, fixTwoOrders479, fixOldTwoOrders483, archiveMoneyRequests484, fixSwap486, rereadReports488, forgetBotQuestions489, provenReports494, delivery1367Euro499, rental3961ToRequest107, reportQuestions514, aiLimit100, booking1788Note519, rent744November525, splitRent276On527, returnFiveRents528, inventoryQuestion550, stockCheck554, swapBookings558, portalTagPlates568, linkMoney575, rent4198Zero581, dupExpense3954, fixMileageScore616, fixMileage3652, askDebt3782, cancelBooking9546On636, rent4198Reread643, wsStatusesToPortal643, correctionQuestions647, swap3954To284On654, twoCarsOrder660];
 export const _oneOffFixes = FIXES;
 
 export function startOneOffFixes() {

@@ -74,12 +74,17 @@ export async function learnPass() {
 }
 
 /** Ночью один раз за сутки, после 03:30 */
-function nightPass(now = Date.now()) {
+export async function nightPass(now = Date.now()) {
   const t = new Date(now + 7 * HOUR_MS);
   if (t.getUTCHours() < NIGHT.hour || (t.getUTCHours() === NIGHT.hour && t.getUTCMinutes() < NIGHT.minute)) return;
   const day = bangkokDay(now);
   if (db.getSetting(NIGHT_KEY) === day) return;
   db.setSetting(NIGHT_KEY, day);
+  // Двойную выдачу одной аренды проверка сначала исправляет, а не только записывает (решение 27.12)
+  try {
+    const [{ foldSameRents }, { proposeNow }] = [await import('./analystSameRent.js'), await import('./analyst.js')];
+    await foldSameRents(proposeNow, now);
+  } catch (err) { console.error('Sanity check: same rentals failed:', err.message); }
   try { runSanity(now); } catch (err) { console.error('Sanity check failed:', err); }
 }
 

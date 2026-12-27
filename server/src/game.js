@@ -527,7 +527,7 @@ function profitNow(now, withInvestors) {
       month: today.slice(0, 7),
       today: { revenue: last.revenue, expenses: last.expenses, profit: last.profit, expensesKnown: last.expensesKnown, ...(withInvestors ? { investors: last.investors || 0 } : {}) },
       total: { revenue: sum('revenue'), expenses: sum('expenses'), profit: sum('profit'), expensesKnown: days.some((d) => d.expensesKnown), ...(withInvestors ? { investors: sum('investors') } : {}) },
-      days: days.map((d) => ({ day: d.day, profit: d.profit, revenue: d.revenue, expenses: d.expenses }))
+      days: days.map((d) => ({ day: d.day, profit: d.profit, revenue: d.revenue, expenses: d.expenses, ...(withInvestors ? { investors: d.investors || 0 } : {}) }))
     };
   } catch (err) {
     console.error('Game profit failed:', err.message);

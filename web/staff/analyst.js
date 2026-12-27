@@ -347,6 +347,7 @@
         return d.from ? t('an.do.expenseFlip', { exp: expLine(d.expense || {}), car: car(d), from: car(d.from) })
           : t('an.do.expense', { exp: expLine(d.expense || {}), car: car(d) });
       }
+      if (kind === 'obs' && d.repeatOf) return t('an.do.repeat');
       if (kind === 'obs') return t('an.do.obs', { was: recText(d.record, d.diff), now: recText(d.fix, d.diff) });
       if (kind === 'act' || kind === 'cash') return actText(kind, d);
       if (kind === 'twin') return t('an.do.twin', twinVars(d));

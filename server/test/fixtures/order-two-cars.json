@@ -1,0 +1,48 @@
+{
+ "about": "Заказ на две машины (решение 27.12): две брони и «Rented» об одном заказе, запись бухгалтера о той же аренде в рублях",
+ "plates": [
+  [
+   "276",
+   "Toyota",
+   "Veloz"
+  ],
+  [
+   "1193",
+   "Hyundai",
+   "Staria"
+  ]
+ ],
+ "first": {
+  "ts": "2026-12-05T09:06Z",
+  "text": "Booking \n1. Toyota Veloz\n2. Hyundai Staria \n\nToyota Veloz\n\nFrom: 26.12.26\nTo: 03.01.27\n9 days\n\nRent: 17,820 thb/ 48,830 rub\nDeposit: 15,000 thb/ 500 usd \n\n×××××-×××××\n\nHyundai Staria \n\nFrom: 04.01.26\nTo: 12.01.27\n9days\n\nRent: 31,500 thb/ 86,310 rub\nDeposit: 20,000 thb/ 600 usd \n\n×××××- ×××××\n\nTotal: 135,140 rub \nDeposit: 20,000 thb/ 600 usd (for both cars)\n\n×××××-×××××\n\n Booking received: 27,000 rub by transfer \n\nLeft amount: 108,140 rub + deposit\n\nContact \n+66 80 000 0001"
+ },
+ "booking": {
+  "ts": "2026-12-26T03:23Z",
+  "text": "Booking \n1. Toyota Veloz\n2. Hyundai Staria \n\nToyota Veloz\n\nFrom: 26.12.26\nTo: 03.01.27\n9 days\n\nRent: 17,820 thb/ 48,830 rub\nDeposit: 15,000 thb/ 500 usd \n\n×××××-×××××\n\nHyundai Staria \n\nFrom: 04.01.26\nTo: 12.01.27\n9days\n\nRent: 31,500 thb/ 86,310 rub\nDeposit: 20,000 thb/ 600 usd \n\n×××××- ×××××\n\nTotal: 135,140 rub \nDeposit: 20,000 thb/ 600 usd (for both cars)\n\n×××××-×××××\n\n Booking received: 27,000 rub by transfer \n\nLeft amount: 108,140 rub + deposit (to collect)\n\nTime; now \nLocation: office\n\nContact \n+66 80 000 0001\n\n@66800000032"
+ },
+ "rented": {
+  "ts": "2026-12-26T09:41Z",
+  "text": "Rented\nToyota Veloz #276\n\nLocation: Thalang\nFuel: 80%\nMileage: 51443\n\nFrom: 26.12.26\nTo: 03.01.27\n9 days\n\nRent: 17,820 thb/ 48,830 rub\nDeposit: 15,000 thb/ 500 usd \n\n×××××-×××××\n\nHyundai Staria \n\nFrom: 04.01.26\nTo: 12.01.27\n9days\n\nRent: 31,500 thb/ 86,310 rub\nDeposit: 20,000 thb/ 600 usd \n\n×××××- ×××××\n\nTotal: 135,140 rub \nDeposit: 20,000 thb/ 600 usd (for both cars)\n\n×××××-×××××\n\n Booking received: 27,000 rub by transfer \n\nLeft amount: 108,140 rub + deposit \n\nReceived: 108,140 rub (transferred to @66800000009 RUB bank) + 500 usd (in cash by @66800000031)\n\nContact \n+66 80 000 0001"
+ },
+ "accountant": {
+  "ts": "2026-12-26T05:51Z",
+  "plate": "276",
+  "amount": 48830,
+  "currency": "RUB",
+  "thb": 20030
+ },
+ "right": {
+  "main": "276",
+  "from": "2026-12-26",
+  "to": "2027-01-03",
+  "rent": 17820,
+  "deposit": 15000,
+  "next": {
+   "plate": "1193",
+   "model": "Hyundai Staria",
+   "from": "2027-01-04",
+   "to": "2027-01-12",
+   "rent": 31500
+  }
+ }
+}

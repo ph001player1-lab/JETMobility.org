@@ -50,13 +50,15 @@ import * as db from './db.js';
 import { nowIso, DAY_MS, workingMinutes, WORK_FROM_H, WORK_TO_H, BANGKOK_MS, escapeHtml } from './util.js';
 import { analystOn, analystTasks, isDry, BY } from './analyst.js';
 import { amendReport } from './journal/journal.js';
-import { parseDate, reportDate, datesFor, contactIn, openPart } from './journal/parse.js';
+import { parseDate, reportDate, datesFor, contactIn, openPart, openOrder } from './journal/parse.js';
+import { sameRent, headOf } from './rentTwins.js';
+import { isSold } from './sold.js';
 import { alreadyAnswered, unclearText } from './askGuard.js';
 import { albumOf } from './quotedReport.js';
 import { cancelIn } from './journal/cancelText.js';
 import { TAX_PER_DAY } from './analystDocs.js';
 import { getPortalSnapshot, portalSnapshotNow, invalidateFleet, plateKey, freePlatesLike, freeUnitsLike } from './fleet.js';
-import { addStatusEvent, addCheck, confirmAfterEvent, setEventWa, invalidateStatuses, StatusError, cancelledBookings, freeOnDates, repairStarts } from './vehicleStatus.js';
+import { addStatusEvent, addCheck, confirmAfterEvent, setEventWa, invalidateStatuses, StatusError, cancelledBookings, freeOnDates, repairStarts, statusHistories, sameModel } from './vehicleStatus.js';
 import { closedRepairJob } from './analystStatus.js';
 import { isWsRent, askNow, wsRentQuestion, wsRentTag, managerTag, readWsRent, enterByAnswer } from './analystWsRent.js';
 import { getVehicle, listVehicles, setVehicleDocs, setRepair } from './fleetStore.js';
@@ -196,7 +198,7 @@ export const FIELD_HINT = {
 const FIELD_EXAMPLE = {
   plate: '#1234', part: '#1234', dates: 'From: 20.12, To: 25.12', to: 'To: 25.12', contact: 'Contact: +66 81 234 5678', rent: 'Rent: 5000 THB', deposit: 'Deposit: 3000 THB'
 };
-const FIELD_RU = { plate: 'госномер', part: 'номер машины, на которую пересядет клиент', dates: 'даты', to: 'дата возврата', contact: 'телефон или ник клиента', rent: 'сумма аренды', deposit: 'залог' };
+const FIELD_RU = { plate: 'госномер', part: 'номер второй машины', dates: 'даты', to: 'дата возврата', contact: 'телефон или ник клиента', rent: 'сумма аренды', deposit: 'залог' };
 
 /** Чего не хватает в отчёте группы: ['plate', 'to', …] */
 export function missingOf(kind, data, text = '') {
@@ -223,8 +225,8 @@ export function missingOf(kind, data, text = '') {
   } else if (kind === 'return') {
     if (!hasPlate) out.push('plate');
   }
-  // Аренда с пересадкой, а номер второй машины не написали («Forza300 05.01–09.01»)
-  if (['booking', 'issue'].includes(kind) && openPart(f)) out.push('part');
+  // Аренда с пересадкой, а номер второй машины не написали («Forza300 05.01–09.01»); то же — вторая машина заказа
+  if (['booking', 'issue'].includes(kind) && (openPart(f) || openOrder(f))) out.push('part');
   return out;
 }
 
@@ -631,8 +633,13 @@ function freshCandidates(now) {
     if (String(r.text || '').includes('[portal ') || Date.parse(r.ts) > now) continue;
     // ИИ ещё читает отчёт (groupReader.js) — вопрос «чего не хватает» подождёт: вдруг прочитает сам
     if (stillReading(r, now)) continue;
-    const data = parse(r.data, {});
-    const missing = missingOf(r.kind, data, r.text);
+    let data = parse(r.data, {});
+    let missing = missingOf(r.kind, data, r.text);
+    // Номер второй машины заказа знает её бронь — ставим сами, не спрашиваем (решение 27.12)
+    if (missing.includes('part') && orderPlates(r.id)) {
+      data = parse(q.report.get(r.id).data, {});
+      missing = missingOf(r.kind, data, r.text);
+    }
     // Уже спрашиваем, верно ли прочитан этот отчёт, — чего не хватает, спросим после ответа
     if (!missing.length || q.obsOpen.get(`msg:${r.id}`) || q.msgAsked.get(r.id, 0)) continue;
     // Номер второй машины уже назвали в брони этого клиента
@@ -799,7 +806,7 @@ async function withFree(d, data, text = '') {
 
 /** d.part — часть аренды без номера: модель и дни; свободна одна машина этой модели — предположить её (d.guess) */
 async function withPart(d, data) {
-  const p = openPart(data.fields);
+  const p = openPart(data.fields) || openOrder(data.fields);
   if (!p) return d;
   d.part = { model: p.model || null, from: p.from, to: p.to };
   delete d.free;
@@ -1458,6 +1465,23 @@ const CAR_KINDS = new Set(['overdue', 'repair_late', 'repair_date', 'repair_read
 // Догадки, у которых есть предупреждение в «Обзоре» (после внесения — проверить, ушло ли оно)
 const WARN_KINDS = new Set(['status', 'field', 'link', 'merge', 'fleet']);
 
+/** Ответ — список: «1. … 2. …» */
+export function isList(text) {
+  const n = [...String(text || '').matchAll(/(?:^|\s)([1-9])\s*[.)]\s*(?=[^\d\s])/g)].map((m) => Number(m[1]));
+  return n.length >= 2 && n.every((x, i) => x === i + 1);
+}
+
+/** Ответили целым отчётом о другой операции («Rented …» на вопрос о брони). Тот же отчёт с исправлением — это ответ */
+function ownReport(replies, id) {
+  const asked = q.fullMsg.get(id);
+  return replies.some((r) => {
+    const kind = headOf(r.text);
+    if (!['booking', 'issue', 'return', 'extension', 'changed'].includes(kind) || String(r.text).split('\n').filter((l) => l.trim()).length < 4) return false;
+    const own = q.fullMsg.get(r.id);
+    return !(asked && own && kind === headOf(asked.text) && sameRent(asked, own));
+  });
+}
+
 /**
  * Ответ на вопрос по догадке → вариант (номер, «да / нет», иначе ИИ). Понят на 90% и больше — Аналитик вносит сам
  * (от своего имени, с пометкой, чей ответ) и через 10 минут проверяет «Обзор». Меньше — переспрашивает номером
@@ -1480,12 +1504,23 @@ async function hypAnswer(row, d, replies, now) {
     return;
   }
   const h = { ...r, data: parse(r.data, {}) };
+  // Вместо ответа прислали новый отчёт («Rented …» на вопрос о брони): это отдельная операция. К старому отчёту его не
+  // приклеиваем — иначе деньги посчитались бы дважды; спрашивать больше не о чем (решение 27.12)
+  if (h.kind === 'obs' && h.data.messageId && ownReport(replies, h.data.messageId)) {
+    q.hypGone.run(nowIso(), h.id);
+    d.result = 'report';
+    save('answered');
+    console.log(`Analyst question ${row.key}: answered with a report of its own, nothing is added`);
+    return;
+  }
   const opts = d.opts?.length ? d.opts : await groupOptions(h).catch(() => []);
   if (isWsRent(h)) return wsRentAnswer(row, d, h, { text, by, group, quoted, save, now });
   // «Куда переносим?»: номер машины в ответе («#7051», «to 7051») — перенос на неё (решение 22.12)
   const ahead = isAhead(h);
   const noDate = h.kind === 'status' && h.data.mode === 'rent_nodate';
-  const ans = (ahead ? await plateAnswer(h, text) : noDate ? untilAnswer(h, text, now) : null) || (opts.length ? await readAnswer(h, opts, row.question, text) : null);
+  // «1. Veloz #276 2. Staria #1193» — перечислили машины заказа, а не выбрали вариант 1: дописываем в отчёт
+  const listed = h.kind === 'obs' && isList(text);
+  const ans = (ahead ? await plateAnswer(h, text) : noDate ? untilAnswer(h, text, now) : null) || (opts.length && !listed ? await readAnswer(h, opts, row.question, text) : null);
   d.picked = ans ? { key: ans.key, pct: ans.pct, how: ans.how } : null;
   // «Другая машина» без номера, или названная занята — спросить номер (не больше REASKS раз)
   const pickAgain = async (head) => {
@@ -1983,6 +2018,42 @@ export async function askHypNow(hypId, now = Date.now()) {
     if (isDry()) return true;
     return await askOld(q.byKey.get(key), data, now);
   } finally { sendingNow.delete(key); }
+}
+
+const dayGap = (a, b) => Math.abs(Date.parse(a) - Date.parse(b)) / DAY_MS;
+/**
+ * Отчёт на две машины, а номера второй нет («2. Hyundai Staria 04.01–12.01»): берём из её брони — в портале или в
+ * группе. Та же модель, те же дни (±1) и тот же телефон; телефона нет — дни точно те же. Подходит одна машина — ставим
+ */
+export function orderPlates(id) {
+  const row = q.report.get(String(id));
+  const data = parse(row?.data, {});
+  const f = data.fields || {};
+  const own = (f.blocks || []).filter((b) => b.own && !b.plate);
+  // И у первой машины номера нет — ищем обе: иначе номер второй достался бы первой
+  const main = (data.plates || []).some((p) => p.role === 'main');
+  const open = own.length && !main ? [{ model: f.model, from: f.from, to: f.to }, ...own] : own;
+  if (!open.length || open.some((b) => !b.model || !b.from || !b.to)) return false;
+  const phone = phoneOf(f.contact);
+  const hist = statusHistories();
+  const cars = listVehicles().filter((v) => !isSold(v.plate));
+  const plates = open.map((b) => {
+    const fits = cars.filter((v) => sameModel(b.model, [v.clientModel, [v.brand, v.model].filter(Boolean).join(' '), v.model].filter(Boolean))
+      && (hist.get(plateKey(v.plate))?.allBookings || []).some((x) => {
+        if (x.cancelled || !x.from || !x.to || (x.src === 'group' && String(x.ref) === String(row.id))) return false;
+        const who = phoneOf(x.client || x.contact);
+        if (phone && who ? phone !== who : dayGap(x.from, b.from) + dayGap(x.to, b.to) > 0) return false;
+        return dayGap(x.from, b.from) <= 1 && dayGap(x.to, b.to) <= 1;
+      }));
+    return fits.length === 1 ? fits[0].plate : null;
+  });
+  if (plates.some((p) => !p) || new Set(plates).size !== plates.length) return false;
+  if (!main) amendReport(row.id, `#${plates.shift()}`);
+  if (!amendReport(row.id, plates.map((p) => `#${p}`).join(' '))) return false;
+  console.log(`Report ${row.id}: the second vehicle is taken from its booking`);
+  invalidateStatuses();
+  invalidateFleet();
+  return true;
 }
 
 /**

@@ -171,7 +171,9 @@ export function reportCash(row, m, rates = {}) {
   // Сначала — аренда с услугами, остальное — залог
   const k = m.keys || {};
   const deposit = m.deposit || k.deposit_received || 0;
-  const charge = Math.max(0, (m.revenue || 0) - (k.booking_received || 0));
+  // Часть перевели, часть отдали наличными — перевод идёт в счёт аренды
+  const moved = m.inHand ? Math.max(0, m.moneyIn - (k.booking_received || 0) - thb) : 0;
+  const charge = Math.max(0, (m.revenue || 0) + (m.ahead || 0) - (k.booking_received || 0) - moved);
   const dep = row.kind === 'return' ? 0 : Math.max(0, Math.min(deposit, thb - charge));
   return { thb: Math.round(thb), dep: Math.round(dep), out: Math.round(out), office: IN_OFFICE.test(text) && !BY_PERSON.test(text) };
 }
@@ -292,7 +294,7 @@ function build(rates, fromIso) {
     const c = reportCash(row, m, rates);
     if (!c) { if (m.debt > 0 || m.toReceive > 0 || m.left > 0) skipped.set(row.id, 'plan'); continue; }
     const author = who.fromPhone(row.author);
-    const named = m.receiver ? who.fromName(m.receiver) : null;
+    const named = m.handBy || m.receiver ? who.fromName(m.handBy || m.receiver) : null;
     // Кто взял деньги, ответили в группе (cashAsk.js) — это точнее отчёта
     const told = answers.get(String(row.id))?.holder;
     // Не указано, кто принял: отчёты за всех пишет менеджер — на него чужие деньги не вешаем
@@ -304,7 +306,7 @@ function build(rates, fromIso) {
     // Номера машин: при замене бухгалтер иногда пишет прежнюю
     const plates = [...new Set((parse(row.data).plates || []).filter((p) => p.role !== 'mention').map((p) => plateNum(p.plate)).filter(Boolean))];
     const base = { id: String(row.id), src: 'group', at, start, ts: row.ts, kind: row.kind, who: holder, named: Boolean(told || named) || c.office, author,
-      rent: m.keys?.rent || 0, plates, plate: m.plates[0]?.plate || plates[0] || null, cur: (m.inCash || []).filter((c) => c.currency && c.currency !== 'THB' && c.amount > 0).map((c) => ({ currency: c.currency, amount: c.amount })), model: m.plates[0]?.model || '', text: row.text || '' };
+      rent: m.keys?.rent || 0, plates, plate: m.plates[0]?.plate || plates[0] || null, cur: (m.inHand || m.inCash || []).filter((c) => c.currency && c.currency !== 'THB' && c.amount > 0).map((c) => ({ currency: c.currency, amount: c.amount })), model: m.plates[0]?.model || '', text: row.text || '' };
     if (c.thb > 0) receipts.push({ ...base, conf: [], thb: c.thb, dep: c.dep, left: c.thb });
     if (c.out > 0) payouts.push({ ...base, conf: [], thb: c.out, dep: c.out, left: c.out });
   }

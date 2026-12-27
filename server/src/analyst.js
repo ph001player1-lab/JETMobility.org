@@ -74,6 +74,8 @@ import { VEHICLE_RULES, vehicleProposals } from './analystVehicle.js';
 import { DATE_RULES, dateTypoProposals } from './analystDateTypos.js';
 import { OBS_RULES, obsStillValid, obsApply, obsUndo, OBS_ANSWERS, obsDecide, obsVerdict, obsGone, observerTick, checkObserver } from './analystObserver.js';
 import { setReader, readMissed } from './groupReader.js';
+import { foldSameRents } from './analystSameRent.js';
+import { serviceBySwap } from './analystSwap.js';
 import { ACT_RULES, actStillValid, actApply, actUndo, ACT_ANSWERS, actDecide, actVerdict, actTick, cashExists, repairProposals, agentProposals } from './analystActs.js';
 
 export const BY = { email: 'ai:analyst', name: '🔎 Аналитик' };
@@ -391,6 +393,10 @@ async function statusProposals(now, out, hyps) {
     const key = `status:${plateKey(car.plate)}:${car.portalSig}:${car.wsSig}`;
     const brief0 = { plate: car.plate, model: car.model || '', portalStatus: car.portalStatus, wsStatus: car.wsStatus,
       src, srcAt: car.source?.at || null, srcBy: car.source?.by || null, portalSig: car.portalSig, wsSig: car.wsSig, since: car.checkSince };
+    if (serviceBySwap(car)) {
+      out.push({ key: `${key}:swap`, rule: 'portal_over_ws', kind: 'status', target: `car:${plateKey(car.plate)}`, confidence: RULES.portal_over_ws, data: { ...brief0, choice: 'portal' } });
+      continue;
+    }
     const wsLater = car.source?.at && Date.parse(car.checkSince) > Date.parse(car.source.at) + 60 * 1000;
     if ((src === 'group' || src === 'portal') && !wsLater) {
       const rule = src === 'group' ? 'group_over_ws' : 'portal_over_ws';
@@ -1187,6 +1193,8 @@ export function startAnalyst() {
       // Отчёты группы ИИ читает сразу (groupReader.js); что не прочитал (был недоступен) — здесь, раз в 5 минут.
       // 11:00, 14:00, 17:00, 20:00 — подстраховка: всё непроверенное за 60 дней (задача «Статусы» роли Аналитика)
       if (analystOn() && analystTasks().status) { await readMissed(proposeNow); await observerTick(proposeNow); }
+      // Одна аренда — одна выдача: «Booking» и «Rented» об одной аренде — не две выручки (analystSameRent.js)
+      if (analystOn()) await foldSameRents(proposeNow);
       if (analystOn() && analystTasks().fields) await photoTick();
       // Поломка у клиента: менеджер закрыл задачу — заявка механику
       if (analystOn()) await breakdownTick();

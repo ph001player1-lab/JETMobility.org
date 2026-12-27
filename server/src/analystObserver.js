@@ -33,7 +33,7 @@ import * as db from './db.js';
 import { nowIso, DAY_MS } from './util.js';
 import { HttpError } from './http.js';
 import { aiAllowed } from './itSettings.js';
-import { OPERATION_KINDS, setRecord } from './journal/journal.js';
+import { OPERATION_KINDS, setRecord, setRepeat, unsetRepeat } from './journal/journal.js';
 import { activeStaff } from './access.js';
 import { roleOf } from './roles.js';
 import { invalidateFleet } from './fleet.js';
@@ -46,10 +46,11 @@ import { provenByText, moneyInText, dateInText, dateStands, endByDays, isBack } 
 import { MONEY, moneyKeys, moneyRow, moneyOf, recordOf } from './reportRecord.js';
 import { impossibleProposal } from './analystDateTypos.js';
 import { noteEvent, dropEvent } from './newEvents.js';
+import { SAME_RENT_RULES, secondIssue } from './analystSameRent.js';
 export { recordOf };
 
 /** obs_fix — по прочтению ИИ; obs_text — новая запись доказана текстом отчёта (своя точность) */
-export const OBS_RULES = { obs_fix: 90, obs_text: 97 };
+export const OBS_RULES = { obs_fix: 90, obs_text: 97, ...SAME_RENT_RULES };
 /** Часы проверки по Пхукету */
 export const OBS_SLOTS = [11, 14, 17, 20];
 const BKK_MS = 7 * 3600000;
@@ -91,7 +92,7 @@ const q = () => Q || (Q = {
   // отметок смены, повторов и исправленного людьми. quoted_text — на что ответили (ответ на вопрос бота)
   msgs: db.raw.prepare(`${UNCHECKED} AND m.ts > ? AND m.ts <= ? ORDER BY m.ts DESC LIMIT ?`),
   one: db.raw.prepare(`${UNCHECKED} AND m.id = ?`),
-  msg: db.raw.prepare('SELECT id, ts, author, author_name, text, kind, status, data, edited_by, edited_at, wa_edit_at, quoted_id FROM wa_messages WHERE id = ?'),
+  msg: db.raw.prepare('SELECT id, ts, author, author_name, text, kind, status, data, edited_by, edited_at, wa_edit_at, quoted_id, repeat_of FROM wa_messages WHERE id = ?'),
   // Как автор считает дни: его отчёты, где есть и обе даты, и число дней
   habit: db.raw.prepare(`SELECT json_extract(data, '$.fields.from') f, json_extract(data, '$.fields.to') t, json_extract(data, '$.fields.days') n
     FROM wa_messages WHERE author = ? AND id != ? AND source = 'live' AND repeat_of IS NULL AND kind IN ('booking', 'issue', 'extension')
@@ -178,7 +179,27 @@ function dayHabit(row) {
 function reportFacts(row) {
   const f = parse(row.data, {}).fields || {};
   const days = (f.blocks || []).length ? null : Number(f.days) || null;
-  return { money: f.money || [], days, habit: days ? dayHabit(row) : null, day: new Date(Date.parse(row.ts) + BKK_MS).toISOString().slice(0, 10) };
+  return { money: f.money || [], days, habit: days ? dayHabit(row) : null, day: new Date(Date.parse(row.ts) + BKK_MS).toISOString().slice(0, 10),
+    orders: (f.blocks || []).filter((b) => b.own) };
+}
+
+/**
+ * Отчёт на две машины («1. Veloz … 2. Staria …»): запись — о первой, у второй свои даты и сумма (блок own). ИИ часто
+ * называет даты, номер или сумму второй — это не ошибка записи (решение 27.12)
+ */
+function withoutOrders(a, { orders = [], money = [] }) {
+  if (!orders.length) return a;
+  const out = { ...a, parts: [] };
+  const plates = orders.map((b) => digits(b.plate)).filter(Boolean);
+  const from = isoDay(a.from);
+  const to = isoDay(a.to);
+  if (orders.some((b) => (from && b.from === from) || (to && b.to === to))) Object.assign(out, { from: '', to: '' });
+  if (plates.includes(digits(a.plate))) out.plate = '';
+  for (const [k, keys] of MONEY) {
+    const n = num(a[k]);
+    if (n && money.some((m) => (m.plate || m.order || m.common) && (keys.includes(m.key) || m.key === 'total') && (m.amounts || []).some((x) => x.amount === n))) out[k] = '';
+  }
+  return out;
 }
 // Подпись записи: вид, машины, даты (как раньше — открытые вопросы со старой подписью остаются в силе) …
 export const sigOf = (r) => JSON.stringify([r.kind, [...(r.main || [])].sort(), r.from || null, r.to || null, r.dFrom || null, r.dTo || null,
@@ -198,7 +219,8 @@ export function numberInText(n, text) {
  * Дату — только если записанная не верна сама по себе (dateStands) или другая дата есть в тексте.
  * facts (reportFacts) — строки денег отчёта, число дней, день отчёта
  */
-export function aiFix(rec, a, text = '', facts = {}) {
+export function aiFix(rec, said, text = '', facts = {}) {
+  const a = withoutOrders(said, facts);
   const kind = AI_KINDS.includes(a.kind) ? a.kind : rec.kind;
   const fix = { ...rec, main: [...rec.main], kind };
   const diff = [];
@@ -271,6 +293,15 @@ function keepPlate(row, rec, { fix, diff }) {
   const back = { plate: rec.main.includes(now) && fix.main.includes(was), plateFrom: rec.from === now && fix.from === was, plateTo: rec.to === now && fix.to === was };
   const kept = { ...fix, ...(back.plate ? { main: [...rec.main] } : {}), ...(back.plateFrom ? { from: rec.from } : {}), ...(back.plateTo ? { to: rec.to } : {}) };
   return { fix: kept, diff: diff.filter((k) => !back[k]) };
+}
+
+/**
+ * Бронь и «Rented» той же аренды уже есть: ни ИИ, ни ответ на вопрос не сделают из брони вторую выдачу
+ * (двойная выручка, решение 27.12)
+ */
+function keepBooking(row, rec, { fix, diff }) {
+  if (row.kind !== 'booking' || fix.kind !== 'issue' || !secondIssue(row, JSON.stringify(dataOf(row, fix)))) return { fix, diff };
+  return { fix: { ...fix, kind: rec.kind }, diff: diff.filter((k) => k !== 'kind') };
 }
 
 /** Данные сообщения по исправленной записи (заметки и прочее — как были) */
@@ -608,7 +639,7 @@ async function handle(row, a, now, propose, ctx) {
   // Возврат раньше выдачи: верный срок ищем в заявке и переписке клиента, а не верим догадке ИИ (решение 26.12)
   const dates = impossibleProposal(row, now, { said: { from: a.from, to: a.to } });
   if (dates) return mark(await handleDates(row, rec, dates, a, { old, now, ctx, run }));
-  const { fix, diff } = keepPlate(row, rec, aiFix(rec, a, textOf(row), reportFacts(row)));
+  const { fix, diff } = keepBooking(row, rec, keepPlate(row, rec, aiFix(rec, a, textOf(row), reportFacts(row))));
   if (a.verdict === 'fix' && diff.length) {
     if (old && ctx.oldAsked >= OLD_ASK_CAP) return null;   // подождёт: вопросов по старым и так много
     const p = await fixProposal(row, rec, fix, diff, a, conf, now);
@@ -837,7 +868,16 @@ const fullSig = (r) => `${sigOf(r)}|${sig2Of(r)}`;
 export function obsApply(d, by) {
   const row = q().msg.get(d.messageId);
   if (!row) return false;
-  const data = dataOf(row, d.fix);
+  // Второй отчёт об одной аренде — повтор (analystSameRent.js)
+  if (d.repeatOf) {
+    d.before = { kind: row.kind, status: row.status, data: row.data, editedBy: row.edited_by || null, editedAt: row.edited_at || null };
+    setRepeat(row.id, d.repeatOf);
+    invalidateFleet();
+    invalidateStatuses();
+    return true;
+  }
+  if (!d.setData) Object.assign(d, keepBooking(row, d.record || recordOf(row), { fix: d.fix, diff: d.diff || [] }));
+  const data = d.setData ? parse(d.setData, {}) : dataOf(row, d.fix);
   const status = statusOf(d.fix.kind, data.plates, row.status);
   d.before = { kind: row.kind, status: row.status, data: row.data, editedBy: row.edited_by || null, editedAt: row.edited_at || null };
   d.after = { kind: d.fix.kind, status, data: JSON.stringify(data) };
@@ -862,7 +902,11 @@ function linkDates(id, rec) {
 /** «Отменить»: вернуть запись Наблюдателя (если с тех пор её никто не менял) */
 export function obsUndo(d) {
   const row = q().msg.get(d.messageId);
-  if (row && d.before && row.edited_by === ANALYST && row.data === d.after?.data && row.kind === d.after?.kind) {
+  if (row && d.repeatOf && row.repeat_of === d.repeatOf) {
+    unsetRepeat(row.id, d.before.status);
+    invalidateFleet();
+    invalidateStatuses();
+  } else if (row && d.before && row.edited_by === ANALYST && row.data === d.after?.data && row.kind === d.after?.kind) {
     setRecord(row.id, { ...d.before });
     linkDates(row.id, d.record);
     invalidateFleet();
@@ -886,6 +930,12 @@ export function obsDecide(h, a, by) {
   const swap = a === 'keep' && h.data.typo?.swap;
   if (a === 'keep' && !swap) { q().setCheck.run('kept', h.data.messageId); return null; }
   if (!obsStillValid(h.data)) throw new HttpError(409, 'gone');
+  // «Да, выдача», а «Rented» об этой аренде уже есть: бронь остаётся бронью, менять нечего
+  const row = q().msg.get(h.data.messageId);
+  if (a === 'fix' && String(h.data.diff || '') === 'kind' && row && !keepBooking(row, recordOf(row), h.data).diff.length) {
+    q().setCheck.run('kept', h.data.messageId);
+    return null;
+  }
   // Номер верный, клиент пересел: в отчёте появляется прежняя машина («changed from #3136») — её аренда кончилась
   const span = spanOption(h.data, a);
   if (span) Object.assign(h.data, { fix: { ...h.data.fix, dFrom: span.from, dTo: span.to }, dateTypo: { ...h.data.dateTypo, now: span } });

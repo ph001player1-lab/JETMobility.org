@@ -37,6 +37,8 @@
  * Бронь (решение владельца 26.12): залог и доставка, которые по ней ещё только должны получить, — не деньги,
  * с полученными их не сравниваем (dueParts). Залог на выбор — «10,000 thb / 300 usd», «9.000 thb (300$)» —
  * сверяем в той валюте, в которой его взяли (namedChoice).
+ * Аренда в двух валютах — «Rent: 17,820 thb / 48,830 rub», заплатили рублями: у бухгалтера те же рубли, а баты по
+ * её курсу другие. Узнаём по рублям, выручка — из отчёта (namedRent, решение 27.12).
  * Бухгалтер внёс сумму заново, а старую строку убрал из Daily Report — старая запись «заменена» (moneyReplaced.js).
  * ============================================================================
  */
@@ -293,6 +295,8 @@ function buildMap() {
       order.forEach((part, rank) => {
         if (parts[part] > 0 && near(parts[part], p.m.moneyIn)) cands.push({ p, pid, g, part, dd, rank, dt: Math.abs(g.at - p.at) });
       });
+      // «Rent: 17,820 thb / 48,830 rub» — клиент заплатил рублями, а курс у бухгалтера другой: это та же аренда
+      if (p.m.rent > 0 && namedRent(g, p.m.inCur?.[0])) cands.push({ p, pid, g, part: 'rent', dd, rank: 0, dt: Math.abs(g.at - p.at) });
     }
   }
   cands.sort((a, b) => a.dd - b.dd || a.rank - b.rank || a.dt - b.dt);
@@ -450,6 +454,13 @@ function looseTwins({ loose, portal, rows, apart, byPortal, usedOf, add, issues 
 const CHOICE = /\/|\bor\b|\(\s*[$€₽฿]?\s*\d[\d\s.,]*(?:[$€₽฿]|usdt?|eur|euro|rub|thb|baht)?\s*\)/i;
 const namedChoice = (text, currency, amount) => String(text || '').split('\n').some((l) => /^\s*deposit\b/i.test(l) && CHOICE.test(l)
   && amountsIn(l).some((a) => a.currency === currency && Math.abs(a.amount - amount) <= 1));
+
+/** В строке аренды рядом с её ценой в ฿ названа ровно эта сумма другой валюты: «Rent: 17,820 thb / 48,830 rub» */
+const namedRent = (g, c) => Boolean(c) && c.currency !== 'THB' && g.m.rent > 0 && String(g.text || '').split('\n').some((l) => {
+  if (!/^\s*(?:rent|аренда)/i.test(l) || !CHOICE.test(l)) return false;
+  const all = amountsIn(l);
+  return all.some((a) => a.currency === 'THB' && near(a.amount, g.m.rent)) && all.some((a) => a.currency === c.currency && Math.abs(a.amount - c.amount) <= 1);
+});
 
 /**
  * Взятый залог, который бухгалтер записала частями: отчёт о выдаче двух машин (залог за каждую)

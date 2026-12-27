@@ -14,7 +14,7 @@
  */
 
 import * as db from './db.js';
-import { amountsIn } from './journal/parse.js';
+import { amountsIn, moneyParts } from './journal/parse.js';
 import { lidPhones } from './journal/journal.js';
 import { allStaff } from './access.js';
 import { bangkokDay, digits } from './util.js';
@@ -57,7 +57,12 @@ export function accountOf(line, currency, people) {
 /** Строки отчёта о полученных переводах: [{ account, currency, amount, thb, booking }] */
 export function transferLines(text, rates, people = allStaff()) {
   const out = [];
-  for (const line of String(text || '').split('\n')) {
+  // «Received: 108,140 rub (transferred to @…) + 500 usd (in cash by @…)» — перевод и наличные: берём только перевод
+  const lines = String(text || '').split('\n').flatMap((l) => {
+    const parts = moneyParts(l);
+    return parts ? parts.filter((p) => !p.cash).map((p) => (p.text.includes(':') ? p.text : `${l.slice(0, l.indexOf(':') + 1)} ${p.text}`)) : [l];
+  });
+  for (const line of lines) {
     const at = line.indexOf(':');
     const amounts = amountsIn(at >= 0 ? line.slice(at + 1) : line);
     if (!amounts.length || CASH.test(line) || NOT_YET.test(line) || !GOT.test(line)) continue;
@@ -142,12 +147,20 @@ export function waysOf(row, m, { prepaid = 0, twins = [], rates, people }) {
     for (const t of coins) out.push({ way: 'cash', key: 'deposit', thb: t.thb, day: bangkokDay(Date.parse(t.at)), plates: t.plate ? [digits(t.plate)] : plates, moveId: t.portalId });
     left.deposit = alone && near(sum, left.deposit, 0.35) ? 0 : Math.max(0, left.deposit - sum);
   }
+  const took = new Map(); // строка отчёта → что в ней осталось после записи бухгалтера
   for (const t of twins.filter((x) => !coins.includes(x))) {
     const key = t.part === 'deposit' || t.cover.deposit ? 'deposit' : t.cover.prepaid ? 'prepaid' : t.cover.revenue && !t.paysFor ? 'revenue' : null;
     if (!key) continue;
     const at = { day: bangkokDay(Date.parse(t.at)), plates: t.plate ? [digits(t.plate)] : plates, moveId: t.portalId };
     if (t.cash) put('cash', key, t.thb, at);
-    else put('transfer', key, t.thb, { ...at, account: lines[0]?.account || 'unknown', currency: lines[0]?.currency || 'THB', ...(lines[0]?.who ? { who: lines[0].who } : {}) });
+    else {
+      // Бухгалтер записала часть рублёвого перевода: на счёт — её рубли, а не пересчёт из бат; в строке отчёта остаётся разница
+      const cur = t.money?.currency && t.money.currency !== 'THB' && t.money.amount ? t.money : null;
+      const line = (cur && lines.find((x) => !x.booking && x.paid === cur.currency && x.amount)) || lines[0];
+      const rest = cur && line?.paid === cur.currency ? line.amount - cur.amount : 0;
+      put('transfer', key, t.thb, { ...at, account: line?.account || 'unknown', currency: line?.currency || 'THB', ...(line?.who ? { who: line.who } : {}), ...(cur ? { paid: cur.currency, amount: cur.amount } : {}) });
+      if (rest > line?.amount * 0.02) took.set(line, { amount: rest, lineThb: line.thb * (rest / line.amount) });
+    }
   }
   // 2. Оплачено раньше, при брони
   if (m.prepaidUsed) spread('early', m.prepaidUsed);
@@ -161,7 +174,7 @@ export function waysOf(row, m, { prepaid = 0, twins = [], rates, people }) {
   // если строка похожа на неё («Received: 19,500 thb» повторили при выдаче) — только на непокрытую аренду, не на залог
   const later = row.kind !== 'booking' && m.prepaidUsed > 0;
   const uniq = lines.filter((x) => !(later && x.booking));
-  const extra = (x) => ({ account: x.account, currency: x.currency, amount: x.amount, paid: x.paid, line: lines.indexOf(x), lineThb: x.thb, ...(x.who ? { who: x.who } : {}) });
+  const extra = (x) => ({ account: x.account, currency: x.currency, amount: x.amount, paid: x.paid, line: lines.indexOf(x), lineThb: x.thb, ...(took.get(x) || {}), ...(x.who ? { who: x.who } : {}) });
   const fresh = [];
   for (const x of uniq) {
     if (later && near(x.thb, m.prepaidUsed, SAME_MONEY)) put('transfer', 'revenue', x.thb, extra(x));

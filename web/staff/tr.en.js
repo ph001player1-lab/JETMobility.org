@@ -4229,5 +4229,13 @@ window.STAFF_TR.en = {
   "в вопросе группе первый вариант — вернуть клиента на его машину": "the first option in the group question is to move the client back to their own vehicle",
   "Клиент забронировал несколько машин сразу — его брони больше не «переезжают»": "A client booked several vehicles at once: the bookings no longer “move” to one another",
   "раньше Аналитик мог сам снять одну из таких броней как перенесённую": "before, the Analyst could remove one of them by itself as moved",
-  "Бухгалтера второй раз не спрашиваем, если портал только пересчитал свои суммы": "The accountant is not asked twice when the portal only recalculated its own sums"
+  "Бухгалтера второй раз не спрашиваем, если портал только пересчитал свои суммы": "The accountant is not asked twice when the portal only recalculated its own sums",
+  "Отчёт на две машины: у каждой свои даты и своя сумма": "A report on two vehicles: each has its own dates and its own sum",
+  "аренда, которую выдадут позже, — предоплата, выручкой станет в день её выдачи; номер второй машины код берёт из её брони": "a rental to be issued later is a prepayment and becomes revenue on its issue day; the plate of the second vehicle is taken from its booking",
+  "«Booking» и «Rented» одного клиента на ту же машину и дни — одна аренда": "“Booking” and “Rented” of one client for the same vehicle and days are one rental",
+  "ответ на вопрос больше не делает из брони вторую выдачу; ночная проверка сама убирает повтор": "an answer to a question no longer turns a booking into a second issue; the nightly check removes the repeat by itself",
+  "Аренду, которую бухгалтер записала в рублях, портал узнаёт по сумме в рублях": "A rental the accountant recorded in rubles is recognised by the ruble sum",
+  "курс у бухгалтера и в отчёте разный — раньше такая аренда могла посчитаться дважды; повтор предоплаты за заказ на две машины тоже считается один раз": "the accountant's rate differs from the report, so such a rental could be counted twice before; a repeated prepayment for an order of two vehicles is also counted once",
+  "«Collect», «receive» и другие служебные слова — не имя сотрудника": "“Collect”, “receive” and other service words are not a person's name",
+  "деньги на руках не записываются на несуществующего человека, даже если слово написано с опечаткой": "cash on hand is not recorded on a person who does not exist, even when the word has a typo"
 };

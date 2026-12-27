@@ -244,6 +244,16 @@ function glueRepeat(repeat, origin) {
   if (origin.fix && !origin.row.edited_by) editMessage(origin.row.id, repeat.text, { repeat: true });
 }
 
+/** Аналитик: этот отчёт — повтор другого (analystSameRent.js). Обратно — unsetRepeat */
+export function setRepeat(id, ofId) {
+  q.setRepeat.run(ofId, id);
+  q.moveMedia.run(ofId, id, id);
+}
+export function unsetRepeat(id, status) {
+  db.raw.prepare('UPDATE wa_messages SET repeat_of = NULL, status = ? WHERE id = ?').run(status, id);
+  db.raw.prepare('UPDATE wa_media SET report_id = ? WHERE message_id = ?').run(id, id);
+}
+
 /** Отчёт, к которому на самом деле относятся фото: у повтора — первый отчёт */
 const mainReport = (r) => (r ? { id: r.repeat_of || r.id, kind: r.kind } : null);
 

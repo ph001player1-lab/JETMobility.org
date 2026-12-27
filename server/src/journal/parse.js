@@ -15,7 +15,7 @@
  * ============================================================================
  */
 import { plainText } from '../util.js';
-import { unmix, fixWords, fixLabel, fixHead, addColon } from './words.js';
+import { unmix, fixWords, fixLabel, fixHead, addColon, nearest } from './words.js';
 import { cancelIn, takenInstead } from './cancelText.js';
 
 /** Виды операций в порядке проверки первой строки */
@@ -94,7 +94,8 @@ export function parseNumber(raw) {
 
 /** Все суммы в строке: [{ amount, currency }] — после «=» берём итог, а не множители */
 export function amountsIn(line) {
-  const tail = line.includes('=') ? line.slice(line.lastIndexOf('=')) : line;
+  // «transferred to @66800000001 RUB bank» — телефон сотрудника, а не сумма в рублях (решение владельца 27.12)
+  const tail = (line.includes('=') ? line.slice(line.lastIndexOf('=')) : line).replace(/@[\s\u2068]*~?\+?\d{8,15}/g, '@');
   const found = [];
   for (const m of tail.matchAll(AMOUNT)) {
     const amount = parseNumber(m[1]);
@@ -102,6 +103,27 @@ export function amountsIn(line) {
     found.push({ amount, currency: CURRENCIES[m[2].toLowerCase()] });
   }
   return found;
+}
+
+const CASH_WORDS = /\bcash\b|налич|เงินสด/i;
+const MOVED_WORDS = /transf|перевод|перев[её]л|\bbank\b|wallet|\bcard\b|usdt/i;
+/**
+ * Часть денег перевели, часть отдали наличными: «Received: 108,140 rub (transferred to @… RUB bank) + 500 usd (in cash by
+ * @…)» → [{ text, amounts, cash }]. Плюс в скобках — пояснение к одной сумме. Не вперемешку — null
+ */
+export function moneyParts(line) {
+  const s = String(line || '');
+  if (!s.includes('+') || !CASH_WORDS.test(s) || !MOVED_WORDS.test(s) || /\ball\s+(?:in\s+)?cash\b|вс[её]\s+налич/i.test(s)) return null;
+  const parts = [''];
+  let depth = 0;
+  for (const c of s) {
+    if (c === '(') depth += 1;
+    if (c === ')') depth = Math.max(0, depth - 1);
+    if (c === '+' && !depth) parts.push('');
+    else parts[parts.length - 1] += c;
+  }
+  const list = parts.map((text) => ({ text: text.trim(), amounts: amountsIn(text), cash: CASH_WORDS.test(text) })).filter((p) => p.amounts.length);
+  return list.length > 1 && list.some((p) => p.cash) && list.some((p) => !p.cash && MOVED_WORDS.test(p.text)) ? list : null;
 }
 
 /**
@@ -454,6 +476,88 @@ function nextPartModel(lines, i, fields, plates) {
   return modelOf(line);
 }
 
+/* ------------------------------------------------------------ Два заказа в одном отчёте */
+
+// Марки и модели: по ним видно, что строка без номера — машина («2. Hyundai Staria», «*Honda CBR650R*»)
+const BRANDS = ['honda', 'yamaha', 'suzuki', 'kawasaki', 'ktm', 'ducati', 'harley', 'davidson', 'hd', 'bmw', 'royal', 'enfield', 'lambretta', 'lambreta', 'vespa', 'gpx', 'benelli', 'triumph', 'aprilia', 'husqvarna',
+  'toyota', 'hyundai', 'mg', 'ford', 'haval', 'deepal', 'nissan', 'mazda', 'isuzu', 'mitsubishi', 'kia', 'byd', 'chevrolet', 'mercedes', 'benz', 'audi', 'lexus', 'subaru', 'neta', 'porsche', 'jeep', 'suv',
+  'хонда', 'ямаха', 'сузуки', 'кавасаки', 'дукати', 'харлей', 'тойота', 'хендай', 'хендэ', 'форд', 'хавал', 'ниссан', 'мазда', 'мерседес', 'веспа'];
+const MODELS = ['adv', 'xadv', 'pcx', 'click', 'scoopy', 'forza', 'rebel', 'cbr', 'cb', 'crf', 'transalp', 'africa', 'xmax', 'nmax', 'tmax', 'aerox', 'filano', 'fazzio', 'tracer', 'xsr', 'mt', 'burgman', 'vulcan', 'ninja', 'versys',
+  'diavel', 'xdiavel', 'hypermotard', 'monster', 'scrambler', 'multistrada', 'sportster', 'meteor', 'himalayan', 'interceptor', 'primavera', 'sprint', 'veloz', 'yaris', 'vios', 'altis', 'corolla', 'camry', 'fortuner', 'hilux',
+  'cross', 'ativ', 'majesty', 'commuter', 'staria', 'creta', 'stargazer', 'everest', 'ranger', 'raptor', 'ecosport', 'mustang', 'jolion', 'cruze', 'civic', 'city', 'crv', 'hrv', 'brv', 'jazz', 'almera', 'xpander', 'pajero', 'triton',
+  'velar', 'wrangler', 'seal', 'dolphin', 'atto', 'адв', 'адвшка', 'форза', 'джолион', 'велоз', 'стария', 'эверест', 'рейнджер'];
+const CAR_WORDS = [...BRANDS, ...MODELS];
+const carWord = (w, list) => (list.includes(w) ? w : w.length >= 5 ? nearest(w, list, w.length >= 8 ? 2 : 1) : null);
+const letters = (s) => String(s || '').toLowerCase().match(/[a-zа-яё]+/g) || [];
+const saysCar = (line) => letters(line).some((w) => carWord(w, CAR_WORDS));
+const MARKUP = /[*_~]/g;
+// Черта между машинами: «×××××-×××××», «-----», «xxxx xxxx»
+const SEPARATOR = /^[-_×xXхХ*=.\s]{3,}$/;
+/** Одна и та же модель: сравниваем слова модели, а не марку («Honda ADV350» и «Honda Forza300» — разные) */
+function likeModel(a, b) {
+  const own = (s) => letters(s).filter((w) => w.length > 1 && !carWord(w, BRANDS)).map((w) => carWord(w, MODELS) || w);
+  const x = own(a);
+  const y = own(b);
+  return x.length && y.length ? x.some((w) => y.includes(w)) : letters(a).some((w) => w.length > 2 && letters(b).includes(w));
+}
+
+const RENT_ITEM = new Set(['rent', 'rent_delivery']);
+const ownerOf = (m) => m.plate || (m.order ? `#${m.order}` : '');
+
+/**
+ * Строка i — следующая машина отчёта без госномера, а ниже её даты или цена: «2. Hyundai Staria / From: … / Rent: …»,
+ * когда у прежней машины своя «Rent» уже есть. Это отдельный заказ: свои дни и свои деньги (решение владельца 27.12).
+ * Возвращает { model, plate } (plate — если номер этой модели есть в шапке) или null
+ */
+function nextOrder(lines, i, fields, plates) {
+  const line = lines[i].replace(MARKUP, '').trim();
+  const last = fields.money.at(-1);
+  if (!last || !fields.money.some((m) => RENT_ITEM.has(m.key) && !m.common && (last.common || ownerOf(m) === ownerOf(last)))) return null;
+  if (line.length > 50 || amountsIn(line).length || MESSENGER_LINE.test(line) || /^\d+\s*(days?|months?)\b/i.test(line)) return null;
+  // «Customer will take the ADV350» — рассказ; «Yamaha Transferred» — телефон исправил «Tracer»
+  if (SENTENCE.test(line) && letters(line).length > 3) return null;
+  const words = letters(line).filter((w) => w.length > 2);
+  const listed = words.length && lines.slice(1, i).some((l) => /^\d+\s*[.)]/.test(l) && words.every((w) => letters(l).includes(w)));
+  if (!saysCar(line) && !listed) return null;
+  const below = lines.slice(i + 1).filter((l) => l).slice(0, 3);
+  const at = below.findIndex((l) => (/^(from|fron|date|rent|price)\b[^:;]{0,12}[:;]/i.test(l) && /\d/.test(l)) || (/\d/.test(l) && rangeOf(l)));
+  if (at < 0 || below.slice(0, at).some((l) => plateOf(l) || SEPARATOR.test(l))) return null;
+  const taken = new Set([plates[0]?.plate, ...(fields.blocks || []).map((b) => b.plate)].filter(Boolean));
+  const free = plates.filter((p) => p.role === 'main' && !taken.has(p.plate));
+  const model = modelOf(line)?.replace(/^\d+\s*[.)]\s*/, '') || line;
+  const plate = free.filter((p) => likeModel(p.model, model))[0]?.plate || plateByModel(model, free);
+  // Та же машина ещё раз под своей моделью («Honda ADV350» под «Honda ADV350 #5951») — не новая машина, если её не пронумеровали
+  if (!plate && !/^\s*[2-9]\s*[.)]/.test(line) && plates[0]?.model && letters(plates[0].model).join() === letters(model).join()) return null;
+  return { model, plate: plate || null };
+}
+
+// «(for both cars)», «Rent *2 bikes», «for 2 cars», «за обе» — строка сразу на все машины отчёта
+const VEHICLES = '(?:cars?|bikes?|scooters?|vehicles?|motorbikes?|motorcycles?|motos?)';
+const FOR_ALL = new RegExp(`\\b(?:bot{1,2}h|bouth|boths|all)\\s+(?:the\\s+)?${VEHICLES}\\b|\\bfor\\s+(?:bot{1,2}h|bouth|all|two)\\b|(?:[×x*]\\s*|\\b)[2-4]\\s*${VEHICLES}\\b|(?<![а-яё])за\\s+(?:обе|оба|две|два|вс[её])(?![а-яё])`, 'i');
+/** Сумма строки — это аренда всех машин отчёта вместе (±1,5 %), с доставкой или без: «Total: 135,140 rub» */
+function sumsAll(amounts, money) {
+  const by = new Map();
+  for (const m of money) if (!m.common) by.set(ownerOf(m), [...(by.get(ownerOf(m)) || []), m]);
+  if (by.size < 2) return false;
+  const inCur = (m, cur) => m.amounts?.find((a) => a.currency === cur)?.amount || 0;
+  return amounts.some(({ amount, currency }) => {
+    const rents = [...by.values()].map((list) => Math.max(0, ...list.filter((m) => RENT_ITEM.has(m.key)).map((m) => inCur(m, currency))));
+    if (rents.some((x) => !x)) return false;
+    const rent = rents.reduce((a, b) => a + b, 0);
+    const more = [...by.values()].flat().filter((m) => ['delivery', 'pickup_fee', 'helmet_fee', 'box', 'child_seat'].includes(m.key)).reduce((s, m) => s + inCur(m, currency), 0);
+    return [rent, rent + more].some((x) => Math.abs(amount - x) <= x * 0.015);
+  });
+}
+const forAll = (line, key, amounts, money) => FOR_ALL.test(line) || (['total', 'rent', 'received', 'left', 'to_receive'].includes(key) && sumsAll(amounts, money));
+
+/** Заказ отчёта, у которого не написали номер («Hyundai Staria 04.01–12.01»): { model, from, to, order } или null */
+export const openOrder = (fields) => (fields?.blocks || []).find((b) => b.own && !b.plate) || null;
+/** Номер машины второго заказа узнали: её даты и деньги — теперь под этим номером */
+function giveOrder(fields, block, plate) {
+  for (const m of fields.money || []) if (m.order && m.order === block.order) { m.plate = plate; delete m.order; }
+  block.plate = plate;
+}
+
 /**
  * Отчёт с дописанным ответом сотрудника. Ответ читается и вместе с отчётом, и сам по себе (под первой строкой
  * отчёта): если отчёт кончается заметкой («Note! …»), приклеенный к нему ответ попал бы в ту же заметку
@@ -533,8 +637,11 @@ export function parsePlain(text, ref = new Date(), knownKind = null) {
   let block = null;
   // «To» есть, а дата не читается («20.20.26»): после разбора — по дате начала и числу дней
   const unread = [];
-  // Второй заказ в одном отчёте: деньги, написанные после его машины, — его (money[].plate)
+  // Второй заказ в одном отчёте: деньги, написанные после его машины, — его (money[].plate; номера нет — money[].order).
+  // 'common' — строки на все машины сразу (money[].common): «Total» всех аренд, «Deposit … (for both cars)» и всё ниже
   let order = null;
+  let orders = 1;
+  const mine = () => (order === 'common' ? { common: true } : typeof order === 'number' ? { order } : order ? { plate: order } : {});
   // Пересадки в одной аренде: первая часть — даты операции, остальные — fields.blocks (см. partOf)
   let parts = 0;
   // Строка только с датами перед машиной («Jan 10 - 24», ниже «ADV350 #284») — дни следующей машины
@@ -545,6 +652,8 @@ export function parsePlain(text, ref = new Date(), knownKind = null) {
     if (!line) { lastLabel = null; continue; }
     if (/^note\s*!?:?$/i.test(line)) { noteMode = true; continue; }
     if (/^_{3,}$|^-{3,}$/.test(line)) { noteMode ||= 'line'; continue; }
+    // «×××××-×××××» между машинами — просто черта
+    if (order && SEPARATOR.test(line)) continue;
     // Под чертой — вторая машина со своими датами или деньгами: это второй заказ, а не заметка
     if (noteMode === 'line' && orderBelow(lines, i, plates)) noteMode = false;
     if (/^@/.test(line)) {
@@ -611,6 +720,13 @@ export function parsePlain(text, ref = new Date(), knownKind = null) {
       if (was && !plates.some((p) => p.plate === was.plate) && (was.plate !== plate || plates.length)) plates.push({ ...was, role: 'from' });
       if (was && was.plate === plate) continue;
       const role = lv?.label === 'to' ? 'to' : lv && /^(from|fron)$/.test(lv.label) ? 'from' : 'main';
+      // Номер машины второго заказа — в ответе сотрудника: «2. Hyundai Staria #1193»
+      const open = role === 'main' && !plates.some((p) => p.plate === plate) ? (fields.blocks || []).find((b) => b.own && !b.plate && likeModel(b.model, line)) : null;
+      if (open) {
+        plates.push({ plate, model: modelOf(line) || open.model, role });
+        giveOrder(fields, open, plate);
+        continue;
+      }
       if (!plates.some((p) => p.plate === plate && p.role === role)) plates.push({ plate, model: modelOf(line), role });
       // Вторая машина после дат первой («Changed the bikes»: новая машина с датами, ниже старая со своим
       // продлением): с этой строки даты, дни и цена в сутки — её, а не всей операции (datesFor)
@@ -620,6 +736,16 @@ export function parsePlain(text, ref = new Date(), knownKind = null) {
         (fields.blocks ||= []).push(block);
       }
       if (role === 'main' && plates.length > 1 && (block || fields.money.length)) order = plate;
+      continue;
+    }
+    // Следующая машина без номера со своими датами и деньгами — отдельный заказ
+    const next = ['booking', 'issue'].includes(kind) && !plate && !lv ? nextOrder(lines, i, fields, plates) : null;
+    if (next) {
+      orders += 1;
+      block = { plate: next.plate, model: next.plate ? null : next.model, from: ahead?.from || null, to: ahead?.to || null, days: null, months: null, perDay: null, own: true, order: next.plate ? null : orders };
+      ahead = null;
+      (fields.blocks ||= []).push(block);
+      order = next.plate || orders;
       continue;
     }
     if (MODEL_KINDS.has(kind) && !plate && !lv && (plates.length === 0 || (plates.length === 1 && !plates[0].model && i === 1)) && !fields.model && i <= 3 && !/^(contact|telegram|whatsapp)$/i.test(line) && !/\d+\s*(days?|months?)\b/i.test(line)) {
@@ -662,7 +788,11 @@ export function parsePlain(text, ref = new Date(), knownKind = null) {
       if (/^no booking payments? received/i.test(line)) { fields.bookingPaid = false; continue; }
       if (MESSENGER_LINE.test(line)) continue;
       const amounts = amountsIn(line);
-      if (amounts.length) { fields.money.push({ key: 'other', label: line.slice(0, 60), amounts, text: line, ...(order ? { plate: order } : {}) }); continue; }
+      if (amounts.length) {
+        if (order && forAll(line, 'other', amounts, fields.money)) order = 'common';
+        fields.money.push({ key: 'other', label: line.slice(0, 60), amounts, text: line, ...mine() });
+        continue;
+      }
       fields.notes.push(line);
       continue;
     }
@@ -714,11 +844,12 @@ export function parsePlain(text, ref = new Date(), knownKind = null) {
     // «Price: 1.780 * 2 = 3.560» — без валюты: аренда в батах
     if (!amounts.length && key === 'rent') amounts = [productOf(value)].filter(Boolean);
     if (amounts.length) {
+      if (order && forAll(line, key, amounts, fields.money)) order = 'common';
       fields.money.push({
         key, label: label.slice(0, 40), amounts, text: line,
         cash: /\bcash\b/i.test(value) || undefined,
         transfer: /transfer|bank|wallet/i.test(value) || undefined,
-        ...(order ? { plate: order } : {})
+        ...mine()
       });
       continue;
     }
@@ -813,7 +944,7 @@ function orderBelow(lines, i, plates) {
   const plate = plateOf(lines[i]);
   if (!plate || labelOf(lines[i]) || !plates.length || plates.some((p) => p.plate === plate)) return false;
   for (const line of lines.slice(i + 1)) {
-    if (/^[-_×xXхХ*=]{3,}$/.test(line)) return false;
+    if (SEPARATOR.test(line)) return false;
     if (/^(from|to|rent|price|total|extension)\s*[:;]/i.test(line) && (parseDate(line) || amountsIn(line).length)) return true;
   }
   return false;
@@ -838,7 +969,7 @@ function markBlocks(kind, fields, plates, ref) {
   if (['booking', 'issue'].includes(kind) && (parts || !fields.money.some((m) => !m.plate))) {
     let end = fields.to || null;
     for (const b of fields.blocks) {
-      if (!end || !b.from || !b.to || b.from < end || b.from > nextDay(end)) break;
+      if (b.own || !end || !b.from || !b.to || b.from < end || b.from > nextDay(end)) break;
       b.same = true;
       end = b.to;
     }
@@ -862,30 +993,31 @@ export const openPart = (fields) => (fields?.blocks || []).find((b) => b.same &&
  * отчёта ещё нет, по порядку. Меняет fields.blocks и plates. true — номер нашёлся
  */
 export function fillParts(kind, fields, plates, add, ref = new Date()) {
-  if (!openPart(fields)) return false;
+  if (!openPart(fields) && !openOrder(fields)) return false;
   const first = plates.find((p) => p.role === 'main')?.plate;
   const used = new Set([first, ...fields.blocks.map((b) => b.plate)].filter(Boolean));
   const said = [...new Set([...String(add || '').matchAll(/#\s?(\d{2,5})\b/g)].map((m) => m[1]))].filter((n) => !used.has(n));
   let done = false;
   const today = new Date(ref.getTime() + 7 * 3600000).toISOString().slice(0, 10);
   fields.blocks = fields.blocks.map((b) => {
-    if (!b.same || b.plate || !said.length) return b;
+    if (!(b.same || b.own) || b.plate || !said.length) return b;
     const plate = said.shift();
     const role = kind === 'issue' && b.from > nextDay(today) ? 'later' : 'main';
     const at = plates.find((p) => p.plate === plate);
     if (at) Object.assign(at, { role, model: at.model || b.model || null });
     else plates.push({ plate, model: b.model || null, role });
     done = true;
-    const { model: _, ...rest } = b;
+    if (b.own) giveOrder(fields, { ...b }, plate);
+    const { model: _, order: __, ...rest } = b;
     return { ...rest, plate };
   });
   return done;
 }
 
-/** Деньги первого заказа отчёта (у второго — своя машина в money[].plate). Оплата одна на всех — все строки */
+/** Деньги первого заказа отчёта (у второго — money[].plate или money[].order, общие — money[].common). Оплата одна на всех — все строки */
 export function mainMoney(fields) {
   const all = fields?.money || [];
-  const own = all.filter((m) => !m.plate);
+  const own = all.filter((m) => !m.plate && !m.order && !m.common);
   return own.length ? own : all;
 }
 
