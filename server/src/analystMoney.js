@@ -430,9 +430,9 @@ export async function moneyProposals(now, props, hyps, ctx = {}) {
     if (!m) continue;
     const target = `rent:${r.key}`;
     const key = `money:${r.key}:${m.sig}`;
-    live.add(key);
-    // Об этих же цифрах уже спрашивали (курс чуть сдвинулся, бухгалтер ещё вносит) — второй раз не спрашиваем
+    // Об этих же цифрах уже спрашивали (курс чуть сдвинулся, бухгалтер ещё вносит) — второй раз не спрашиваем, лишний вопрос снимаем
     const before = askedBefore((ctx.prev?.(target) || []).filter((p) => p.key !== key), m);
+    if (before !== 'done') live.add(key);
     if (before?.live) live.add(before.live);
     if (before || room <= 0) continue;
     hyps.push({ key, rule: 'money_check', kind: 'money', target, confidence: MONEY_RULES.money_check,

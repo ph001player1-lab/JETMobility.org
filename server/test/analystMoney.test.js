@@ -167,6 +167,11 @@ test('аренда закончилась, у бухгалтера 5000, в по
   assert.equal(await needs.followNeeds(io, NOW + 3600e3), 0, 'в тот же день не напоминает');
   await scan();
   assert.equal(db.raw.prepare("SELECT COUNT(*) n FROM analyst_hypotheses WHERE kind = 'money' AND target = ? AND state = 'open'").get(row.target).n, 0, 'второй раз не спрашивает');
+  // Такой же вопрос уже встал в очередь прежней версией (цифры чуть другие) — ответ есть, лишний вопрос снимается сам
+  run('UPDATE analyst_hypotheses SET key = ? WHERE id = ?', `${row.key}:before`, row.id);
+  run("INSERT INTO analyst_hypotheses (at, key, rule, kind, target, data, confidence, state) SELECT at, ?, rule, kind, target, data, confidence, 'open' FROM analyst_hypotheses WHERE id = ?", row.key, row.id);
+  await scan();
+  assert.equal(db.raw.prepare('SELECT state FROM analyst_hypotheses WHERE key = ?').get(row.key).state, 'gone');
   // На следующий день после 12:00 — напоминание ответом на просьбу
   assert.equal(await needs.followNeeds(io, NOW + 86400e3), 1);
   assert.match(sent[1].text, /1\/3/);
