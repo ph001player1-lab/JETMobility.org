@@ -91,13 +91,13 @@
       try {
         if (onlySite()) {
           if (!OWNER_VIEWS.includes(st.view)) st.view = 'site';
-          const [site, backup, care, cats, reports] = await Promise.all([api('/site-contacts'), api('/backup').catch(() => null), api('/settings/care').catch(() => null),
-            api('/pay-categories').catch(() => null), api('/settings/reports').catch(() => null)]);
-          Object.assign(st, { site, backup, care, cats, reports });
+          const [site, backup, care, cats, reports, bkNight] = await Promise.all([api('/site-contacts'), api('/backup').catch(() => null), api('/settings/care').catch(() => null),
+            api('/pay-categories').catch(() => null), api('/settings/reports').catch(() => null), api('/backup/night').catch(() => null)]);
+          Object.assign(st, { site, backup, care, cats, reports, bkNight });
         } else {
-          const [data, wabot, wa, site, tasks, look, backup, office, finSheet, care, cats, reports, wsSet] = await Promise.all([api('/settings'), api('/wabot').catch(() => null), api('/wa').catch(() => null), api('/site-contacts').catch(() => null), api('/settings/tasks').catch(() => null), api('/prefs/staff').catch(() => null), api('/backup').catch(() => null), api('/office-net').catch(() => null),
-            api('/settings/fin-sheet').catch(() => null), api('/settings/care').catch(() => null), api('/pay-categories').catch(() => null), api('/settings/reports').catch(() => null), api('/settings/ws').catch(() => null)]);
-          Object.assign(st, { data, wabot, wa, site, tasks, look, backup, office, finSheet, care, cats, reports, wsSet });
+          const [data, wabot, wa, site, tasks, look, backup, office, finSheet, care, cats, reports, wsSet, bkNight] = await Promise.all([api('/settings'), api('/wabot').catch(() => null), api('/wa').catch(() => null), api('/site-contacts').catch(() => null), api('/settings/tasks').catch(() => null), api('/prefs/staff').catch(() => null), api('/backup').catch(() => null), api('/office-net').catch(() => null),
+            api('/settings/fin-sheet').catch(() => null), api('/settings/care').catch(() => null), api('/pay-categories').catch(() => null), api('/settings/reports').catch(() => null), api('/settings/ws').catch(() => null), api('/backup/night').catch(() => null)]);
+          Object.assign(st, { data, wabot, wa, site, tasks, look, backup, office, finSheet, care, cats, reports, wsSet, bkNight });
         }
         st.failed = false;
       } catch {
@@ -687,41 +687,60 @@ bash /opt/kokon/app/deploy/update.sh</pre>
 
     const mb = (n) => (!n ? '—' : n < 1048576 ? `${num(Math.max(1, Math.round(n / 1024)))} ${trRu('КБ')}` : `${num(n / 1048576, 1)} ${trRu('МБ')}`);
     const dt = (iso) => (iso ? new Date(iso).toLocaleString(window.STAFF_LOCALE || 'ru-RU', { timeZone: 'Asia/Bangkok', day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : '—');
-    const BK_KIND = { auto: trRu('📅 по расписанию на почту'), send: trRu('✉️ кнопкой на почту'), download: trRu('⬇️ скачана') };
+    const BK_KIND = { auto: trRu('📅 по расписанию на почту'), send: trRu('✉️ кнопкой на почту'), download: trRu('⬇️ скачана'), nightly: trRu('🌙 ночью в Telegram'), archive: trRu('💾 архив на компьютер') };
+    const BK_ERR = { no_telegram: trRu('некому: ни у кого нет Telegram ID'), excel: trRu('Excel не собрался, база ушла') };
     function bkResult(r) {
-      if (r.status === 'ok') return r.kind === 'download' ? `✓ ${esc(r.by || '')}` : `✓ ${trRu('отправлена:')} ${esc(r.to)}`;
+      if (r.kind === 'nightly' && r.status !== 'ok') return `<span class="set-bad">✗ ${esc(BK_ERR[r.error] || r.error || trRu('ошибка'))}</span>`;
+      if (r.kind === 'nightly' && r.error) return `⚠ ${esc(r.to)} · ${esc(BK_ERR[r.error] || r.error)}`;
+      if (r.status === 'ok') return ['download', 'archive'].includes(r.kind) ? `✓ ${esc(r.by || '')}` : `✓ ${trRu('отправлена:')} ${esc(r.to)}`;
       if (r.status === 'too_big') return `⚠ ${trRu('большая для письма — ушло письмо без вложения')}`;
       return `<span class="set-bad">✗ ${esc(ERR[r.error] || r.error || trRu('ошибка'))}</span>`;
     }
 
-    /** Скачать базу кнопкой, отправить на почту сейчас; раз в неделю — сама на почту владельцам и админам */
+    /** Каждую ночь — два файла в Telegram; раз в неделю — архив на компьютер; копии на сервере и на почте */
     function renderBackup() {
       const b = st.backup;
-      if (!b) return `<section class="card set-sec"><p class="muted">${trRu('Не удалось загрузить сведения о резервной копии. Обновите страницу.')}</p></section>`;
+      const n = st.bkNight;
+      if (!b || !n) return `<section class="card set-sec"><p class="muted">${trRu('Не удалось загрузить сведения о резервной копии. Обновите страницу.')}</p></section>`;
       const last = b.lastAuto;
-      const rows = b.history.map((r) => `<tr><td>${esc(dt(r.at))}</td><td>${esc(BK_KIND[r.kind] || r.kind)}${r.kind !== 'download' && r.by ? ` <small class="muted">${esc(r.by)}</small>` : ''}</td><td class="fin-num">${mb(r.gzBytes)}</td><td>${bkResult(r)}</td></tr>`).join('');
+      const rows = b.history.map((r) => `<tr><td>${esc(dt(r.at))}</td><td>${esc(BK_KIND[r.kind] || r.kind)}${['auto', 'send'].includes(r.kind) && r.by ? ` <small class="muted">${esc(r.by)}</small>` : ''}</td><td class="fin-num">${mb(r.gzBytes)}</td><td>${bkResult(r)}</td></tr>`).join('');
       const warn = [
         !b.mail ? trRu('⚠️ Почта портала не настроена (ключ Resend) — по расписанию письма не уйдут. Скачивайте копию кнопкой.') : '',
         b.mail && !b.to.length ? trRu('⚠️ Ни у одного владельца или админа нет почты в «Доступах» — отправлять некому.') : ''
       ].filter(Boolean).map((t) => `<p class="note">${esc(t)}</p>`).join('');
-      return `<section class="card set-sec"><h3>💾 ${trRu('Резервная копия базы')}</h3>
-        <p>${trRu('База сейчас:')} <b>${mb(b.bytes)}</b>. ${trRu('Копия — сжатый файл (.db.gz): заявки, клиенты, парк, брони, деньги, журнал, настройки. Фото техники и файлы наблюдателя хранятся отдельно и в копию не входят.')}</p>
-        <div class="set-actions"><a class="btn btn--primary" href="/api/staff/backup/download" download data-set-bkdl>⬇️ ${trRu('Скачать базу')}</a>
+      const nobody = !n.telegram ? trRu('⚠️ Бот в Telegram не подключён — ночью файлы не придут.') : !n.people.some((p) => p.on && p.chat) ? trRu('⚠️ Никто не выбран — ночью файлы не придут.') : '';
+      const people = n.people.map((p) => `<label class="mk-check"><input type="checkbox" data-set-bknight="${esc(p.email)}"${p.on && p.chat ? ' checked' : ''}${p.chat && !st.busy ? '' : ' disabled'}> ${esc(p.name)}${p.chat ? '' : ` <small class="muted">${trRu('нет Telegram ID в «Доступах»')}</small>`}</label>`).join('');
+      const server = (kind) => n.server.find((x) => x.kind === kind);
+      const kept = (x) => `<b>${x.count}</b>${x.last ? `, ${trRu('последняя')} ${esc(dt(x.last))}` : ''}`;
+      return `<section class="card set-sec"><h3>🌙 ${trRu('Каждую ночь в Telegram')}</h3>
+        <p>${trRu('После 03:00 бот присылает два файла без звука. Excel: у кого какая техника, брони, клиенты, заявки, деньги. База: из неё восстанавливают портал.')}</p>
+        ${nobody ? `<p class="note">${esc(nobody)}</p>` : ''}
+        <div class="set-checks">${people}</div>
+        ${status(st.bkNightMsg)}
+        <p class="mk-tip">${n.last ? `${trRu('Последняя:')} ${esc(dt(n.last.at))} — ${n.last.status === 'ok' ? `✓ ${esc(n.last.to)}` : `<span class="set-bad">✗ ${esc(BK_ERR[n.last.error] || n.last.error || trRu('ошибка'))}</span>`} · ` : ''}${trRu('Следующая:')} ${Date.parse(n.next) <= Date.now() + 60000 ? trRu('в ближайшие полчаса') : esc(dt(n.next))}</p>
+      </section>
+      <section class="card set-sec"><h3>💾 ${trRu('Раз в неделю на компьютер')}</h3>
+        <p>${trRu('Один архив: база, Excel и фото техники для сайта. Фото из групп и сканы в него не входят: они есть в WhatsApp. По понедельникам бот напомнит в Telegram.')}</p>
+        <div class="set-actions"><a class="btn btn--primary" href="/api/staff/backup/all" download data-set-bkdl="all">⬇️ ${trRu('Скачать всё')}${n.archive.bytes ? ` · ${mb(n.archive.bytes)}` : ''}</a>
+          <a class="btn" href="/api/staff/backup/download" download data-set-bkdl="db">${trRu('Только база')}</a>
           <button type="button" class="btn" data-set-bksend${st.busy ? ' disabled' : ''}>✉️ ${trRu('Отправить на почту сейчас')}</button></div>
         ${status(st.bkMsg)}${warn}
+        <p class="mk-tip">${n.archive.last ? `${trRu('Архив скачивали:')} ${esc(dt(n.archive.last.at))}` : trRu('Архив ещё не скачивали.')} · ${trRu('База сейчас:')} ${mb(b.bytes)}. ${trRu('В файлах данные клиентов: храните их только у себя.')}</p>
+      </section>
+      <section class="card set-sec"><h3>🗄 ${trRu('Ещё копии')}</h3>
         <ul class="set-list">
-          <li>📅 ${trRu('Раз в неделю, по понедельникам в 03:00, копия сама уходит на почту:')} <b>${b.to.length ? esc(b.to.join(', ')) : '—'}</b></li>
-          <li>✈️ ${trRu('Бот в Telegram пишет владельцам и админам, что копия отправлена')} (${trRu('у кого указан Telegram ID в «Доступах»:')} ${b.telegram})</li>
-          <li>⏭ ${trRu('Следующая отправка:')} <b>${Date.parse(b.next) <= Date.now() + 60000 ? trRu('в ближайшие полчаса') : esc(dt(b.next))}</b>${last ? ` · ${trRu('последняя по расписанию:')} ${esc(dt(last.at))} — ${bkResult(last)}` : ''}</li>
+          <li>🚀 ${trRu('Перед каждой выкаткой, на сервере:')} ${kept(server('deploy'))}</li>
+          <li>🌙 ${trRu('Каждую ночь, на сервере:')} ${kept(server('night'))}</li>
+          <li>📅 ${trRu('По понедельникам в 03:00 на почту:')} <b>${b.to.length ? esc(b.to.join(', ')) : '—'}</b>${last ? ` · ${trRu('последняя')} ${esc(dt(last.at))} — ${bkResult(last)}` : ''}</li>
         </ul>
-        <p class="mk-tip">${trRu('Почту получателей меняют во «Доступах»: туда уходят все владельцы и админы. Храните письма с копиями — из них можно восстановить портал.')}</p>
+        <p class="mk-tip">${trRu('Восстановить портал: команда deploy/restore.sh на сервере, порядок записан в docs/RESTORE.md.')}</p>
       </section>
       <section class="card set-sec"><h3>🗒 ${trRu('История копий')}</h3>
         ${rows ? `<div class="table-wrap"><table class="fin-table"><thead><tr><th>${trRu('Когда')}</th><th>${trRu('Что')}</th><th class="fin-num">${trRu('Размер')}</th><th>${trRu('Итог')}</th></tr></thead><tbody>${rows}</tbody></table></div>` : `<p class="muted">${trRu('Копий ещё не было.')}</p>`}
       </section>`;
     }
     async function reloadBackup() {
-      st.backup = await api('/backup').catch(() => st.backup);
+      [st.backup, st.bkNight] = await Promise.all([api('/backup').catch(() => st.backup), api('/backup/night').catch(() => st.bkNight)]);
       ctx.rerender();
     }
 
@@ -1042,8 +1061,15 @@ bash /opt/kokon/app/deploy/update.sh</pre>
         // Скачивание идёт обычной ссылкой; историю обновим, когда сервер соберёт копию
         st.bkMsg = { kind: 'ok', text: trRu('Собираю копию — скачивание начнётся через несколько секунд.') };
         setTimeout(() => ctx.rerender(), 0);
-        setTimeout(reloadBackup, 4000);
+        // Архив с фото качается дольше: дату скачивания сервер ставит, когда архив ушёл целиком
+        setTimeout(reloadBackup, el.closest('[data-set-bkdl]').dataset.setBkdl === 'all' ? 30000 : 4000);
         return false;
+      }
+      const night = el.closest('[data-set-bknight]');
+      if (night) {
+        const emails = st.bkNight.people.filter((p) => p.chat && (p.email === night.dataset.setBknight ? night.checked : p.on)).map((p) => p.email);
+        act(async () => { st.bkNight = await api('/backup/night', { body: { emails } }); }, trRu('Сохранено.'), 'bkNightMsg').then(() => ctx.rerender());
+        return true;
       }
       if (el.closest('[data-set-bksend]')) {
         if (st.busy) return true;

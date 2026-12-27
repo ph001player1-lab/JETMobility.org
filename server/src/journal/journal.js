@@ -443,6 +443,10 @@ function linkMedia(report, target = report.id) {
 export function saveMedia(messageId, buffer, mime) {
   const message = q.get.get(messageId);
   if (!message) throw new Error('unknown_message');
+  // То же фото ещё раз: наблюдатель повторяет, если не дождался ответа сервера
+  const same = db.raw.prepare('SELECT id, file FROM wa_media WHERE message_id = ? AND bytes = ?').all(messageId, buffer.length)
+    .find((m) => { try { return fs.readFileSync(path.join(mediaDir, m.file)).equals(buffer); } catch { return false; } });
+  if (same) return same.id;
   const ext = mime === 'image/png' ? 'png' : mime === 'image/webp' ? 'webp' : mime?.startsWith('video/') ? 'mp4' : 'jpg';
   const month = message.ts.slice(0, 7);
   const name = `${sha(`${messageId}:${Date.now()}:${Math.random()}`)}.${ext}`;

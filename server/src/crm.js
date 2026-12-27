@@ -679,6 +679,12 @@ function listItem(c) {
   };
 }
 
+/** Вся база клиентов — для копии в Excel (dataSheet.js) */
+export async function allClients(now = Date.now()) {
+  const { clients } = await buildIndex(now);
+  return [...clients.values()].map((c) => ({ ...listItem(c), phones: c.phones })).sort((a, b) => String(b.lastAt || '').localeCompare(String(a.lastAt || '')) || a.name.localeCompare(b.name));
+}
+
 /** Список для вкладки: фильтр, поиск (имя, телефон, telegram, госномер, № брони WS) */
 export async function crmList({ filter = 'all', q: query = '' } = {}, now = Date.now()) {
   const { clients } = await buildIndex(now);

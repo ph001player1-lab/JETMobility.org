@@ -55,6 +55,7 @@ import { startGroupContracts } from './groupContracts.js';
 import { startInvestors } from './investor.js';
 import { startItSettings } from './itSettings.js';
 import { startBackups } from './backup.js';
+import { startNightCopies } from './backupNight.js';
 import { handleSignPage } from './documents.js';
 import { startJournal } from './journal/start.js';
 import { handleDiag } from './diag.js';
@@ -277,6 +278,7 @@ server.listen(config.port, () => {
   startInvestors();
   startItSettings();
   startBackups();
+  startNightCopies();
   startJournal();
   // ИИ читает сообщения группы про деньги → «Финансы», раздел «ИИ-касса» (тест)
   startGroupFinance();

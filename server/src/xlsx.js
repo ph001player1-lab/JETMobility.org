@@ -5,41 +5,7 @@
  * сохранённые в файле значения. Для выгрузок WS (Касса) этого достаточно.
  */
 
-import zlib from 'node:zlib';
-
-const MAX_ENTRY_BYTES = 60 * 1024 * 1024;
-
-/** Файлы zip-архива: имя → содержимое (Buffer) */
-function unzip(buffer) {
-  // Конец центрального каталога: подпись 0x06054b50 в последних 64 КБ
-  let eocd = -1;
-  for (let i = buffer.length - 22; i >= Math.max(0, buffer.length - 65558); i--) {
-    if (buffer.readUInt32LE(i) === 0x06054b50) { eocd = i; break; }
-  }
-  if (eocd < 0) throw new Error('not_xlsx');
-  const count = buffer.readUInt16LE(eocd + 10);
-  let p = buffer.readUInt32LE(eocd + 16);
-  const files = new Map();
-  for (let n = 0; n < count; n++) {
-    if (buffer.readUInt32LE(p) !== 0x02014b50) throw new Error('not_xlsx');
-    const method = buffer.readUInt16LE(p + 10);
-    const compSize = buffer.readUInt32LE(p + 20);
-    const size = buffer.readUInt32LE(p + 24);
-    const nameLen = buffer.readUInt16LE(p + 28);
-    const extraLen = buffer.readUInt16LE(p + 30);
-    const commentLen = buffer.readUInt16LE(p + 32);
-    const local = buffer.readUInt32LE(p + 42);
-    const name = buffer.toString('utf8', p + 46, p + 46 + nameLen);
-    p += 46 + nameLen + extraLen + commentLen;
-    if (size > MAX_ENTRY_BYTES) throw new Error('too_big');
-    const lNameLen = buffer.readUInt16LE(local + 26);
-    const lExtraLen = buffer.readUInt16LE(local + 28);
-    const start = local + 30 + lNameLen + lExtraLen;
-    const raw = buffer.subarray(start, start + compSize);
-    files.set(name, () => (method === 0 ? raw : zlib.inflateRawSync(raw)));
-  }
-  return files;
-}
+import { unzip } from './zip.js';
 
 const decode = (text) => text
   .replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&apos;/g, "'")
@@ -88,7 +54,7 @@ function sheetRows(sheet, shared, keepRows) {
 }
 
 function openBook(buffer) {
-  const files = unzip(buffer);
+  const files = unzip(buffer, 'not_xlsx');
   const read = (name) => files.get(name)?.().toString('utf8') || null;
   const shared = [...(read('xl/sharedStrings.xml') || '').matchAll(/<si>([\s\S]*?)<\/si>/g)].map((m) => textOf(m[1]));
   const workbook = read('xl/workbook.xml') || '';

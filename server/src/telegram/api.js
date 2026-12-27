@@ -143,9 +143,10 @@ export async function sendMediaGroup(chatId, buffers, caption = '') {
 }
 
 /** Файл документом (PDF, Word, Excel…) — с именем, как его увидит клиент, подпись в HTML */
-export async function sendDocument(chatId, buffer, fileName, caption = '', mime = 'application/octet-stream') {
+export async function sendDocument(chatId, buffer, fileName, caption = '', mime = 'application/octet-stream', { silent = false } = {}) {
   const form = new FormData();
   form.set('chat_id', String(chatId));
+  if (silent) form.set('disable_notification', 'true');
   if (caption) {
     form.set('caption', caption.slice(0, 1024));
     form.set('parse_mode', 'HTML');

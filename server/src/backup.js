@@ -13,6 +13,7 @@
  * Из копии убраны служебные секреты входа (секрет кодов, сессии, коды из писем):
  * если базу когда-нибудь восстановят из копии, всем просто нужно будет войти заново.
  * Фото техники и файлы наблюдателя лежат отдельно на диске — в копию базы не входят.
+ * Каждую ночь та же копия и Excel уходят в Telegram, архив с фото — «Скачать всё» (backupNight.js).
  *
  * GET  /api/staff/backup           — размер базы, история, когда следующая отправка
  * GET  /api/staff/backup/download  — скачать копию (.db.gz)
@@ -46,7 +47,7 @@ const CHECK_MS = 30 * 60 * 1000;
 const RETRY_MS = 6 * 3600000;
 // Больше — письмо не пройдёт (у Gmail предел 25 МБ вместе с кодировкой вложения)
 const MAIL_MAX_BYTES = 15 * 1024 * 1024;
-const HISTORY = 12;
+const HISTORY = 20;
 
 const q = {
   add: db.raw.prepare('INSERT INTO db_backups (at, kind, by_email, week, bytes, gz_bytes, sent_to, status, error) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'),
@@ -73,7 +74,7 @@ const stamp = (ms) => bkk(ms).toISOString().slice(0, 16).replace('T', '-').repla
 const mb = (n) => (n < 1048576 ? `${Math.max(1, Math.round(n / 1024))} КБ` : `${(n / 1048576).toFixed(n < 10 * 1048576 ? 1 : 0)} МБ`);
 
 const isBoss = (staff) => [ADMIN_ROLE, 'owner'].includes(roleOf(staff));
-function needBoss(staff) {
+export function needBoss(staff) {
   if (!isBoss(staff)) throw new HttpError(403, 'owner_or_admin_only');
 }
 
@@ -102,7 +103,7 @@ const SECRET_SQL = ['DELETE FROM staff_sessions', 'DELETE FROM login_codes', "DE
 const DEV_SECRET_SQL = [...SECRET_SQL, "DELETE FROM settings WHERE key IN ('push_vapid')"];
 
 /** Снимок базы без секретов входа, сжатый: { name, gz, bytes }; forDeveloper — без единого ключа */
-function snapshot(now = Date.now(), { forDeveloper = false } = {}) {
+export function snapshot(now = Date.now(), { forDeveloper = false } = {}) {
   if (forDeveloper) return makeSnapshot(now, DEV_SECRET_SQL);
   if (running) return running;
   running = makeSnapshot(now, SECRET_SQL).finally(() => { running = null; });
@@ -178,7 +179,7 @@ async function sendBackupOnce(kind, by, now) {
       await sendMail({
         to: emails,
         subject: `Резервная копия базы JET Mobility — ${when} (скачайте в портале)`,
-        text: `Копия базы на ${when} — ${mb(snap.gz.length)} в сжатом виде, это больше предела для письма.\nСкачайте её в портале: «Настройки» → «Резервная копия» → «Скачать базу».\n${link}`
+        text: `Копия базы на ${when} — ${mb(snap.gz.length)} в сжатом виде, это больше предела для письма.\nСкачайте её в портале: «Настройки» → «Резервная копия» → «Только база».\n${link}`
       });
       q.add.run(new Date(now).toISOString(), kind, by, week, snap.bytes, snap.gz.length, emails.join(', '), 'too_big', null);
       await tellTelegram(chats, `💾 <b>Резервная копия базы</b> (${mb(snap.gz.length)}) больше предела для письма — письмо ушло без вложения. Скачайте копию в портале: «Настройки» → «Резервная копия».\n\n👉 ${link}`);

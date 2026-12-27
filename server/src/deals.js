@@ -822,6 +822,19 @@ export function dealsOfVehicle(vehicleId, { contacts = false, money = false, now
   return { vehicleId: v.id, plate: v.plate, now: iso(now), cards, plan, wsOnly, deleted: deletesOfPlate(plateKey(v.plate)), stats };
 }
 
+/** Все карточки аренд и броней с клиентами и деньгами, новые первыми — для копии в Excel (dataSheet.js) */
+export function allDeals(now = Date.now()) {
+  const { cards, byVehicle } = build(now);
+  const money = new Map();
+  for (const [vid, list] of byVehicle) {
+    const v = getVehicle(vid);
+    // Аренда на двух машинах: деньги с каждой
+    for (const [id, items] of v ? moneyByCard(v, list, now) : []) money.set(id, [...(money.get(id) || []), ...items]);
+  }
+  return [...cards.values()].filter((c) => c.kind !== 'service').map((c) => briefWithMoney(c, { contacts: true }, money))
+    .sort((a, b) => b.span.from.localeCompare(a.span.from));
+}
+
 /**
  * Чем занята техника по дням — для календаря инвестора и «📊 Отчёта по машине» (investor.js): аренды, брони, ремонты,
  * как на ленте в её карточке (выданная бронь — внутри аренды; отменённые и невыданные не показываем).

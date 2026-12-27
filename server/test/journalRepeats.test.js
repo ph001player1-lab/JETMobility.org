@@ -107,3 +107,11 @@ test('разовая склейка старых пар: повтор, приш�
   assert.equal(rowOf('O2').status, 'ignored');
   assert.deepEqual(journal.glueOldRepeats('2026-12-01T00:00:00.000Z'), []);
 });
+
+test('наблюдатель прислал фото повторно — одно фото; другое фото того же размера — отдельно', () => {
+  journal.storeMessage({ id: 'MEDIA-TWICE', source: 'live', ts: new Date(clock).toISOString(), author: '66800000009', authorName: 'Test Writer', text: '', mediaCount: 1 });
+  const one = Buffer.from([0xff, 0xd8, 7, 1]);
+  const id = journal.saveMedia('MEDIA-TWICE', one, 'image/jpeg');
+  assert.equal(journal.saveMedia('MEDIA-TWICE', Buffer.from(one), 'image/jpeg'), id);
+  assert.notEqual(journal.saveMedia('MEDIA-TWICE', Buffer.from([0xff, 0xd8, 7, 2]), 'image/jpeg'), id);
+});

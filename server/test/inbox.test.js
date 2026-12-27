@@ -68,8 +68,8 @@ const left = () => inDb((d) => d.prepare('SELECT * FROM inbox').all());
 const said = (key) => inDb((d) => d.prepare("SELECT text FROM bot_messages WHERE chat_key = ? AND who = 'client'").all(key)).map((x) => x.text);
 const got = (to) => toClient.filter((x) => String(x.to).startsWith(String(to)));
 let n = 100;
-const waSay = (phone, text) => fetch(`http://127.0.0.1:${INNER}/internal/wabot/message`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Internal-Secret': 'test' },
-  body: JSON.stringify({ kind: 'client', id: `w${n += 1}`, jid: `${phone}@s.whatsapp.net`, phone, name: 'Test Ann', text }) });
+const waSay = (phone, text, more = {}) => fetch(`http://127.0.0.1:${INNER}/internal/wabot/message`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Internal-Secret': 'test' },
+  body: JSON.stringify({ kind: 'client', id: `w${n += 1}`, jid: `${phone}@s.whatsapp.net`, phone, name: 'Test Ann', text, ...more }) });
 const tgSend = (update) => fetch(`http://127.0.0.1:${PORT}/webhooks/telegram`, { method: 'POST',
   headers: { 'Content-Type': 'application/json', 'X-Telegram-Bot-Api-Secret-Token': crypto.createHash('sha256').update(`webhook:${TOKEN}`).digest('hex').slice(0, 48) },
   body: JSON.stringify({ update_id: n += 1, ...update }) });
@@ -114,6 +114,27 @@ test('сервер упал: менеджер уже ответил или пр�
   assert.equal(got('15550000002').length, 0, 'менеджер ответил сам');
   assert.equal(got('15550000003').length, 0, 'через 4 часа клиенту бот не пишет');
   assert.deepEqual(questions().map((r) => ({ ...r })), [{ kind: 'question', comment: 'Do you have a big car?' }], 'вопрос — менеджеру');
+});
+
+test('сообщение пролежало в очереди WhatsApp-бота, пока сервер не работал: свежему бот отвечает, старому — нет, вопрос менеджеру', async () => {
+  const ago = (h) => new Date(Date.now() - h * 3600000).toISOString();
+  const fresh = await (await waSay('15550000005', 'Is the Ranger free?', { ts: ago(1) })).json();
+  assert.equal(fresh.read, true);
+  const old = await (await waSay('15550000006', 'Can you deliver a car to the hotel?', { ts: ago(5), id: 'late1' })).json();
+  assert.equal(old.read, false, 'непрочитанное остаётся непрочитанным на телефоне менеджера');
+  await waSay('15550000006', 'Can you deliver a car to the hotel?', { ts: ago(5), id: 'late1' });
+  assert.ok(await until(() => got('15550000005').length), log.slice(-600));
+  await pause(500);
+  assert.equal(got('15550000006').length, 0, 'через 5 часов бот молчит');
+  assert.deepEqual(said('wa:15550000006'), ['Can you deliver a car to the hotel?'], 'в переписке одно');
+  // Минута ожидания менеджера проходит (в тесте — через перезапуск)
+  await stop();
+  await start();
+  const q = () => inDb((d) => d.prepare("SELECT kind, comment FROM requests WHERE client_chat_id LIKE '15550000006%'").all());
+  assert.ok(await until(() => q().length), log.slice(-900));
+  assert.deepEqual(q().map((r) => ({ ...r })), [{ kind: 'question', comment: 'Can you deliver a car to the hotel?' }]);
+  await pause(3000);
+  assert.equal(got('15550000006').length, 0);
 });
 
 test('сотрудник или агент пишет боту в Telegram: отвечаем и на первое, и на второе сообщение', async () => {

@@ -9,8 +9,12 @@
 #  - проверка кода на GitHub красная;
 #  - новая версия, запущенная отдельно на копии базы, не прошла самопроверку
 #    (server/src/selfcheck.js). Старая версия при этом продолжает работать.
+# Перед заменой версии база копируется на этом же сервере (server/src/dbCopy.js, последние 5 копий).
+# Новая версия не ответила за 2 минуты — прежняя возвращается сама; базу назад не откатываем: за это
+# время в неё могли попасть новые записи (решение владельца 27.12).
 # Поставить всё равно:   bash /opt/kokon/app/deploy/update.sh --force
 # Вернуть предыдущую:    bash /opt/kokon/app/deploy/update.sh --back
+# Вернуть базу из копии: bash /opt/kokon/app/deploy/restore.sh
 # ============================================================================
 
 set -euo pipefail
@@ -47,10 +51,44 @@ wait_health() {
   return 1
 }
 
+# Образы работающей версии помечены в этой выкатке (kokon-bot:previous и другие наши)
+image_saved=""
+images=(kokon-bot kokon-observer kokon-wabot)
+
+# Пометить образы работающей версии / вернуть их на место
+save_images() {
+  local name
+  for name in "${images[@]}"; do
+    if docker image tag "$name:latest" "$name:previous" 2>/dev/null && [[ "$name" == kokon-bot ]]; then image_saved=1; fi
+  done
+}
+return_images() {
+  local name
+  [[ -n "$image_saved" ]] || return 0
+  for name in "${images[@]}"; do docker image tag "$name:previous" "$name:latest" 2>/dev/null || true; done
+}
+reload_caddy() {
+  # Caddyfile мог измениться — перечитываем без остановки
+  "${compose[@]}" exec -T caddy caddy reload --config /etc/caddy/kokon/Caddyfile --adapter caddyfile \
+    || echo "Внимание: Caddy не перечитал настройки, смотрите: docker compose logs caddy"
+}
+
+# Новая версия не запустилась: возвращаем прежнюю ($1). 0 — портал снова работает
+go_back() {
+  local old="$1"
+  echo
+  echo "Возвращаю прежнюю версию $(git rev-parse --short "$old")…"
+  git reset --quiet --keep "$old" || { echo "Код не вернулся к прежней версии (есть правки на сервере)"; return 1; }
+  return_images
+  APP_VERSION="$(git rev-parse --short HEAD)"
+  APP_VERSION_DATE="$(git log -1 --format=%cI)"
+  "${compose[@]}" up -d --remove-orphans || return 1
+  reload_caddy
+  wait_health "$APP_VERSION"
+}
+
 # Весь код внутри main: bash сначала дочитывает файл целиком, поэтому
 # git pull может безопасно обновить и этот же скрипт.
-# Образ работающей версии помечен в этой выкатке (kokon-bot:previous)
-image_saved=""
 
 # Не ставим: код на место, образ на место — работающая версия не тронута
 refuse() {
@@ -58,7 +96,7 @@ refuse() {
   if [[ -n "$old" && "$(git rev-parse HEAD)" != "$old" ]]; then
     git reset --quiet --keep "$old" || echo "Внимание: код не вернулся к прежней версии (есть правки на сервере)"
   fi
-  if [[ -n "$image_saved" ]]; then docker image tag kokon-bot:previous kokon-bot:latest 2>/dev/null || true; fi
+  return_images
   echo
   echo "⛔ Не поставлено: $why."
   echo "   Портал работает на прежней версии, данные не тронуты. Пришлите этот текст Claude."
@@ -79,7 +117,9 @@ check_github() {
 }
 
 main() {
-  local app_dir="/opt/kokon/app"
+  # KOKON_HOME — только для проверки самого скрипта (server/test/deployScripts.test.js)
+  local home="${KOKON_HOME:-/opt/kokon}"
+  local app_dir="$home/app"
   compose=(docker compose -f "$app_dir/deploy/docker-compose.yml")
 
   local force="" back="" arg
@@ -93,7 +133,7 @@ main() {
 
   cd "$app_dir"
   # Предыдущая рабочая версия — её возвращает --back
-  local last_file="/opt/kokon/.last-version"
+  local last_file="$home/.last-version"
   if [[ -n "$back" ]]; then
     local prev
     prev="$(cat "$last_file" 2>/dev/null || true)"
@@ -141,7 +181,7 @@ main() {
   fi
 
   # Общий секрет для связи бота с наблюдателем WhatsApp — создаётся один раз
-  local env_file="/opt/kokon/.env"
+  local env_file="$home/.env"
   if ! grep -q '^INTERNAL_SECRET=' "$env_file" 2>/dev/null; then
     touch "$env_file"
     chmod 600 "$env_file"
@@ -172,7 +212,7 @@ main() {
   export APP_VERSION APP_VERSION_DATE
 
   # Собираем новую версию, старая пока работает. Её образ помечаем, чтобы вернуть
-  if docker image tag kokon-bot:latest kokon-bot:previous 2>/dev/null; then image_saved=1; fi
+  save_images
   "${compose[@]}" build
   if [[ -z "$force" ]]; then
     echo
@@ -188,20 +228,35 @@ main() {
     echo
   fi
 
+  # Копия базы до замены версии: новая версия может поменять устройство базы
+  local copy
+  if copy="$("${compose[@]}" run --rm --no-deps -T bot node --no-warnings src/dbCopy.js save </dev/null | tr -d '\r' | tail -1)" && [[ -n "$copy" ]]; then
+    echo "Копия базы перед выкаткой: $copy"
+  else
+    copy=""
+    echo "Внимание: копия базы перед выкаткой не сделана — продолжаю"
+  fi
+
   "${compose[@]}" up -d --remove-orphans
-  # Caddyfile мог измениться — перечитываем без остановки
-  "${compose[@]}" exec -T caddy caddy reload --config /etc/caddy/kokon/Caddyfile --adapter caddyfile \
-    || echo "Внимание: Caddy не перечитал настройки, смотрите: docker compose logs caddy"
+  reload_caddy
   "${compose[@]}" ps
 
   echo
   if ! wait_health "$APP_VERSION"; then
     echo "❌ Портал не отвечает новой версией $APP_VERSION. Последние строки журнала:"
     "${compose[@]}" logs --tail 25 bot || true
-    if [[ -n "$old_sha" ]]; then
+    local failed="$APP_VERSION"
+    if [[ -n "$old_sha" && -n "$image_saved" && "$(git rev-parse HEAD)" != "$old_sha" ]]; then
+      if go_back "$old_sha"; then
+        echo
+        echo "⛔ Версия $failed не запустилась — вернул прежнюю $APP_VERSION, портал работает."
+        echo "   Данные на месте.${copy:+ Копия базы до выкатки: $copy.} Пришлите весь этот текст Claude."
+        exit 1
+      fi
       git rev-parse --short "$old_sha" > "$last_file" || true
       echo
-      echo "Вернуть предыдущую версию:  bash $app_dir/deploy/update.sh --back"
+      echo "❌ Прежняя версия тоже не отвечает. Пришлите весь этот текст Claude."
+      if [[ -n "$copy" ]]; then echo "   Вернуть базу, какой она была до выкатки: bash $app_dir/deploy/restore.sh $copy"; fi
     fi
     exit 1
   fi

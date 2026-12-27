@@ -141,6 +141,7 @@ import { discountsReport, discountsDecide, discountsReview, discountsSettingsRou
 import { prepayProblems, prepayReviewRoute } from './prepayReviews.js';
 import { payoutProblems, payoutRequestRoute, payoutCancelRoute, payoutCloseRoute, payoutListRoute, agentMoneyRoute, payDealRoute, agentMoneySummary } from './agentPayouts.js';
 import { backupRoute, backupDownload, backupSendNow } from './backup.js';
+import { backupAll, backupNight, backupNightSave } from './backupNight.js';
 import { runReadOnly } from './readOnlyView.js';
 import { kbRoute, kbSaveRoute, kbDeleteRoute, kbMoveRoute, kbDeliveryRoute } from './kb.js';
 import { rulesRoute, rulesCheckoutRoute, rulesDiscountsRoute, rulesPrepayRoute } from './companyRules.js';
@@ -2124,6 +2125,9 @@ const ROUTES = {
   'GET /api/staff/backup': signedIn(backupRoute),
   'GET /api/staff/backup/download': signedIn(backupDownload),
   'POST /api/staff/backup/send': signedIn(backupSendNow),
+  'GET /api/staff/backup/all': signedIn(backupAll),
+  'GET /api/staff/backup/night': signedIn(backupNight),
+  'POST /api/staff/backup/night': signedIn(backupNightSave),
   // «Боты»: сводка, диалоги, чат с клиентом из портала, стиль общения
   'GET /api/staff/bots': signedIn(botsOverview),
   'GET /api/staff/bots/chats': signedIn(botsChats),

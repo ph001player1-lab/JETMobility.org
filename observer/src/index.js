@@ -32,6 +32,7 @@ import makeWASocket, {
 import QRCode from 'qrcode';
 import { pickVersion, shouldResetRoute, parseGoodVersion, sameVersion, versionText } from './reconnect.js';
 import { openSecret, secretStore, unpad } from './msgSecret.js';
+import { createSpool, postTo } from './spool.js';
 
 const DATA_DIR = process.env.DATA_DIR || '/data';
 const AUTH_DIR = path.join(DATA_DIR, 'auth');
@@ -195,54 +196,53 @@ function countReceived(ms) {
 
 /* ------------------------------------------------------ Связь с ботом */
 
-// Сообщения передаём строго по очереди: сначала текст, потом его фото
+// Сообщения ждут сервер на диске (spool.js) и уходят строго по очереди: сначала текст, потом его фото
+const post = postTo(BOT_URL, SECRET, 60000);
+const spool = createSpool({
+  dir: path.join(DATA_DIR, 'queue'), send: post, log,
+  done: (item) => { if (item.pathname === '/internal/wa/message' && item.meta?.count) state.forwarded++; }
+});
+
+// Очередь в памяти — только чтобы фото, которое ещё скачивается, легло на диск сразу за своим сообщением
 let queue = Promise.resolve();
-
-async function botRequest(pathname, body, contentType = 'application/json') {
-  for (let attempt = 1; ; attempt++) {
-    try {
-      const response = await fetch(`${BOT_URL}${pathname}`, {
-        method: 'POST',
-        headers: { 'Content-Type': contentType, 'X-Internal-Secret': SECRET },
-        body: contentType === 'application/json' ? JSON.stringify(body) : body,
-        signal: AbortSignal.timeout(60000)
-      });
-      if (response.ok) return true;
-      // 4xx — повторять бесполезно (например, неверный секрет)
-      if (response.status < 500) {
-        log(`bot ${pathname}: HTTP ${response.status}`);
-        return false;
-      }
-      throw new Error(`HTTP ${response.status}`);
-    } catch (err) {
-      // Бот перезапускается при обновлении — ждём до ~3 минут
-      if (attempt >= 12) {
-        log(`bot ${pathname} failed: ${err.message}`);
-        return false;
-      }
-      await new Promise((r) => setTimeout(r, Math.min(30000, 2000 * attempt)));
-    }
-  }
-}
-
 const enqueue = (task) => {
   queue = queue.then(task).catch((err) => log('queue task failed:', err.message));
   return queue;
 };
 
-function reportStatus() {
-  enqueue(() => botRequest('/internal/wa/status', {
-    connected: state.status === 'connected',
-    status: state.status,
-    me: state.me,
-    groupId: config.groupId,
-    groupSubject: config.groupSubject,
-    financeGroupId: config.financeGroupId || null,
-    financeGroupSubject: config.financeGroupSubject || null,
-    unreadable: state.unreadable,
-    today: state.today
-  }));
+/** То, что устаревает само (связь, номера участников): не вышло — следующее всё равно свежее */
+async function botRequest(pathname, body) {
+  for (let attempt = 1; ; attempt++) {
+    const r = await post(pathname, typeof body === 'function' ? body() : body, 'application/json');
+    if (r.ok) return true;
+    if (r.drop || attempt >= 12) { log(`bot ${pathname} failed: ${r.error}`); return false; }
+    await new Promise((done) => setTimeout(done, Math.min(30000, 2000 * attempt)));
+  }
 }
+
+// О связи сообщаем мимо очереди: серверу после запуска она нужна сразу, а не после всех сообщений
+let statusBusy = false;
+let statusAgain = false;
+async function reportStatus() {
+  if (statusBusy) { statusAgain = true; return; }
+  statusBusy = true;
+  do {
+    statusAgain = false;
+    await botRequest('/internal/wa/status', statusNow);
+  } while (statusAgain);
+  statusBusy = false;
+}
+const statusNow = () => ({
+  connected: state.status === 'connected',
+  status: state.status,
+  me: state.me,
+  groupId: config.groupId,
+  groupSubject: config.groupSubject,
+  financeGroupId: config.financeGroupId || null,
+  financeGroupSubject: config.financeGroupSubject || null,
+  unreadable: state.unreadable,
+  today: state.today
+});
 
 /* ------------------------------------------------------- Сообщения */
 
@@ -319,7 +319,7 @@ async function handleFinance(msg) {
   if (!type || SKIP_TYPES.has(type)) return;
   if (type === 'protocolMessage') {
     const pm = content.protocolMessage;
-    if (pm?.type === 0 && pm.key?.id) enqueue(() => botRequest('/internal/fin/message', { op: 'revoke', id: pm.key.id }));
+    if (pm?.type === 0 && pm.key?.id) enqueue(() => spool.add('/internal/fin/message', { op: 'revoke', id: pm.key.id }));
     return;
   }
   // Правка «нового вида» — не новое сообщение (сверке нужен исходный отчёт; пустым его не шлём)
@@ -336,13 +336,13 @@ async function handleFinance(msg) {
   };
   log(`finance group: ${message.kind} from +${message.author}`);
   enqueue(async () => {
-    const ok = await botRequest('/internal/fin/message', message);
-    if (!ok || !file) return;
+    spool.add('/internal/fin/message', message);
+    if (!file) return;
     const size = Number(file.fileLength?.toNumber?.() ?? file.fileLength ?? 0);
     if (size > MAX_MEDIA_BYTES) return;
     try {
       const buffer = await downloadMediaMessage(msg, 'buffer', {}, { logger: quiet, reuploadRequest: sock.updateMediaMessage });
-      await botRequest(`/internal/fin/media?id=${encodeURIComponent(message.id)}&mime=${encodeURIComponent(mime)}`, buffer, 'application/octet-stream');
+      spool.add(`/internal/fin/media?id=${encodeURIComponent(message.id)}&mime=${encodeURIComponent(mime)}`, buffer, { type: 'application/octet-stream' });
     } catch (err) {
       log('finance media download failed:', err.message);
     }
@@ -382,13 +382,13 @@ async function handleMessage(msg) {
   // Удаление и правка сообщения
   if (type === 'protocolMessage') {
     const pm = content.protocolMessage;
-    if (pm?.type === 0 && pm.key?.id) enqueue(() => botRequest('/internal/wa/message', { op: 'revoke', id: pm.key.id }));
+    if (pm?.type === 0 && pm.key?.id) enqueue(() => spool.add('/internal/wa/message', { op: 'revoke', id: pm.key.id }));
     if (pm?.type === 14 && pm.key?.id) {
       const edited = normalizeMessageContent(pm.editedMessage);
       const editedType = edited ? getContentType(edited) : null;
       const text = await mentionsToPhones(textOf(edited), editedType ? edited[editedType]?.contextInfo?.mentionedJid : null);
       log(`group: edit of ${pm.key.id} read`);
-      enqueue(() => botRequest('/internal/wa/message', { op: 'edit', id: pm.key.id, text }));
+      enqueue(() => spool.add('/internal/wa/message', { op: 'edit', id: pm.key.id, text }));
     }
     return;
   }
@@ -402,10 +402,10 @@ async function handleMessage(msg) {
     const text = await readSecretEdit(msg, sem).catch(() => null);
     if (text) {
       log(`group: edit of ${target} read`);
-      enqueue(() => botRequest('/internal/wa/message', { op: 'edit', id: target, text }));
+      enqueue(() => spool.add('/internal/wa/message', { op: 'edit', id: target, text }));
     } else {
       log(`group: edit of ${target} could not be read${secrets.get(target) ? '' : ' (no secret of the original)'} — sent for review`);
-      enqueue(() => botRequest('/internal/wa/message', { op: 'edit_unread', id: target }));
+      enqueue(() => spool.add('/internal/wa/message', { op: 'edit_unread', id: target }));
     }
     return;
   }
@@ -429,15 +429,14 @@ async function handleMessage(msg) {
   state.lastMessageAt = message.ts;
   countReceived(Date.parse(message.ts));
   enqueue(async () => {
-    const ok = await botRequest('/internal/wa/message', message);
-    if (ok) state.forwarded++;
-    if (!ok || !media) return;
+    spool.add('/internal/wa/message', message, { meta: { count: true } });
+    if (!media) return;
     const size = Number(inner.fileLength?.toNumber?.() ?? inner.fileLength ?? 0);
     if (size > MAX_MEDIA_BYTES) return;
     try {
       const buffer = await downloadMediaMessage(msg, 'buffer', {}, { logger: quiet, reuploadRequest: sock.updateMediaMessage });
       const mime = inner.mimetype || (type === 'imageMessage' ? 'image/jpeg' : 'video/mp4');
-      await botRequest(`/internal/wa/media?id=${encodeURIComponent(message.id)}&mime=${encodeURIComponent(mime.split(';')[0])}`, buffer, 'application/octet-stream');
+      spool.add(`/internal/wa/media?id=${encodeURIComponent(message.id)}&mime=${encodeURIComponent(mime.split(';')[0])}`, buffer, { type: 'application/octet-stream' });
     } catch (err) {
       log('media download failed:', err.message);
     }
@@ -472,7 +471,7 @@ async function refreshGroups() {
     }
     // Боту — соответствие внутренних номеров и телефонов только участников рабочей группы:
     // так упоминания «@7302065160246» в старых сообщениях и выгрузках станут именами
-    if (watched.length) enqueue(() => botRequest('/internal/wa/lids', { pairs: watched }));
+    if (watched.length) botRequest('/internal/wa/lids', { pairs: watched });
     state.groups = Object.values(all).map((g) => ({ id: g.id, subject: g.subject, size: g.participants?.length || 0 }))
       .sort((a, b) => a.subject.localeCompare(b.subject));
     // Название группы могли сменить — обновим, но выбор оставим тем же
@@ -709,7 +708,7 @@ http.createServer(async (req, res) => {
   const url = new URL(req.url, 'http://observer');
   try {
     if (req.method === 'GET' && url.pathname === '/status') {
-      return send(res, 200, { ...state, groupId: config.groupId, groupSubject: config.groupSubject,
+      return send(res, 200, { ...state, waiting: spool.size(), groupId: config.groupId, groupSubject: config.groupSubject,
         financeGroupId: config.financeGroupId || null, financeGroupSubject: config.financeGroupSubject || null });
     }
     if (req.method === 'GET' && url.pathname === '/logs') {
@@ -766,11 +765,13 @@ http.createServer(async (req, res) => {
 
 if (!SECRET) log('WARNING: INTERNAL_SECRET is not set — the bot will not accept messages');
 setInterval(reportStatus, HEARTBEAT_MS).unref();
+spool.start();
 start().catch((err) => {
   log('start failed:', err.message);
   process.exit(1);
 });
-process.on('SIGTERM', () => process.exit(0));
+// Остановка: фото, которые прямо сейчас скачиваются, успевают лечь на диск (Docker ждёт 10 секунд)
+process.on('SIGTERM', () => { Promise.race([queue, new Promise((r) => setTimeout(r, 7000))]).then(() => process.exit(0)); });
 // Ошибка в фоне без catch — в журнал, работаем дальше; неожиданное исключение — выходим, Docker перезапустит
 process.on('unhandledRejection', (err) => log('unhandled rejection:', err?.stack || err));
 process.on('uncaughtException', (err) => { log('uncaught exception — restarting:', err?.stack || err); process.exit(1); });

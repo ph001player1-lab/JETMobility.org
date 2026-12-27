@@ -10,6 +10,8 @@
  *  - ответ клиенту не ушёл из-за сбоя — ещё одна попытка через минуту;
  *  - на сообщение уже ответили (бот успел или написал менеджер) — второй раз не отвечаем;
  *  - старше 3 часов или не вышло дважды — бот молчит, а разговор попадает к людям: «клиент ждёт ответа».
+ *    Так же с сообщением, которое пролежало в очереди WhatsApp-бота, пока сервер не работал (spool.js): возраст
+ *    считаем от того, когда клиент написал. Минуту ждём — вдруг менеджер уже ответил с телефона.
  * Бот отвечает только тем, кто написал сам: первым отсюда никому ничего не уходит.
  *
  * kind: wa — клиент в WhatsApp, wa_group — ответ в рабочей или финансовой группе WhatsApp, tg — Telegram.
@@ -21,6 +23,10 @@ import { nowIso } from './util.js';
 const MAX_AGE_MS = 3 * 3600000;
 const MAX_TRIES = 2;
 let RETRY_MS = 60 * 1000;
+/** Когда человек написал: сообщение могло ждать сервер в очереди WhatsApp-бота */
+const saidAt = (row, body) => Math.min(Date.parse(row.at), Date.parse(body?.ts || '') || Infinity);
+/** Написано так давно, что ответ бота уже ни к чему */
+export const tooLate = (ts, now = Date.now()) => now - (Date.parse(ts || '') || now) > MAX_AGE_MS;
 /** Для проверок: другая пауза перед повтором */
 export function _inboxTiming(retry) { RETRY_MS = retry; }
 
@@ -86,6 +92,11 @@ function failed(id, err) {
   return undefined;
 }
 
+/** Опоздавшее сообщение: бот не отвечает; через минуту — людям, если за это время никто не ответил */
+export function lateIncoming(id) {
+  setTimeout(() => { quiet('late', () => { const row = q().one.get(id); if (row) step(row, Date.now())?.(); }); }, RETRY_MS).unref?.();
+}
+
 /** Ответить на сообщения ids: fn выполнена — строк больше нет; не вышло — повтор через минуту */
 export async function workOn(ids, fn) {
   const list = (Array.isArray(ids) ? ids : [ids]).filter(Boolean);
@@ -116,7 +127,7 @@ function step(row, now, out = {}) {
     out.answered = (out.answered || 0) + 1;
     return null;
   }
-  if (now - Date.parse(row.at) > MAX_AGE_MS || row.tries >= MAX_TRIES) {
+  if (now - saidAt(row, body) > MAX_AGE_MS || row.tries >= MAX_TRIES) {
     doneIncoming(row.id);
     if (row.chat_key) Promise.resolve().then(() => people(row, body)).catch((err) => console.error('Inbox (people) failed:', err.message));
     out.people = (out.people || 0) + 1;

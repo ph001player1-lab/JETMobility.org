@@ -33,6 +33,7 @@ import makeWASocket, {
 } from 'baileys';
 import QRCode from 'qrcode';
 import { pickVersion, shouldResetRoute, parseGoodVersion, sameVersion, versionText } from './reconnect.js';
+import { createSpool, postTo } from './spool.js';
 import { deliveredIds } from './acks.js';
 
 const DATA_DIR = process.env.DATA_DIR || '/data';
@@ -46,8 +47,9 @@ const BOT_URL = (process.env.BOT_INTERNAL_URL || 'http://bot:3001').replace(/\/+
 const SECRET = process.env.INTERNAL_SECRET || '';
 const PORT = Number(process.env.PORT) || 3200;
 const HEARTBEAT_MS = 2 * 60 * 1000;
-// Сообщения старше этого (бот был выключен) не трогаем — их видят менеджеры на телефоне
-const MAX_AGE_MS = 3 * 3600 * 1000;
+// Сообщения старше этого (весь сервер был выключен) не берём. На то, что старше 3 часов, бот уже не ответит —
+// сервер отдаст разговор менеджерам (server/src/inbox.js)
+const MAX_AGE_MS = 2 * 86400 * 1000;
 // «+» в группе, который пришёл, пока бот перезапускался, ещё имеет смысл в течение 30 минут
 const GROUP_MAX_AGE_MS = 30 * 60 * 1000;
 const RATE_PER_MINUTE = 25;
@@ -138,63 +140,58 @@ function countToday(field) {
 
 /* ------------------------------------------------------ Связь с ботом */
 
-let queue = Promise.resolve();
+// Сообщения клиентов и ответы в группе ждут сервер на диске (spool.js) и уходят строго по очереди —
+// так сервер получает сообщения клиента в том же порядке
+const post = postTo(BOT_URL, SECRET, 20000);
+const spool = createSpool({
+  dir: path.join(DATA_DIR, 'queue'), send: post, log,
+  // Синие галочки — только если бот сам отвечает этому клиенту; иначе непрочитанное
+  // остаётся непрочитанным на телефоне менеджера
+  done: async (item, answer) => { if (answer?.read && item.meta?.key) await sock?.readMessages([item.meta.key]); }
+});
 
-/** Запрос к боту-серверу; ответ — JSON или null */
+/** То, что устаревает само (связь, «две галочки»): не вышло — следующее всё равно свежее */
 async function botRequest(pathname, body) {
   for (let attempt = 1; ; attempt++) {
-    try {
-      const response = await fetch(`${BOT_URL}${pathname}`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'X-Internal-Secret': SECRET },
-        body: JSON.stringify(body),
-        signal: AbortSignal.timeout(20000)
-      });
-      if (response.ok) return await response.json().catch(() => ({}));
-      if (response.status < 500) {
-        log(`bot ${pathname}: HTTP ${response.status}`);
-        return null;
-      }
-      throw new Error(`HTTP ${response.status}`);
-    } catch (err) {
-      // Бот перезапускается при обновлении — ждём до ~3 минут
-      if (attempt >= 12) {
-        log(`bot ${pathname} failed: ${err.message}`);
-        return null;
-      }
-      await new Promise((r) => setTimeout(r, Math.min(30000, 2000 * attempt)));
-    }
+    const r = await post(pathname, typeof body === 'function' ? body() : body, 'application/json');
+    if (r.ok) return r.answer;
+    if (r.drop || attempt >= 12) { log(`bot ${pathname} failed: ${r.error}`); return null; }
+    await new Promise((done) => setTimeout(done, Math.min(30000, 2000 * attempt)));
   }
 }
 
-// Входящие передаём строго по очереди — так бот получает сообщения клиента в том же порядке
-const enqueue = (task) => {
-  queue = queue.then(task).catch((err) => log('queue task failed:', err.message));
-  return queue;
-};
-
-function reportStatus() {
-  enqueue(() => botRequest('/internal/wabot/status', {
-    connected: state.status === 'connected',
-    status: state.status,
-    me: state.me,
-    groupId: config.groupId,
-    groupSubject: config.groupSubject,
-    watch: config.watch || [],
-    members: state.members,
-    lastInboundAt: state.lastInboundAt,
-    today: state.today,
-    undecrypted: state.undecrypted,
-    limitedAt: state.limitedAt || null,
-    error: state.error,
-    lastCode: state.lastCode,
-    attempts: state.attempts,
-    version: state.version,
-    goodVersion: state.goodVersion,
-    fallback: state.fallback,
-    routeReset: state.routeReset
-  }));
+// О связи сообщаем мимо очереди: серверу после запуска она нужна сразу, а не после всех сообщений
+let statusBusy = false;
+let statusAgain = false;
+async function reportStatus() {
+  if (statusBusy) { statusAgain = true; return; }
+  statusBusy = true;
+  do {
+    statusAgain = false;
+    await botRequest('/internal/wabot/status', statusNow);
+  } while (statusAgain);
+  statusBusy = false;
 }
+const statusNow = () => ({
+  connected: state.status === 'connected',
+  status: state.status,
+  me: state.me,
+  groupId: config.groupId,
+  groupSubject: config.groupSubject,
+  watch: config.watch || [],
+  members: state.members,
+  lastInboundAt: state.lastInboundAt,
+  today: state.today,
+  undecrypted: state.undecrypted,
+  limitedAt: state.limitedAt || null,
+  error: state.error,
+  lastCode: state.lastCode,
+  attempts: state.attempts,
+  version: state.version,
+  goodVersion: state.goodVersion,
+  fallback: state.fallback,
+  routeReset: state.routeReset
+});
 
 /* ------------------------------------------------------- Номера */
 
@@ -355,10 +352,10 @@ async function handleMessage(msg, type) {
     const takeLike = !watched && TAKE_LIKE.test(text) && text.length <= 40;
     log(`${watched ? 'other group' : 'work group'}: message from +${author || '?'} (${msg.pushName || '-'}), ${quotedId ? 'reply' : 'not a reply'}, ${kind}${takeLike ? `, «${text.trim().slice(0, 20)}»` : ''}${quotedId || takeLike ? ' → bot' : ''}`);
     if (!quotedId && !takeLike) return;
-    enqueue(() => botRequest('/internal/wabot/message', {
+    spool.add('/internal/wabot/message', {
       kind: 'group', groupId: jid, id: msg.key.id, ts: new Date(ts).toISOString(), author, authorJid: msg.key.participant || null,
       authorName: msg.pushName || null, text: textOf(content).slice(0, 500), quotedId
-    }));
+    });
     return;
   }
   if (!isPersonal(jid)) return;
@@ -370,7 +367,7 @@ async function handleMessage(msg, type) {
     // Фото с телефона компании — сервер заберёт его для переписки в портале (/media)
     if (MEDIA_NAMES[kind] === 'photo') keepMessage(msg);
     // Текст — для журнала переписки в портале (вкладка «Боты»)
-    enqueue(() => botRequest('/internal/wabot/message', { kind: 'manual', id: msg.key.id, jid, phone, text: textOf(content).slice(0, 4000), media: MEDIA_NAMES[kind] || null }));
+    spool.add('/internal/wabot/message', { kind: 'manual', id: msg.key.id, ts: new Date(ts).toISOString(), jid, phone, text: textOf(content).slice(0, 4000), media: MEDIA_NAMES[kind] || null });
     return;
   }
   // «append» без fromMe — сообщение клиента, пришедшее, пока бот был не на связи
@@ -397,14 +394,7 @@ async function handleMessage(msg, type) {
     ad: adOf(inner.contextInfo)
   };
   if (message.ad) log(`${where(jid)}: message from an ad (${message.ad.app || message.ad.source || 'ad'}${message.ad.adId ? `, ad ${message.ad.adId}` : ''})`);
-  enqueue(async () => {
-    const answer = await botRequest('/internal/wabot/message', message);
-    // Синие галочки — только если бот сам отвечает этому клиенту; иначе непрочитанное
-    // остаётся непрочитанным на телефоне менеджера
-    if (answer?.read) {
-      try { await sock.readMessages([msg.key]); } catch { /* не страшно */ }
-    }
-  });
+  spool.add('/internal/wabot/message', message, { meta: { key: msg.key } });
 }
 
 /* -------------------------------------------------------- Отправка */
@@ -874,7 +864,7 @@ http.createServer(async (req, res) => {
   const url = new URL(req.url, 'http://wabot');
   try {
     if (req.method === 'GET' && url.pathname === '/status') {
-      return send(res, 200, { ...state, groupId: config.groupId, groupSubject: config.groupSubject });
+      return send(res, 200, { ...state, waiting: spool.size(), groupId: config.groupId, groupSubject: config.groupSubject });
     }
     if (req.method === 'GET' && url.pathname === '/logs') {
       res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8' });
@@ -1005,6 +995,7 @@ http.createServer(async (req, res) => {
 
 if (!SECRET) log('WARNING: INTERNAL_SECRET is not set — the bot will not accept messages');
 setInterval(reportStatus, HEARTBEAT_MS).unref();
+spool.start();
 // Раз в полчаса — свежий список групп и участников
 setInterval(() => scheduleGroups(0), 30 * 60000).unref();
 start().catch((err) => {

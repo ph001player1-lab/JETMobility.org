@@ -29,7 +29,7 @@ import { can, roleOf } from './roles.js';
 import * as db from './db.js';
 import { handleClientText, handleClientChoice, isRestartText, isCommandText, answerInThread, tWork, hoursNote, withHours, modelOfCaption, pickByReply, staffTestCommand, pendingReply, leadInThread } from './client.js';
 import { collectBurst, flushBurst } from './burst.js';
-import { keepIncoming, doneIncoming, workOn } from './inbox.js';
+import { keepIncoming, doneIncoming, workOn, tooLate, lateIncoming } from './inbox.js';
 import { noReplyNeeded } from './thanksText.js';
 import { aiReady, aiLeads } from './botAi.js';
 import { linkUnknown } from './botHandoff.js';
@@ -1192,6 +1192,8 @@ export async function handleWabotInternal(req, res, url) {
     const body = await readJson(req);
     if (['client', 'group', 'manual'].includes(body.kind)) count(`wa.in.${body.kind}`);
     if (body.kind === 'manual') {
+      // Очередь WhatsApp-бота повторяет, если не дождалась ответа: второй раз не записываем
+      if (body.id && !db.markEventProcessed(`wabot-own:${body.id}`)) return sendJson(res, 200, { ok: true });
       // Кто-то написал клиенту с телефона бота — только отмечаем: бот не замолкает никогда
       console.log(`WhatsApp bot: a message to ${digits(body.phone) ? `+${digits(body.phone)}` : body.jid} was typed on the bot phone`);
       // В журнал переписки — от «📱 WhatsApp» (написали с телефона компании или из WhatsApp Web)
@@ -1232,8 +1234,13 @@ export async function handleWabotInternal(req, res, url) {
       // Ответ клиенту — следом; до него сообщение лежит в inbox: перезапуск сервера его не сотрёт
       const inId = c ? keepIncoming('wa', `wa:${body.id || `${key}:${Date.now()}`}`, c.key, body) : null;
       // Отвечаем сразу: что бот ответит клиенту, решено; сам ответ — следом
-      sendJson(res, 200, { ok: true, read: Boolean(c) });
-      if (c && inId !== 0) takeClient(c, body, inId);
+      const late = Boolean(inId) && tooLate(body.ts);
+      sendJson(res, 200, { ok: true, read: Boolean(c) && !late });
+      // Пролежало больше 3 часов, пока сервер не работал: бот уже не отвечает, разговор — менеджерам
+      if (late) {
+        console.log(`WhatsApp bot: message ${body.id} waited since ${String(body.ts).slice(0, 16)} — left to people`);
+        lateIncoming(inId);
+      } else if (c && inId !== 0) takeClient(c, body, inId);
       return undefined;
     }
     return sendJson(res, 400, { error: 'bad_kind' });
