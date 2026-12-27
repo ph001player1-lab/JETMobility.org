@@ -361,8 +361,10 @@ function orderMoney(items, rates, { booking = false, text = '' } = {}) {
   // (доставка, шлемы, детское кресло, бокс, топливо, переработка). «Rent + delivery» — в аренду.
   const rent = Math.max(byKey.rent?.thb || 0, byKey.rent_delivery?.thb || 0) + (byKey.extension?.thb || 0);
   // «Rent + deliver + box: 181 usdt» — доставка и бокс уже в этой сумме, отдельные строки её только расшифровывают
-  const label = /^[^:\d]*/.exec((byKey.rent_delivery?.thb || 0) >= (byKey.rent?.thb || 0) ? byKey.rent_delivery?.text || '' : byKey.rent?.text || '')?.[0] || '';
-  const inRent = (k) => (k === 'delivery' && Boolean(byKey.rent_delivery)) || (label.includes('+') && Boolean(IN_LABEL[k]?.test(label)));
+  // Но «Rent: 14 170 / Delivery: 800 / Rent + delivery: 304 usd» — это остаток: он меньше цены аренды, доставка в неё не входит (решение 27.12)
+  const joint = (byKey.rent_delivery?.thb || 0) >= (byKey.rent?.thb || 0) ? byKey.rent_delivery : null;
+  const label = /^[^:\d]*/.exec((joint || byKey.rent)?.text || '')?.[0] || '';
+  const inRent = (k) => (k === 'delivery' && Boolean(joint)) || (label.includes('+') && Boolean(IN_LABEL[k]?.test(label)));
   const extras = sum(['delivery', 'pickup_fee', 'helmet_fee', 'box', 'child_seat', 'overtime', 'fuel_fee'].filter((k) => !inRent(k)));
   // Получено: «received / booking received / extra»; если их нет — «Total: … (received …)», но не «(will pay in cash)»
   let inItems = IN_KEYS.map((k) => byKey[k]).filter(Boolean);

@@ -300,6 +300,22 @@ export function fleetNames(vehicles) {
   }
   return [...out.values()];
 }
+/** Все слова из названий парка: «Honda CR-V» → honda, cr, v, crv — чтобы отличить название от обычного текста */
+export function vehicleWords(vehicles) {
+  const out = new Set();
+  for (const { name, also } of fleetNames(vehicles)) {
+    for (const n of [name, ...also]) {
+      const parts = n.toLowerCase().normalize('NFKC').match(/\p{L}+|\p{N}+/gu) || [];
+      parts.forEach((p, i) => { out.add(p); for (let j = i + 1, w = p; j < Math.min(parts.length, i + 3); j += 1) { w += parts[j]; out.add(w); } });
+    }
+  }
+  return out;
+}
+/** Слово — часть названия машины: марка, модель, комплектация или число из названия («адвшка», «ADV350», «Yamahа») */
+export function isVehicleWord(word, words) {
+  return (String(word).toLowerCase().match(/\p{L}+|\p{N}+/gu) || []).every((w) => words.has(w) || BRAND_OF.has(w) || TRIMS.has(w)
+    || (/^\p{L}/u.test(w) && readings(w).some((r) => words.has(r) || BRAND_OF.has(r) || [...words].some((x) => likeWord(r, x)))));
+}
 /** Название из отчёта — про эту машину? true / false (другая модель парка) / null — не узнали или объём другой («ADV 150») */
 export function saysVehicle(said, v, vehicles) {
   const { models, number } = modelsNamed(said, fleetNames(vehicles));

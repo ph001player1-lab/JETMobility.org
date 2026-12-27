@@ -45,6 +45,17 @@ test('строка без двоеточия «Received 9,000 thb (cash)» — �
   assert.equal(money(['Rent: 9,000 thb', 'Received 9,000 thb (cash)']).moneyIn, 9000);
 });
 
+test('«Rent + delivery» — остаток меньше цены аренды: доставка в аренду не входит, она в выручке (решение 27.12)', () => {
+  // Выдача 02.12: аренда 14 170 ฿, доставка 800 ฿, предоплата была, остаток — «Rent + delivery: 304 usd»
+  const m = money(['1,090 thb per day', 'Rent: 14,170 thb', 'Deposit: 15,000 thb/ 500 usd', 'Delivery: 800 thb', 'Booking received: 13,750 rub transferred (5,000 thb)',
+    'Left amount: 9,970 thb + deposit', 'Received: 804 usd (in cash by @66800000001)', 'Rent + delivery: 304 usd', 'Deposit: 500 usd']);
+  assert.equal(m.revenue, 14970);
+  // Без отдельной цены аренды «Rent + delivery» — это и есть аренда с доставкой: второй раз доставку не прибавляем
+  assert.equal(money(['Delivery: 500 thb', 'Rent + delivery: 6,450 thb', 'Received: 6,450 thb cash']).revenue, 6450);
+  // Сумма с доставкой больше аренды — доставка уже внутри
+  assert.equal(money(['Rent: 5,950 thb', 'Delivery: 500 thb', 'Rent + delivery: 6,450 thb', 'Received: 6,450 thb cash']).revenue, 6450);
+});
+
 test('«Rent + deliver + box» — доставка и бокс уже внутри, второй раз не прибавляются', () => {
   const m = money(['Rent: 5,000 thb', 'Delivery: 500 thb', 'Box: 300 thb', 'Rent + delivery + box: 5,800 thb', 'Received: 5,800 thb cash']);
   assert.equal(m.revenue, 5800);

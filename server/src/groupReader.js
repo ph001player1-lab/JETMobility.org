@@ -6,6 +6,7 @@
  *  1. Сообщение записано (код — черновик, чтобы портал не ждал) → через 15 секунд тишины его читает ИИ Аналитика.
  *     Он видит отчёт вместе с тем, что портал знает о машине: аренды, брони, клиенты (последние 4 цифры телефона),
  *     Автопрокат, — и прошлые сообщения автора: поправку «Correction …» относит к тому отчёту, который исправляют.
+ *     Поправку номера («Correction / Honda CRV #7323») код вносит ещё до ИИ (analystPlates.js: correctPlate).
  *  2. Здравый смысл проверяет код (senseOf): есть ли такой госномер и та ли модель, есть ли такая дата в тексте
  *     и не прошла ли она, сходятся ли дни и сумма, тот ли клиент.
  *  3. Всё сошлось и ИИ уверен на 90% и больше — запись исправлена сама («Сделал сам», «Отменить»).
@@ -24,6 +25,7 @@ import { portalSnapshotNow, getPortalSnapshot } from './fleet.js';
 import { recordOf, numberInText, checkObserver, plateFixOf, recheckMessage } from './analystObserver.js';
 import { dateInText, isBack, onlyMissing } from './reportProof.js';
 import { saysVehicle } from './vehicleNames.js';
+import { quotedMessage } from './quotedReport.js';
 
 /** Тишина после сообщения: люди шлют отчёт частями и сразу правят */
 export const READ_WAIT_MS = 15000;
@@ -90,7 +92,8 @@ const nameOf = (v) => clip([v.brand, v.model].filter(Boolean).join(' '), 40);
 export function previousOf(row) {
   const ts = Date.parse(row.ts);
   const list = q().prev.all(row.author || '', row.ts, new Date(ts - DAY_MS).toISOString(), PREV);
-  const quoted = row.quoted_id ? q().msg.get(row.quoted_id) : null;
+  // Ответили на альбом — значит, на отчёт с этими фото (quotedReport.js)
+  const quoted = quotedMessage(row.quoted_id);
   if (quoted && !list.some((x) => x.id === quoted.id) && String(quoted.text || '').trim() && !String(quoted.text).includes('[portal ')) list.unshift(quoted);
   return list.slice(0, PREV + 1);
 }
@@ -133,10 +136,11 @@ export function contextOf(row, { now = Date.now(), snap = portalSnapshotNow() } 
     const ws = (c?.wsBook || []).map((x) => `${x.from}…${x.to || '?'}`);
     out.push(`#${v.plate} ${nameOf(v)}: ${items.slice(-6).join('; ') || 'no rents or bookings near these dates'}${ws.length ? `; Avtoprokat bookings: ${ws.slice(0, 4).join(', ')}` : ''}`);
   }
+  const quoted = quotedMessage(row.quoted_id)?.id;
   previousOf(row).forEach((p, i) => {
     const r = recordOf(p);
     const plate = r.to || r.main[0];
-    out.push(`P${i + 1} (earlier message of the author, ${String(new Date(Date.parse(p.ts) + BKK_MS).toISOString()).slice(5, 16).replace('T', ' ')}${p.id === row.quoted_id ? ', this message replies to it' : ''}; recorded as ${r.kind}${plate ? ` #${plate}` : ''}${r.dFrom ? ` ${r.dFrom}…${r.dTo || '?'}` : ''}): """${maskPhones(clip(p.text, 350))}"""`);
+    out.push(`P${i + 1} (earlier message of the author, ${String(new Date(Date.parse(p.ts) + BKK_MS).toISOString()).slice(5, 16).replace('T', ' ')}${p.id === quoted ? ', this message replies to it' : ''}; recorded as ${r.kind}${plate ? ` #${plate}` : ''}${r.dFrom ? ` ${r.dFrom}…${r.dTo || '?'}` : ''}): """${maskPhones(clip(p.text, 350))}"""`);
   });
   const asked = q().question.get(row.id)?.question;
   if (asked) out.push(`Our bot asked the author about this message: """${clip(asked, 200)}"""`);

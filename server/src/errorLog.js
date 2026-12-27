@@ -14,6 +14,7 @@
  *  - guess    на вопрос Аналитика ответили «нет»: догадка неверна, но сам он ничего не сделал;
  *  - status   человек поправил в портале статус машины или даты аренды и брони;
  *  - release  данные исправлены разовой правкой при выкатке, или новая версия разучилась читать отчёт;
+ *  - question вопрос людям не ушёл: вместо слов код, пустые или одинаковые варианты (askGuard.js);
  *  - sanity   ночная проверка здравого смысла (sanityCheck.js) — своя запись, здесь её не трогаем.
  *
  * Главная цифра — ошибок чтения на 100 рабочих отчётов за неделю (report): её и снижаем.
@@ -41,6 +42,7 @@ const q = () => Q || (Q = {
   no: db.raw.prepare("SELECT id, at, decided_at, rule, kind, data FROM analyst_hypotheses WHERE state = 'no'"),
   fixes: db.raw.prepare('SELECT ref, date_from, date_to, client_name, client_phone, by_name, at FROM status_fixes'),
   checks: db.raw.prepare("SELECT id, plate_key, status, choice, by_email, by_name, at FROM vehicle_checks WHERE choice = 'ws'"),
+  badText: db.raw.prepare("SELECT id, at, msg_id, plate, data FROM analyst_questions WHERE sent_id IS NULL AND instr(data, '\"badText\"') > 0"),
   oneOff: db.raw.prepare("SELECT key, value FROM settings WHERE key LIKE 'fix:%'"),
   row: db.raw.prepare('SELECT id, ts, text, kind, status, data, edited_by, edited_at FROM wa_messages WHERE id = ?'),
   all: db.raw.prepare('SELECT * FROM error_log'),
@@ -133,6 +135,14 @@ function analystErrors(put) {
   }
 }
 
+/** Вопросы, которые код не выпустил: вместо слов — код, пустые или одинаковые варианты (askGuard.js) */
+function questionErrors(put) {
+  for (const r of q().badText.all()) {
+    const d = parse(r.data, {});
+    put({ key: `question:${r.id}`, at: d.badAt || r.at, ts: d.badAt || r.at, area: 'question', type: 'unclear', source: 'check', messageId: r.msg_id, plate: r.plate, now: d.badText });
+  }
+}
+
 /** Человек поправил в портале статус машины, даты или клиента */
 function statusErrors(put) {
   for (const c of q().checks.all()) {
@@ -172,6 +182,7 @@ export function collectErrors() {
   db.transaction(() => {
     reportErrors(put);
     analystErrors(put);
+    questionErrors(put);
     statusErrors(put);
     releaseErrors(put);
     for (const r of known.values()) if (!seen.has(r.key) && r.area !== 'sanity' && r.type !== 'library') q().gone.run(now, r.id);
@@ -204,7 +215,7 @@ export function byWeek(weeks = 9) {
   const at = (ts) => { const w = weekOf(ts); if (!map.has(w)) map.set(w, { week: w, reports: 0, wrong: new Set(), author: new Set(), analyst: 0, guess: 0, status: 0, release: 0 }); return map.get(w); };
   for (const r of q().reports.all(...REPORT_KINDS)) at(r.ts).reports += 1;
   for (const e of q().all.all()) {
-    if (e.gone_at || e.area === 'sanity') continue;
+    if (e.gone_at || ['sanity', 'question'].includes(e.area)) continue;
     const w = at(e.ts);
     if (e.area === 'report') w.wrong.add(e.message_id); else if (e.area === 'author') w.author.add(e.message_id); else w[e.area] += 1;
   }
@@ -235,5 +246,5 @@ export function byType() {
 export const errorView = (e) => ({ id: e.id, at: e.at, ts: e.ts, area: e.area, type: e.type, source: e.source, messageId: e.message_id, plate: e.plate,
   was: e.was, now: e.now, cured: Boolean(e.cured), ...parse(e.data, {}) });
 /** Последние ошибки, сначала новые (без догадок и разовых правок — они в итогах по видам) */
-export const lastErrors = (n = 30) => q().all.all().filter((e) => !e.gone_at && ['report', 'author', 'analyst', 'status'].includes(e.area))
+export const lastErrors = (n = 30) => q().all.all().filter((e) => !e.gone_at && ['report', 'author', 'analyst', 'status', 'question'].includes(e.area))
   .sort((a, b) => b.ts.localeCompare(a.ts)).slice(0, n).map(errorView);

@@ -83,12 +83,12 @@ export async function groupOptions(h) {
 
 // Варианты про бронь (b_…, две брони, даты брони) — свои подписи: bookingLabel в analystBookings.js
 const BOOKING_ST = /^(b_|two$)/;
-const STATUS_EN = { rent: 'rented', free: 'free', reserve: 'booked', service: 'in repair', r_none: 'not rented now', none: 'there is no such booking' };
+const STATUS_EN = { rent: 'rented', free: 'free', reserve: 'booked', service: 'in repair', r_none: 'not rented now', none: 'there is no such booking', r_other: 'another date (please write it)' };
 /** «rented from 22.12 until 30.12», «in repair until 31.12», «free» */
 export function statusWords(o) {
   const st = STATUS_EN[o?.status] || String(o?.status || '?').replace(/_/g, ' ');
   // «Свободна с …» — день не важен, важен ответ «свободна»
-  if (['free', 'r_none', 'none'].includes(o?.status)) return st;
+  if (['free', 'r_none', 'none', 'r_other'].includes(o?.status)) return st;
   return `${st}${o?.from ? ` from ${dm(o.from)}` : ''}${o?.to ? ` until ${dm(o.to)}` : ''}`;
 }
 

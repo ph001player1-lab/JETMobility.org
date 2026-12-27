@@ -26,6 +26,7 @@ import { cancelReasonOf, closeBooking, answerStaff } from './analystBookingAnswe
 import { textKey } from './journal/journal.js';
 import { todayIso } from './dates.js';
 import { noteEvent, dropEvent } from './newEvents.js';
+import { quotedMessage } from './quotedReport.js';
 
 /** Тишина после сообщения: отчёт шлют частями и сразу правят */
 export const CANCEL_WAIT_MS = 15000;
@@ -162,7 +163,8 @@ function factsOf(row, cancel) {
     not: note ? new Set((data.plates || []).map((p) => plateOf(p.plate))) : null, self: `group:${row.id}`,
     said: named, models: namedModels(named) || namedModels(cancel.text) || [], from: note ? null : f.from || null, to: note ? null : f.to || null
   };
-  const quoted = row.quoted_id ? q().msg.get(row.quoted_id) : null;
+  // Ответ на альбом — это ответ на отчёт с его фото (quotedReport.js)
+  const quoted = quotedMessage(row.quoted_id);
   const ask = questionOf(row, quoted);
   if (ask) {
     const d = parse(ask.data, {});

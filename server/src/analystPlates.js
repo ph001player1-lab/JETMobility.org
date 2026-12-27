@@ -21,6 +21,8 @@
  *    другого клиента, возврат — а она не в аренде, в отчёте написано о новом номере;
  *  - автор ответил на вопрос бота номером машины парка («#7323?») и модель не другая — записывает сразу и второй раз не
  *    спрашивает; пишет о смене номера («new plate») — вопрос «сменили госномер?»;
+ *  - «Correction / Honda CRV #7323» ответом на отчёт (или на его фото) — автор сам назвал верный номер: код меняет его в
+ *    отчёте, до ИИ и без вопросов; номер уже верный — молчит (решение владельца 27.12, correctionText.js);
  *  - не нашёл — спрашивает автора в группе ответом на его сообщение (свежие отчёты, до 2 дней; 4 попытки,
  *    потом задача админу). Ответ дописывается в отчёт, и Аналитик проверяет его заново.
  * ============================================================================
@@ -37,7 +39,10 @@ import { tail9 } from './agentClients.js';
 import { nearPlate } from './analystFleet.js';
 import { plateFixOf, recordOf, sigOf, sig2Of } from './analystObserver.js';
 import { stillReading } from './groupReader.js';
-import { colourFits, coloursIn, saysVehicle, vehicleColours } from './vehicleNames.js';
+import { colourFits, coloursIn, isVehicleWord, saysVehicle, vehicleColours, vehicleWords } from './vehicleNames.js';
+import { onlyPlate, platesIn, saysCorrection } from './correctionText.js';
+import { quotedMessage } from './quotedReport.js';
+import { OPERATION_KINDS } from './journal/journal.js';
 import { onlyVehicle, vehicleFor } from './analystVehicle.js';
 
 export const PLATE_RULES = { plate_typo: 90, plate_other: 90, fleet_plate: 80 };
@@ -49,7 +54,9 @@ const RENT_KINDS = new Set(['pickup_task', 'extension', 'return']);
 const KINDS = ['booking', 'cancel', 'issue', 'return', 'pickup_task', 'change_task', 'changed', 'reschedule', 'extension', 'service'];
 
 const q = {
-  msg: db.raw.prepare('SELECT id, ts, author, author_name, text, kind, status, data, edited_by, wa_edit_at, source, repeat_of FROM wa_messages WHERE id = ?'),
+  msg: db.raw.prepare('SELECT id, ts, author, author_name, text, kind, status, data, edited_by, wa_edit_at, source, repeat_of, quoted_id FROM wa_messages WHERE id = ?'),
+  // Отчёты автора за сутки до поправки, на которую он ни к чему не ответил
+  before: db.raw.prepare(`SELECT * FROM wa_messages WHERE author = ? AND ts < ? AND ts >= ? AND source = 'live' AND repeat_of IS NULL ORDER BY ts DESC LIMIT 8`),
   maybeNew: db.raw.prepare("SELECT data FROM analyst_actions WHERE rule = 'plate_typo' AND state = 'applied' AND at > ? AND json_extract(data, '$.typo.maybeNew') = 1"),
   // Где этот номер уже заменили на эту машину
   fixed: db.raw.prepare(`SELECT target FROM analyst_actions WHERE rule = 'plate_typo' AND state = 'applied' AND json_extract(data, '$.typo.vehicleId') = ?
@@ -333,6 +340,93 @@ export async function plateNow(id, propose, now = Date.now()) {
   // Не уверены — спросим на обычном обходе
   if (!p || p.confidence < PLATE_RULES.plate_typo || undoneBefore(p)) return false;
   return (await propose(p)) === 'applied';
+}
+
+/* ------------------------------------------------------------ «Correction / Honda CRV #7323» */
+
+// Поправка — к отчёту, на который ответили: до двух недель. Без ответа — к своему же отчёту за последние сутки
+const FIX_QUOTED_MS = 14 * DAY_MS;
+const FIX_NEAR_MS = 2 * 3600000;
+const byHuman = (row) => Boolean(row.edited_by) && row.edited_by !== 'ai:analyst';
+const sureFix = (row) => Boolean(row) && OPERATION_KINDS.includes(row.kind) && row.status !== 'ignored' && !String(row.text || '').includes('[portal ');
+
+/** Который из номеров отчёта исправляют: { role, plate } или null — неясно (два подходят, другая модель) */
+function wrongRole(target, rec, right, ctx, { named, quoted }) {
+  const v = ctx.vehicles.find((x) => plateKey(x.plate) === right);
+  const names = [carName(v), v.clientModel, v.model].filter(Boolean);
+  const list = rolesOf(rec).map(([role, plate]) => {
+    const said = (parse(target.data, {}).plates || []).find((x) => canonKey(String(x.plate)) === canonKey(plate))?.model || (rolesOf(rec).length === 1 ? rec.model : null);
+    const same = said ? sameModel(said, names) || saysVehicle(said, v, ctx.vehicles) : null;
+    return { role, plate, same, near: nearPlate(plate, v.plate) || mixedUp(plate, v.plate), was: named.has(plate) || named.has(canonKey(plate)) };
+  });
+  // Прежний номер назвали сами («not 7232») → похожий номер той же модели → та же модель
+  for (const ok of [(x) => x.was, (x) => x.near && x.same !== false, (x) => x.same === true]) {
+    const hit = list.filter(ok);
+    if (hit.length === 1) return hit[0];
+    if (hit.length > 1) return null;
+  }
+  // Машина в отчёте одна, ответили на него и назвали другую — исправляют и модель
+  return quoted && list.length === 1 ? { ...list[0], other: true } : null;
+}
+
+/**
+ * Поправка номера: { target, p } — исправить отчёт, { target, right: true } — номер там уже верный, null — это не поправка
+ * номера или неясно, что исправляют (прочитает ИИ). only — кроме номера в сообщении ничего нет
+ */
+export function correctionOf(row, ctx) {
+  if (!row || row.kind === 'cancel' || row.status === 'ignored') return null;
+  const says = saysCorrection(row.text);
+  if (!says) return null;
+  const { said, was, wrong } = platesIn(row.text, (p) => ctx.known.has(canonKey(p)));
+  const words = vehicleWords(ctx.vehicles);
+  const only = onlyPlate(row.text, said, (w) => isVehicleWord(w, words));
+  if (!said.length || (says === 'maybe' && !only)) return null;
+  const quoted = quotedMessage(row.quoted_id);
+  if (String(quoted?.text || '').includes('[portal ')) return null;       // ответ на вопрос бота
+  const ts = Date.parse(row.ts);
+  const own = quoted ? [quoted] : q.before.all(row.author || '', row.ts, new Date(ts - DAY_MS).toISOString());
+  const list = own.filter((t) => t.id !== row.id && sureFix(t) && ts - Date.parse(t.ts) <= FIX_QUOTED_MS).flatMap((target) => {
+    const rec = recordOf(target);
+    const roles = rolesOf(rec).map(([, p]) => canonKey(p));
+    // Верный номер: не назван прежним; из двух оставшихся — тот, которого в самом отчёте не было
+    let right = said.filter((p) => !was.has(p));
+    // «Wrong plate #7323», а в отчёте другой — это и есть верный; стоит в отчёте — ошибочный, а верного не назвали
+    if (!right.length && said.length === 1 && wrong.has(said[0]) && !roles.includes(canonKey(said[0]))) right = said;
+    if (right.length > 1) right = right.filter((p) => !new RegExp(`(?<!\\d)${p}(?!\\d)`).test(target.text || ''));
+    const key = right.length === 1 ? canonKey(right[0]) : null;
+    if (!key || !ctx.known.has(key) || isSold(key)) return [];
+    if (roles.includes(key)) return !quoted && !plateFixOf(target.id) ? [] : [{ target, right: true, only }];
+    if (byHuman(target)) return [];                                       // исправил человек в портале — его не меняем
+    const w = wrongRole(target, rec, key, ctx, { named: was, quoted: Boolean(quoted) });
+    if (!w || (w.other && !only)) return [];
+    const v = ctx.vehicles.find((x) => plateKey(x.plate) === key);
+    // Без ответа на отчёт: номер похож или отчёт только что написан
+    if (!quoted && !w.near && !(w.same && ts - Date.parse(target.ts) <= FIX_NEAR_MS)) return [];
+    const p = plateFix(target, w.other ? { ...rec } : rec, { role: w.role, plate: w.plate, v, why: [...(w.same ? ['model'] : []), 'mention'], conf: 97, flags: { said: true, corrBy: row.id } });
+    p.key = `ptypo:${target.id}:${key}:c:${row.id}`;
+    if (w.other) p.data.fix.model = v.clientModel || carName(v);
+    return [{ target, p, only }];
+  });
+  return list.length === 1 ? list[0] : null;
+}
+
+/**
+ * Поправка номера, до ИИ: исправить отчёт или промолчать, если он уже верный. 'done' — в сообщении больше ничего нет,
+ * ИИ оно не нужно; 'more' — номер исправлен, остальное прочитает ИИ; null — не поправка номера
+ */
+export async function correctPlate(row, propose, now = Date.now()) {
+  if (!saysCorrection(row?.text)) return null;
+  const c = correctionOf(q.msg.get(row.id), await plateCtx(now));
+  if (!c) return null;
+  if (c.p) {
+    const r = await propose(c.p);
+    if (r !== 'applied' && r !== 'planned' && r !== 'exists') return null;
+    console.log(`Correction ${row.id}: the plate of report ${c.target.id} is now #${c.p.data.typo.now}`);
+  }
+  // Что уже спросили о номере в отчёте и о самой поправке, — снять молча
+  const { dropPlateQuestions } = await import('./analystQuestions.js');
+  dropPlateQuestions([row.id, c.target.id]);
+  return c.only ? 'done' : 'more';
 }
 
 const phoneOf = (x) => tail9((x?.client || x?.contact)?.phone);

@@ -749,7 +749,9 @@ const HYP_ANSWERS = {
   merge: (h, a) => ['yes', 'no'].includes(a),
   // Бронь: «куда переносим?» — ещё 'to:<госномер>', 'combo', 'cancel' (решение 22.12)
   status: (h, a) => (isBookingMode(h.data) ? ['portal', 'ws', 'group', 'two', 'none', 'done', 'other', 'keepA', 'keepB', 'noshow', 'moved', 'combo', 'cancel'].includes(a)
-    || /^to:\S+$/.test(a) : ['portal', 'ws', 'none', 'free', 'rent', 'reserve', 'service'].includes(a)),
+    || /^to:\S+$/.test(a) : ['portal', 'ws', 'none', 'free', 'rent', 'reserve', 'service'].includes(a)
+    // Варианты самого вопроса («до 06.01», «срок портала») и дата, названная в ответе («until:2027-01-10»)
+    || Boolean(optionOf(h.data, statusOptions(h.data, null), a))),
   field: (h, a) => a === 'none' || h.data.values.some((v) => v.value === a),
   fleet: FLEET_ANSWERS,
   obs: OBS_ANSWERS,

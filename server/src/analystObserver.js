@@ -518,6 +518,13 @@ export async function checkObserver({ now = Date.now(), propose, ask = null, ask
         out[verdict] += 1;
         continue;
       }
+      // «Correction / Honda CRV #7323» — номер в отчёте меняет код, ещё до ИИ; больше в сообщении ничего нет — готово (решение 27.12)
+      if (propose && await correctPlate(row, propose, now) === 'done') {
+        q().addCheck.run(row.id, iso(now), row.ts, 'ok', row.kind === 'note' ? 'note' : row.status, 99);
+        out.checked += 1;
+        out.ok += 1;
+        continue;
+      }
       rows.push(row);
     }
     for (let i = 0; i < rows.length; i += BATCH) {
@@ -564,6 +571,14 @@ function sameDoubt(row, p = null) {
     q().hypGone.run(nowIso(), h.id);
   }
   return same;
+}
+
+/** Поправка номера — analystPlates.js (он сам читает отсюда, поэтому подключаем при вызове). Ошибка — сообщение прочитает ИИ */
+async function correctPlate(row, propose, now) {
+  try { return await (await import('./analystPlates.js')).correctPlate(row, propose, now); } catch (err) {
+    console.error(`Correction ${row.id}: failed, the AI will read it:`, err.message);
+    return null;
+  }
 }
 
 const PLATE_ASK_RE = /\bplate\b|\bwhich\s+(?:vehicle|car|bike|scooter|motorbike)\b|\bin\s+(?:our|the)\s+fleet\b/i;

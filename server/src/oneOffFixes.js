@@ -1820,9 +1820,31 @@ export async function wsStatusesToPortal643(tries = 60) {
   console.log(`One-off: statuses stored in the portal — ${done.join(', ') || 'nothing to do'}`);
 }
 
+/**
+ * «Correction» на альбом (решение владельца 27.12): номера в трёх отчётах уже верные, а вопрос «что исправить?» по 7323 ещё ждёт
+ * ответа — снимаем молча, люди ничего не делают. Тексты вопросов в очереди — по-человечески («r other» у 4650)
+ */
+export async function correctionQuestions647() {
+  const FLAG = 'fix:correction-questions-647';
+  if (db.getSetting(FLAG)) return;
+  const { correctPlate } = await import('./analystPlates.js');
+  const { refreshQueued } = await import('./analystQuestions.js');
+  const { proposeNow } = await import('./analyst.js');
+  const get = db.raw.prepare('SELECT * FROM wa_messages WHERE id = ?');
+  const ok = db.raw.prepare("UPDATE analyst_obs_checks SET verdict = 'ok' WHERE message_id = ?");
+  const done = [];
+  for (const id of ['ACA723E7CA46EEA0A855D4C33FD8BAEC', 'AC24491BE964AE47C1B0CBBA3A0F1765', 'AC8294047010F37B068ADDEACB1973F3']) {
+    const row = get.get(id);
+    if (row && await correctPlate(row, proposeNow) === 'done') { ok.run(id); done.push(String(row.text).match(/#\d+/)?.[0]); }
+  }
+  const texts = await refreshQueued();
+  db.setSetting(FLAG, `done ${new Date().toISOString()}: ${done.join(', ') || 'nothing'}, ${texts} texts`);
+  console.log(`One-off: plate corrections understood — ${done.join(', ') || 'none'}; ${texts} queued question(s) reworded`);
+}
+
 const FIXES = [fixRequest47, mergeRequests48to50, presetAvatars, markRequest83Staff, glueRepeats, fixAnalystIssued, closeTestRequest82, fixPlate9534,
   fixBooking4039Parts, fixJolionPeak, rereadMultiBlockReports, adsAgentSource, agentCommission10, markRent198Agent, mergeAgentDuplicates75,
-  fixAgentAdvance5257, markPartners434, linkAgentMarks437, reapplyBookingAnswers440, fixBooking3961Moved, restoreContacts475, fixTwoOrders479, fixOldTwoOrders483, archiveMoneyRequests484, fixSwap486, rereadReports488, forgetBotQuestions489, provenReports494, delivery1367Euro499, rental3961ToRequest107, reportQuestions514, aiLimit100, booking1788Note519, rent744November525, splitRent276On527, returnFiveRents528, inventoryQuestion550, stockCheck554, swapBookings558, portalTagPlates568, linkMoney575, rent4198Zero581, dupExpense3954, fixMileageScore616, fixMileage3652, askDebt3782, cancelBooking9546On636, rent4198Reread643, wsStatusesToPortal643];
+  fixAgentAdvance5257, markPartners434, linkAgentMarks437, reapplyBookingAnswers440, fixBooking3961Moved, restoreContacts475, fixTwoOrders479, fixOldTwoOrders483, archiveMoneyRequests484, fixSwap486, rereadReports488, forgetBotQuestions489, provenReports494, delivery1367Euro499, rental3961ToRequest107, reportQuestions514, aiLimit100, booking1788Note519, rent744November525, splitRent276On527, returnFiveRents528, inventoryQuestion550, stockCheck554, swapBookings558, portalTagPlates568, linkMoney575, rent4198Zero581, dupExpense3954, fixMileageScore616, fixMileage3652, askDebt3782, cancelBooking9546On636, rent4198Reread643, wsStatusesToPortal643, correctionQuestions647];
 export const _oneOffFixes = FIXES;
 
 export function startOneOffFixes() {

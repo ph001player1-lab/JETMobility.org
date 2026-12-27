@@ -14,12 +14,12 @@
 
   const AREA = {
     report: 'Отчёт прочли неверно', author: 'Опечатка в отчёте', analyst: 'Решение Аналитика отменили', guess: 'Догадка Аналитика не подтвердилась',
-    status: 'Статус машины был неверным', release: 'Исправили выкаткой'
+    status: 'Статус машины был неверным', release: 'Исправили выкаткой', question: 'Вопрос людям не ушёл'
   };
   const TYPE = {
     kind: 'вид отчёта', plate: 'номер машины', dates: 'даты', rent: 'сумма аренды', deposit: 'залог', delivery: 'доставка', km: 'пробег', fuel: 'топливо',
     parts: 'машины по дням', ws: 'поправил человек при сверке', fix_dates: 'поправили даты', fix_client: 'поправили клиента', one_off: 'разовая правка данных',
-    library: 'новая версия стала хуже читать отчёт'
+    library: 'новая версия стала хуже читать отчёт', unclear: 'непонятный текст'
   };
   const FIELD = { dFrom: 'дата начала', dTo: 'дата возврата', km: 'пробег', fuel: 'топливо', deposit: 'залог', rent: 'сумма аренды', delivery: 'доставка' };
   const KIND = {
@@ -107,7 +107,7 @@
 
     /** «было → стало» словами: виды отчётов и статусы — не кодами */
     function changeOf(e) {
-      if (e.area === 'release') return e.now ? ` <small class="muted">${esc(e.now)}</small>` : '';
+      if (e.area === 'release' || e.area === 'question') return e.now ? ` <small class="muted">${esc(e.now)}</small>` : '';
       const word = (v) => (!v ? null : e.type === 'kind' && KIND[v] ? tr(KIND[v]) : STATUS[v] ? tr(STATUS[v]) : v);
       const was = word(e.was);
       const now = word(e.now);

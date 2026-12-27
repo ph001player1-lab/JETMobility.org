@@ -4213,5 +4213,12 @@ window.STAFF_TR.en = {
   "Проверка новой версии не принимает верное чтение за ошибку": "A new version is not flagged for reading a report correctly",
   "сумма есть в самом отчёте, а раньше была не понята — это улучшение": "the sum is in the report itself and was not understood before, so this is an improvement",
   "Ответ «Верно: Автопрокат» записывается в портал — как ремонт или возврат": "The answer “Avtoprokat is right” is recorded in the portal as a repair or a return",
-  "без Автопроката статус машины не потеряется; версии сравниваем только по порталу и группе": "the vehicle status is not lost without Avtoprokat; versions are compared by the portal and the group only"
+  "без Автопроката статус машины не потеряется; версии сравниваем только по порталу и группе": "the vehicle status is not lost without Avtoprokat; versions are compared by the portal and the group only",
+  "Вопрос людям не ушёл": "Question was not sent to people",
+  "непонятный текст": "unclear text",
+  "«Correction» и номер: код сам исправляет номер в отчёте, а если он уже верный — молчит": "“Correction” and a plate: the code corrects the plate in the report itself, and stays silent if it is already right",
+  "ответ на альбом фото — это ответ на отчёт с этими фото; понимает опечатки, русский и английский": "a reply to a photo album is a reply to the report with these photos; understands typos, Russian and English",
+  "Перед вопросом код ищет ответ в сообщении, в исходном отчёте и в портале": "Before asking, the code looks for the answer in the message, the original report and the portal",
+  "вопрос с непонятным текстом людям не уходит, а попадает в этот список ошибок": "a question with unclear text is not sent to people, it goes to this list of errors",
+  "Доставка попадает в выручку, даже если остаток записан как «Rent + delivery»": "Delivery is counted in revenue even if the remainder is written as “Rent + delivery”"
 };

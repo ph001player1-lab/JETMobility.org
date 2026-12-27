@@ -50,7 +50,9 @@ import * as db from './db.js';
 import { nowIso, DAY_MS, workingMinutes, WORK_FROM_H, WORK_TO_H, BANGKOK_MS, escapeHtml } from './util.js';
 import { analystOn, analystTasks, isDry, BY } from './analyst.js';
 import { amendReport } from './journal/journal.js';
-import { parseDate, datesFor, contactIn, openPart } from './journal/parse.js';
+import { parseDate, reportDate, datesFor, contactIn, openPart } from './journal/parse.js';
+import { alreadyAnswered, unclearText } from './askGuard.js';
+import { albumOf } from './quotedReport.js';
 import { cancelIn } from './journal/cancelText.js';
 import { TAX_PER_DAY } from './analystDocs.js';
 import { getPortalSnapshot, portalSnapshotNow, invalidateFleet, plateKey, freePlatesLike, freeUnitsLike } from './fleet.js';
@@ -116,6 +118,7 @@ const q = {
   reports: db.raw.prepare(`SELECT id, ts, kind, author, author_name, text, data, status FROM wa_messages
     WHERE kind IN ('booking', 'issue', 'extension', 'return') AND status != 'ignored' AND ts >= ? ORDER BY ts`),
   report: db.raw.prepare('SELECT id, ts, kind, author, author_name, text, data, status FROM wa_messages WHERE id = ?'),
+  fullMsg: db.raw.prepare('SELECT * FROM wa_messages WHERE id = ?'),
   replies: db.raw.prepare(`SELECT id, ts, author, author_name, text, media_count FROM wa_messages
     WHERE (quoted_id = ? OR quoted_id = ?) AND ts > ? ORDER BY ts`),
   // Последний отчёт группы по госномеру (чтобы спросить ответом на него)
@@ -131,7 +134,10 @@ const q = {
   hypOpen: db.raw.prepare("SELECT * FROM analyst_questions WHERE deal = ? AND state IN ('queued', 'asked') ORDER BY id DESC LIMIT 1"),
   hypCount: db.raw.prepare('SELECT COUNT(*) AS n FROM analyst_questions WHERE deal = ?'),
   // Вопрос так и не задали, а дело снова открыто — обратно в очередь («больше не спрашивать» — не возвращаем)
-  requeue: db.raw.prepare("UPDATE analyst_questions SET state = 'queued' WHERE deal = ? AND state = 'gone' AND sent_id IS NULL AND answered_at IS NULL"),
+  requeue: db.raw.prepare("UPDATE analyst_questions SET state = 'queued' WHERE deal = ? AND state = 'gone' AND sent_id IS NULL AND answered_at IS NULL AND instr(data, '\"badText\"') = 0"),
+  badText: db.raw.prepare("SELECT * FROM analyst_questions WHERE state = 'gone' AND sent_id IS NULL AND instr(data, '\"badText\"') > 0"),
+  // Вопросы о номере в этом сообщении: сам вопрос, «чего не хватает», догадка о записи
+  aboutMsg: db.raw.prepare("SELECT * FROM analyst_questions WHERE msg_id = ? AND state IN ('queued', 'asked', 'unclear') AND instr(data, '\"fin\":true') = 0"),
   hypState: db.raw.prepare('SELECT state FROM analyst_hypotheses WHERE id = ?'),
   hypKeyNo: db.raw.prepare("SELECT 1 FROM analyst_hypotheses WHERE key = ? AND state = 'no' LIMIT 1"),
   taxAsked: db.raw.prepare("SELECT COUNT(*) AS n FROM analyst_questions WHERE key LIKE 'tax:%' AND asked_at >= ?"),
@@ -575,6 +581,14 @@ async function send(row, text, quoted, data, now, { group = null, mentions = [],
   const { wabotSend } = await import('./wabot.js');
   const to = group || await groupOf();
   if (!to) return false;
+  // Код вместо слов («r other from 08.09»), пустой или одинаковые варианты — людям не отправляем (решение 27.12).
+  // Случай — в «Обучение»; слова исправят — вопрос вернётся в очередь (reviveUnclear)
+  const unclear = unclearText(text);
+  if (unclear) {
+    q.setState.run('gone', JSON.stringify({ ...data, badText: unclear, badAt: new Date(now).toISOString() }), row.id);
+    console.error(`Analyst question ${row.key}: not sent, the text is unclear — ${unclear}`);
+    return false;
+  }
   try {
     const id = await wabotSend(to, text, quoted, mentions.length ? { mentions } : {});
     q.asked.run(text, new Date(now).toISOString(), id ? String(id) : null, JSON.stringify(data), row.id);
@@ -831,6 +845,12 @@ export async function askAboutMessage(msg, question, now = Date.now(), { cancel 
   if (!analystOn() || !analystTasks().questions || !msg?.id) return false;
   const text = cancel ? String(question).slice(0, 700) : clip(question, 300);
   if (!text) return false;
+  // Ответ уже есть — в сообщении, в отчёте, на который оно отвечает, или в портале: не спрашиваем (решение 27.12)
+  const known = cancel ? null : alreadyAnswered(q.fullMsg.get(msg.id), question);
+  if (known) {
+    console.log(`Analyst question msg:${msg.id}: not asked, the answer is already in the ${known.where} (${known.topics.join(', ')})`);
+    return false;
+  }
   const key = `msg:${msg.id}`;
   const row = q.byKey.get(key);
   if (!row) {
@@ -1464,7 +1484,8 @@ async function hypAnswer(row, d, replies, now) {
   if (isWsRent(h)) return wsRentAnswer(row, d, h, { text, by, group, quoted, save, now });
   // «Куда переносим?»: номер машины в ответе («#7051», «to 7051») — перенос на неё (решение 22.12)
   const ahead = isAhead(h);
-  const ans = (ahead ? await plateAnswer(h, text) : null) || (opts.length ? await readAnswer(h, opts, row.question, text) : null);
+  const noDate = h.kind === 'status' && h.data.mode === 'rent_nodate';
+  const ans = (ahead ? await plateAnswer(h, text) : noDate ? untilAnswer(h, text, now) : null) || (opts.length ? await readAnswer(h, opts, row.question, text) : null);
   d.picked = ans ? { key: ans.key, pct: ans.pct, how: ans.how } : null;
   // «Другая машина» без номера, или названная занята — спросить номер (не больше REASKS раз)
   const pickAgain = async (head) => {
@@ -1485,10 +1506,17 @@ async function hypAnswer(row, d, replies, now) {
     console.log(`Analyst question ${row.key}: «other dates» without the dates, asked for them`);
     return;
   }
+  // «Другая дата» без самой даты — попросить её
+  if (noDate && ans?.key === 'r_other' && (d.reasks || 0) < REASKS) {
+    await pickAgain('📅 Until what date is it rented? Reply like: until 10.01.');
+    console.log(`Analyst question ${row.key}: «another date» without the date, asked for it`);
+    return;
+  }
   if (ans && ans.pct >= APPLY_PCT && ans.key !== OTHER_DATES) {
     const res = await applyAnswer(h, ans.key, by, text);
     d.result = res;
-    const label = opts.find((o) => o.key === ans.key)?.label || (String(ans.key).startsWith('to:') ? `the booking moved to #${ans.key.slice(3)}` : ans.key);
+    const label = opts.find((o) => o.key === ans.key)?.label || (String(ans.key).startsWith('to:') ? `the booking moved to #${ans.key.slice(3)}`
+      : String(ans.key).startsWith('until:') ? `rented until ${dm(ans.key.slice(6))}` : ans.key);
     if (res === 'applied') {
       await answerSame(d, label, by, text);
       if (WARN_KINDS.has(h.kind)) d.verifyAt = new Date(now).toISOString();
@@ -1635,6 +1663,19 @@ async function answerSame(d, label, by, text) {
   }
 }
 
+/**
+ * «До какого числа аренда?» — дата в ответе («until 10.01», «10 Jan»), от сегодня и дальше: та же, что в вопросе, — «да»,
+ * другая — «until:<дата>». Дат несколько или только прошлые («returned 05.12») — читает общий разбор
+ */
+function untilAnswer(h, text, now) {
+  const ref = new Date(now);
+  const said = [...String(text).matchAll(/(?<![\d.,/])\d{1,2}[./]\d{1,2}(?:[./]\d{2,4})?(?![\d/])/g)].map((m) => reportDate(m[0], ref));
+  const today = todayIso(ref);
+  const list = [...new Set(said.length ? said : [reportDate(text, ref)])].filter((x) => x && x >= today && x > (h.data.rentFrom || ''));
+  if (list.length !== 1) return null;
+  return { key: list[0] === h.data.wsUntil ? 'rent_ws' : `until:${list[0]}`, pct: 95, how: 'date' };
+}
+
 const isAhead = (h) => h?.kind === 'status' && h.data?.mode === 'book_overlap' && h.data?.case === 'ahead';
 
 // «Клиент отменил, на 1891 не нужно» — это не «перенести на 1891»: такой ответ читает общий разбор
@@ -1668,7 +1709,8 @@ export async function plateAnswer(h, text) {
 
 /** Ответы на вопрос: на сам вопрос, на отчёт, о котором он, и на напоминания / «не понял» */
 function repliesOf(row, d, reportId, seen) {
-  const ids = [...new Set([row.sent_id || '-', reportId || row.sent_id || '-', ...(d.pingIds || [])])];
+  // Отвечают и на фото отчёта: ответ на альбом — это ответ на отчёт (quotedReport.js)
+  const ids = [...new Set([row.sent_id || '-', reportId || row.sent_id || '-', ...(albumOf(reportId) ? [albumOf(reportId)] : []), ...(d.pingIds || [])])];
   const out = new Map();
   for (let i = 0; i < ids.length; i += 2) for (const r of q.replies.all(ids[i], ids[i + 1] || ids[i], seen)) out.set(r.id, r);
   return [...out.values()].sort((a, b) => String(a.ts).localeCompare(String(b.ts)));
@@ -1822,9 +1864,24 @@ async function freshHypData(d, now) {
   return { ...d, body: next.body, opts: next.opts, what: next.what };
 }
 
+/** Не ушли из-за непонятного текста, а теперь слова на месте — обратно в очередь. Сколько вернулось */
+async function reviveUnclear(now) {
+  let n = 0;
+  for (const row of q.badText.all()) {
+    const { badText, badAt, ...d } = parse(row.data, {});
+    const fresh = d.kind === 'hyp' ? await freshHypData(d, now).catch(() => null) : null;
+    const text = fresh ? oldText(row, fresh) : null;
+    if (!text || unclearText(text)) continue;
+    q.setState.run('queued', JSON.stringify(fresh), row.id);
+    q.setText.run(text, JSON.stringify(fresh), row.id);
+    n += 1;
+  }
+  return n;
+}
+
 /** Тексты вопросов, которые ждут в очереди, — по нынешним словам и фактам (их же видно во вкладке). Сколько поменялось */
 export async function refreshQueued(now = Date.now()) {
-  let n = 0;
+  let n = await reviveUnclear(now);
   for (const row of q.inState.all('queued')) {
     const d = parse(row.data, {});
     if (d.kind !== 'hyp') continue;
@@ -1960,6 +2017,28 @@ function msgBusy(msgId, d = null) {
     if (covered) q.setState.run('gone', JSON.stringify({ ...was, result: 'replaced' }), row.id); else busy = true;
   }
   return busy;
+}
+
+// Вопрос про номер машины или «что исправить?»: поправка номера на него ответила
+const PLATE_Q_RE = /\bplate\b|\bwhich\s+(?:vehicle|car|bike|scooter|motorbike)\b|\bcorrect|\bfix/i;
+/** Номер в отчёте поправили сами («Correction #7323») — вопросы о нём снимаем молча. ids — поправка и отчёт */
+export function dropPlateQuestions(ids) {
+  let n = 0;
+  for (const id of ids) {
+    for (const row of q.aboutMsg.all(id)) {
+      const d = parse(row.data, {});
+      const h = d.kind === 'hyp' && d.hypId ? q.hypRow.get(d.hypId) : null;
+      const hd = h ? parse(h.data, {}) : null;
+      const about = d.kind === 'msg' ? !d.cancel && PLATE_Q_RE.test(d.question || '')
+        : h ? h.kind === 'obs' && (Boolean(hd.typo) || ((hd.diff || []).length > 0 && hd.diff.every((k) => ['plate', 'plateFrom', 'plateTo'].includes(k))))
+          : row.fresh === 1 && d.missing?.length === 1 && d.missing[0] === 'plate';
+      if (!about) continue;
+      q.setState.run('gone', JSON.stringify({ ...d, result: 'corrected' }), row.id);
+      if (h) q.hypGone.run(nowIso(), h.id);
+      n += 1;
+    }
+  }
+  return n;
 }
 
 /** Предупреждения «Обзора», к которым относится догадка (пусто — уже ушли) */
@@ -2193,6 +2272,7 @@ export async function scanQuestions(now = Date.now()) {
       }
       q.add.run(nowIsoStr, c.key, c.deal || `car:${plateKey(c.data.plate)}`, c.msgId || null, c.data.plate, 0, oldText({ id: 0 }, c.data), JSON.stringify({ ...c.data, prio: c.prio }));
     }
+    await reviveUnclear(now).catch((err) => console.error('Analyst: questions with unclear text failed:', err.message));
     // Догадки — сами вопросом в группу (решение 22.12)
     for (const c of await hypCandidates(now).catch((err) => { console.error('Analyst: hypothesis questions failed:', err.message); return []; })) {
       if (q.byKey.get(c.key)) continue;

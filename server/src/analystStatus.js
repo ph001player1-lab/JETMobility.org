@@ -505,6 +505,9 @@ export function optionOf(d, options, answer) {
   const key = answer === 'portal' ? d.portalStatus : answer === 'ws' ? d.wsStatus : answer;
   const o = options.find((x) => x.key === key);
   if (o) return o;
+  // Аренда без даты возврата, дату назвали сами («until 10.01») — как «да», только со своей датой
+  const until = d.mode === 'rent_nodate' && /^until:(\d{4}-\d{2}-\d{2})$/.exec(String(answer))?.[1];
+  if (until) return { ...options.find((x) => x.act === 'rent_until'), key: String(answer), to: until, srcs: ['group'] };
   // Старый вопрос: «ws» — Автопрокат прав, даже если сейчас статусы совпали иначе
   if (answer === 'ws') return { key: 'ws', status: d.wsStatus, act: 'ws', srcs: ['ws'] };
   if (answer === 'portal') return { key: 'portal', status: d.portalStatus, act: 'portal', srcs: ['portal'] };
