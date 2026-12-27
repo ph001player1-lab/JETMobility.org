@@ -27,7 +27,7 @@ import { config } from './config.js';
 import { HttpError, sendJson, readJson } from './http.js';
 import { can, roleOf } from './roles.js';
 import * as db from './db.js';
-import { handleClientText, handleClientChoice, isRestartText, isCommandText, answerInThread, tWork, hoursNote, withHours, modelOfCaption, pickByReply, staffTestCommand, pendingReply, leadInThread } from './client.js';
+import { handleClientText, handleClientChoice, isRestartText, isCommandText, answerInThread, tWork, hoursNote, withHours, modelOfCaption, pickByReply, staffTestCommand, pendingReply, leadInThread, askHeardAfterQuestion, heardStep } from './client.js';
 import { collectBurst, flushBurst } from './burst.js';
 import { keepIncoming, doneIncoming, workOn, tooLate, lateIncoming } from './inbox.js';
 import { noReplyNeeded } from './thanksText.js';
@@ -658,7 +658,7 @@ function openThread(c) {
  * «Связаться с менеджером» — вопрос: карточкой в рабочую группу, берут «+» как заявку.
  * Уже есть открытый вопрос — новый не создаём.
  */
-async function askManager(c, lang, { reply = '', note = '', priority = 'question', sender = null } = {}) {
+async function askManager(c, lang, { reply = '', note = '', priority = 'question', sender = null, onNew = null } = {}) {
   // Ответ ИИ (если вопрос понял он) — вместо стандартного «менеджер скоро свяжется».
   // ИИ ведёт разговор — консультация продолжается и после вопроса: подсказка «старт / 0» не нужна
   const said = reply ? withHours(c.key, lang, reply) : tWork(c.key, lang, 'manager_soon');
@@ -688,6 +688,7 @@ async function askManager(c, lang, { reply = '', note = '', priority = 'question
   }
   // Статус «ждёт менеджера» клиент уже услышал — не повторяем его на следующем сообщении
   db.setSetting(`wa_status:${c.key}`, statusSignature(question));
+  onNew?.(question);
   return answer;
 }
 
@@ -998,7 +999,12 @@ async function handleClient(c, rawBody) {
     afterRequest: (request) => db.setSetting(`wa_status:${c.key}`, statusSignature(request)),
     // Сотрудник начал или закончил «тест»: старое меню не в счёт
     onTestReset: () => clearChoices(c.key),
-    onManager: async (lang, ai = {}) => ui.send(await askManager(c, lang, ai))
+    onManager: async (lang, ai = {}) => {
+      let question = null;
+      await ui.send(await askManager(c, lang, { ...ai, onNew: (r) => { question = r; } }));
+      // Новый вопрос ушёл менеджеру, источник неизвестен — «откуда узнали» (один раз)
+      if (question) await askHeardAfterQuestion(chat, lang, question, { priority: ai.priority });
+    }
   };
   const text = String(body.text || '').trim();
   // Ответ на фото модели: «хочу этот», «беру», 👍 — точный выбор; вопрос про неё — ИИ знает, про какую
@@ -1032,8 +1038,10 @@ async function handleClient(c, rawBody) {
     if (text && await followupText(chat, text)) return undefined;
     // Открытая заявка и не начат новый диалог: статус + сообщение — менеджеру.
     // «старт», «0» или ссылка с сайта, от агента («Code: K7M», «[ref:…]») — новая заявка
-    const session = db.getSession(c.key);
     const fresh = isRestartText(text) || text === '0' || hasSourceMark(text);
+    // Бот спросил «откуда узнали»: ответ — в заявку; другое — вопрос снят, сообщение видит ведущий заявки
+    if (!fresh && await heardStep(chat, text)) return undefined;
+    const session = db.getSession(c.key);
     // Разговор с ИИ после вопроса менеджеру (шаг «ai») — тоже через открытое обращение:
     // сообщение клиента видят менеджеры, консультация продолжается
     if ((!session || session.step === 'ai') && !fresh) {

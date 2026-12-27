@@ -17,7 +17,7 @@ import { findAvailableModels } from './fleet.js';
 import { mergeRequests } from './requestMerge.js';
 import { telegramEnabled, sendMessage } from './telegram/api.js';
 import { logOut, chatForRequest } from './botChats.js';
-import { saveSource, placeSource, sourceByCode, sourceById, rememberChatAd } from './marketing.js';
+import { saveSource, placeSource, sourceByCode, sourceById, rememberChatAd, sourceOfSiteText } from './marketing.js';
 import { activeStaff, setStaffAvatar, ADMIN_ROLE } from './access.js';
 import { gameRole } from './game.js';
 import { cleanAvatar } from './avatars.js';
@@ -1923,9 +1923,51 @@ export async function twoCarsOrder660() {
   console.log(`One-off: order of two vehicles — ${done.join(', ')}`);
 }
 
+/**
+ * Источник старых заявок (#663): клиент назвал его боту или пришёл с меткой сайта, а в заявку он не попал
+ * (вопрос менеджеру создавался без источника) или метку в сообщении стёрли. Только сайты, карты, соцсети и
+ * ответы словами: агента задним числом не ставим — от него зависит комиссия
+ */
+export function requestSources663() {
+  const FLAG = 'fix:request-sources-663';
+  if (db.getSetting(FLAG)) return;
+  const DAY = 86400_000;
+  const ref = db.raw.prepare('SELECT code, at FROM chat_refs WHERE chat_key = ?');
+  const said = db.raw.prepare("SELECT text FROM bot_messages WHERE chat_key = ? AND who = 'client' AND at <= ? ORDER BY id LIMIT 40");
+  const set = db.raw.prepare('UPDATE requests SET source_ref = ?, heard_from = ? WHERE id = ?');
+  const plain = (code) => { const x = sourceByCode(code); return x && ['site', 'maps', 'social', 'word'].includes(x.kind) && !x.agentSourceId ? code : null; };
+  const done = [];
+  const rows = db.raw.prepare(`SELECT id, created_at, channel, client_chat_id, client_phone FROM requests
+    WHERE COALESCE(source_ref, '') = '' AND COALESCE(heard_from, '') = '' AND COALESCE(site_host, '') = ''
+      AND sender IS NULL AND merged_into IS NULL AND channel IN ('whatsapp', 'telegram') AND client_chat_id IS NOT NULL`).all();
+  for (const r of rows) {
+    const at = Date.parse(r.created_at);
+    const phone = digits(r.client_phone || '');
+    const keys = r.channel === 'telegram' ? [`tg:${r.client_chat_id}`] : [phone && `wa:${phone}`, `wa:${r.client_chat_id}`].filter(Boolean);
+    let hit = null;
+    for (const key of keys) {
+      const known = ref.get(key);
+      const age = known ? Date.parse(known.at) - at : 0;
+      // Метка — та, с которой писал эту заявку; ответ словами приходит и позже
+      if (known?.code.startsWith('~')) { if (age < 7 * DAY && known.code.length > 1) hit = { code: null, heard: known.code.slice(1) }; }
+      else if (known && age < DAY && plain(known.code)) hit = { code: known.code, heard: null };
+      if (!hit) {
+        const code = said.all(key, new Date(at + 60_000).toISOString()).map((m) => sourceOfSiteText(m.text)).find(Boolean);
+        if (code && plain(code)) hit = { code, heard: null };
+      }
+      if (hit) break;
+    }
+    if (!hit) continue;
+    set.run(hit.code, hit.heard, r.id);
+    done.push(`#${r.id} ${hit.code || 'answer'}`);
+  }
+  db.setSetting(FLAG, `done ${new Date().toISOString()}: ${done.join(', ') || 'nothing'}`);
+  console.log(`One-off: request sources — ${done.join(', ') || 'nothing to fill'}`);
+}
+
 const FIXES = [fixRequest47, mergeRequests48to50, presetAvatars, markRequest83Staff, glueRepeats, fixAnalystIssued, closeTestRequest82, fixPlate9534,
   fixBooking4039Parts, fixJolionPeak, rereadMultiBlockReports, adsAgentSource, agentCommission10, markRent198Agent, mergeAgentDuplicates75,
-  fixAgentAdvance5257, markPartners434, linkAgentMarks437, reapplyBookingAnswers440, fixBooking3961Moved, restoreContacts475, fixTwoOrders479, fixOldTwoOrders483, archiveMoneyRequests484, fixSwap486, rereadReports488, forgetBotQuestions489, provenReports494, delivery1367Euro499, rental3961ToRequest107, reportQuestions514, aiLimit100, booking1788Note519, rent744November525, splitRent276On527, returnFiveRents528, inventoryQuestion550, stockCheck554, swapBookings558, portalTagPlates568, linkMoney575, rent4198Zero581, dupExpense3954, fixMileageScore616, fixMileage3652, askDebt3782, cancelBooking9546On636, rent4198Reread643, wsStatusesToPortal643, correctionQuestions647, swap3954To284On654, twoCarsOrder660];
+  fixAgentAdvance5257, markPartners434, linkAgentMarks437, reapplyBookingAnswers440, fixBooking3961Moved, restoreContacts475, fixTwoOrders479, fixOldTwoOrders483, archiveMoneyRequests484, fixSwap486, rereadReports488, forgetBotQuestions489, provenReports494, delivery1367Euro499, rental3961ToRequest107, reportQuestions514, aiLimit100, booking1788Note519, rent744November525, splitRent276On527, returnFiveRents528, inventoryQuestion550, stockCheck554, swapBookings558, portalTagPlates568, linkMoney575, rent4198Zero581, dupExpense3954, fixMileageScore616, fixMileage3652, askDebt3782, cancelBooking9546On636, rent4198Reread643, wsStatusesToPortal643, correctionQuestions647, swap3954To284On654, twoCarsOrder660, requestSources663];
 export const _oneOffFixes = FIXES;
 
 export function startOneOffFixes() {

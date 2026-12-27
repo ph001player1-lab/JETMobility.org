@@ -337,15 +337,50 @@ async function askHeardAfter(chat, lang, request) {
   await showHeardLast(chat, lang, request.id);
 }
 
+/**
+ * То же — когда менеджеру ушёл вопрос, а не бронь: таких обращений больше всего, и раньше у них источник
+ * не спрашивали вовсе. Один раз на чат; не спрашиваем в срочном деле, у агентов, сотрудников и тех, кто
+ * уже арендует. Разговор с ИИ не теряется: после ответа бот продолжает с того же места (keep)
+ */
+export async function askHeardAfterQuestion(chat, lang, request, { priority = null } = {}) {
+  if (!request?.id || request.source_ref || request.heard_from || request.sender || chatSourceKnown(chat.key)) return false;
+  if ((priority || request.priority) === 'urgent' || db.getSetting(`heard_asked:${chat.key}`)) return false;
+  const bookings = await clientBookings(chat).catch(() => []);
+  if (bookings?.length) return false;
+  await showHeardLast(chat, lang, request.id, { text: 'ask_heard_wait', keep: db.getSession(chat.key) || null });
+  return true;
+}
+
+/** Вопрос «откуда узнали» закрыт: разговор с ИИ, который шёл до него, продолжается */
+function endHeard(chat) {
+  const keep = db.getSession(chat.key)?.keep || null;
+  if (keep) db.saveSession(chat.key, { ...keep, at: new Date().toISOString() });
+  else db.clearSession(chat.key);
+  return keep;
+}
+
+/**
+ * WhatsApp: сообщение, пока открыт вопрос «откуда узнали». Ответ — записали (true); другое — вопрос снят,
+ * сообщение идёт обычным путём: с открытой заявкой его видит ведущий (wabot.js)
+ */
+export async function heardStep(chat, text) {
+  const session = db.getSession(chat.key);
+  if (session?.step !== 'heardAfter') return false;
+  if (await heardAfterAnswer(chat, session, text)) return true;
+  endHeard(chat);
+  return false;
+}
+
 /** Меню «откуда узнали» после заявки (без «Назад»: заявка уже ушла) */
-async function showHeardLast(chat, lang, requestId) {
-  db.saveSession(chat.key, { step: 'heardAfter', afterRequest: requestId, at: new Date().toISOString() });
+async function showHeardLast(chat, lang, requestId, { text = 'ask_heard_last', keep = null } = {}) {
+  db.saveSession(chat.key, { step: 'heardAfter', afterRequest: requestId, at: new Date().toISOString(), ...(keep ? { keep } : {}) });
+  db.setSetting(`heard_asked:${chat.key}`, new Date().toISOString());
   const options = heardOptions().map((o) => ({ id: `heard:${o.key}`, title: typeof o.label === 'string' ? o.label : t(lang, o.label.text) }));
-  await chat.ui.choices(t(lang, 'ask_heard_last'), options, { listButton: t(lang, 'heard_list_button'), sectionTitle: t(lang, 'heard_list_button') });
+  await chat.ui.choices(t(lang, text), options, { listButton: t(lang, 'heard_list_button'), sectionTitle: t(lang, 'heard_list_button') });
 }
 
 async function heardSaved(chat, lang, requestId, answer) {
-  db.clearSession(chat.key);
+  endHeard(chat);
   try { setRequestHeard(requestId, answer); } catch (err) { console.error(`Heard answer for request ${requestId} not saved:`, err.message); }
   console.log(`Client bot: ${chat.key} heard about us — ${answer.code || answer.text} (request #${requestId})`);
   await chat.ui.send(t(lang, 'heard_thanks'));
@@ -356,7 +391,6 @@ async function heardSaved(chat, lang, requestId, answer) {
  * иначе (вопрос, «когда ответит менеджер», «спасибо») — false: вопрос снят, сообщение разбираем как обычно
  */
 async function heardAfterAnswer(chat, session, text) {
-  db.clearSession(chat.key);
   const key = heardKeyOfText(text);
   if (!key || !session.afterRequest) return false;
   const lang = normalizeLanguage(chatLanguage(chat));
@@ -985,8 +1019,7 @@ export async function handleClientText(chat, text, contact = null) {
   // Последний вопрос «откуда узнали» (заявка уже ушла): ответ — в заявку; другое — вопрос снят, разбираем как обычно
   if (session?.step === 'heardAfter') {
     if (!RESTART_WORDS.includes(word) && await heardAfterAnswer(chat, session, text)) return undefined;
-    db.clearSession(chat.key);
-    session = null;
+    session = endHeard(chat);
   }
   // Клиент видит заявку и «Всё верно?»: да — отправляем; нет — меняем; назвал другую модель — она; иначе ИИ
   if (session?.step === 'confirm' && chatLanguage(chat) && !RESTART_WORDS.includes(word) && !isBackText(text)) {
@@ -1218,10 +1251,11 @@ async function handOver(chat, lang, reply, note, keep = null, { priority = 'ques
   const full = noteWithQuestions(note, chat.key);
   if (chat.onManager) return chat.onManager(lang, { reply, note: full, priority, sender });
   await chat.ui.send(reply ? withHours(chat.key, lang, reply) : tWork(chat.key, lang, 'manager_soon'));
-  await questionForManager(chat, full, { lang, priority, sender });
+  const question = await questionForManager(chat, full, { lang, priority, sender });
+  if (question) await askHeardAfterQuestion(chat, lang, question, { priority });
 }
 
-/** Вопрос клиента — менеджеру: комментарием в открытую заявку или новым вопросом в рабочую группу. Клиенту не пишет */
+/** Вопрос клиента — менеджеру: комментарием в открытую заявку (null) или новым вопросом в рабочую группу (он сам). Клиенту не пишет */
 export async function questionForManager(chat, full, { lang = db.getChatLanguage(chat.key) || 'en', priority = 'question', sender = null } = {}) {
   // Открытая заявка клиента есть — вопрос комментарием в неё (новой карточки нет)
   const open = await questionToOpen(whoOfChat(chat), full).catch((err) => { console.error(`Question of ${chat.key} not added to the open request:`, err.message); return null; });
@@ -1230,7 +1264,7 @@ export async function questionForManager(chat, full, { lang = db.getChatLanguage
     // Пишет агент или предлагают сотрудничество (ИИ понял по словам) — метка, если её ещё нет
     if (sender && !open.sender) markRequestSender(open.id, { kind: sender, note: BOT_SENDER_NOTE });
     linkUnknown(chat.key, open.id);
-    return;
+    return null;
   }
   const question = db.createRequest({
     channel: chat.channel, kind: 'question', clientChatId: chat.id, clientName: chat.name, clientPhone: chat.phone || null,
@@ -1239,6 +1273,7 @@ export async function questionForManager(chat, full, { lang = db.getChatLanguage
   });
   linkUnknown(chat.key, question.id);
   await publishRequest(question).catch((err) => console.error(`Question #${question.id}: publishing failed:`, err.message));
+  return question;
 }
 
 /**

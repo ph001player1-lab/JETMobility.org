@@ -217,6 +217,20 @@
       .then((d) => { Object.assign(shorts, d.short || {}); tagServerLinks(); }).catch(() => { /* останется прежняя метка */ });
   }
 
+  // Кнопки Telegram: без метки бот не знает, что клиент пришёл с сайта. В ссылку помещается одно слово:
+  // коды сайта и агента через «-» («?start=ref_b4k-k7m», сервер — refsFromText)
+  function tgLink() {
+    const codes = [...new Set([document.body.dataset.siteRef, ...REFS.map((r) => r && (shorts[r.code] || r.code))].filter((c) => c && SHORT_RE.test(c)))].slice(-4);
+    return codes.length ? `${TELEGRAM}?start=ref_${codes.join('-')}` : TELEGRAM;
+  }
+  // Ставим в момент нажатия — так работают и кнопки сервера, и карточки, которые рисует сайт;
+  // ссылку с кодом брони (bk_…) не трогаем
+  function tagTelegram(event) {
+    const a = event.target?.closest?.('a[href]');
+    if (a && a.getAttribute('href') === TELEGRAM) a.href = tgLink();
+  }
+  for (const name of ['pointerdown', 'click', 'auxclick']) document.addEventListener(name, tagTelegram, true);
+
   /* ---------------------------------------------------------------- Шапка */
 
   function bindHeader() {
@@ -1028,7 +1042,7 @@
         return;
       }
       if (!text) {
-        a.href = TELEGRAM;
+        a.href = tgLink();
         return;
       }
       const code = newCode();

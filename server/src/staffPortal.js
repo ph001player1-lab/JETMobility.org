@@ -79,6 +79,7 @@ import { dealCancelRoute } from './bookingCancel.js';
 import { rentReconRoute, rentFreeRoute, rentFreeApproveRoute, rentFreeRemoveRoute, rentLinkRoute } from './rentRecon.js';
 import { pastRentRoute } from './pastRent.js';
 import { marketingReport, marketingDetails, marketingSource, saveSource, deleteSource, placeSource, saveSettings, allSources, adOfChat, MarketingError } from './marketing.js';
+import { siteShift } from './siteShift.js';
 import { crmList, crmClient, saveClient, setTags, tagsOf, addNote, mergeClients, importClients, CrmError, prepayOnlyView } from './crm.js';
 import { recognizeContractPhotos, AiError } from './ai/recognize.js';
 import { aiLang } from './ai/aiLang.js';
@@ -1912,7 +1913,9 @@ async function marketingRoute(staff, req, res, url) {
   const report = await marketingReport(url.searchParams.get('period') || 'month');
   // Агенты: телефон, к выплате, ожидается, долг (и госномера с заявками — для поиска)
   const agentMoney = await agentMoneySummary(report.sources).catch((err) => { console.error('Marketing agent money failed:', err.message); return {}; });
-  sendJson(res, 200, { ...report, agentMoney, canEdit: can(staff, 'marketing.edit') });
+  // «Два сайта»: сколько аренд даёт каждый и когда можно отпустить kokoncar.com
+  const sites = await siteShift().catch((err) => { console.error('Site shift failed:', err.message); return null; });
+  sendJson(res, 200, { ...report, agentMoney, sites, canEdit: can(staff, 'marketing.edit') });
 }
 
 /** Изменения в «Маркетинге» — только с уровнем «меняет» */

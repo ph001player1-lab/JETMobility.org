@@ -6,7 +6,8 @@
  * Шлёт на наш сервер (POST /api/public/hit, publicApi.js): открытую страницу и откуда
  * пришли (только у первой страницы визита), нажатия WhatsApp / Telegram / телефон / почта.
  * Без cookie и без данных человека: сервер считает посетителя по хешу дня, адреса и
- * браузера, как журнал jetmobility.org. Страницы Wix меняются без перезагрузки —
+ * браузера, как журнал jetmobility.org. Кнопкам WhatsApp и Telegram без метки сайта ставит
+ * метку в момент нажатия: иначе бот не знает, что клиент пришёл с kokoncar.com. Страницы Wix меняются без перезагрузки —
  * следим за history.pushState. Любая ошибка здесь сайту не мешает.
  */
 (function () {
@@ -56,14 +57,33 @@
     if (/^mailto:/i.test(href)) return 'mail';
     return null;
   }
+  // Метка сайта на кнопке, где её забыли поставить в Wix. Ссылки с меткой не трогаем
+  function tag(a) {
+    try {
+      var href = a.getAttribute('href') || '';
+      if (/^(https?:)?\/\/(t\.me|telegram\.me)\/[a-z0-9_]*bot\/?$/i.test(href)) a.setAttribute('href', href.replace(/\/$/, '') + '?start=ref_kokoncar');
+      else if (/^(https?:)?\/\/(wa\.me\/\+?\d|api\.whatsapp\.com\/send\/?\?(.*&)?phone=)/i.test(href) && !/ref(%3A|:)|code(%3A|:)/i.test(href)) {
+        var u = new URL(href, location.href);
+        var text = (u.searchParams.get('text') || "Hello! I'd like to rent a vehicle.") + ' [ref:kokoncar]';
+        u.searchParams.delete('text');
+        a.setAttribute('href', u.toString() + (u.search ? '&' : '?') + 'text=' + encodeURIComponent(text));
+      }
+    } catch (e) { /* кнопка работает и без метки */ }
+  }
+  function onDown(ev) {
+    var a = ev.target && ev.target.closest ? ev.target.closest('a[href]') : null;
+    if (a) tag(a);
+  }
   function onClick(ev) {
     try {
       var a = ev.target && ev.target.closest ? ev.target.closest('a[href]') : null;
       if (!a) return;
+      tag(a);
       var t = targetOf(a.getAttribute('href') || '');
       if (t) send({ e: 'click', t: t, p: location.pathname });
     } catch (e) { /* ничего */ }
   }
+  document.addEventListener('pointerdown', onDown, true);
   document.addEventListener('click', onClick, true);
   document.addEventListener('auxclick', onClick, true);
 

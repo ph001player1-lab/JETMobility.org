@@ -99,7 +99,15 @@ export function refreshRequestUsername(chatId, username) {
     .run(nick, String(chatId), nick).changes;
 }
 
-export function createRequest(data) {
+// Источник клиента по его переписке (marketing.js): заявка без источника берёт его отсюда
+let requestSource = null;
+export const setRequestSource = (fn) => { requestSource = fn; };
+
+export function createRequest(input) {
+  let data = input;
+  if (requestSource && !input.sourceRef && !input.heardFrom && !input.siteHost) {
+    try { data = { ...input, ...(requestSource(input) || {}) }; } catch (err) { console.error('Request source lookup failed:', err.message); }
+  }
   const result = db.prepare(`
     INSERT INTO requests
       (created_at, channel, client_chat_id, client_name, client_phone, vehicle_type, date_from, date_to, comment,

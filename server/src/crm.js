@@ -400,6 +400,8 @@ async function buildIndexNow(now) {
   // Выдачи, где в «Contact» номер самого агента: клиента нет, но аренда есть — её берёт отметка агента
   // (withAgentMarks), в карточки клиентов она не попадает
   const agentRentals = [];
+  // Выдачи без «Contact»: чья аренда — неизвестно, в клиентах их нет; нужны только для счёта аренд (sourceRentals)
+  const nameless = [];
   // Брони, отменённые с причиной («✖ Отменить бронь»): в «будущих бронях» клиента их нет (пропавшие — в goneOf)
   const cancelled = cancelledBookings();
   for (const row of reports) {
@@ -458,6 +460,7 @@ async function buildIndexNow(now) {
         }
       }
     }
+    if (row.kind === 'issue' && !rental && plates.length) nameless.push({ source: 'group', plates, model, from: m.from, startTs: row.ts, rent: m.rent || 0, reports: [row.id] });
     if (!rental) continue;
     if (rental.clientId) reportClient.set(row.id, rental.clientId);
     // Кто оформил отчёт (для «💰 Мотивации»): автор в группе или сотрудник из метки портала «[portal #… · кто]»
@@ -598,7 +601,7 @@ async function buildIndexNow(now) {
   }
   for (const c of clients.values()) c.dupes = [...(dupes.get(c.id) || new Map())].map(([id, reason]) => ({ id, reason }));
 
-  const value = { at: now, clients, shared: maps.shared, reportClient, maps, agentRentals };
+  const value = { at: now, clients, shared: maps.shared, reportClient, maps, agentRentals, nameless };
   if (edits === startedAt) cache = value;
   builds += 1;
   return value;
@@ -1024,6 +1027,42 @@ export async function motivationRentals(now = Date.now()) {
   };
   for (const c of clients.values()) for (const r of c.rentals) push(r, false);
   for (const r of agentRentals) push(r, true);
+  return out;
+}
+
+// Аренда, которая началась не позже недели после прошлой, — та же поездка клиента (сменил байк, взял ещё машину)
+const SAME_TRIP_MS = 7 * DAY_MS;
+/**
+ * Все аренды для сравнения источников (siteShift.js): те же, что в «💰 Мотивации», плюс кто клиент и который
+ * раз он у нас: [{ key, plates, model, from, startTs, rent, requestId, agent, phones, trip, repeat }].
+ * trip — ключ первой аренды этой поездки (источник у поездки один), repeat — раньше уже приезжал и брал
+ */
+export async function sourceRentals(now = Date.now()) {
+  const { clients, agentRentals = [], nameless = [] } = await buildIndex(now);
+  const ownerOfKey = new Map();
+  for (const [id, x] of await requestRentals(now)) for (const r of x.rentals) if (!ownerOfKey.has(r.key)) ownerOfKey.set(r.key, id);
+  const view = (r) => {
+    const from = r.from || bangkokIso(Date.parse(r.startTs));
+    const key = `${r.plates[0] || r.model || 'unit'}|${from}`;
+    return { key, plates: r.plates, model: r.model || null, from, startTs: r.startTs, rent: r.ws ? r.ws.rent : Math.round(r.rent || 0), requestId: ownerOfKey.get(key) || null };
+  };
+  const counted = (r) => r.source !== 'ws' && r.reports.length > 0;
+  const out = [];
+  for (const c of clients.values()) {
+    let trip = null;
+    let repeat = false;
+    let end = 0;
+    for (const r of c.rentals.slice().sort((a, b) => Date.parse(a.startTs) - Date.parse(b.startTs))) {
+      const start = Date.parse(r.startTs);
+      const v = view(r);
+      if (!trip || start - end > SAME_TRIP_MS) { repeat = Boolean(trip); trip = v.key; end = 0; }
+      end = Math.max(end, start, Date.parse(r.returnedAt || '') || 0, r.to ? dayStart(r.to) + DAY_MS : 0);
+      if (counted(r)) out.push({ ...v, agent: false, phones: c.phones, trip: `${c.id}|${trip}`, repeat });
+    }
+  }
+  for (const r of agentRentals) if (counted(r)) { const v = view(r); out.push({ ...v, agent: true, phones: [], trip: `agent|${v.key}`, repeat: false }); }
+  // Клиента в отчёте нет — источник узнать не по чему
+  for (const r of nameless) { const v = view(r); out.push({ ...v, agent: false, phones: [], trip: `nameless|${v.key}`, repeat: false }); }
   return out;
 }
 

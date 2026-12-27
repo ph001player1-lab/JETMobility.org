@@ -1344,6 +1344,8 @@ button.fin-cl__v:disabled { cursor: default; }
 .mk-site:hover, .mk-site:focus-visible { background: #15303f; }
 .mk-site__head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px; font-weight: 700; font-size: 14px; }
 .mk-site__head .mk-dim { font-weight: 400; color: #9fb4bd; }
+.mk-site__sub { flex-basis: 100%; font-size: 13px; }
+.mk-nowrap { white-space: nowrap; }
 .mk-site__note { font-weight: 400; font-size: 12px; color: #ffc23d; }
 .mk-site__steps { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 6px 8px; }
 .mk-site__step { display: grid; gap: 1px; min-width: 0; }

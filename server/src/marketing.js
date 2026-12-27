@@ -73,6 +73,7 @@ const q = {
   linkedTo: db.raw.prepare('SELECT * FROM marketing_sources WHERE agent_source_id = ? ORDER BY id'),
   unlink: db.raw.prepare('UPDATE marketing_sources SET agent_source_id = NULL WHERE agent_source_id = ?'),
   // Объявление, с которого клиент написал в WhatsApp (карточка «Реклама в Instagram/Facebook» в первом сообщении)
+  brands: db.raw.prepare("SELECT DISTINCT model FROM catalog_models WHERE model IS NOT NULL AND model != ''"),
   chatAd: db.raw.prepare('SELECT * FROM chat_ads WHERE chat_key = ?'),
   setChatAd: db.raw.prepare(`INSERT INTO chat_ads (chat_key, app, source, ad_id, title, body, url, first_at, at, n)
     VALUES (@chat_key, @app, @source, @ad_id, @title, @body, @url, @at, @at, 1)
@@ -404,7 +405,9 @@ const CODE_LINE = /(?:^|[^\p{L}])(?:code|код|代码|รหัส)\s*[:：]\s*
  */
 export function refsFromText(text) {
   const v = String(text || '');
-  const hits = [...v.matchAll(/(?:^\/start\s+ref_|\[?\bref[:_#\s-]+)([a-z0-9_-]{3,24})/gi)].map((m) => ({ at: m.index, codes: [m[1]] }));
+  // Telegram: в ссылке помещается одно слово, поэтому коды сайта и агента — через «-» («/start ref_b4k-k7m»)
+  const hits = [...v.matchAll(/(?:^\/start\s+ref_|\[?\bref[:_#\s-]+)([a-z0-9_-]{3,24})/gi)]
+    .map((m) => ({ at: m.index, codes: sourceByCode(m[1]) ? [m[1]] : m[1].split('-').filter((c) => isShort(c.toLowerCase())) }));
   // Короткая метка — только настоящий короткий код источника: «Code: 831» или «код: abc» о другом
   for (const m of v.matchAll(CODE_LINE)) hits.push({ at: m.index, codes: m[1].split(/\s+/).filter((c) => isShort(c.toLowerCase())) });
   const out = [];
@@ -413,6 +416,47 @@ export function refsFromText(text) {
     if (code && !out.includes(code)) out.push(code);
   }
   return out;
+}
+
+/*
+ * Клиент стёр из сообщения метку («[ref:kokoncar]», «Code: B4K»), но сам текст кнопки оставил.
+ * Тексты кнопок на сайтах разные — по ним видно, какой это сайт (тест сверяет их с web/site/i18n.js).
+ * «model» — после начала должна идти марка из каталога: «interested in renting a scooter» пишут и сами
+ */
+const SITE_TEXTS = [
+  { host: 'kokoncar.com', re: /^hello! i am interested in renting (.+)/i, model: true },
+  { host: 'kokoncar.com', re: /^hello! i am looking for a model similar to (.+)/i, model: true },
+  { host: 'kokoncar.com', re: /^hello! i['’]d like to rent a vehicle\b/i },
+  { host: 'jetmobility.org', re: /^hello! i am interested in renting a vehicle\b/i },
+  { host: 'jetmobility.org', re: /^hello! i am interested in (.+)/i, model: true },
+  { host: 'jetmobility.org', re: /^hello! what vehicles are available\?/i },
+  { host: 'jetmobility.org', re: /^здравствуйте! интересует аренда транспорта/iu },
+  { host: 'jetmobility.org', re: /^здравствуйте! интересует (.+)/iu, model: true },
+  { host: 'jetmobility.org', re: /^здравствуйте! какой транспорт сейчас свободен\?/iu },
+  { host: 'jetmobility.org', re: /^สวัสดี สนใจเช่ารถ/u },
+  { host: 'jetmobility.org', re: /^สวัสดี สนใจ (.+)/u, model: true },
+  { host: 'jetmobility.org', re: /^สวัสดี ตอนนี้มีรถว่างรุ่นไหนบ้าง/u },
+  { host: 'jetmobility.org', re: /^您好！我想租车/u },
+  { host: 'jetmobility.org', re: /^您好！我对 (.+?) 感兴趣/u, model: true },
+  { host: 'jetmobility.org', re: /^您好！我想租 (.+)/u, model: true },
+  { host: 'jetmobility.org', re: /^您好！目前有哪些车辆可租/u }
+];
+const brandWord = (v) => String(v || '').toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean)[0] || '';
+/** Код сайта по тексту его кнопки (метки в сообщении нет); не похоже — null */
+export function sourceOfSiteText(text) {
+  const v = String(text || '').replace(/\s+/g, ' ').trim();
+  if (!v || v.length > 600) return null;
+  let brands = null;
+  for (const t of SITE_TEXTS) {
+    const m = t.re.exec(v);
+    if (!m) continue;
+    if (t.model) {
+      brands ??= new Set(q.brands.all().map((r) => brandWord(r.model)).filter((w) => w.length > 1));
+      if (!brands.has(brandWord(m[1]))) continue;
+    }
+    return siteSourceCode(t.host);
+  }
+  return null;
 }
 
 /** Сообщение пришло по ссылке (с сайта, от агента): в нём метка источника «[ref:…]» или «Code: K7M» */
@@ -502,8 +546,30 @@ export function adStatsOf(code, fromIso, toIso) {
 export function rememberChatRef(chatKey, text) {
   const codes = refsFromText(text);
   for (const code of codes) setChatSource(chatKey, code);
+  // Метки нет, но это текст кнопки сайта — сайт известен. Уже записанный источник не трогаем
+  if (!codes.length && !chatSourceKnown(chatKey)) {
+    const site = sourceOfSiteText(text);
+    if (site) { setChatSource(chatKey, site); return site; }
+  }
   return codes[codes.length - 1] || null;
 }
+
+/** Источник клиента по его переписке: код или его ответ «откуда узнали» словами; ничего нет — null */
+export function sourceOfChat(chatKey) {
+  const r = q.chatRef.get(chatKey);
+  if (!r || !fresh(r.at)) return null;
+  if (r.code.startsWith('~')) return { sourceRef: null, heardFrom: r.code.slice(1) || null };
+  return sourceByCode(r.code) ? { sourceRef: r.code, heardFrom: null } : null;
+}
+
+// Жёсткое правило: заявка клиента из переписки всегда получает источник этой переписки, где бы её ни
+// создали (бронь, вопрос менеджеру…). Раньше место, которое забыло его передать, теряло источник
+db.setRequestSource((data) => {
+  if (data.sender || data.clientChatId == null || !['whatsapp', 'telegram'].includes(data.channel)) return null;
+  const phone = String(data.clientPhone || '').replace(/\D/g, '');
+  const keys = data.channel === 'telegram' ? [`tg:${data.clientChatId}`] : [phone && `wa:${phone}`, `wa:${data.clientChatId}`];
+  return keys.filter(Boolean).map(sourceOfChat).find(Boolean) || null;
+});
 
 /** Код источника чата (с учётом срока из настроек); ответы «откуда узнали» кодом не считаются */
 export function chatRefOf(chatKey) {
@@ -530,6 +596,9 @@ export function resolveSiteRefs(refs) {
 
 /* ------------------------------------------ Вопрос бота «Откуда узнали?» */
 
+// Слово, по которому узнаём сайт в ответе клиента: «jetmobility», «kokoncar»
+const siteWord = (host) => String(host || '').toLowerCase().replace(/^www\./, '').split('.')[0];
+const siteName = (host) => String(host || '').toLowerCase().replace(/^www\./, '').slice(0, 24);
 const PLATFORMS = [['instagram', 'Instagram'], ['facebook', 'Facebook'], ['tiktok', 'TikTok'], ['youtube', 'YouTube'], ['telegram', 'Telegram'], ['vk', 'VK']];
 const platformOf = (s) => PLATFORMS.find(([key]) => `${s.code} ${s.name} ${s.badge}`.toLowerCase().includes(key))?.[1] || null;
 
@@ -550,7 +619,10 @@ export function heardOptions() {
     seen.add(name);
     out.push({ key: `@${s.code}`, label: name });
   }
-  if (has('site')) out.push({ key: 'site', label: { text: 'heard_site' } });
+  // Сайтов два — называем каждый: «наш сайт» не говорит, с какого пришёл клиент
+  const sites = list.filter((s) => s.kind === 'site' && s.host);
+  if (sites.length > 1) for (const s of sites) out.push({ key: `@${s.code}`, label: siteName(s.host) });
+  else if (has('site')) out.push({ key: 'site', label: { text: 'heard_site' } });
   if (has('ads')) out.push({ key: 'ads', label: { text: 'heard_ads' } });
   out.push({ key: 'agent', label: { text: 'heard_agent' } });
   out.push({ key: 'friends', label: { text: 'heard_friends' } });
@@ -568,10 +640,14 @@ const normName = (v) => String(v || '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu
 export function resolveHeard(key, typed = '') {
   const list = q.all.all().map(rowOf).filter((s) => s.active);
   const first = (pred) => list.find(pred)?.code || null;
-  const settings = marketingSettings();
   if (key.startsWith('@') && sourceByCode(key.slice(1))) return { code: key.slice(1), text: null };
   if (key === 'maps') return { code: first((s) => s.kind === 'maps'), text: 'Google Карты' };
-  if (key === 'site') return { code: first((s) => s.kind === 'site' && s.host === settings.siteHost) || first((s) => s.kind === 'site'), text: 'сайт' };
+  if (key === 'site') {
+    // «Нашёл ваш сайт», а сайтов два: какой — не выдумываем
+    const sites = list.filter((s) => s.kind === 'site');
+    const named = sites.find((s) => siteWord(s.host) && String(typed).toLowerCase().includes(siteWord(s.host)));
+    return { code: named?.code || (sites.length === 1 ? sites[0].code : null), text: 'сайт' };
+  }
   // Рекламу, которую ведёт агент, ответом «Реклама» не засчитываем: агенту — только по метке объявления
   if (key === 'ads') return { code: first((s) => s.kind === 'ads' && !s.agentSourceId), text: 'реклама' };
   if (key === 'friends') return { code: first((s) => s.kind === 'word'), text: 'друзья, знакомые' };
@@ -614,6 +690,8 @@ export function heardKeyOfText(text) {
     return hit ? hit.key : 'other';
   }
   // Название соцсети из списка источников целиком («VK», «Threads»)
+  const site = options.find((o) => o.key.startsWith('@') && typeof o.label === 'string' && /\.[a-z]{2,}$/.test(o.label) && v.toLowerCase().replace(/[^a-z]/g, '').includes(siteWord(o.label)));
+  if (site) return site.key;
   const said = ` ${v.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ')} `;
   const named = options.find((o) => typeof o.label === 'string' && said.includes(` ${o.label.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim()} `));
   if (named) return named.key;

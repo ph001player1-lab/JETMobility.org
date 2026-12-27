@@ -1000,7 +1000,7 @@
 
     const METRICS = {
       visits: trRu('Посетители сайтов и переходы по ссылкам'), leads: trRu('Заявки'), answered: trRu('Ответы на заявки'), paid: trRu('Продажи'),
-      revenue: trRu('Выручка'), cost: trRu('Расходы'), roi: trRu('Окупаемость'), cps: trRu('Цена продажи'), wabot: trRu('WhatsApp-бот для клиентов'), kokon: '🌐 kokoncar.com'
+      revenue: trRu('Выручка'), cost: trRu('Расходы'), roi: trRu('Окупаемость'), cps: trRu('Цена продажи'), wabot: trRu('WhatsApp-бот для клиентов'), kokon: '🌐 kokoncar.com', sites: `🔀 ${trRu('Два сайта: откуда аренды')}`
     };
     const FROM_SERVER = ['visits', 'leads', 'answered', 'paid'];
     const whenFmt = new Intl.DateTimeFormat(window.STAFF_LOCALE || 'ru-RU', { timeZone: 'Asia/Bangkok', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
@@ -1162,6 +1162,45 @@
         <span class="mk-site__head">🌐 kokoncar.com <span class="mk-dim">· ${esc(periodText())}</span>${note}<span class="mk-kpi__more" aria-hidden="true">›</span></span>
         <span class="mk-site__steps">${steps}</span></button>`;
     }
+    /* Два сайта: сколько аренд даёт каждый и когда можно отпустить kokoncar.com (siteShift.js) */
+    const SITE_COLS = [
+      ['old', 'kokoncar.com'], ['new', 'jetmobility.org'], ['ads', trRu('Реклама и карты')], ['agent', trRu('Агенты')], ['word', trRu('По совету')],
+      ['repeat', trRu('Уже брали')], ['direct', trRu('Напрямую')], ['unknown', trRu('Неизвестно')]
+    ];
+    const siteState = (s) => (s.state === 'ready' ? trRu('🟢 Можно включать переадресацию') : s.state === 'prepare' ? trRu('🟡 Можно готовить переадресацию') : trRu('⚪ Рано: kokoncar.com оставляем'));
+    const siteVerdict = (m, s) => (!m.full ? `<span class="mk-dim">${m.month < s.since ? trRu('метки ещё не было') : trRu('месяц идёт')}</span>`
+      : m.verdict === 'ok' ? `<span class="mk-good">${trRu('порог выдержан')}</span>` : m.verdict === 'over' ? `<span class="mk-bad">${trRu('больше трети')}</span>` : `<span class="mk-warn">${trRu('неясно: много неизвестных')}</span>`);
+    function sitesStrip() {
+      const s = st.data?.sites;
+      const m = s?.months?.[0];
+      if (!m) return '';
+      const steps = SITE_COLS.map(([id, l]) => `<span class="mk-site__step"><span>${l}</span><b>${num(m.by[id])}</b></span>`).join('');
+      return `<button type="button" class="mk-site" data-mk-metric="sites" title="${trRu('Подробнее: два сайта')}">
+        <span class="mk-site__head">🔀 ${trRu('Откуда аренды')} <span class="mk-kpi__more" aria-hidden="true">›</span>
+          <span class="mk-dim mk-site__sub">${esc(monthName(m.month))}, ${trRu('всего')} ${num(m.total)} · ${siteState(s)}</span></span>
+        <span class="mk-site__steps">${steps}</span></button>`;
+    }
+    function detailSites() {
+      const s = st.data?.sites;
+      if (!s?.months?.length) return `<p class="mk-tip">${trRu('Нет данных.')}</p>`;
+      const cell = (n, total) => (n ? `${num(n)} <span class="mk-dim">${pct(n, total)}</span>` : '—');
+      // Строка — откуда, колонка — месяц (последние полгода): так помещается и на телефоне
+      const shown = s.months.slice(0, 6);
+      const months = grid(['', ...shown.map((m) => esc(monthName(m.month)))], [
+        { c: [`<b>${trRu('Аренды')}</b>`, ...shown.map((m) => `<b>${num(m.total)}</b>`)] },
+        ...SITE_COLS.map(([id, l]) => ({ c: [l, ...shown.map((m) => cell(m.by[id], m.total))] })),
+        { c: [trRu('Итог'), ...shown.map((m) => siteVerdict(m, s))] }
+      ]);
+      const people = grid([trRu('Месяц'), 'kokoncar.com', 'jetmobility.org'], shown.map((m) => ({ c: [`<span class="mk-nowrap">${esc(monthName(m.month))}</span>`, num(m.people.old), num(m.people.new)] })));
+      const m = s.months[0];
+      const unknown = grid([trRu('Выдача'), trRu('Техника'), trRu('Заявка')], m.unknown.map((x) => ({ c: [dayText(x.from), `${esc(x.model)}${x.plate ? ` #${esc(x.plate)}` : ''}`, x.requestId ? `#${x.requestId}` : '—'] })), { left: 2, empty: trRu('Все источники известны.') });
+      return `
+        <p><b>${siteState(s)}</b> · ${trRu('месяцев подряд порог выдержан:')} <b>${s.streak}</b> ${trRu('из')} ${s.need}</p>
+        <p class="mk-tip">${trRu('Порог: kokoncar.com даёт не больше трети аренд. Считаем с запасом: все неизвестные — будто с kokoncar.com. Два полных месяца подряд — готовим переадресацию на jetmobility.org, три — включаем. Месяцы до января 2027 не в счёт: метка на kokoncar.com стоит с 21 декабря.')}</p>
+        ${sec(trRu('Аренды по месяцам'), months, trRu('«Уже брали» — вернулся наш прежний клиент. «Напрямую» — телефона клиента нет ни в заявках, ни у бота: пришёл в офис или написал менеджеру сам. Аренды одной поездки — с одним источником.'))}
+        ${sec(trRu('Люди на сайтах'), people)}
+        ${sec(`${trRu('Неизвестно')} · ${esc(monthName(m.month))}`, unknown, trRu('В отчёте нет телефона или клиент не ответил, откуда узнал.'))}`;
+    }
     function detailKokon() {
       const k = kokon();
       if (!k) return `<p class="mk-tip">${trRu('Нет данных.')}</p>`;
@@ -1221,10 +1260,11 @@
       else if (FROM_SERVER.includes(d.metric) && !d.data) body = ('<p class="mk-tip">' + trRu('Загружаем…') + '</p>');
       else if (d.metric === 'visits') body = detailVisits(d.data);
       else if (d.metric === 'kokon') body = detailKokon();
+      else if (d.metric === 'sites') body = detailSites();
       else if (FROM_SERVER.includes(d.metric)) body = detailRequests(d.data, d.metric);
       else body = detailMoney(d.metric);
       return `<div class="sheet__body mk-detail">
-        <div class="sheet__head"><div><div class="muted">${trRu('Маркетинг')}${d.metric === 'wabot' ? '' : ` · ${esc(periodText())}`}</div><h2>${esc(d.metric === 'source' ? (byId(d.id)?.name || '') : d.metric === 'reqs' ? d.title : METRICS[d.metric])}</h2></div>
+        <div class="sheet__head"><div><div class="muted">${trRu('Маркетинг')}${['wabot', 'sites'].includes(d.metric) ? '' : ` · ${esc(periodText())}`}</div><h2>${esc(d.metric === 'source' ? (byId(d.id)?.name || '') : d.metric === 'reqs' ? d.title : METRICS[d.metric])}</h2></div>
           <button type="button" class="icon-btn icon-btn--plain" data-mk-close aria-label="${trRu('Закрыть')}">×</button></div>
         ${body}</div>`;
     }
@@ -1739,6 +1779,7 @@
           ${PERIODS.some(([id]) => id === st.period) ? '' : `<p class="mk-period">${trRu('Период:')} <b>${esc(periodLabel())}</b></p>`}
           <section class="mk-hud" aria-label="${trRu('Итоги периода')}">${hud()}</section>
           ${kokonStrip()}
+          ${sitesStrip()}
           ${st.view === 'map' ? `
           <div class="mk-stage">
             <div class="mk-map"><canvas id="mk-map" width="1000" height="720" role="img" aria-label="${trRu('Карта Пхукета: источники клиентов и заявки, которые едут, плывут и летят в офис. Нажмите на здание или табличку.')}"></canvas>
