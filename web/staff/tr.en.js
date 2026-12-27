@@ -4209,5 +4209,9 @@ window.STAFF_TR.en = {
   "Предоплата стала выручкой": "Prepayment became revenue",
   "деньги пришли раньше, при брони: технику выдали или бронь отменили, а предоплата осталась у нас": "the money came earlier, at booking: the vehicle was handed over, or the booking was cancelled and we kept the prepayment",
   "Предоплата отменённой брони, которая осталась у нас, сама попадает в выручку в день отмены": "A kept prepayment of a cancelled booking goes into revenue by itself on the cancellation day",
-  "из группы, портала, записей бухгалтера и кассы Автопроката — один раз; перенос на другую машину и возврат выручкой не считаются": "from the group, the portal, the accountant and the Avtoprokat cash book — once; a move to another vehicle or a refund is not revenue"
+  "из группы, портала, записей бухгалтера и кассы Автопроката — один раз; перенос на другую машину и возврат выручкой не считаются": "from the group, the portal, the accountant and the Avtoprokat cash book — once; a move to another vehicle or a refund is not revenue",
+  "Проверка новой версии не принимает верное чтение за ошибку": "A new version is not flagged for reading a report correctly",
+  "сумма есть в самом отчёте, а раньше была не понята — это улучшение": "the sum is in the report itself and was not understood before, so this is an improvement",
+  "Ответ «Верно: Автопрокат» записывается в портал — как ремонт или возврат": "The answer “Avtoprokat is right” is recorded in the portal as a repair or a return",
+  "без Автопроката статус машины не потеряется; версии сравниваем только по порталу и группе": "the vehicle status is not lost without Avtoprokat; versions are compared by the portal and the group only"
 };

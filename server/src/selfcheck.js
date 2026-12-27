@@ -7,7 +7,7 @@
  *  1. все файлы загружаются, миграции проходят;
  *  2. парк, «Обзор», баланс и сверка считаются без ошибок, машины не пропали;
  *  3. проверенные отчёты группы читаются не хуже, чем их читала работающая версия (reportLibrary.js);
- *  4. статусы машин не поменялись разом у большой части парка.
+ *  4. статусы машин (по порталу и группе, без Автопроката) не поменялись разом у большой части парка.
  * Коды выхода: 0 — можно, 10 — нельзя (update.sh оставит старую версию), 11 — можно, но есть на что посмотреть,
  * 12 — проверить не удалось (нет места и т. п.): это не повод останавливать выкатку. Единицу не берём: так
  * отвечает и сам Docker, когда контейнер не запустился.
@@ -80,7 +80,7 @@ async function inside() {
   });
   const { loadDictionary } = await import('./dictionary.js');
   await step('Словарь', () => loadDictionary());
-  const snap = await step('Статусы машин', async () => (await import('./fleet.js')).getPortalSnapshot());
+  const snap = await step('Статусы машин', async () => (await import('./fleet.js')).portalOnlySnapshot());
   if (snap && snap.cars.length < active * 0.9) bad.push(`Статусы машин: в парке ${active}, посчитано ${snap.cars.length}`);
   if (snap) {
     const { statesChanged } = await import('./learning.js');
@@ -89,7 +89,7 @@ async function inside() {
       const level = statesLevel(was.changed.length, was.total);
       if (level) (level === BLOCK ? bad : warn).push(`Статус сменился сразу у ${was.changed.length} машин из ${was.total}: ${was.changed.slice(0, 8).join(', ')}`);
       else info.push(`статусы машин: ${was.total}, сменилось ${was.changed.length}`);
-    }
+    } else info.push(`статусы машин: ${snap.cars.length} (сравнить можно со следующей выкатки)`);
   }
   await step('«Обзор»', async () => (await import('./dashboard.js')).collectProblems(now, 'ru'));
   await step('Баланс', async () => (await import('./balance.js')).computeBalance((await import('./util.js')).bangkokDay(now), now));

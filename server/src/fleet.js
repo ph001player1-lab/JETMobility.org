@@ -654,6 +654,12 @@ export async function getPortalSnapshot() {
   return portalSnapshotNow();
 }
 
+/** Статусы только по порталу и рабочей группе, без Автопроката: по ним сравниваются версии (learning.js, selfcheck.js) */
+export async function portalOnlySnapshot() {
+  await loadFleet();
+  return cache ? portalSnapshot(loadedUnits(), Date.now(), null, { ws: null }) : null;
+}
+
 /**
  * Брони и аренды, которые есть только в Автопрокате (в портале на эти дни ничего) — текущие и будущие.
  * Считает и при выключенной сверке: так видно, безопасно ли ставить «Не сверять с Автопрокатом»

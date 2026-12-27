@@ -691,7 +691,7 @@ export function undoAction(id, staff) {
   else if (a.kind === 'status') {
     if (isBookingMode(d)) undoBooking(d, staff);
     if (d.eventId || d.logId) undoEndService(d, staff);
-    if (d.checkId) removeCheck(d.checkId);
+    if (d.checkId) removeCheck(d.checkId, staff);
     if (d.wsMistake) unmarkWsMistake(d.wsMistake);
     if (d.fixRef) undoRentUntil(d);
     invalidateFleet();

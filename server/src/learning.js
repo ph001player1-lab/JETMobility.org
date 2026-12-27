@@ -22,7 +22,7 @@ import { bangkokDay } from './util.js';
 import { HttpError, sendJson, readJson } from './http.js';
 import { version } from './serverStats.js';
 import { isOwnerOrAdmin } from './opPerms.js';
-import { getPortalSnapshot } from './fleet.js';
+import { portalOnlySnapshot } from './fleet.js';
 import { collectErrors, byWeek, byType, lastErrors, logLost } from './errorLog.js';
 import { newEvents } from './newEvents.js';
 import { rememberRun, lastRun } from './reportLibrary.js';
@@ -38,11 +38,15 @@ const parse = (s, d) => { try { return JSON.parse(s) ?? d; } catch { return d; }
 
 /* ------------------------------------------------------------ Статусы для самопроверки */
 
+// Только портал и группа (решение владельца 27.12): на копии базы данных Автопроката нет, и отличия из-за него — ложные
 const statesOf = (snap) => Object.fromEntries((snap?.cars || []).map((c) => [c.plate, c.status]));
-/** Чем статусы отличаются от тех, что час назад посчитала работающая версия: { total, changed: ['4407 rent→free'] } */
+/**
+ * Чем статусы отличаются от тех, что час назад посчитала работающая версия: { total, changed: ['4407 rent→free'] }.
+ * null — сравнивать не с чем: версия до 27.12 записывала статусы вместе с Автопрокатом
+ */
 export function statesChanged(snap) {
   const was = parse(db.getSetting(STATES) || 'null', null);
-  if (!was) return null;
+  if (!was?.portalOnly) return null;
   const now = statesOf(snap);
   const plates = Object.keys(was.states);
   return { total: plates.length, changed: plates.filter((p) => now[p] !== was.states[p]).map((p) => `${p} ${was.states[p]}→${now[p] || '—'}`) };
@@ -62,8 +66,8 @@ export async function learnPass() {
   });
   const errors = await step('errors', () => collectErrors());
   await step('states', async () => {
-    const snap = await getPortalSnapshot();
-    db.setSetting(STATES, JSON.stringify({ at: new Date().toISOString(), version: version.commit, states: statesOf(snap) }));
+    const snap = await portalOnlySnapshot();
+    if (snap) db.setSetting(STATES, JSON.stringify({ at: new Date().toISOString(), version: version.commit, portalOnly: true, states: statesOf(snap) }));
   });
   if (errors?.fresh || run?.lost.length) console.log(`Learning: ${errors?.fresh || 0} new errors, library ${run?.good}/${run?.total}, lost ${run?.lost.length || 0}, dictionary ${dict?.on?.length ?? '—'} on`);
   return { dict, run, errors };

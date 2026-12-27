@@ -26,7 +26,8 @@ import { forgetBotQuestions, glueOldRepeats, reparseBlocks, restoreContacts, set
 import { parseMessage, PORTAL_TAG, fixExtraZero } from './journal/parse.js';
 import { digits } from './util.js';
 import fs from 'node:fs';
-import { invalidateStatuses, statusHistories, closeHiddenRent, clearStatusFix, setStatusFix, setEventWa, addCheck, addStatusEvent, addPastRent } from './vehicleStatus.js';
+import { invalidateStatuses, statusHistories, closeHiddenRent, clearStatusFix, setStatusFix, setEventWa, addCheck, addStatusEvent, addPastRent, storeOldCheck, storeWsRepair } from './vehicleStatus.js';
+import { getWsSnapshot } from './ws/sync.js';
 import { checkoutTime } from './rentRules.js';
 import { getVehicle, listVehicles, setVehicleField } from './fleetStore.js';
 import { changePlate } from './plateAlias.js';
@@ -1765,9 +1766,63 @@ export async function cancelBooking9546On636(now = Date.now()) {
   console.log(`One-off: cancelled booking of #9546 — ${result}, questions closed: ${closed}`);
 }
 
+/**
+ * 4198: в четырёх отчётах «Renr: 14,170 thb» — старая версия аренду не поняла, а самопроверка приняла верное чтение за ошибку
+ * (решение владельца 27.12). Перечитываем только деньги, остальное в записи не меняем
+ */
+export async function rent4198Reread643() {
+  const FLAG = 'fix:rent-4198-reread-643';
+  if (db.getSetting(FLAG)) return;
+  const get = db.raw.prepare('SELECT * FROM wa_messages WHERE id = ?');
+  const done = [];
+  for (const id of ['ACE0F30347916DA562D90D0DF44E6525', 'A5B9D86CE343EB272D7B32FEB350211E', 'AC33B372937EBB20F9AC0771F743EA60', 'AC1E07082B202DA9E4B582FB19F04431']) {
+    const row = get.get(id);
+    const data = row ? JSON.parse(row.data || '{}') : null;
+    if (!data?.fields?.money?.some((m) => m.key === 'other' && m.label === 'renr')) continue;
+    const money = parseMessage(row.text, new Date(row.ts)).fields?.money || [];
+    if (!money.some((m) => m.key === 'rent' && m.amounts?.[0]?.amount === 14170)) continue;
+    data.fields.money = money;
+    setRecord(id, { kind: row.kind, status: row.status, data, editedBy: row.edited_by, editedAt: row.edited_at });
+    done.push(row.kind);
+  }
+  if (done.length) await resetAll();
+  db.setSetting(FLAG, `done ${new Date().toISOString()}: ${done.join(', ') || 'nothing'}`);
+  console.log(`One-off: rent of #4198 is read from the text — ${done.length} report(s)`);
+}
+
+/**
+ * Статусы, которые держались только на Автопрокате, — в портал (решение владельца 27.12): прежние ответы «Верно: Автопрокат»
+ * (ремонт у 1198, 5185, 6267, 7980, 9245; возврат 9563) и ремонт 4165, на который никто не отвечал. Молча: ни сообщений, ни
+ * вопросов. Срок ремонта — из Автопроката, поэтому ждём его данные: раз в минуту, до часа (нет — после следующего запуска)
+ */
+export async function wsStatusesToPortal643(tries = 60) {
+  const FLAG = 'fix:ws-statuses-643';
+  if (db.getSetting(FLAG)) return;
+  if (!getWsSnapshot()) {
+    if (tries > 1) setTimeout(() => wsStatusesToPortal643(tries - 1).catch((err) => console.error('One-off fix wsStatusesToPortal643 failed:', err.message)), 60000).unref?.();
+    return;
+  }
+  const by = { email: 'system', name: 'Портал (исправление)' };
+  const { getPortalSnapshot, invalidateFleet } = await import('./fleet.js');
+  const { wsRentsBetween } = await import('./rentRecon.js');
+  const now = Date.now();
+  // Аренду закрываем днём, когда она кончилась: у 9563 после ответа 03.12 её продлили до 15.12
+  const ends = wsRentsBetween(now - 60 * 86400000, now).filter((x) => x.to <= now);
+  const done = [];
+  for (const car of (await getPortalSnapshot())?.cars || []) {
+    const last = Math.max(0, ...ends.filter((x) => String(x.plate).replace(/\D/g, '') === String(car.plate).replace(/\D/g, '')).map((x) => x.to));
+    const to = storeOldCheck(car, by, last || null) || (car.plate === '4165' && storeWsRepair(car, by) ? 'service' : null);
+    if (to) done.push(`${car.plate} ${to}`);
+  }
+  invalidateFleet();
+  (await import('./dashboard.js')).resetProblemsCache();
+  db.setSetting(FLAG, `done ${new Date().toISOString()}: ${done.join(', ') || 'nothing'}`);
+  console.log(`One-off: statuses stored in the portal — ${done.join(', ') || 'nothing to do'}`);
+}
+
 const FIXES = [fixRequest47, mergeRequests48to50, presetAvatars, markRequest83Staff, glueRepeats, fixAnalystIssued, closeTestRequest82, fixPlate9534,
   fixBooking4039Parts, fixJolionPeak, rereadMultiBlockReports, adsAgentSource, agentCommission10, markRent198Agent, mergeAgentDuplicates75,
-  fixAgentAdvance5257, markPartners434, linkAgentMarks437, reapplyBookingAnswers440, fixBooking3961Moved, restoreContacts475, fixTwoOrders479, fixOldTwoOrders483, archiveMoneyRequests484, fixSwap486, rereadReports488, forgetBotQuestions489, provenReports494, delivery1367Euro499, rental3961ToRequest107, reportQuestions514, aiLimit100, booking1788Note519, rent744November525, splitRent276On527, returnFiveRents528, inventoryQuestion550, stockCheck554, swapBookings558, portalTagPlates568, linkMoney575, rent4198Zero581, dupExpense3954, fixMileageScore616, fixMileage3652, askDebt3782, cancelBooking9546On636];
+  fixAgentAdvance5257, markPartners434, linkAgentMarks437, reapplyBookingAnswers440, fixBooking3961Moved, restoreContacts475, fixTwoOrders479, fixOldTwoOrders483, archiveMoneyRequests484, fixSwap486, rereadReports488, forgetBotQuestions489, provenReports494, delivery1367Euro499, rental3961ToRequest107, reportQuestions514, aiLimit100, booking1788Note519, rent744November525, splitRent276On527, returnFiveRents528, inventoryQuestion550, stockCheck554, swapBookings558, portalTagPlates568, linkMoney575, rent4198Zero581, dupExpense3954, fixMileageScore616, fixMileage3652, askDebt3782, cancelBooking9546On636, rent4198Reread643, wsStatusesToPortal643];
 export const _oneOffFixes = FIXES;
 
 export function startOneOffFixes() {

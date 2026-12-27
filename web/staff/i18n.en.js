@@ -2028,7 +2028,7 @@ window.STAFF_I18N.en = {
   "ck.history": "Status history",
   "ck.note": "Comment",
   "ck.notePh": "what you checked: called the manager, saw the vehicle…",
-  "ck.tip": "What is true right now? Your choice is saved with your name and holds until a new report, a portal status or the Avtoprokat status changes. The «Avtoprokat is different» warning stays until Avtoprokat is fixed.",
+  "ck.tip": "What is true right now? Your choice is saved with your name and holds until a new report, a portal status or the Avtoprokat status changes. If you pick Avtoprokat, the portal records it itself: a repair goes to the vehicle card, a return closes the rental. The «Avtoprokat is different» warning stays until Avtoprokat is fixed.",
   "ck.saved": "{plate} checked.",
   "ck.already": "Already checked or the data has changed — refresh the page.",
   "fp.overdue": "Not returned on time ({date})",

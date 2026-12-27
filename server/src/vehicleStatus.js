@@ -18,6 +18,8 @@
  *   - портал и WS расходятся — «нужна проверка»;
  *   - проверяют владелец, админ и менеджеры: «Верно: портал» или «Верно: WS» (или ставят статус сами).
  *     Проверка действует, пока не изменится портал (отчёт, событие, ремонт) или статус в WS;
+ *   - «Верно: WS» — ремонт и возврат записываются в сам портал (storeWsStatus, решение владельца 27.12): без
+ *     Автопроката статус остаётся верным. От Автопроката отказываемся, новые правила к нему не привязывать;
  *   - WS вносят с опозданием: расхождение показываем как ошибку только через 3 рабочих часа
  *     (10:00–19:00) после последнего изменения в портале или в WS — checkSince, dashboard.js;
  *   - проверка не снимает предупреждение «в WS другое»: оно висит, пока WS не исправят;
@@ -33,6 +35,7 @@ import { rentEndMs, isOverdue, checkoutTime } from './rentRules.js';
 import { hiddenRefs } from './statusHidden.js';
 import { compose, vehicleTitle, datesBlock, contactBlock, portalMark, ddmmyy, statusWords, statusUpdateReport, serviceReport, readyReport } from './groupReport.js';
 import { getParking } from './parkings.js';
+import { getVehicle, setRepair, restoreRepair } from './fleetStore.js';
 import { datesFor, blockOf, againOf } from './journal/parse.js';
 
 const DAY_MS = 86400000;
@@ -80,8 +83,11 @@ const q = {
   fixSet: db.raw.prepare(`INSERT INTO status_fixes (ref, date_from, date_to, client_name, client_phone, by_name, at) VALUES (?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT(ref) DO UPDATE SET date_from = excluded.date_from, date_to = excluded.date_to, client_name = excluded.client_name,
       client_phone = excluded.client_phone, by_name = excluded.by_name, at = excluded.at`),
-  addCheck: db.raw.prepare(`INSERT INTO vehicle_checks (plate_key, status, choice, portal_sig, ws_sig, note, by_email, by_name, at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`),
+  addCheck: db.raw.prepare(`INSERT INTO vehicle_checks (plate_key, status, choice, portal_sig, ws_sig, note, by_email, by_name, at, done)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`),
+  getCheck: db.raw.prepare('SELECT * FROM vehicle_checks WHERE id = ?'),
+  keepCheck: db.raw.prepare('UPDATE vehicle_checks SET portal_sig = ?, done = ? WHERE id = ?'),
+  lastRepairAt: db.raw.prepare(`SELECT MAX(at) AS at FROM fleet_log WHERE plate = ? AND action = 'update' AND instr(details, '"repair"') > 0`),
   lastCheck: db.raw.prepare('SELECT * FROM vehicle_checks WHERE plate_key = ? ORDER BY id DESC LIMIT 1'),
   checksAfter: db.raw.prepare('SELECT * FROM vehicle_checks WHERE plate_key = ? AND id > ? ORDER BY id'),
   removeCheck: db.raw.prepare('DELETE FROM vehicle_checks WHERE id = ?')
@@ -101,16 +107,16 @@ function wsChangedAt() {
 const keyOf = (plate) => String(plate || '').replace(/\D/g, '');
 
 /** Конец аренды в WS: цепочка отрезков «аренда» подряд, в которую попадает now (мс); null — сейчас не аренда */
-function wsRentEnd(segs, now) {
-  const rents = segs.filter((x) => x.kind === 'rent').sort((a, b) => a.from - b.from);
+function wsRentEnd(segs, now, kind = 'rent') {
+  const rents = segs.filter((x) => x.kind === kind).sort((a, b) => a.from - b.from);
   if (!rents.some((x) => x.from <= now && now < x.to)) return null;
   let end = now;
   for (const x of rents) if (x.from <= end + 60000 && x.to > end) end = x.to;
   return end;
 }
 /** Начало цепочки отрезков «аренда» в WS, в которую попадает сейчас (мс), или null */
-function wsRentStart(segs, now) {
-  const rents = segs.filter((x) => x.kind === 'rent').sort((a, b) => b.from - a.from);
+function wsRentStart(segs, now, kind = 'rent') {
+  const rents = segs.filter((x) => x.kind === kind).sort((a, b) => b.from - a.from);
   if (!rents.some((x) => x.from <= now && now < x.to)) return null;
   let start = now;
   for (const x of rents) if (x.from < start && x.to >= start - 60000) start = x.from;
@@ -524,7 +530,9 @@ export function portalSnapshot(units, now = Date.now(), win = null, { ws: wsOver
     const chk = checks.get(key);
     // «Верно: портал» — в силе, только пока в портале то же, что было при проверке: событие задним числом
     // (возврат, закрытая аренда) подпись портала не меняет, а статус меняет — старая проверка его не подменяет
-    const checked = chk && String(chk.portal_sig).replace(/\|Needs Repair$/, '|Free') === portalSig && chk.ws_sig === wsSig
+    // «Верно: Автопрокат» — «свободна»: ответ человека в силе и тогда, когда данных Автопроката нет совсем (решение 27.12)
+    const checked = chk && String(chk.portal_sig).replace(/\|Needs Repair$/, '|Free') === portalSig
+      && (chk.ws_sig === wsSig || (!wsStatus && chk.choice === 'ws' && chk.status === 'free'))
       && (chk.choice !== 'portal' || chk.status === portalStatus) ? chk : null;
     const both = () => [...segments, ...wsSegs].sort((a, b) => a.from - b.from);
     let status = portalStatus;
@@ -852,24 +860,85 @@ export function ignoreWsBooking(plate, from, to, staff) {
   return sig;
 }
 
+/** Отрезки техники в Автопрокате: [{ kind, from, to }] (мс) */
+const wsSegsOf = (key, ws) => ((ws?.cars || []).find((c) => keyOf(c.plate) === key)?.segments || [])
+  .map((x) => ({ kind: x.kind, from: Date.parse(x.from), to: Date.parse(x.to) }));
+
+/**
+ * «Верно: Автопрокат» — записываем сам статус в портал (решение владельца 27.12: от Автопроката отказываемся, ответ
+ * человека не должен пропасть вместе с ним). Без отчёта в группу:
+ *  - в портале аренда без возврата, а её нет — закрываем (closeAt, иначе сейчас);
+ *  - в Автопрокате ремонт — «в ремонте» в карточке: начало и «Ремонт до» оттуда (конца не видно — без даты);
+ *  - ремонта в Автопрокате нет, а в карточке стоит — снимаем.
+ * Аренду только из Автопроката так не перенести: клиента и суммы там не видно (wsImport.js, wsMissing.js).
+ * Возвращает { portalSig, done }: подпись портала после записи и что сделано — для «Отменить»
+ */
+function storeWsStatus(car, staff, closeAt = null) {
+  const now = Date.now();
+  let [last, repair = 'Free'] = String(car.portalSig || '').split('|');
+  const done = {};
+  // Аренду закрываем в самом портале: проверка её только прячет, и следующее событие портала (бронь) вернуло бы её
+  // просроченной. Подпись портала — уже с событием закрытия, чтобы проверка осталась в силе
+  if (car.portalStatus === 'rent' && car.wsStatus !== 'rent') {
+    const ev = closeHiddenRent(car, staff, closeAt ?? now, 'Верно: Автопрокат — аренда в портале закрыта (исправление)');
+    last = `portal:${ev.id}`;
+    done.eventId = ev.id;
+  }
+  const v = getVehicle(car.vehicleId);
+  const inRepair = v?.repair === 'in_repair';
+  if (v && (car.wsStatus === 'service') !== inRepair) {
+    const old = { vehicleId: v.id, oldRepair: v.repair, oldUntil: v.repairUntil || null, by: staff.email };
+    if (inRepair) done.logId = setRepair(v.id, 'ok', staff.email);
+    else {
+      const ws = getWsSnapshot();
+      const segs = wsSegsOf(keyOf(car.plate), ws);
+      const end = wsRentEnd(segs, now, 'service');
+      const open = end === null || (Boolean(ws?.windowTo) && end >= Date.parse(ws.windowTo) - 60000);
+      // Ремонт — после последнего события портала и прошлого ремонта: их он не перекрывает
+      const from = Math.max(wsRentStart(segs, now, 'service') ?? now, (Date.parse(car.last?.at || '') || 0) + 60000,
+        (Date.parse(q.lastRepairAt.get(v.plate)?.at || '') || 0) + 60000, done.eventId ? (closeAt ?? now) + 60000 : 0);
+      done.logId = setRepair(v.id, 'in_repair', staff.email, open ? null : dayOf(end - 1), new Date(Math.min(from, now)).toISOString());
+    }
+    Object.assign(done, old, { repair: inRepair ? 'ok' : 'in_repair' });
+    repair = inRepair ? 'Free' : 'In Repair';
+  }
+  return { portalSig: `${last}|${repair}`, done: Object.keys(done).length ? JSON.stringify(done) : null };
+}
+
+/** Проверка расхождения с Автопрокатом: «Верно: портал» или «Верно: Автопрокат» (тогда статус записан в портал) */
 export function addCheck(car, choice, staff, note = '', closeAt = null) {
   if (!['portal', 'ws'].includes(choice)) throw new StatusError('bad_choice');
   if (choice === 'ws' && !car.wsStatus) throw new StatusError('no_ws');
   const status = choice === 'ws' ? car.wsStatus : car.portalStatus;
-  // «Верно: Автопрокат», а в портале аренда без возврата — закрываем её в самом портале (исправление, без отчёта
-  // в группу). Иначе проверка её только прячет: следующее событие портала (бронь) снимет проверку — и старая
-  // аренда «вернётся» просроченной. Подпись портала — уже с событием закрытия, чтобы проверка осталась в силе
-  let portalSig = car.portalSig;
-  if (choice === 'ws' && car.portalStatus === 'rent' && car.wsStatus !== 'rent') {
-    const ev = closeHiddenRent(car, staff, closeAt ?? Date.now(), 'Верно: Автопрокат — аренда в портале закрыта (исправление)');
-    portalSig = `portal:${ev.id}|${String(car.portalSig || '').split('|')[1] || 'Free'}`;
-  }
+  const { portalSig, done } = choice === 'ws' ? storeWsStatus(car, staff, closeAt) : { portalSig: car.portalSig, done: null };
   q.addCheck.run(keyOf(car.plate), status, choice, portalSig, car.wsSig, String(note || '').trim().slice(0, 300) || null,
-    staff.email, staff.name || staff.email, new Date().toISOString());
+    staff.email, staff.name || staff.email, new Date().toISOString(), done);
   if (choice === 'ws' && car.wsStatus === 'rent') dropWsMistake(car.plate);
   invalidateStatuses();
   console.log(`Vehicle ${car.plate}: status checked by ${staff.email} — «${choice}» is right (${status})`);
   return status;
+}
+
+/**
+ * Прежний ответ «Верно: Автопрокат», который держался только на Автопрокате, — записать в портал (oneOffFixes.js).
+ * Кто и когда ответил, не меняется. closeAt — когда на деле кончилась аренда (нет — время ответа).
+ * Возвращает новый статус портала или null, если записывать нечего
+ */
+export function storeOldCheck(car, staff, closeAt = null) {
+  const chk = q.lastCheck.get(keyOf(car.plate));
+  if (car.source?.kind !== 'check' || chk?.choice !== 'ws' || car.portalStatus === car.wsStatus) return null;
+  const { portalSig, done } = storeWsStatus(car, staff, closeAt ?? Date.parse(chk.at));
+  if (!done) return null;
+  q.keepCheck.run(portalSig, done, chk.id);
+  invalidateStatuses();
+  console.log(`Vehicle ${car.plate}: the answer of ${chk.by_name || chk.by_email} is stored in the portal (${car.wsStatus})`);
+  return car.wsStatus;
+}
+
+/** Ремонт, который есть только в Автопрокате и на который никто не отвечал, — в карточку (oneOffFixes.js) */
+export function storeWsRepair(car, staff) {
+  if (car.wsStatus !== 'service' || car.portalStatus !== 'free') return false;
+  return Boolean(storeWsStatus(car, staff).done);
 }
 
 /**
@@ -879,8 +948,7 @@ export function addCheck(car, choice, staff, note = '', closeAt = null) {
 function dropWsMistake(plate) {
   const key = keyOf(plate);
   const ws = getWsSnapshot();
-  const segs = ((ws?.cars || []).find((c) => keyOf(c.plate) === key)?.segments || []).map((x) => ({ kind: x.kind, from: Date.parse(x.from), to: Date.parse(x.to) }));
-  const start = wsRentStart(segs, Date.now());
+  const start = wsRentStart(wsSegsOf(key, ws), Date.now());
   if (start === null) return;
   const day = dayOf(start);
   const open = Boolean(ws.windowFrom) && start <= Date.parse(ws.windowFrom) + 60000;
@@ -898,15 +966,21 @@ export const checksAfter = (plate, id) => q.checksAfter.all(keyOf(plate), Number
 /** Вернуть снятую проверку (отменили перенос аренды из Автопроката): та же запись, что была */
 export function restoreCheck(c) {
   if (!c?.plate_key || !['portal', 'ws'].includes(c.choice)) return;
-  q.addCheck.run(c.plate_key, c.status, c.choice, c.portal_sig, c.ws_sig, c.note || null, c.by_email, c.by_name, c.at);
+  q.addCheck.run(c.plate_key, c.status, c.choice, c.portal_sig, c.ws_sig, c.note || null, c.by_email, c.by_name, c.at, null);
   invalidateStatuses();
 }
 
-/** Убрать проверку (Аналитик отменяет свою «Верно: портал») */
-export function removeCheck(id) {
-  const n = q.removeCheck.run(Number(id) || 0).changes;
-  if (n) invalidateStatuses();
-  return n > 0;
+/** Убрать проверку («Отменить» у Аналитика): и то, что она записала в портал, — как было */
+export function removeCheck(id, staff = { email: 'system', name: 'Портал' }) {
+  const chk = q.getCheck.get(Number(id) || 0);
+  if (!chk) return false;
+  const d = parseJson(chk.done);
+  if (d.eventId && !getEvent(d.eventId)?.undone_at) undoEvent(d.eventId, staff);
+  // Ремонт с тех пор поменяли (закончили, поставили другой срок) — не трогаем
+  if (d.logId && getVehicle(d.vehicleId)?.repair === d.repair) restoreRepair(d.vehicleId, d.oldRepair, d.oldUntil, { logId: d.logId, logBy: d.by, by: staff.email });
+  q.removeCheck.run(chk.id);
+  invalidateStatuses();
+  return true;
 }
 
 /**

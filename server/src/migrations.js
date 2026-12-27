@@ -1921,7 +1921,8 @@ export const MIGRATIONS = [
   { version: 88, name: 'Необработанные входящие: после перезапуска ни один диалог не теряется', up: inboxTable },
   { version: 89, name: 'Обучение: что показала каждая версия на проверенных отчётах', up: learningRunsTable },
   { version: 90, name: 'Отмены броней из рабочей группы; события, для которых у портала ещё нет правила', up: cancelReportsTable },
-  { version: 91, name: 'Отменённая бронь помнит, что стало с предоплатой', up: cancelRefunds }
+  { version: 91, name: 'Отменённая бронь помнит, что стало с предоплатой', up: cancelRefunds },
+  { version: 92, name: 'Ответ «Верно: Автопрокат» записан в самом портале', up: checkDone }
 ];
 
 /**
@@ -3410,4 +3411,9 @@ function cancelRefunds(db) {
     const keys = [...(d.undo.cancelIds || []).map((id) => [Number(id) || 0, '']), ...(d.undo.ops || []).flatMap((u) => u?.refKeys || []).map((k) => [0, String(k)])];
     for (const [id, key] of keys) set.run(refund, Number(d.refundThb) || null, d.freedAt || null, id, key);
   }
+}
+
+/** Что ответ о статусе записал в портал (ремонт, возврат): { eventId, vehicleId, repair, oldRepair, oldUntil, logId, by } — для «Отменить» */
+function checkDone(db) {
+  if (!db.prepare('PRAGMA table_info(vehicle_checks)').all().some((c) => c.name === 'done')) db.exec('ALTER TABLE vehicle_checks ADD COLUMN done TEXT');
 }

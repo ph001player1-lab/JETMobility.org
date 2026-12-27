@@ -146,6 +146,45 @@ test('библиотека: новая версия разучилась чит�
   assert.equal(byType().find((x) => x.type === 'library').n, 1);
 });
 
+test('библиотека: новая сумма, которая есть в самом отчёте, — улучшение; чужая строка — ошибка (решение 27.12)', () => {
+  const text = `Rented\nTest Bike #1111\nFrom: ${dot(-5)}\nTo: ${dot(8)}\nRenr: 14,170 thb\nDelivery: 800 thb\nTotal: 304 usd`;
+  const money = [{ key: 'other', label: 'renr', amounts: [{ amount: 14170, currency: 'THB' }] }, { key: 'delivery', label: 'delivery', amounts: [{ amount: 800, currency: 'THB' }] }];
+  const id = report(text, { right: { money } });
+  const set = (list, by = null) => {
+    const d = JSON.parse(db.raw.prepare('SELECT data FROM wa_messages WHERE id = ?').get(id).data);
+    d.fields.money = list;
+    run('UPDATE wa_messages SET data = ?, edited_by = ? WHERE id = ?', JSON.stringify(d), by, id);
+    return db.raw.prepare('SELECT * FROM wa_messages WHERE id = ?').get(id);
+  };
+  const sum = (amount, currency = 'THB') => ({ rent: { amount, currency } });
+  // Строку «Renr» старая версия не поняла — новая прочла верно
+  assert.equal(lib.betterSum(set(money), 'rent', sum(14170)), true);
+  // Такой суммы в отчёте нет, валюта другая, сумма уже стояла под другим названием, запись исправлял человек — это ошибка
+  assert.equal(lib.betterSum(set(money), 'rent', sum(15170)), false);
+  assert.equal(lib.betterSum(set([{ key: 'total', label: 'total', amounts: [{ amount: 14170, currency: 'THB' }] }]), 'rent', sum(14170)), false);
+  assert.equal(lib.betterSum(set(money, admin.email), 'rent', sum(14170)), false);
+  assert.equal(lib.betterSum(set(money), 'rent', { rent: null }), false);
+  run('DELETE FROM wa_messages WHERE id = ?', id);
+});
+
+test('статусы версий сравниваем только по порталу и группе: Автопрокат отличий не даёт', async () => {
+  const { statesChanged } = await import('../src/learning.js');
+  const { portalOnlySnapshot } = await import('../src/fleet.js');
+  const { _setWsSnapshot } = await import('../src/ws/sync.js');
+  const snap = await portalOnlySnapshot();
+  const states = Object.fromEntries(snap.cars.map((c) => [c.plate, c.status]));
+  // Прежняя версия записала статусы вместе с Автопрокатом — сравнивать не с чем
+  db.setSetting('learning.states', JSON.stringify({ states: { ...states, 1111: 'service' } }));
+  assert.equal(statesChanged(snap), null);
+  db.setSetting('learning.states', JSON.stringify({ portalOnly: true, states }));
+  _setWsSnapshot({ updatedAt: iso(now), windowFrom: iso(now - DAY), windowTo: iso(now + 30 * DAY),
+    cars: [{ id: 'w1', plate: '1111', model: 'Test', status: 'service', segments: [{ kind: 'service', from: iso(now - DAY), to: iso(now + DAY) }] }] });
+  assert.deepEqual(statesChanged(await portalOnlySnapshot()).changed, []);
+  _setWsSnapshot(null);
+  db.setSetting('learning.states', JSON.stringify({ portalOnly: true, states: { ...states, 1111: 'service' } }));
+  assert.equal(statesChanged(snap).changed.length, 1);
+});
+
 test('ночная проверка: чего не бывает — в списке; исправили — ушло само', () => {
   const bad = report(`Booking\nTest Bike #1111\nFrom: ${dot(10)}\nTo: ${dot(5)}\nRent: 3,000 thb`, { ago: DAY });
   report(`Booking\nTest Bike #2222\nFrom: ${dot(10)}\nTo: ${dot(14)}\n10 days\nRent: 3,000 thb`, { ago: DAY });

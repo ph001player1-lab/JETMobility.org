@@ -7,7 +7,8 @@
  *  - проверяется каждая новая версия до выкатки (selfcheck.js): раньше отчёт читали верно, а теперь нет — видно сразу;
  *  - учится словарь (dictionary.js);
  *  - считается, сколько старых ошибок нынешний код уже не повторяет (errorLog.js).
- * Прочитали больше, чем в записи, — не ошибка. В репозитории лежит малая библиотека без личных данных
+ * Прочитали больше, чем в записи, — не ошибка: и новую сумму, которая стоит в самом отчёте, а раньше была не понята
+ * («Renr: 14,170 thb», решение владельца 27.12). В репозитории лежит малая библиотека без личных данных
  * (test/fixtures/reports.json, test/reportLibrary.test.js) — её проверяет GitHub на каждую правку кода.
  * ============================================================================
  */
@@ -15,6 +16,7 @@ import * as db from './db.js';
 import { nowIso } from './util.js';
 import { parseMessage, parseAmended } from './journal/parse.js';
 import { recordOf } from './reportRecord.js';
+import { moneyInText } from './reportProof.js';
 
 export const REPORT_KINDS = ['booking', 'cancel', 'issue', 'return', 'pickup_task', 'change_task', 'reschedule', 'changed', 'extension', 'payment', 'service'];
 const KEYS = ['kind', 'main', 'from', 'to', 'dFrom', 'dTo', 'rent', 'deposit', 'delivery', 'km', 'fuel', 'parts'];
@@ -53,6 +55,21 @@ export function worse(right, got) {
   return KEYS.filter((k) => { const a = flat(k, right[k]); return a !== flat(k, got[k]) && !EMPTY.has(a); });
 }
 
+const SUMS = ['rent', 'deposit', 'delivery'];
+/**
+ * Новая сумма — улучшение: в тексте она одна стоит у своего слова (reportProof.js; слово с опечаткой — по строке разбора),
+ * а в прежней записи эта же строка была непонятой («other») или её не было. Запись, которую исправляли, верна как есть
+ */
+export function betterSum(row, k, got) {
+  const sum = SUMS.includes(k) && !row.edited_by ? got[k] : null;
+  if (!sum) return false;
+  const has = (list, known) => (list || []).some((x) => (x.key !== 'other') === known && (x.amounts || []).some((a) => Number(a.amount) === sum.amount));
+  const was = parse(row.data, {}).fields?.money;
+  if (has(was, true)) return false;   // сумма уже была под другим названием («Total», «To collect») — код взял чужую строку
+  const said = moneyInText(k, sum.amount, row.text, row.kind);
+  return said ? said.currency === sum.currency : has(was, false);
+}
+
 // О чём ошибка: поле записи → тема («Настройки → 🧠 Обучение → По темам»)
 const TOPIC = { kind: 'kind', main: 'plate', from: 'plate', to: 'plate', parts: 'parts', dFrom: 'dates', dTo: 'dates', rent: 'rent', deposit: 'deposit', delivery: 'delivery', km: 'km', fuel: 'km' };
 /** Верного номера в тексте нет вовсе: опечатка автора, код тут ни при чём */
@@ -68,7 +85,8 @@ export function runLibrary(rows = trustedRows()) {
   let typo = 0;
   for (const row of rows) {
     const right = recordOf(row);
-    const diff = worse(right, readNow(row));
+    const got = readNow(row);
+    const diff = worse(right, got).filter((k) => !betterSum(row, k, got));
     if (!diff.length) continue;
     bad[row.id] = diff;
     if (plateTypo(row.text, right, diff)) typo += 1;
