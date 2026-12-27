@@ -158,54 +158,81 @@ test('длинная строка в показе сокращается до м
 const DOCKER = `#!/usr/bin/env bash
 echo "$*" >> "$KOKON_HOME/calls"
 echo "ключ:\${WIX_TEXTS_KEY:-нет}" >> "$KOKON_HOME/keys"
-cmd="\${*: -1}"
 if [[ "$WIX_TEXTS_KEY" == good ]]; then exit 0; fi
-[[ "$WIX_TEXTS_KEY" == half ]] && { [[ "$cmd" == show ]] && exit 4; exit 0; }
-exit "$(cat "$KOKON_HOME/stored" 2>/dev/null || echo 3)"
+# stored — ответы ключу сервера по очереди, последний повторяется
+next="$(head -1 "$KOKON_HOME/stored")"
+[[ "$(wc -l < "$KOKON_HOME/stored")" -gt 1 ]] && sed -i 1d "$KOKON_HOME/stored"
+exit "$next"
 `;
-function terminal(name, { stored = 3, input = '', args = [] } = {}) {
+function terminal(name, { stored = [3], input = '', args = [], env = 'WIX_API_KEY=secret-on-server\n' } = {}) {
   const home = path.join(root, name);
   fs.mkdirSync(path.join(home, 'bin'), { recursive: true });
   fs.writeFileSync(path.join(home, 'bin', 'docker'), DOCKER, { mode: 0o755 });
-  fs.writeFileSync(path.join(home, 'stored'), String(stored));
+  fs.writeFileSync(path.join(home, 'stored'), `${stored.join('\n')}\n`);
+  fs.writeFileSync(path.join(home, '.env'), env);
   const r = spawnSync('bash', [path.join(repo, 'deploy', 'wix-texts.sh'), ...args], { env: { PATH: `${path.join(home, 'bin')}:${process.env.PATH}`, KOKON_HOME: home }, input, encoding: 'utf8' });
   const read = (f) => { try { return fs.readFileSync(path.join(home, f), 'utf8'); } catch { return ''; } };
   return { code: r.status, out: r.stdout + r.stderr, calls: read('calls'), keys: read('keys') };
 }
 
 test('команда: ключ с сервера подошёл — новый не просим; без «да» ничего не меняем', () => {
-  const no = terminal('no', { stored: 0, input: 'нет\n' });
+  const no = terminal('no', { stored: [0], input: 'нет\n' });
   assert.equal(no.code, 0);
   assert.match(no.out, /Ничего не менял/);
   assert.doesNotMatch(no.calls, /apply/);
-  const yes = terminal('yes', { stored: 0, input: 'да\n' });
+  const yes = terminal('yes', { stored: [0], input: 'да\n' });
   assert.equal(yes.code, 0);
   assert.match(yes.calls, /wixTexts\.js apply/);
-  assert.doesNotMatch(yes.out, /Вставьте ключ|manage\.wix/);
+  assert.doesNotMatch(yes.out, /нажмите Enter|manage\.wix/);
   assert.match(yes.out, /wix-texts\.sh --back/);
 });
 
-test('команда: нужен новый ключ — вводится скрыто и не попадает ни в команду, ни на экран', () => {
-  const r = terminal('key', { input: ' good \r\nда\n' });
+test('команда: ключу сервера добавили права — второй ключ не нужен', () => {
+  const r = terminal('rights', { stored: [3, 0, 0], input: '\nда\n' });
   assert.equal(r.code, 0, r.out);
-  assert.match(r.out, /All site permissions/);
-  assert.match(r.out, /Временный ключ удалите/);
+  assert.match(r.out, /Новый ключ не нужен, добавьте права этому/);
+  assert.match(r.out, /«Rotate» не нажимайте/);
+  assert.match(r.out, /права у ключа можно снять/);
+  assert.equal(r.keys, 'ключ:нет\n'.repeat(3), 'всё сделано ключом с сервера');
+  assert.match(r.calls, /apply/);
+  assert.doesNotMatch(r.out, /secret-on-server|Generate API Key/);
+  // Права видны не сразу; вместо Enter написали «готово»
+  const slow = terminal('slow', { stored: [4, 4, 0], input: 'готово\n\nда\n' });
+  assert.equal(slow.code, 0, slow.out);
+  assert.match(slow.out, /подождите минуту/);
+  // Читать можно, менять нельзя: подсказка перед самой правкой
+  const write = terminal('write', { stored: [0, 3, 0], input: 'да\n\n' });
+  assert.equal(write.code, 0, write.out);
+  assert.match(write.out, /добавьте права этому[\s\S]*Вернуть как было/);
+});
+
+test('команда: доступа нет или отказались — ничего не меняем', () => {
+  for (const [name, input] of [['no-word', 'нет\n'], ['closed', ''], ['tired', '\n\n\nда\n']]) {
+    const r = terminal(name, { input });
+    assert.equal(r.code, 1, name);
+    assert.match(r.out, /Без доступа к Wix тексты не открыть/);
+    assert.doesNotMatch(r.calls, /apply/);
+  }
+  // К русским страницам не пускает, добавлять права не стали: остальное исправить можно
+  const half = terminal('half', { stored: [4, 0], input: 'нет\nда\n' });
+  assert.equal(half.code, 0, half.out);
+  assert.match(half.out, /Русские страницы этим ключом не исправить/);
+});
+
+test('команда: другой ключ вводится скрыто и не попадает ни в команду, ни на экран', () => {
+  const r = terminal('key', { env: '', input: ' good \r\nда\n' });
+  assert.equal(r.code, 0, r.out);
+  assert.match(r.out, /Ключа Wix на сервере нет[\s\S]*Generate API Key[\s\S]*All site permissions/);
+  assert.match(r.out, /Вставленный ключ больше не нужен, удалите/);
   assert.match(r.keys, /ключ:нет\nключ:good\nключ:good/);
   assert.doesNotMatch(r.calls + r.out, /\bgood\b/);
-  const half = terminal('half', { input: 'half\nда\n' });
-  assert.equal(half.code, 0);
-  assert.match(half.out, /Русские страницы этим ключом не исправить/);
-  const empty = terminal('empty', { input: '\n' });
-  assert.equal(empty.code, 1);
-  assert.match(empty.out, /Без ключа тексты не открыть/);
-  assert.doesNotMatch(empty.calls, /apply/);
 });
 
 test('команда --back возвращает тексты, непонятное слово не выполняется', () => {
-  const back = terminal('back', { stored: 0, args: ['--back'] });
+  const back = terminal('back', { stored: [0], args: ['--back'] });
   assert.equal(back.code, 0);
   assert.match(back.calls, /wixTexts\.js undo/);
-  const odd = terminal('odd', { stored: 0, args: ['--bak'] });
+  const odd = terminal('odd', { stored: [0], args: ['--bak'] });
   assert.equal(odd.code, 2);
   assert.equal(odd.calls, '');
 });
