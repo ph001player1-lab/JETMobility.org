@@ -34,3 +34,6 @@ export function splitLang(pathname) {
 }
 
 export { SITE_LANGS };
+
+/** Обычное фото (jpg) — на весь кадр; webp и png — техника, вырезанная из фона */
+export const isFullPhoto = (photo) => /\.jpe?g$/i.test(photo || '');

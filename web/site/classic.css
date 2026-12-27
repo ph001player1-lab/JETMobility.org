@@ -503,7 +503,7 @@ h1, h2, h3 { margin: 0; line-height: 1.2; }
   border-top: 1px solid var(--line); color: var(--muted); font-size: 14px;
 }
 .cl-steps__facts b { color: var(--text); }
-.cl-calc__dates { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.cl-calc__dates { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
 .cl-calc__dates label { display: grid; gap: 6px; font-size: 13px; font-weight: 600; color: rgba(255, 255, 255, .78); }
 .cl-calc__dates input {
   width: 100%; min-height: 48px; padding: 10px; border: 1px solid rgba(255, 255, 255, .22); border-radius: 10px;
@@ -536,7 +536,7 @@ h1, h2, h3 { margin: 0; line-height: 1.2; }
 .cl-calc__book:disabled { opacity: .5; cursor: not-allowed; filter: none; }
 .cl-calc__note { margin: 16px 0 0; max-width: 880px; font-size: 14px; }
 .cl-model__calc { margin-left: 10px; font-size: 16px; font-weight: 600; color: var(--accent-text, #f0a08f); white-space: nowrap; }
-@media (max-width: 960px) { .cl-calc { grid-template-columns: 1fr; } .cl-calc__box { order: -1; } }
+@media (max-width: 960px) { .cl-calc { grid-template-columns: minmax(0, 1fr); } .cl-calc__box { order: -1; } }
 @media (max-width: 640px) {
   .cl-steps, .cl-calc__box { padding: 18px 14px; }
   .cl-stairs { gap: 5px; }

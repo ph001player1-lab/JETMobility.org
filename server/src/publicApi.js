@@ -36,6 +36,8 @@ import { VEHICLE_TYPES } from './format.js';
 import { LANGUAGES } from './i18n.js';
 import { isValidEmail } from './staffUsers.js';
 import { slugify, TYPE_ORDER } from './site/urls.js';
+import { brandForHost } from './site/brands.js';
+import { withStories } from './site/stories.js';
 import { safePhoto, photoExists, thumbOf, parseGallery, MAX_GALLERY } from './photos.js';
 // Доставка по Пхукету за одну поездку (привезти или забрать) — «Настройки» → «📚 База знаний»
 import { deliveryThb, deliveryPrices } from './kb.js';
@@ -152,7 +154,8 @@ export async function getCatalog() {
 async function catalog(req, res) {
   // Окну брони проданные модели не нужны (их страницы сайт показывает сам)
   const data = await getCatalog();
-  sendJson(res, 200, { ...data, models: data.models.filter((m) => !m.soldOut) }, { 'Cache-Control': 'public, max-age=60' });
+  const models = data.models.filter((m) => !m.soldOut);
+  sendJson(res, 200, { ...data, models: brandForHost(req.headers.host)?.stories ? withStories(models) : models }, { 'Cache-Control': 'public, max-age=60', Vary: 'Host' });
 }
 
 function isIsoDate(value) {

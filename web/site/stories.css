@@ -1,0 +1,110 @@
+/* jetmobility.org: свой вид страниц поверх classic.css. Цвет страницы и карточки — цвет
+   модели: --f (фон) и --t (текст на нём) приходят из stories.js в style="…". */
+
+.cl[data-brand="jetmobility"] {
+  --font: "Golos Text", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans SC", sans-serif;
+  --font-btn: var(--font);
+  --display: "Unbounded", var(--font);
+}
+:lang(th) .cl[data-brand="jetmobility"] {
+  --font: "IBM Plex Sans Thai", "Golos Text", "Noto Sans Thai", "Leelawadee UI", "Thonburi", sans-serif;
+  --display: "Kanit", var(--font);
+}
+
+/* --- Заголовки --- */
+
+.cl[data-brand="jetmobility"] .cl-head :is(h1, h2),
+.cl[data-brand="jetmobility"] .cl-hero h1 { font-family: var(--display); font-weight: 600; letter-spacing: 0; text-wrap: balance; }
+.cl[data-brand="jetmobility"] .cl-head :is(h1, h2) { font-size: clamp(22px, 2.6vw, 32px); }
+
+/* --- Карточки: техника на своём цвете --- */
+
+.cl-card[style] .cl-card__media:not(.is-photo) { background: var(--f); border-radius: 6px; padding: 14px; }
+
+/* --- Первый экран страницы модели --- */
+
+.st-hero { background: var(--f); color: var(--t); padding: 28px 0 56px; }
+.st-hero .crumbs ol, .st-hero .crumbs a:hover { color: var(--t); }
+.st-hero .crumbs a { text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 3px; }
+.st-hero__grid { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); gap: 48px; align-items: center; }
+.st-media { position: relative; aspect-ratio: 4 / 3; border-radius: 6px; overflow: hidden; }
+.st-media:not(.gal__view) { display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); }
+.st-media img { width: 100%; height: 100%; min-height: 0; object-fit: contain; }
+.st-media.is-photo img { object-fit: cover; }
+.st-media .gal__slide { padding: 0; }
+.st-media .gal__slide.is-photo { background: none; }
+.st-media .gal__slide.is-photo img { border-radius: 6px; }
+.st-hero .gal__thumb { background: none; border-color: transparent; opacity: 1; border-radius: 4px; overflow: hidden; }
+.st-hero .gal__thumb.is-active { border-color: var(--t); }
+.st-hero .gal__count { color: #fff; }
+.st-hero h1 { font: 600 clamp(28px, 3.5vw, 46px)/1.12 var(--display); text-wrap: balance; overflow-wrap: break-word; }
+.st-tag { margin: 14px 0 0; font-size: clamp(18px, 1.7vw, 22px); font-weight: 600; line-height: 1.35; text-wrap: balance; }
+.st-lead { margin: 16px 0 0; font-size: 18px; line-height: 1.55; max-width: 34em; }
+.st-price { margin: 22px 0 0; font-size: 17px; }
+.st-price b { font-size: 26px; font-weight: 700; margin-right: 10px; white-space: nowrap; }
+.st-price a { text-underline-offset: 3px; }
+.st-stock { margin: 10px 0 0; font-size: 14px; }
+.st-hero .cl-model__actions { gap: 12px; margin-top: 24px; }
+.st-hero .cl-model__soldout { border-color: currentColor; }
+.st-hero .cl-model__soldout :is(b, p) { color: inherit; }
+.cl-btn.st-btn { min-height: 54px; padding: 0 24px; font-size: 18px; border-radius: 6px; background: var(--t); color: var(--f); }
+.cl-btn.st-btn--line { background: none; color: var(--t); border: 2px solid currentColor; }
+.cl-btn.st-btn:hover { filter: none; transform: translateY(-2px); }
+.st-hero :is(a, button):focus-visible, .st-mood a:focus-visible { outline: 3px solid var(--t); outline-offset: 3px; }
+
+/* --- Рассказ и «коротко / кому / вопросы» --- */
+
+.st-blocks, .st-cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(290px, 100%), 1fr)); gap: 36px 48px; }
+.st-blocks h2 { font: 600 clamp(19px, 1.7vw, 23px)/1.3 var(--display); text-wrap: balance; }
+.st-blocks p { margin: 14px 0 0; font-size: 17px; line-height: 1.65; color: var(--soft); }
+.st-details { background: var(--bg-2); }
+.st-details h2 { font-size: 20px; font-weight: 700; }
+.st-details p + h2 { margin-top: 28px; }
+.st-details h3 { margin-top: 18px; font-size: 17px; font-weight: 600; }
+.st-details :is(p, li) { color: var(--soft); font-size: 16px; line-height: 1.6; }
+.st-details p { margin: 8px 0 0; }
+.st-details ul { margin: 8px 0 0; padding: 0; list-style: none; }
+.st-details li { padding: 11px 0; border-bottom: 1px solid var(--line); }
+.st-alt { display: flex; flex-wrap: wrap; gap: 8px 18px; }
+.st-alt a { color: var(--accent-text); text-underline-offset: 3px; padding: 4px 0; }
+
+/* --- Главная: парк по характеру --- */
+
+.st-moods { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 16px; }
+.st-mood {
+  grid-column: span 2; display: flex; flex-direction: column; gap: 14px; padding: 26px 26px 24px; border-radius: 6px;
+  background: var(--f); color: var(--t); overflow: hidden;
+}
+.st-mood:nth-child(-n + 2), .st-mood:nth-child(n + 6) { grid-column: span 3; }
+.st-mood h3 { font: 600 clamp(20px, 2vw, 27px)/1.2 var(--display); text-wrap: balance; }
+.st-mood p { margin: 8px 0 0; font-size: 16px; line-height: 1.5; max-width: 32em; }
+.st-mood__photo { display: block; margin: auto 0; }
+.st-mood__photo img { width: 100%; height: clamp(170px, 19vw, 250px); object-fit: contain; }
+.st-mood ul { display: flex; flex-wrap: wrap; gap: 4px 16px; margin: 0; padding: 0; list-style: none; }
+.st-mood li a { display: inline-block; padding: 5px 0; font-size: 16px; font-weight: 600; text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 4px; }
+.st-mood li a:hover { text-decoration-thickness: 3px; }
+
+@media (max-width: 1100px) {
+  .st-mood, .st-mood:nth-child(-n + 2), .st-mood:nth-child(n + 6) { grid-column: span 3; }
+  .st-mood:nth-child(7):last-child { grid-column: 1 / -1; }
+}
+@media (max-width: 900px) {
+  .st-hero { padding: 18px 0 40px; }
+  .st-hero__grid { grid-template-columns: minmax(0, 1fr); gap: 24px; }
+  .st-hero .crumbs ol { margin-bottom: 14px; }
+}
+@media (max-width: 700px) {
+  .st-moods { grid-template-columns: minmax(0, 1fr); }
+  .st-moods .st-mood:nth-child(n) { grid-column: auto; }
+  .st-mood { padding: 22px 18px 20px; }
+  .st-lead { font-size: 17px; }
+  .st-hero .cl-btn.st-btn { flex: 1 1 100%; }
+  .st-hero .cl-btn.st-btn--line { flex: 1 1 calc(50% - 6px); padding: 0 8px; font-size: 16px; }
+  .cl-card[style] .cl-card__media:not(.is-photo) { padding: 8px; }
+}
+@media (prefers-reduced-motion: reduce) { .cl-btn.st-btn:hover { transform: none; } }
+
+/* Карточка: характеристика из рассказа длиннее, чем «160 см³» — в одну-две строки с полями */
+.cl-card__pills li { padding: 7px 14px; line-height: 1.25; gap: 10px; }
+.cl-calc__dates input { min-width: 0; }
+@media (max-width: 480px) { .cl-calc__dates input { padding-left: 9px; padding-right: 7px; } }

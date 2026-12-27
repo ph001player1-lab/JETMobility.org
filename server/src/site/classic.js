@@ -21,6 +21,8 @@ import {
   modelUrl, badge, photoTag, galleryBlock, descOf, REVIEWS, bookingDialog, dayMonth, homeMeta, categoryMeta, modelCrumbs, modelMeta, notFoundMeta,
   addressText, routeLink, headerPhones, mapBlock, contactMessenger
 } from './common.js';
+import { storyOf } from './stories.js';
+import { moods, storyBlocks, storyDetails, storyHero, storyLd } from './storyPage.js';
 
 // Как на старом сайте: меню — авто, мотоциклы, скутеры; на главной — мотоциклы, авто (бордовая полоса), скутеры
 const NAV_ORDER = ['car', 'motorcycle', 'scooter'];
@@ -213,7 +215,7 @@ function card(ctx, item) {
   const href = modelUrl(lang, item);
   const { brand: make, name } = splitName(item.model);
   return `
-        <article class="cl-card" data-reveal>
+        <article class="cl-card"${item.look ? ` style="${item.look}"` : ''} data-reveal>
           <a class="cl-card__media${isFullPhoto(item.photo) ? ' is-photo' : ''}" href="${esc(href)}" tabindex="-1" aria-hidden="true">${badge(ctx, item)}${photoTag(item)}</a>
           <h3 class="cl-card__title"><a href="${esc(href)}"><b>${esc(make)}</b> <span>${name ? esc(name) : '&nbsp;'}</span></a></h3>
           <ul class="cl-card__pills">
@@ -372,6 +374,7 @@ function reviews() {
 export function renderHome(ctx, data) {
   const main = `${hero(ctx)}
 ${search(ctx)}
+${moods(ctx, data)}
 ${HOME_ORDER.map((type) => catalogSection(ctx, type, data, { band: type === 'car' })).join('\n')}
 ${priority(ctx)}
 ${services(ctx)}
@@ -579,7 +582,9 @@ export function renderModel(ctx, data, item, tariffs) {
   const type = item.type;
   const { brand: make, name } = splitName(item.model);
   const others = data.models.filter((m) => m.type === type && m.model !== item.model && !m.soldOut);
-  const main = `
+  const story = storyOf(ctx, item.slug);
+  const top = story ? `${storyHero(ctx, item, story, { hasPrices: tariffs.length > 0, similarId: others.length ? SECTION_ID[type] : null })}
+${storyBlocks(story)}` : `
     <section class="cl-section cl-page">
       <div class="cl-wrap">
         ${crumbs(ctx, modelCrumbs(ctx, item))}
@@ -602,7 +607,8 @@ export function renderModel(ctx, data, item, tariffs) {
           </div>
         </div>
       </div>
-    </section>
+    </section>`;
+  const main = `${top}
 
 ${item.soldOut ? '' : `
     <section class="cl-section" id="prices">
@@ -611,6 +617,7 @@ ${item.soldOut ? '' : `
         ${priceBlock(ctx, item, tariffs)}
       </div>
     </section>`}
+${story ? storyDetails(ctx, story, data.models) : ''}
 ${terms(ctx)}
 ${others.length ? `
     <section class="cl-section" id="${SECTION_ID[type]}">
@@ -621,7 +628,9 @@ ${others.length ? `
       </div>
     </section>` : ''}
 ${contact(ctx)}`;
-  return layout(ctx, modelMeta(ctx, item), main);
+  const meta = modelMeta(ctx, item);
+  if (story) meta.ld.push(storyLd(story));
+  return layout(ctx, meta, main);
 }
 
 export function renderNotFound(ctx) {

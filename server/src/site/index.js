@@ -19,6 +19,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { config } from '../config.js';
 import { brandForHost } from './brands.js';
+import { withStories } from './stories.js';
 import { translator, SITE_LANGS } from './texts.js';
 import { pagePath, splitLang, TYPE_BY_CATEGORY, TYPE_ORDER } from './urls.js';
 import { siteCatalog, modelTariffs } from './data.js';
@@ -188,7 +189,9 @@ export async function handleSite(req, res, url) {
     return true;
   }
 
-  const data = await siteCatalog();
+  const catalog = await siteCatalog();
+  // jetmobility.org: характеристики, цвета и свои фото — из историй моделей
+  const data = brand.stories ? { ...catalog, models: withStories(catalog.models || []) } : catalog;
   // Каталог ещё не загрузился (сервер только что запущен, таблица не отвечает):
   // страницы показываем, но поисковикам говорим «временно», чтобы они не
   // приняли пустой каталог и переадресации за настоящие

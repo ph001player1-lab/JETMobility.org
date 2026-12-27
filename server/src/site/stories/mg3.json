@@ -1,0 +1,174 @@
+{
+ "alt": [
+  "honda-city",
+  "mg-zs"
+ ],
+ "sources": [
+  "https://www.sanook.com/auto/26009/",
+  "https://paultan.org/2015/03/19/mg3-launched-in-thailand-eco-car-price/",
+  "https://www.auto-data.net/en/mg-mg3-ii-facelift-2013-1.5-vti-tech-106hp-22183",
+  "https://www.nationthailand.com/tech/30357315"
+ ],
+ "lang": {
+  "en": {
+   "title": "MG3 Hatchback Rental in Phuket | Jet Mobility",
+   "desc": "Rent a cream-white MG3 in Phuket: a cheerful four-metre petrol hatchback for markets and small streets. Delivered on the island, price on the page.",
+   "h1": "MG3",
+   "tag": "Went for mangoes, came back with prawns",
+   "spec": "1.5 petrol hatchback",
+   "lead": "Some cars want a destination. This one is happy with a shopping list. A cream-white MG3 from 2016, four metres long, with red lights climbing its rear corners like two chillies. Rent it in Phuket when the plan for the day is a market, and after that another market.",
+   "blocks": [
+    [
+     "Cheerful from behind",
+     "The tall rear lamps reach almost to the roof, and that is how you find it in a row of white cars. Inside there is grey fabric that does not burn bare legs, round air vents like portholes, and a small stereo with a red display. You start it with a real key."
+    ],
+    [
+     "A gearbox with opinions",
+     "The 1.5 petrol engine has 106 hp, lively for this size. The gearbox shifts by itself, two pedals, no clutch, yet it is a manual at heart and pauses between gears. Ease off the pedal for a moment as it changes and the nodding stops. By the second market it is a game."
+    ],
+    [
+     "Chalong to Rawai, hungry",
+     "Go early to the fresh market in Chalong, while the fruit is still being stacked: mangoes, pomelo, sticky rice in banana leaf. Then south to Rawai, where you point at prawns on ice and a kitchen nearby fries them with garlic. The shopping rides in the boot and the smell rides with you."
+    ]
+   ],
+   "facts": [
+    "1.5 petrol, 106 hp, not a hybrid",
+    "Automated gearbox, two pedals",
+    "Five doors, 4 metres long",
+    "Cream white, grey fabric seats"
+   ],
+   "yes": "Two or three friends who eat their way around the island and park where others give up.",
+   "no": "You want a smooth automatic with nothing to learn: take the Honda City. If you need more height and space, there is the MG ZS.",
+   "qa": [
+    [
+     "Is this the MG3 Hybrid?",
+     "No. The hybrid is a newer model. Ours is the earlier generation from 2016 with an ordinary 1.5 petrol engine."
+    ],
+    [
+     "What should I know about the gearbox?",
+     "There is no P position, so pull the handbrake every time you park. Reverse sits below neutral, where many drivers expect Drive. Look at the lever before you press the pedal, and ask us to show you when we hand over the car."
+    ]
+   ]
+  },
+  "ru": {
+   "title": "Аренда хэтчбека MG3 на Пхукете | Jet Mobility",
+   "desc": "Кремово-белый MG3 на Пхукете: весёлый бензиновый хэтчбек длиной четыре метра, для рынков и узких улиц. Привезём по острову, цена на странице.",
+   "h1": "MG3",
+   "tag": "Поехали за манго, вернулись с креветками",
+   "spec": "1,5 бензин, хэтчбек",
+   "lead": "Одним машинам подавай цель, а этой хватает списка покупок. Кремово-белый MG3 2016 года, четыре метра в длину, по задним углам вверх ползут красные фонари, как два стручка чили. Берите его в аренду на Пхукете, если план на день звучит так: рынок, а потом ещё один рынок.",
+   "blocks": [
+    [
+     "Сзади веселее всего",
+     "Высокие фонари поднимаются почти до крыши, по ним его и находишь в ряду белых машин. Внутри серая ткань, которая не обжигает голые ноги, круглые дефлекторы, как иллюминаторы, и маленькая магнитола с красным экранчиком. Заводится обычным ключом."
+    ],
+    [
+     "Коробка со своим мнением",
+     "Мотор 1,5 на 106 л. с. для такого размера бойкий. Передачи переключаются сами, педали две, сцепления нет, но в душе это механика, и между передачами она делает паузу. Чуть отпустите газ в этот момент, и кивать машина перестанет. Ко второму рынку вы уже играете."
+    ],
+    [
+     "Из Чалонга в Равай, натощак",
+     "Приезжайте на свежий рынок в Чалонге рано, пока фрукты ещё раскладывают: манго, помело, клейкий рис в банановом листе. Потом на юг, в Равай: показываете пальцем на креветки во льду, а на кухне рядом их жарят с чесноком. Покупки едут в багажнике, запах едет с вами."
+    ]
+   ],
+   "facts": [
+    "Бензиновый 1,5, 106 л. с., не гибрид",
+    "Роботизированная коробка, две педали",
+    "Пять дверей, длина 4 метра",
+    "Кремово-белый, серые тканевые сиденья"
+   ],
+   "yes": "Двум-трём друзьям, которые изучают остров на вкус и паркуются там, где другие сдаются.",
+   "no": "Если нужен плавный автомат, к которому не надо привыкать, возьмите Honda City. Если хочется выше и просторнее, MG ZS.",
+   "qa": [
+    [
+     "Это гибридный MG3?",
+     "Нет. Гибрид появился в более новом поколении. У нас предыдущий MG3, 2016 года, с обычным бензиновым мотором 1,5."
+    ],
+    [
+     "Что нужно знать про коробку?",
+     "Положения P у неё нет, поэтому на стоянке всегда затягивайте ручник. Задняя передача находится ниже нейтрали, там, где многие ждут D. Посмотрите на рычаг, прежде чем нажать на газ, а при выдаче попросите нас всё показать."
+    ]
+   ]
+  },
+  "th": {
+   "title": "เช่า MG3 ภูเก็ต รถแฮทช์แบ็ก | Jet Mobility",
+   "desc": "เช่า MG3 สีขาวครีมในภูเก็ต แฮทช์แบ็กเบนซินยาวแค่สี่เมตร น่ารัก เข้าตลาดเข้าซอยสะดวก ส่งรถทั่วเกาะ ดูราคาตามวันที่ของคุณได้ในหน้านี้",
+   "h1": "MG3",
+   "tag": "ไปซื้อมะม่วง ได้กุ้งกลับมา",
+   "spec": "เบนซิน 1.5 แฮทช์แบ็ก",
+   "lead": "รถบางคันต้องมีจุดหมาย คันนี้มีแค่รายการซื้อของก็พอใจแล้ว MG3 สีขาวครีม ปี 2016 ยาวสี่เมตร ไฟท้ายสีแดงไต่ขึ้นสองข้างเหมือนพริกสองเม็ด ถ้าแผนวันนี้คือไปตลาด แล้วก็ไปอีกตลาดหนึ่ง เช่าคันนี้ไว้ใช้ในภูเก็ตกำลังดี",
+   "blocks": [
+    [
+     "ข้างหลังน่ารักสุด",
+     "ไฟท้ายทรงสูงขึ้นไปเกือบถึงหลังคา จอดรวมกับรถขาวคันอื่นก็ยังหาเจอ ข้างในเบาะผ้าสีเทา ใส่ขาสั้นนั่งก็ไม่ร้อนขา ช่องแอร์กลมเหมือนหน้าต่างเรือ วิทยุเล็ก ๆ จอสีแดง และยังสตาร์ทด้วยกุญแจแบบเดิม"
+    ],
+    [
+     "เกียร์ที่มีความคิดเป็นของตัวเอง",
+     "เครื่อง 1.5 ให้ 106 แรงม้า ถือว่าคล่องสำหรับรถขนาดนี้ เกียร์เปลี่ยนให้เอง มีสองแป้น ไม่มีคลัตช์ แต่ข้างในเป็นเกียร์ธรรมดา เลยมีจังหวะหยุดนิดหนึ่งตอนเปลี่ยน ผ่อนคันเร่งช่วยหน่อยรถก็ไม่กระตุก ถึงตลาดที่สองก็เริ่มสนุกแล้ว"
+    ],
+    [
+     "จากฉลองไปราไวย์ตอนท้องว่าง",
+     "ไปตลาดสดฉลองแต่เช้า ตอนแม่ค้ายังเรียงผลไม้อยู่ มีมะม่วง ส้มโอ ข้าวเหนียวห่อใบตอง แล้วลงใต้ไปราไวย์ ชี้กุ้งบนน้ำแข็ง ให้ครัวใกล้ ๆ ทอดกระเทียมให้ ของที่ซื้ออยู่ท้ายรถ ส่วนกลิ่นหอมนั่งมากับเรา"
+    ]
+   ],
+   "facts": [
+    "เบนซิน 1.5 ให้ 106 แรงม้า ไม่ใช่ไฮบริด",
+    "เกียร์กึ่งอัตโนมัติ สองแป้น",
+    "ห้าประตู ยาว 4 เมตร",
+    "สีขาวครีม เบาะผ้าสีเทา"
+   ],
+   "yes": "เพื่อนสองสามคนที่มาตระเวนกิน และชอบจอดในช่องที่คนอื่นถอดใจ",
+   "no": "ถ้าอยากได้เกียร์ออโต้นุ่ม ๆ ไม่ต้องหัด เลือก Honda City ถ้าอยากนั่งสูงและมีที่มากกว่า เลือก MG ZS",
+   "qa": [
+    [
+     "คันนี้ใช่ MG3 Hybrid ไหม",
+     "ไม่ใช่ รุ่นไฮบริดเป็นโฉมใหม่กว่า ของเราเป็นโฉมก่อนหน้า ปี 2016 เครื่องเบนซิน 1.5 ธรรมดา"
+    ],
+    [
+     "เรื่องเกียร์ต้องรู้อะไรบ้าง",
+     "ไม่มีตำแหน่ง P จอดเมื่อไรต้องดึงเบรกมือทุกครั้ง เกียร์ R อยู่ใต้ N ตรงที่หลายคนคิดว่าเป็น D ดูคันเกียร์ก่อนเหยียบคันเร่ง ตอนรับรถบอกให้เราสอนได้เลย"
+    ]
+   ]
+  },
+  "zh": {
+   "title": "普吉岛租名爵MG3小车 | Jet Mobility",
+   "desc": "在普吉岛租奶白色名爵MG3：四米长的汽油两厢小车，活泼可爱，逛市场、钻小巷都方便。全岛送车，页面上可查您日期的价格。",
+   "h1": "名爵 MG3",
+   "tag": "说好买芒果，拎回一袋虾",
+   "spec": "1.5汽油两厢车",
+   "lead": "有的车需要一个目的地，这辆车有张购物清单就满足了。奶白色名爵MG3，2016年的车，四米长，红色尾灯沿着车尾两角往上爬，像两根小辣椒。如果今天的安排是逛市场，然后再逛一个市场，在普吉岛租它正合适。",
+   "blocks": [
+    [
+     "车尾最讨喜",
+     "高高的尾灯几乎够到车顶，停在一排白车里也找得到。车里是灰色布座椅，穿短裤坐也不烫腿，圆形出风口像船上的舷窗，小小的收音机亮着红字，点火还用真正的钥匙。"
+    ],
+    [
+     "变速箱有自己的脾气",
+     "1.5升汽油机，106马力，对这么小的车来说挺机灵。换挡是自动的，两个踏板，没有离合，可骨子里是手动箱，换挡时会顿一下。这时稍微松点油门，就不再点头了。逛到第二个市场，你已经玩上了。"
+    ],
+    [
+     "空着肚子，从查龙到拉威",
+     "早点去查龙的生鲜市场，水果还在往上码：芒果、柚子、芭蕉叶包的糯米饭。然后往南到拉威，指一指冰上的虾，旁边的厨房就用蒜给你炒好。买的东西放后备厢，香味跟你坐一起。"
+    ]
+   ],
+   "facts": [
+    "1.5升汽油机，106马力，不是混动",
+    "自动离合变速箱，两个踏板",
+    "五门，车长4米",
+    "奶白色车身，灰色布座椅"
+   ],
+   "yes": "两三个一路吃遍全岛的朋友，别人放弃的车位你们停得进去。",
+   "no": "想要平顺、不用适应的自动挡，选本田City；想坐得高、空间大一点，选名爵ZS。",
+   "qa": [
+    [
+     "这是MG3混动版吗？",
+     "不是。混动是更新的一代。我们这辆是上一代，2016年，普通的1.5升汽油机。"
+    ],
+    [
+     "变速箱要注意什么？",
+     "它没有P挡，每次停车都要拉手刹。倒挡在空挡下面，很多人以为那里是D挡。踩油门前先看一眼挡把，交车时也可以让我们演示一遍。"
+    ]
+   ]
+  }
+ }
+}

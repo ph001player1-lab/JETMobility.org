@@ -35,7 +35,9 @@ const BRANDS = {
     whatsappBot: true,
     googleVerification: [],
     indexable: false,
-    theme: 'classic'
+    theme: 'classic',
+    // Свой вид страниц: истории моделей, цвета и подборки «по характеру» (stories.js)
+    stories: true
   },
   kokoncar: {
     id: 'kokoncar',

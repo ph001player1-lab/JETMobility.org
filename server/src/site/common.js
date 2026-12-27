@@ -7,8 +7,10 @@
 
 import crypto from 'node:crypto';
 import { LOCALES, OG_LOCALES, SITE_LANGS } from './texts.js';
-import { pagePath, TYPE_ORDER } from './urls.js';
+import { pagePath, TYPE_ORDER, isFullPhoto } from './urls.js';
+import { storyOf } from './stories.js';
 
+export { isFullPhoto };
 export const TYPE_ICON = { scooter: '🛵', motorcycle: '🏍', car: '🚗' };
 export const LANG_LABEL = { en: 'EN', ru: 'RU', th: 'ไทย', zh: '中文' };
 export const NAV_KEY = { scooter: 'nav.scooters', motorcycle: 'nav.motorbikes', car: 'nav.cars' };
@@ -16,7 +18,6 @@ export const NAV_KEY = { scooter: 'nav.scooters', motorcycle: 'nav.motorbikes', 
 export const esc = (value) => String(value ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 export const money = (n) => `${new Intl.NumberFormat('en-US').format(n)} ฿`;
 export const icon = (name, size = 20) => `<svg width="${size}" height="${size}" aria-hidden="true"><use href="#i-${name}"/></svg>`;
-export const isFullPhoto = (photo) => /\.jpe?g$/i.test(photo || '');
 /** Описание модели на языке страницы (без перевода — английское) */
 export const descOf = (ctx, item) => item.descriptions?.[ctx.lang] || item.description || '';
 
@@ -41,6 +42,9 @@ const THEMES = {
     boot: "document.documentElement.classList.add('js');setTimeout(function(){if(!window.__reveal)document.documentElement.classList.add('reveal-all')},2500)"
   }
 };
+
+/** Шрифты jetmobility.org: Unbounded — заголовки, Golos Text — текст; для тайского — Kanit и IBM Plex Sans Thai */
+const storyFonts = (lang) => `https://fonts.googleapis.com/css2?family=Golos+Text:wght@400;500;600;700&family=Unbounded:wght@600${lang === 'th' ? '&family=IBM+Plex+Sans+Thai:wght@400;500;600;700&family=Kanit:wght@600' : ''}&display=swap`;
 
 /**
  * Политика безопасности страниц сайта (заголовок Content-Security-Policy):
@@ -112,8 +116,8 @@ export function head(ctx, meta) {
   <link rel="apple-touch-icon" href="${asset}/apple-touch-icon.png" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="${theme.fonts}" rel="stylesheet" />
-  <link rel="stylesheet" href="${ctx.assetUrl(theme.css)}" />
+  <link href="${brand.stories ? storyFonts(lang) : theme.fonts}" rel="stylesheet" />
+  <link rel="stylesheet" href="${ctx.assetUrl(theme.css)}" />${brand.stories ? `\n  <link rel="stylesheet" href="${ctx.assetUrl('stories.css')}" />` : ''}
   ${(meta.ld || []).map(jsonLd).join('\n  ')}
 </head>`;
 }
@@ -444,9 +448,10 @@ export function modelCrumbs(ctx, item) {
 
 export function modelMeta(ctx, item) {
   const { t } = ctx;
+  const story = storyOf(ctx, item.slug);
   return {
-    title: item.priceFrom ? t('page.model.title', { model: item.model, price: money(item.priceFrom) }) : t('page.model.titleAsk', { model: item.model }),
-    description: item.priceFrom
+    title: story ? story.title : item.priceFrom ? t('page.model.title', { model: item.model, price: money(item.priceFrom) }) : t('page.model.titleAsk', { model: item.model }),
+    description: story ? story.desc : item.priceFrom
       ? t(`page.model.desc.${item.type}`, { model: item.model, price: money(item.priceFrom) })
       : t(`page.model.descAsk.${item.type}`, { model: item.model }),
     alternates: alternatesFor({ kind: 'model', type: item.type, slug: item.slug }),
