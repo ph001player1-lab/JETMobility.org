@@ -591,11 +591,21 @@
 
     /* ------------------------------------------------- 4. Долги клиентов */
 
+    /** Что ответил бухгалтер на вопрос «клиент заплатил?» (группа, по-тайски) — строкой под долгом */
+    function debtAsk(a) {
+      if (!a) return '';
+      const said = { paid: trRu('заплатил — внесите оплату, и долг закроется'), unpaid: trRu('не заплатил'), unknown: trRu('не знает'), other: trRu('ответ не распознан') }[a.answer];
+      const text = said ? `${trRu('Бухгалтер')} ${day(a.at)}: ${said}${a.text ? ` · «${a.text}»` : ''}`
+        : a.state === 'queued' ? trRu('Спросим бухгалтера в финансовой группе, заплатил ли клиент')
+          : a.state === 'expired' ? trRu('Бухгалтер не ответил, заплатил ли клиент') : `${trRu('Спросили бухгалтера, заплатил ли клиент')} ${day(a.at)} · ${trRu('ждём ответа')}`;
+      return `<div class="jr-small">💬 ${esc(text)}</div>`;
+    }
+
     function renderDebts(d) {
       const debts = d.debts;
       const list = (st.debtsAll ? debts.list : debts.list.slice(0, 10)).map((x) => `
         <li><b>${esc(baht(x.amount))}</b> · ${plates(x.plates)} · ${esc(KIND[x.kind] || x.kind)} ${esc(day(x.ts))} · ${esc(x.author)}
-          <div class="jr-small">${x.overdue ? `<b class="fin-less">${trRu('просрочено')} ${x.late} ${trRu('дн.')}</b> (${trRu('срок')} ${esc(day(x.due))})` : `${trRu('срок')} ${esc(day(x.due))}`}${x.note ? ` · «${esc(x.note)}»` : ''}${journalLink(x.plates[0])}</div></li>`).join('');
+          <div class="jr-small">${x.overdue ? `<b class="fin-less">${trRu('просрочено')} ${x.late} ${trRu('дн.')}</b> (${trRu('срок')} ${esc(day(x.due))})` : `${trRu('срок')} ${esc(day(x.due))}`}${x.note ? ` · «${esc(x.note)}»` : ''}${journalLink(x.plates[0])}</div>${debtAsk(x.ask)}</li>`).join('');
       return section('debt', trRu('Долги клиентов'), `
         <div class="stats fin-tiles stats--3">
           ${tile(trRu('Просрочено'), baht(debts.overdueSum), `${trRu('оплат:')} ${debts.overdueCount}`, debts.overdueSum ? 'held' : '')}

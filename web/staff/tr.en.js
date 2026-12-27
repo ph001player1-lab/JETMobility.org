@@ -4163,5 +4163,13 @@ window.STAFF_TR.en = {
   "Долг клиента — по каждой аренде": "Client debt is counted for each rental",
   "оплата следующего клиента чужой долг больше не закрывает, часть оплаты — уменьшает": "the next client's payment no longer closes someone else's debt; a partial payment reduces it",
   "На счёте Anthropic кончились деньги — сообщения ждут в очереди и разберутся сами после пополнения (console.anthropic.com → Billing).": "The Anthropic account is out of money — messages wait in the queue and will be processed after a top-up (console.anthropic.com → Billing).",
-  "На счёте Anthropic кончились деньги: console.anthropic.com → Billing.": "The Anthropic account is out of money: console.anthropic.com → Billing."
+  "На счёте Anthropic кончились деньги: console.anthropic.com → Billing.": "The Anthropic account is out of money: console.anthropic.com → Billing.",
+  "заплатил — внесите оплату, и долг закроется": "paid — record the payment and the debt will close",
+  "не заплатил": "not paid",
+  "не знает": "does not know",
+  "ответ не распознан": "answer not understood",
+  "Спросим бухгалтера в финансовой группе, заплатил ли клиент": "We will ask the accountant in the finance group whether the client has paid",
+  "Бухгалтер не ответил, заплатил ли клиент": "The accountant did not say whether the client has paid",
+  "Спросили бухгалтера, заплатил ли клиент": "Asked the accountant whether the client has paid",
+  "ждём ответа": "waiting for an answer"
 };

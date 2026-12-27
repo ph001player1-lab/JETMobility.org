@@ -5095,6 +5095,7 @@ window.STAFF_I18N.en = {
   "an.cash.note": "From a group message",
   "an.q.ctx.repairDate": "In repair since {d}, no date",
   "an.q.ctx.repairLate": "Repair was planned until {d}",
+  "an.q.ctx.debt": "Question to the accountant: has the client paid the {sum} debt from the report of {d}. The answer changes neither the debt nor the money.",
   "an.q.ctx.repairReady": "Job {n} was closed on {d}, but the vehicle is still «in repair»",
   "an.q.ctx.msg": "The message lacks data — question to the author",
   "an.q.repairUntil": "In repair until",

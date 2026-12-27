@@ -1715,9 +1715,22 @@ export async function fixMileage3652() {
   console.log(`One-off: mileage of #3652 — ${ok ? '29,654 → 23,522 km' : 'nothing to do'}`);
 }
 
+/**
+ * Старый долг по 3782 (отчёт группы от 15.10, «Left amount»): спросить бухгалтера в финансовой группе, заплатил ли клиент
+ * (решение владельца 27.12). Сумму и даты сервер берёт из самого отчёта; долг и деньги не меняются.
+ */
+export async function askDebt3782() {
+  const FLAG = 'fix:ask-debt-3782-625';
+  if (db.getSetting(FLAG)) return;
+  const { queueDebtAsk } = await import('./debtAsk.js');
+  const ok = queueDebtAsk('x:8920a0c5d90e3b35c45d19f4');
+  db.setSetting(FLAG, `done ${new Date().toISOString()}: ${ok ? 'queued' : 'nothing'}`);
+  console.log(`One-off: question to the accountant about the debt on #3782 — ${ok ? 'queued' : 'nothing to do'}`);
+}
+
 const FIXES = [fixRequest47, mergeRequests48to50, presetAvatars, markRequest83Staff, glueRepeats, fixAnalystIssued, closeTestRequest82, fixPlate9534,
   fixBooking4039Parts, fixJolionPeak, rereadMultiBlockReports, adsAgentSource, agentCommission10, markRent198Agent, mergeAgentDuplicates75,
-  fixAgentAdvance5257, markPartners434, linkAgentMarks437, reapplyBookingAnswers440, fixBooking3961Moved, restoreContacts475, fixTwoOrders479, fixOldTwoOrders483, archiveMoneyRequests484, fixSwap486, rereadReports488, forgetBotQuestions489, provenReports494, delivery1367Euro499, rental3961ToRequest107, reportQuestions514, aiLimit100, booking1788Note519, rent744November525, splitRent276On527, returnFiveRents528, inventoryQuestion550, stockCheck554, swapBookings558, portalTagPlates568, linkMoney575, rent4198Zero581, dupExpense3954, fixMileageScore616, fixMileage3652];
+  fixAgentAdvance5257, markPartners434, linkAgentMarks437, reapplyBookingAnswers440, fixBooking3961Moved, restoreContacts475, fixTwoOrders479, fixOldTwoOrders483, archiveMoneyRequests484, fixSwap486, rereadReports488, forgetBotQuestions489, provenReports494, delivery1367Euro499, rental3961ToRequest107, reportQuestions514, aiLimit100, booking1788Note519, rent744November525, splitRent276On527, returnFiveRents528, inventoryQuestion550, stockCheck554, swapBookings558, portalTagPlates568, linkMoney575, rent4198Zero581, dupExpense3954, fixMileageScore616, fixMileage3652, askDebt3782];
 export const _oneOffFixes = FIXES;
 
 export function startOneOffFixes() {

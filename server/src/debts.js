@@ -5,6 +5,7 @@
  * машины, пока её не выдали другому. Раньше его закрывала любая оплата по машине, даже от следующего клиента.
  */
 
+import * as db from './db.js';
 import { bangkokDay, plainText } from './util.js';
 import { cashbookMeta, cashbookRows } from './cashbook.js';
 
@@ -120,4 +121,16 @@ export function findDebts(parsed, now, who) {
     out.push({ id: row.id, ts: row.ts, kind: row.kind, author: who(row), plates: platesOf(m), amount: Math.round(amount), due, note: m.debtNote, late: Math.max(0, late), overdue: late > 0 });
   }
   return out.sort((a, b) => b.overdue - a.overdue || b.late - a.late || b.amount - a.amount);
+}
+
+/** Что ответили о долгах: Map(id отчёта → { answer, at, by, text }) — для списка «Долги клиентов» */
+export function debtAnswers() {
+  const out = new Map();
+  for (const r of db.raw.prepare("SELECT key, state, asked_at, answered_at, data FROM analyst_questions WHERE key LIKE 'debt:%' AND state != 'gone'").all()) {
+    const d = JSON.parse(r.data || '{}');
+    const last = (d.answers || []).at(-1);
+    out.set(r.key.slice(5), d.debt ? { answer: d.debt, at: r.answered_at, by: last?.by || '', text: last?.text || '' }
+      : { answer: null, state: r.state, at: r.asked_at });
+  }
+  return out;
 }

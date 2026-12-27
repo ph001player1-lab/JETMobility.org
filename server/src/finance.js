@@ -34,7 +34,7 @@ import { canonKey } from './plateAlias.js';
 import { investorProfitByDay } from './investor.js';
 import { separateIds, separateStamp } from './prepaySeparate.js';
 import { replacedRows } from './moneyReplaced.js';
-import { findDebts, DEBT_DAYS } from './debts.js';
+import { findDebts, debtAnswers, DEBT_DAYS } from './debts.js';
 
 const DAY_MS = 86400000;
 const BANGKOK_MS = 7 * 3600000;
@@ -1527,6 +1527,7 @@ export async function financeReport({ from, to }, now = Date.now(), { clientsVis
   glued.sort((a, b) => String(b.at).localeCompare(String(a.at)));
 
   const debtList = findDebts([...parsed, ...portalReports(rates, now)].sort((a, b) => a.row.at - b.row.at), now, who);
+  const asks = debtAnswers();
   const overdue = debtList.filter((d) => d.overdue);
   const upcoming = debtList.filter((d) => !d.overdue);
 
@@ -1662,7 +1663,8 @@ export async function financeReport({ from, to }, now = Date.now(), { clientsVis
       late30Sum: overdue.filter((d) => d.late <= 30).reduce((s, d) => s + d.amount, 0), late30Count: overdue.filter((d) => d.late <= 30).length,
       oldSum: overdue.filter((d) => d.late > 30).reduce((s, d) => s + d.amount, 0), oldCount: overdue.filter((d) => d.late > 30).length,
       upcomingSum: upcoming.reduce((s, d) => s + d.amount, 0), upcomingCount: upcoming.length,
-      list: debtList.slice(0, 60)
+      // ask — спросили бухгалтера «клиент заплатил?» и что ответила (debtAsk.js)
+      list: debtList.slice(0, 60).map((x) => (asks.has(x.id) ? { ...x, ask: asks.get(x.id) } : x))
     },
     forecast: { ...forecast, total: round(forecast.total), prepaid: round(forecast.prepaid), left: round(forecast.left) },
     prepaidFuture: { sum: round(prepaidFuture.sum), count: prepaidFuture.count, list: prepaidFuture.list.sort((a, b) => a.from.localeCompare(b.from)).slice(0, 80) },
