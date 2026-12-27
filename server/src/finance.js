@@ -27,9 +27,10 @@ import { cashbookMeta, cashbookRows, PURPOSE_GROUP } from './cashbook.js';
 import { itPaymentsBetween } from './itSettings.js';
 import { portalExpensesBetween, portalMoneyRows } from './operations.js';
 import { earnedPrepaidRows } from './cashMoves.js';
+import { keptPrepaidRows, cancelledReports, reportClosed } from './keptPrepay.js';
 import { waysOf } from './moneyWays.js';
 import { portalBookingForecast } from './opsRegistry.js';
-import { withoutPaidRefund, withoutDeskIssue, sameDeposit, countedPortalRows, twinMap, twinDecision } from './moneyTwins.js';
+import { withoutPaidRefund, withoutDeskIssue, sameDeposit, countedPortalRows, countedDeskRows, twinMap, twinDecision } from './moneyTwins.js';
 import { canonKey } from './plateAlias.js';
 import { investorProfitByDay } from './investor.js';
 import { separateIds, separateStamp } from './prepaySeparate.js';
@@ -39,6 +40,8 @@ import { findDebts, debtAnswers, DEBT_DAYS } from './debts.js';
 const DAY_MS = 86400000;
 const BANGKOK_MS = 7 * 3600000;
 export const MONEY_KINDS = ['booking', 'issue', 'extension', 'payment', 'return', 'changed', 'pickup_task'];
+// Отчёт считаем: не убран — или это бронь без номера машины, снятая отчётом об отмене (cancelReport.js): деньги по ней пришли
+export const COUNTED = "(status != 'ignored' OR json_extract(data, '$.cancelledBy') IS NOT NULL)";
 
 /* ---------------------------------------------------------------- Курсы */
 
@@ -546,7 +549,7 @@ const RESENT_MS = 60 * DAY_MS;
 // Клиент в отчёте — номер телефона, а без него ник («@nick»)
 const clientKey = (s) => phoneKey(s) || (/[a-zа-яё0-9_]{4,}/i.test(String(s || '')) ? String(s).toLowerCase().replace(/[^a-zа-яё0-9_]/g, '') : null);
 const nearPrepaid = (a, b) => Math.abs(a - b) <= Math.max(1, b * 0.05);
-let paidCache = { at: 0, stamp: null, map: new Map() };
+let paidCache = { at: 0, stamp: null, map: new Map(), got: [], named: [] };
 
 /**
  * «Booking received: 10,000» в отчёте о выдаче и повторный отчёт о той же брони называют деньги, которые уже
@@ -554,22 +557,35 @@ let paidCache = { at: 0, stamp: null, map: new Map() };
  * moneyIn — сколько из этого названо в приходе отчёта ещё раз }).
  * Клиент — по телефону или нику; без них — та же машина и та же сумма (или те же дни).
  */
-function paidEarlier() {
-  const stamp = JSON.stringify(db.raw.prepare('SELECT (SELECT COALESCE(MAX(rowid), 0) FROM wa_messages) AS a, (SELECT COUNT(*) FROM wa_messages) AS b, (SELECT COALESCE(MAX(id), 0) FROM cash_moves) AS c, (SELECT COUNT(*) FROM cash_moves WHERE deleted_at IS NOT NULL) AS d').get());
-  if (paidCache.stamp === stamp && Date.now() - paidCache.at < 30000) return paidCache.map;
+const paidEarlier = () => paidState().map;
+/**
+ * Предоплаты по одной: got — { ids: отчёты об этих деньгах, own: машины первого, src: 'group' | 'portal', op, at, left — сколько ещё
+ * не вошло в аренду }, named — где предоплату назвали ещё раз. Для предоплат отменённых броней (keptPrepay.js)
+ */
+export const prepaidLedger = () => { const { got, named } = paidState(); return { got, named }; };
+function paidState() {
+  const stamp = JSON.stringify(db.raw.prepare(`SELECT (SELECT COALESCE(MAX(rowid), 0) FROM wa_messages) AS a, (SELECT COUNT(*) FROM wa_messages) AS b, (SELECT COALESCE(MAX(id), 0) FROM cash_moves) AS c,
+    (SELECT COUNT(*) FROM cash_moves WHERE deleted_at IS NOT NULL) AS d, (SELECT COUNT(*) FROM booking_cancels) AS e, (SELECT COALESCE(MAX(id), 0) FROM booking_cancels) AS f`).get());
+  if (paidCache.stamp === stamp && Date.now() - paidCache.at < 30000) return paidCache;
   const { rates } = currentRates();
   const map = new Map();
-  const got = []; // { at, plates, phone, from, to, thb, left }
+  const got = []; // { ids, own, src, op, at, plates, phone, from, to, thb, left, keptAt }
+  const named = [];
+  const cancelled = cancelledReports();
   const separate = separateIds();
   const reports = withoutRepeats(db.raw.prepare(`SELECT id, ts, kind, author, author_name, text, data FROM wa_messages
-    WHERE kind IN ('booking', 'issue', 'changed') AND status != 'ignored' AND instr(COALESCE(text, ''), '[portal ') = 0 ORDER BY ts`).all());
-  const rows = [...reports, ...countedPortalRows().filter((r) => r.m.prepaid > 0)].sort((a, b) => a.at - b.at);
+    WHERE kind IN ('booking', 'issue', 'changed') AND ${COUNTED} AND instr(COALESCE(text, ''), '[portal ') = 0 ORDER BY ts`).all());
+  const rows = [...reports, ...countedDeskRows().filter((r) => r.m.prepaid > 0)].sort((a, b) => a.at - b.at);
   for (const row of rows) {
     let m;
     try { m = row.m || moneyOf(row, rates); } catch { continue; }
     const booking = row.portal || row.kind === 'booking';
+    // Та же оплата в отчёте о брони на другой машине: деньги считаем по первому, но бронь уже эта
+    if (m.prepayRepeatOf) got.find((x) => x.ids.includes(String(m.prepayRepeatOf)))?.ids.push(String(row.id));
     if (booking && !(m.prepaid > 0)) continue;
-    const phone = row.portal ? null : clientKey(JSON.parse(row.data || '{}').fields?.contact);
+    const contact = row.portal ? null : JSON.parse(row.data || '{}').fields?.contact;
+    const phone = row.portal ? null : clientKey(contact);
+    if (!row.portal && m.prepaid > 0) named.push({ id: String(row.id), at: row.at, thb: m.prepaid, client: { name: String(contact || ''), phone: phoneKey(contact) || '' } });
     const plates = [...m.plates.map((p) => plateKey(p.plate)), ...(m.fromPlates || []).map(plateKey)];
     const span = { from: m.from, to: m.to || m.from };
     const sameCar = (x) => x.plates.some((p) => plates.includes(p));
@@ -586,13 +602,19 @@ function paidEarlier() {
           thb = Math.min(m.prepaid, x.thb);
           map.set(String(row.id), { thb, moneyIn: thb });
           x.plates = [...new Set([...x.plates, ...plates])];
+          x.ids.push(String(row.id));
         }
       }
-      if (m.prepaid - thb >= 1) got.push({ at: row.at, plates, phone, ...span, thb: m.prepaid - thb, left: m.prepaid - thb });
+      if (m.prepaid - thb >= 1) {
+        const own = m.plates.map((p) => p.plate);
+        got.push({ ids: [String(row.id)], own, src: row.portal ? 'portal' : 'group', op: row.op || null, at: row.at, plates, phone, ...span, thb: m.prepaid - thb, left: m.prepaid - thb,
+          keptAt: row.portal ? null : reportClosed(cancelled, row.id, own)?.at || null });
+      }
       continue;
     }
     // Выдача: сколько из её цены клиент заплатил при брони
-    const open = before.filter((x) => x.left > 0);
+    // Предоплата отменённой брони осталась у нас: в новую аренду клиента она входит, только если её там назвали
+    const open = before.filter((x) => x.left > 0 && !(x.keptAt && x.keptAt < row.at && !(m.prepaid > 0 && nearPrepaid(x.left, m.prepaid))));
     let list = phone ? open.filter((x) => x.phone === phone && (m.prepaid > 0 || sameDays(x))) : [];
     if (!list.length) list = open.filter((x) => (!x.phone || !phone) && sameCar(x) && (m.prepaid > 0 ? nearPrepaid(x.left, m.prepaid) : x.from && span.from && crosses(x, span))).slice(-1);
     const due = m.revenue + m.deposit;
@@ -616,8 +638,8 @@ function paidEarlier() {
       || [m.keys.received, m.keys.total].some((v) => v > 0 && nearPrepaid(v, used)));
     map.set(String(row.id), { thb: used, moneyIn: again ? used : 0 });
   }
-  paidCache = { at: Date.now(), stamp, map };
-  return map;
+  paidCache = { at: Date.now(), stamp, map, got, named };
+  return paidCache;
 }
 
 /**
@@ -994,7 +1016,7 @@ export function profitByDay({ from, to }, now = Date.now()) {
   if (end <= start) return [];
   const rows = [...withoutRepeats(db.raw.prepare(`
     SELECT id, ts, kind, author, author_name, text, data FROM wa_messages
-    WHERE kind IN (${MONEY_KINDS.map(() => '?').join(',')}) AND status != 'ignored' AND ts >= ? AND ts < ? AND instr(COALESCE(text, ''), '[portal ') = 0
+    WHERE kind IN (${MONEY_KINDS.map(() => '?').join(',')}) AND ${COUNTED} AND ts >= ? AND ts < ? AND instr(COALESCE(text, ''), '[portal ') = 0
     ORDER BY ts`).all(...MONEY_KINDS, isoOf(start), isoOf(end))),
   // Запись портала, которую подтверждает отчёт группы, — деньги уже в отчёте (moneyTwins.js)
   ...countedPortalRows().filter((r) => r.at >= start && r.at < end)];
@@ -1040,7 +1062,7 @@ export function moneyByDay({ from, to }, now = Date.now(), { ways = false } = {}
   if (end <= start) return [];
   const rows = [...withoutRepeats(db.raw.prepare(`
     SELECT id, ts, kind, author, author_name, text, data FROM wa_messages
-    WHERE kind IN (${MONEY_KINDS.map(() => '?').join(',')}) AND status != 'ignored' AND ts >= ? AND ts < ? AND instr(COALESCE(text, ''), '[portal ') = 0
+    WHERE kind IN (${MONEY_KINDS.map(() => '?').join(',')}) AND ${COUNTED} AND ts >= ? AND ts < ? AND instr(COALESCE(text, ''), '[portal ') = 0
     ORDER BY ts`).all(...MONEY_KINDS, isoOf(start), isoOf(end))),
   ...countedPortalRows().filter((r) => r.at >= start && r.at < end)];
   const { byGroup } = ways ? twinMap() : {};
@@ -1064,7 +1086,7 @@ export function moneyByDay({ from, to }, now = Date.now(), { ways = false } = {}
       deposit: round(m.deposit), out: round(m.moneyOut), moneyIn: round(m.moneyIn), cash: Boolean(m.cashLike), transfer: Boolean(m.transferLike),
       portal: Boolean(row.portal), author: row.author_name || row.author || null, email: row.email || null, text: String(row.text || '').slice(0, 600),
       ...(ways ? { ways: waysOf(row, m, { prepaid, twins: byGroup.get(String(row.id)) || [], rates, people }) } : {}),
-      ...(m.sale || m.own ? { nature: m.sale ? 'sale' : 'own', text: row.note || '' } : {}) });
+      ...(m.sale || m.own ? { nature: m.sale ? 'sale' : 'own', text: row.note || '' } : {}), ...(row.early ? { early: row.early, text: row.note } : {}) });
   }
   const cashMeta = cashbookMeta();
   const notes = groupCashNotes(rates, start, end);
@@ -1108,9 +1130,9 @@ export function cashNotesAt(a, b, rates) {
 export function moneyRowsBetween(fromMs, untilMs) {
   return [...withoutRepeats(db.raw.prepare(`
     SELECT id, ts, kind, author, author_name, text, data FROM wa_messages
-    WHERE kind IN (${MONEY_KINDS.map(() => '?').join(',')}) AND status != 'ignored' AND ts >= ? AND ts < ? AND instr(COALESCE(text, ''), '[portal ') = 0
+    WHERE kind IN (${MONEY_KINDS.map(() => '?').join(',')}) AND ${COUNTED} AND ts >= ? AND ts < ? AND instr(COALESCE(text, ''), '[portal ') = 0
     ORDER BY ts`).all(...MONEY_KINDS, isoOf(fromMs), isoOf(untilMs))),
-  ...[...portalMoneyRows().map(withoutDeskIssue), ...earnedPrepaidRows()].filter((r) => r.at >= fromMs && r.at < untilMs)].sort((x, y) => x.at - y.at);
+  ...[...portalMoneyRows().map(withoutDeskIssue), ...earnedPrepaidRows(), ...keptPrepaidRows()].filter((r) => r.at >= fromMs && r.at < untilMs)].sort((x, y) => x.at - y.at);
 }
 
 /** Одно и то же имя (кто внёс в портал и кто принял по отчёту) — без регистра и пробелов */
@@ -1230,7 +1252,7 @@ export async function financeReport({ from, to }, now = Date.now(), { clientsVis
   // Отчёты бота с меткой портала не считаем — эти деньги уже в портале (строки portalMoneyRows)
   const rows = [...withoutRepeats(db.raw.prepare(`
     SELECT id, ts, kind, author, author_name, text, data FROM wa_messages
-    WHERE kind IN (${MONEY_KINDS.map(() => '?').join(',')}) AND status != 'ignored' AND ts < ? AND instr(COALESCE(text, ''), '[portal ') = 0
+    WHERE kind IN (${MONEY_KINDS.map(() => '?').join(',')}) AND ${COUNTED} AND ts < ? AND instr(COALESCE(text, ''), '[portal ') = 0
     ORDER BY ts`).all(...MONEY_KINDS, isoOf(Math.max(end, now + DAY_MS)))),
   // Запись портала, которую подтверждает отчёт группы (бухгалтер по чекам), — деньги считаются по отчёту
   ...countedPortalRows().filter((r) => r.at < Math.max(end, now + DAY_MS))].sort((a, b) => a.at - b.at);
@@ -1265,6 +1287,7 @@ export async function financeReport({ from, to }, now = Date.now(), { clientsVis
   const forecast = { bookings: 0, total: 0, prepaid: 0, left: 0 };
   // Предоплаты всех будущих броней (без 30-дневного окна) — пассив в «💼 Балансе»
   const prepaidFuture = { sum: 0, count: 0, list: [] };
+  const cancelled = cancelledReports();
   const today = bangkokIso(now);
   const in30 = bangkokIso(now + 30 * DAY_MS);
   const parsed = [];
@@ -1289,13 +1312,15 @@ export async function financeReport({ from, to }, now = Date.now(), { clientsVis
     }
     // Брони на 30 дней вперёд — прогноз (по дате начала аренды, не по дате отчёта)
     // Повтор предоплаты (клиента перенесли на другую машину) — та же бронь, второй раз не считаем
-    if (row.kind === 'booking' && !m.prepayRepeatOf && m.from && m.from >= today && m.from <= in30 && at >= now - 60 * DAY_MS) {
+    // Отменённая бронь в план не идёт, и её предоплату мы клиенту больше не должны (осталась у нас или вернули)
+    const off = row.kind === 'booking' && !row.portal && m.from >= today ? reportClosed(cancelled, row.id, m.plates.map((p) => p.plate)) : null;
+    if (row.kind === 'booking' && !off && !m.prepayRepeatOf && m.from && m.from >= today && m.from <= in30 && at >= now - 60 * DAY_MS) {
       forecast.bookings++;
       forecast.total += m.bookingTotal;
       forecast.prepaid += m.prepaid;
       forecast.left += m.left || Math.max(0, m.bookingTotal - m.prepaid);
     }
-    if (row.kind === 'booking' && m.prepaid && m.from && m.from >= today && at <= now && at >= now - 180 * DAY_MS) {
+    if (row.kind === 'booking' && !off && m.prepaid && m.from && m.from >= today && at <= now && at >= now - 180 * DAY_MS) {
       prepaidFuture.sum += m.prepaid;
       prepaidFuture.count++;
       prepaidFuture.list.push({ src: 'group', id: row.id, plates: m.plates.map((p) => p.plate), from: m.from, prepaid: round(m.prepaid) });
@@ -1441,6 +1466,7 @@ export async function financeReport({ from, to }, now = Date.now(), { clientsVis
       revenue: m.revenue, moneyIn: m.moneyIn, moneyOut: m.moneyOut, deposit: m.deposit, receiver: receiverName(m.receiver),
       cash: m.cashLike, transfer: m.transferLike, keys: m.keys,
       ...(m.sale || m.own ? { nature: m.sale ? 'sale' : 'own', salePlate: m.salePlate, note: row.note || '' } : {}),
+      ...(row.early ? { early: row.early } : {}),
       // «✓ подтверждено»: записи портала (бухгалтер по чекам) с теми же деньгами
       // или отчёт группы о возврате залога, который записала бухгалтер
       confirmed: confirmed ? confirmed.map((t) => ({ portalId: t.portalId, by: t.by, thb: t.thb, method: t.method, part: t.part, at: t.at, src: t.src }))

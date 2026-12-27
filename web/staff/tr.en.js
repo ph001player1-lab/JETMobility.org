@@ -3764,8 +3764,6 @@ window.STAFF_TR.en = {
   "в кассе": "in the cash desk on",
   "↔ другим днём": "↔ another day",
   "Не через кассу": "Not through the cash desk",
-  "Предоплата вошла в аренду при выдаче": "Prepayment became rent at handover",
-  "эти деньги пришли раньше, при брони, — второй раз не считаем": "this money came earlier, with the booking, so it is not counted twice",
   "Алексей USDT": "Alexey USDT",
   "Алексей рубли": "Alexey rubles",
   "Алексей баты": "Alexey baht",
@@ -4200,5 +4198,16 @@ window.STAFF_TR.en = {
   "Бронь без дат не занимает машину": "A booking without dates does not hold a vehicle",
   "спрашивает только даты": "asks only for the dates",
   "Незнакомое событие в группе — не бронь: вопрос автору простыми словами и строка в «Система этого ещё не умеет»": "An unknown event in the group is not a booking: a plain question to the author and a line in «The system cannot do this yet»",
-  "Предоплату брони ищем и в кассе Автопроката, прежде чем спрашивать бухгалтера": "The booking prepayment is also looked up in the Avtoprokat cash book before asking the accountant"
+  "Предоплату брони ищем и в кассе Автопроката, прежде чем спрашивать бухгалтера": "The booking prepayment is also looked up in the Avtoprokat cash book before asking the accountant",
+  "Предоплата {sum} — что с ней?": "Prepayment {sum} — what happened to it?",
+  "Осталась у нас": "We kept it",
+  "Вернули часть": "Returned a part",
+  "Сколько вернули, ฿": "Returned, ฿",
+  "Укажите, сколько вернули (меньше предоплаты).": "Enter how much was returned (less than the prepayment).",
+  "предоплата отменённой брони осталась у нас, деньги пришли раньше": "prepayment of a cancelled booking kept by us, the money came earlier",
+  "предоплата брони вошла в аренду, деньги пришли раньше": "booking prepayment became rent, the money came earlier",
+  "Предоплата стала выручкой": "Prepayment became revenue",
+  "деньги пришли раньше, при брони: технику выдали или бронь отменили, а предоплата осталась у нас": "the money came earlier, at booking: the vehicle was handed over, or the booking was cancelled and we kept the prepayment",
+  "Предоплата отменённой брони, которая осталась у нас, сама попадает в выручку в день отмены": "A kept prepayment of a cancelled booking goes into revenue by itself on the cancellation day",
+  "из группы, портала, записей бухгалтера и кассы Автопроката — один раз; перенос на другую машину и возврат выручкой не считаются": "from the group, the portal, the accountant and the Avtoprokat cash book — once; a move to another vehicle or a refund is not revenue"
 };

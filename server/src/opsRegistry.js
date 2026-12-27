@@ -347,7 +347,7 @@ export async function cancelOperation(staff, body, { system = false, quiet = fal
     } else {
       for (const m of movesOfEvent(e.id)) if (live(m)) { cancelMove(m.id, staff, reason); paid += 1; }
     }
-    if (code) undo.gone = await afterBookingReason(bc, code, text(body.reason, 200), [e], { client: { name: e.client_name || '', phone: e.client_phone || '' }, prepaid, item }, staff);
+    if (code) undo.gone = await afterBookingReason(bc, code, text(body.reason, 200), [e], { client: { name: e.client_name || '', phone: e.client_phone || '' }, prepaid, item, refund: body.refund, keptAt: body.keptAt }, staff);
     if (code) undo.refKeys.push(`portal:${e.id}`);
     invalidateFleet();
     const wa = await post([`Cancelled`, `#${e.plate} ${item.vehicle?.name || ''}`.trim(), `${KIND_EN.status}: ${e.kind}`,
@@ -367,7 +367,8 @@ export async function cancelOperation(staff, body, { system = false, quiet = fal
     if (left > 0) {
       // Аналитик: без ответа «вернули» предоплата остаётся компании (по правилу невозвратная)
       const asked = system ? { ...body.refund, mode: refundOf(body.refund, left) >= left ? 'returned' : refundOf(body.refund, left) > 0 ? 'partial' : 'kept' } : body.refund;
-      const mode = REFUND_MODES.includes(asked?.mode) && !(system && asked.mode === 'mistake') ? asked.mode : null;
+      // Предоплата перешла в другую бронь или аренду клиента: в выручку она войдёт там
+      const mode = system && body.refund?.mode === 'moved' ? 'moved' : REFUND_MODES.includes(asked?.mode) && !(system && asked.mode === 'mistake') ? asked.mode : null;
       if (!mode) throw new HttpError(400, 'refund_mode_required');
       const method = PAY_METHODS.includes(asked?.method) ? asked.method : null;
       let back = 0;
@@ -382,8 +383,9 @@ export async function cancelOperation(staff, body, { system = false, quiet = fal
         const mv = addCashMove({ dir: 'out', kind: 'booking_refund', category: 'rent', amount: back, currency: 'THB', method, vehicleId: item.vehicle?.id, party: item.client, note: `возврат предоплаты: ${reason}`, opId: r.id }, staff);
         undo.moves.push(mv.id);
       }
-      Object.assign(info, { mode, prepaid: left, returned: mode === 'mistake' ? 0 : back, kept: mode === 'mistake' ? 0 : left - back, method });
+      Object.assign(info, { mode, prepaid: left, returned: mode === 'mistake' ? 0 : back, kept: ['mistake', 'moved'].includes(mode) ? 0 : left - back, method });
       lines.push(mode === 'mistake' ? `Prepaid ${money(left)}: entered by mistake, removed`
+        : mode === 'moved' ? `Prepaid ${money(left)}: moved to the client's other rental`
         : back ? `Prepaid returned: ${money(back)}${method ? ` (${method})` : ''}${left - back > 0 ? ` · kept: ${money(left - back)}` : ''}`
           : `Prepaid kept by the company: ${money(left)}`);
     }
@@ -409,7 +411,9 @@ export async function cancelOperation(staff, body, { system = false, quiet = fal
     const form = parse(r.form, {}) || {};
     const reserves = eventsOfOp(r.id).filter((e) => e.kind === 'reserve');
     undo.gone = await afterBookingReason(bc, code, text(body.reason, 200), reserves,
-      { client: { name: text(form.clientName, 100), phone: text(form.clientPhone, 40) }, crmId: Number(form.clientId) || null, prepaid: info.kept || 0, item }, staff);
+      { client: { name: text(form.clientName, 100), phone: text(form.clientPhone, 40) }, crmId: Number(form.clientId) || null, prepaid: info.kept || 0, item,
+        // Предоплата не в «Операциях» (бронь из Автопроката, отчёт группы): что с ней — из формы или ответа
+        refund: info.mode ? { mode: info.mode, amount: info.returned } : body.refund, keptAt: body.keptAt }, staff);
     if (reserves[0]) undo.refKeys.push(`portal:${reserves[0].id}`);
   }
   invalidateFleet();
@@ -464,7 +468,7 @@ export async function restoreOperation(undo, staff) {
  * Отмена брони портала с причиной-кодом: запись в booking_cancels (у каждой брони — своё событие портала);
  * «Клиент пропал» — заметка клиенту в CRM и метка «⚠ Только по предоплате»
  */
-async function afterBookingReason(bc, code, comment, events, { client, crmId = null, prepaid = 0, item }, staff) {
+async function afterBookingReason(bc, code, comment, events, { client, crmId = null, prepaid = 0, item, refund = null, keptAt = null }, staff) {
   try {
     const first = events[0];
     if (!first) return null;
@@ -473,7 +477,7 @@ async function afterBookingReason(bc, code, comment, events, { client, crmId = n
     const num = db.raw.prepare('SELECT num FROM deal_cards WHERE origin = ?').get(`booking:portal:${first.id}:${first.plate_key}`)?.num;
     const cardNo = num ? `Б-${String(num).padStart(4, '0')}` : null;
     const cancelId = bc.recordCancel({ refKey: refs[0], refs, plateKey: first.plate_key, plate: first.plate, cardNo, from: first.date_from, to: first.date_to || first.date_from,
-      code, comment: comment || null, client, crmId, prepaid }, staff);
+      code, comment: comment || null, client, crmId, prepaid, refund: refund?.mode ? refund : { mode: 'kept' }, keptAt }, staff);
     if (code === 'gone') {
       return await bc.markClientGone({ cancelId, cardNo: cardNo || '', plate: first.plate, model: item.vehicle?.name || '', from: first.date_from, to: first.date_to || first.date_from,
         prepaid, client, crmId }, staff);

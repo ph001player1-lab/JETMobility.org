@@ -229,7 +229,11 @@ export async function closeStale(d, staff, now = Date.now()) {
   const c = dealById(d.dealId, now);
   if (!staleOpen(d, now)) return false;
   const { closeBooking } = await import('./analystBookingAnswer.js');
-  const res = await closeBooking(c, { code: 'other', comment: d.comment, refund: { mode: 'kept' } }, { staff, quiet: true }, now);
+  // Клиент взял другую технику: в отчёте группы о той выдаче — полная цена, и предоплата уже в ней.
+  // Выдали договором портала — там только доплата, предоплата остаётся выручкой по этой брони
+  const other = d.why === 'took' ? dealById(d.other?.dealId, now) : null;
+  d.refund = d.why === 'took' && other?.parts?.[0]?.src !== 'portal' ? 'moved' : 'kept';
+  const res = await closeBooking(c, { code: 'other', comment: d.comment, refund: { mode: d.refund }, keptAt: d.freedAt || null }, { staff, quiet: true }, now);
   d.undo = res.undo;
   d.no ||= res.no;
   console.log(`Analyst: booking #${d.plate} ${d.from} closed as not issued (${d.why})`);

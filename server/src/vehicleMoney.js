@@ -146,7 +146,8 @@ function readEvents(key) {
   // Отчёты рабочей группы — после кассы Автопроката
   const cur = currentRates().rates;
   const usedPrepaid = new Set();
-  const portalRows = countedPortalRows().filter((r) => !inWs(r.at) && r.m.plates.length && canonKey(r.m.plates[0].plate) === key);
+  // Предоплата отменённой брони (keptPrepay.js), которая есть и в кассе Автопроката, — выше, в день прихода
+  const portalRows = countedPortalRows().filter((r) => !inWs(r.at) && !r.wsCounted && r.m.plates.length && canonKey(r.m.plates[0].plate) === key);
   const reports = withoutRepeats(q().group.all(key, ...MONEY_KINDS)).filter((row) => !inWs(row.at)).map((row) => {
     // Курс закрытого дня не «плывёт»: сумма за прошлый месяц остаётся той же
     const m = moneyOf(row, closedRates(dayOf(row.at)) || cur);

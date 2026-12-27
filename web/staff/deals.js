@@ -765,7 +765,7 @@
         return;
       }
       if (a === 'ws_dates_portal') { bookingOk(c); return; }
-      if (a === 'cancel_group') { st.cxOpen = true; st.cxReason = ''; st.msg = null; paint(); return; }
+      if (a === 'cancel_group') { st.cxOpen = true; st.cxReason = ''; st.cxRefund = ''; st.cxBack = ''; st.msg = null; paint(); return; }
       const vehicleId = c.vehicleId;
       const forOp = { vehicleId, contractId: c.contract?.id || 0 };
       close();
@@ -855,6 +855,7 @@
         <div class="jr-small">${esc(tr('Бронь не удаляется: останется в истории машины зачёркнутой. Машина станет свободной на эти дни.'))}</div>
         <div class="dl-cx__reasons" role="radiogroup" aria-label="${esc(tr('Причина'))}">${chips}</div>
         ${gone}
+        ${c.cancel.prepaid > 0 ? prepaidHtml(c.cancel.prepaid) : ''}
         <label class="field"><span data-dl-cxlabel>${esc(tr(st.cxReason === 'other' ? 'Комментарий *' : 'Комментарий (необязательно)'))}</span>
           <textarea class="search" name="comment" rows="2" maxlength="300"></textarea></label>
         <div class="muted jr-small">${esc(tr('В рабочую группу уйдёт сообщение об отмене.'))}</div>
@@ -863,19 +864,32 @@
           <button type="button" class="btn btn--small" data-dl-cxclose>${esc(tr('Назад'))}</button></div>
       </form>`;
     }
+    /** Предоплата отменённой брони: осталась (так по правилам), вернули, вернули часть. Осталась — войдёт в выручку сама */
+    const CX_REFUND = { kept: 'Осталась у нас', returned: 'Вернули клиенту', partial: 'Вернули часть' };
+    function prepaidHtml(sum) {
+      const mode = st.cxRefund || 'kept';
+      return `<fieldset class="ops-refund"><legend>${esc(tr('Предоплата {sum} — что с ней?', { sum: money(sum) }))}</legend>
+        ${Object.entries(CX_REFUND).map(([k, label]) => `<label class="mk-check"><input type="radio" name="refund" value="${k}"${mode === k ? ' checked' : ''}> ${esc(tr(label))}</label>`).join('')}
+        <label class="field" data-dl-cxback${mode === 'partial' ? '' : ' hidden'}><span>${esc(tr('Сколько вернули, ฿'))}</span><input class="search" name="refundSum" inputmode="numeric" value="${esc(st.cxBack || '')}"></label>
+      </fieldset>`;
+    }
     async function cancelCard(form) {
       const c = st.card;
       const f = new FormData(form);
       const reason = String(f.get('reason') || '');
       const comment = String(f.get('comment') || '').trim();
       st.cxReason = reason;
+      st.cxRefund = String(f.get('refund') || '');
+      st.cxBack = String(f.get('refundSum') || '').trim();
+      const back = Number(st.cxBack.replace(/[\s,]/g, ''));
       if (!reason) { st.msg = { kind: 'error', text: tr('Выберите причину отмены.') }; paint(); return; }
       if (reason === 'other' && comment.length < 3) { st.msg = { kind: 'error', text: tr('Напишите, почему отменили.') }; paint(); return; }
+      if (st.cxRefund === 'partial' && !(back > 0 && back < c.cancel.prepaid)) { st.msg = { kind: 'error', text: tr('Укажите, сколько вернули (меньше предоплаты).') }; paint(); return; }
       st.saving = true;
       st.msg = null;
       paint();
       try {
-        const r = await api('/deal/cancel', { body: { id: c.id, reason, comment } });
+        const r = await api('/deal/cancel', { body: { id: c.id, reason, comment, ...(st.cxRefund ? { refund: { mode: st.cxRefund, amount: back || null } } : {}) } });
         st.saving = false;
         st.cxOpen = false;
         forget();
@@ -891,7 +905,7 @@
             <button type="button" class="btn btn--small" data-dl-close>${esc(tr('Закрыть'))}</button></div></div>`;
       } catch (err) {
         st.saving = false;
-        const text = { reason_required: 'Выберите причину отмены.', comment_required: 'Напишите, почему отменили.', already_cancelled: 'Эта бронь уже отменена.',
+        const text = { reason_required: 'Выберите причину отмены.', comment_required: 'Напишите, почему отменили.', bad_refund_amount: 'Укажите, сколько вернули (меньше предоплаты).', already_cancelled: 'Эта бронь уже отменена.',
           booking_closed: 'Бронь уже выдана — отменять нечего.', use_ops_cancel: 'Эту бронь отмените через «Операции».', read_only: 'Отменять брони могут менеджер, владелец и админ.', not_found: 'Карточка уже изменилась — откройте её заново.' }[err.code];
         st.msg = { kind: 'error', text: tr(text || 'Не отменилось: {e}', { e: err.code || err.message }) };
         paint();
@@ -1204,6 +1218,12 @@
     });
     // Отмена брони: причина выбрана — подсказка про метку клиента и «комментарий обязателен» для «Другое»
     document.addEventListener('change', (event) => {
+      const refund = event.target.closest?.('[data-dl-cx] input[name="refund"]');
+      if (refund) {
+        st.cxRefund = refund.value;
+        refund.closest('form').querySelector('[data-dl-cxback]').hidden = refund.value !== 'partial';
+        return;
+      }
       const r = event.target.closest?.('[data-dl-cx] input[name="reason"]');
       if (!r) return;
       st.cxReason = r.value;

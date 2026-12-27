@@ -1920,7 +1920,8 @@ export const MIGRATIONS = [
   { version: 87, name: 'Вкладка «Сервер»: самые долгие запросы', up: slowRequestsTable },
   { version: 88, name: 'Необработанные входящие: после перезапуска ни один диалог не теряется', up: inboxTable },
   { version: 89, name: 'Обучение: что показала каждая версия на проверенных отчётах', up: learningRunsTable },
-  { version: 90, name: 'Отмены броней из рабочей группы; события, для которых у портала ещё нет правила', up: cancelReportsTable }
+  { version: 90, name: 'Отмены броней из рабочей группы; события, для которых у портала ещё нет правила', up: cancelReportsTable },
+  { version: 91, name: 'Отменённая бронь помнит, что стало с предоплатой', up: cancelRefunds }
 ];
 
 /**
@@ -3387,4 +3388,26 @@ function cancelReportsTable(db) {
       event      TEXT NOT NULL
     );
   `);
+}
+
+/**
+ * Судьба предоплаты отменённой брони (keptPrepay.js): refund — kept | returned | partial | moved | none,
+ * refund_thb — сколько вернули, kept_at — день отказа, если о нём сказали раньше, чем бронь закрыли.
+ * У отмен Аналитика это уже записано в его ленте — переносим.
+ */
+function cancelRefunds(db) {
+  const cols = db.prepare('PRAGMA table_info(booking_cancels)').all().map((c) => c.name);
+  for (const [name, type] of [['refund', 'TEXT'], ['refund_thb', 'REAL'], ['kept_at', 'TEXT']]) {
+    if (!cols.includes(name)) db.exec(`ALTER TABLE booking_cancels ADD COLUMN ${name} ${type}`);
+  }
+  if (!db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'analyst_actions'").get()) return;
+  const set = db.prepare('UPDATE booking_cancels SET refund = ?, refund_thb = ?, kept_at = ? WHERE id = ? OR ref_key = ?');
+  for (const r of db.prepare("SELECT data FROM analyst_actions WHERE rule IN ('book_answer', 'booking_unissued') AND state = 'applied'").all()) {
+    let d = null;
+    try { d = JSON.parse(r.data || '{}'); } catch { continue; }
+    if (!d?.undo || !['kept', 'returned', 'partial'].includes(d.refund)) continue;
+    const refund = d.why === 'took' ? 'moved' : d.refund;
+    const keys = [...(d.undo.cancelIds || []).map((id) => [Number(id) || 0, '']), ...(d.undo.ops || []).flatMap((u) => u?.refKeys || []).map((k) => [0, String(k)])];
+    for (const [id, key] of keys) set.run(refund, Number(d.refundThb) || null, d.freedAt || null, id, key);
+  }
 }

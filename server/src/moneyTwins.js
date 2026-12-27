@@ -43,9 +43,10 @@
 
 import * as db from './db.js';
 import { portalMoneyRows, earnedPrepaidRows } from './cashMoves.js';
+import { keptPrepaidRows } from './keptPrepay.js';
 import { amountsIn } from './journal/parse.js';
 // Взаимный импорт с finance.js: функции друг друга вызываются только внутри функций
-import { MONEY_KINDS, withoutRepeats, moneyOf, currentRates } from './finance.js';
+import { MONEY_KINDS, COUNTED, withoutRepeats, moneyOf, currentRates } from './finance.js';
 
 const DAY_MS = 86400000;
 const BANGKOK_MS = 7 * 3600000;
@@ -185,7 +186,7 @@ function groupRowsAround(fromMs, toMs) {
   const { rates } = currentRates();
   const rows = withoutRepeats(db.raw.prepare(`
     SELECT id, ts, kind, author, author_name, text, data FROM wa_messages
-    WHERE kind IN (${MONEY_KINDS.map(() => '?').join(',')}) AND status != 'ignored' AND ts >= ? AND ts < ? AND instr(COALESCE(text, ''), '[portal ') = 0
+    WHERE kind IN (${MONEY_KINDS.map(() => '?').join(',')}) AND ${COUNTED} AND ts >= ? AND ts < ? AND instr(COALESCE(text, ''), '[portal ') = 0
     ORDER BY ts`).all(...MONEY_KINDS, new Date(fromMs).toISOString(), new Date(toMs).toISOString()));
   const out = [];
   const outs = [];
@@ -762,8 +763,11 @@ export function refundParts(row, m) {
   return parts;
 }
 
-/** Деньги портала для «Финансов»: у склеенных записей снято то, что уже посчитал отчёт группы */
-export function countedPortalRows() {
+/** Деньги портала для «Финансов»: у склеенных записей снято то, что уже посчитал отчёт группы; и предоплаты, ставшие выручкой */
+export const countedPortalRows = () => [...countedDeskRows(), ...earnedPrepaidRows(), ...keptPrepaidRows()];
+
+/** Только записанные в портале деньги — без предоплат, ставших выручкой (их считают по этим же строкам) */
+export function countedDeskRows() {
   const { byPortal } = twinMap();
   return portalMoneyRows().map((r) => {
     if (r.m.moneyOut) return { ...r, m: withoutPaidRefund(r.id, r.m) };
@@ -777,7 +781,7 @@ export function countedPortalRows() {
     if (t.cover.prepaid) m.prepaid = 0;
     if (!m.plates.length && t.plate) m.plates = [{ plate: t.plate, model: null }];
     return { ...r, m, twin: t };
-  }).concat(earnedPrepaidRows());
+  });
 }
 
 /** Решение: одни и те же деньги (src — 'analyst' или 'human') */

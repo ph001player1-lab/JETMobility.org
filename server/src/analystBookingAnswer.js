@@ -114,7 +114,8 @@ export async function cancelByAnswer(q, answer, { by, where }, now = Date.now())
 
 /**
  * Отменить бронь c (карточка сделки) от имени Аналитика: из отчётов группы — записью об отмене, портала — как
- * «✖ Отменить» в «Операциях» (деньги — фактом: остаются компании или возврат). why — { code, comment, refund };
+ * «✖ Отменить» в «Операциях» (деньги — фактом: остаются компании или возврат). why — { code, comment, refund, keptAt }
+ * (refund.mode 'moved' — предоплата ушла в другую аренду клиента; keptAt — когда отказался, если закрываем позже);
  * quiet — второй «Cancelled» в группу не писать. { undo, no } — undo для undoCancelByAnswer
  */
 export async function closeBooking(c, why, { staff, quiet = true }, now = Date.now()) {
@@ -127,7 +128,7 @@ export async function closeBooking(c, why, { staff, quiet = true }, now = Date.n
   let no = null;
   if (!portal.length) {
     // Бронь только из отчётов группы — как кнопка «✖ Отменить бронь» в карточке
-    const res = await bc.cancelBooking(c.id, why.code, why.comment, staff, now, { quiet });
+    const res = await bc.cancelBooking(c.id, why.code, why.comment, staff, now, { quiet, refund: why.refund, keptAt: why.keptAt || null });
     if (res.cancelId) undo.cancelIds.push(res.cancelId);
     undo.undone.push(...(res.undone || []));
     undo.gone = res.client || null;
@@ -142,7 +143,7 @@ export async function closeBooking(c, why, { staff, quiet = true }, now = Date.n
       const key = e.op_id ? `op${e.op_id}` : `ev${e.id}`;
       if (done.has(key)) continue;
       done.add(key);
-      const res = await cancelOperation(staff, { id: `ev${e.id}`, reasonCode: why.code, reason: why.comment, refund: why.refund }, { system: true, quiet });
+      const res = await cancelOperation(staff, { id: `ev${e.id}`, reasonCode: why.code, reason: why.comment, refund: why.refund, keptAt: why.keptAt || null }, { system: true, quiet });
       undo.ops.push(res.undo);
       undo.gone ||= res.undo?.gone || null;
     }
@@ -150,7 +151,7 @@ export async function closeBooking(c, why, { staff, quiet = true }, now = Date.n
     if (group.length) {
       const refKey = (r) => `group:${r.ref}:${r.key || keyOf(last.v.plate)}`;
       const id = bc.recordCancel({ refKey: refKey(group[0]), refs: group.map(refKey), plateKey: group[0].key || keyOf(last.v.plate), plate: last.v.plate,
-        from: c.from, to: c.to, code: why.code, comment: why.comment, client: c.client || null }, staff, now);
+        from: c.from, to: c.to, code: why.code, comment: why.comment, client: c.client || null, refund: why.refund, keptAt: why.keptAt || null }, staff, now);
       if (id) undo.cancelIds.push(id);
     }
   }
@@ -172,7 +173,7 @@ export async function undoCancelByAnswer(undo, staff) {
   for (const u of undo.ops || []) await restoreOperation(u, staff);
   // Бронь без номера машины (отчёт группы): снова в силе
   for (const x of undo.loose || []) {
-    db.raw.prepare("UPDATE wa_messages SET status = ?, data = json_remove(COALESCE(data, '{}'), '$.cancelledBy') WHERE id = ? AND json_extract(data, '$.cancelledBy') IS NOT NULL").run(x.status || 'review', x.id);
+    db.raw.prepare("UPDATE wa_messages SET status = ?, data = json_remove(COALESCE(data, '{}'), '$.cancelledBy', '$.cancelledAt', '$.cancelRefund') WHERE id = ? AND json_extract(data, '$.cancelledBy') IS NOT NULL").run(x.status || 'review', x.id);
   }
   for (const id of undo.undone || []) {
     try { redoEvent(id); } catch (err) { console.error(`Analyst undo cancel ev${id}:`, err.message); }

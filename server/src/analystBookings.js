@@ -69,7 +69,7 @@ const TEXT_MAX = 200;
 const q = {
   // Бронь отменил Аналитик (ответ «клиент не пришёл» или «перенесли»): та же запись, что «✖ Отменить бронь»
   cancel: db.raw.prepare(`INSERT OR IGNORE INTO booking_cancels (ref_key, refs, plate_key, plate, card_no, date_from, date_to, reason, comment,
-    client_name, client_phone, crm_id, prepaid, by_email, by_name, at) VALUES (?, ?, ?, ?, NULL, ?, ?, 'other', ?, ?, ?, NULL, 0, ?, ?, ?)`),
+    client_name, client_phone, crm_id, prepaid, by_email, by_name, at, refund) VALUES (?, ?, ?, ?, NULL, ?, ?, 'other', ?, ?, ?, NULL, 0, ?, ?, ?, ?)`),
   cancelByKey: db.raw.prepare('SELECT id FROM booking_cancels WHERE ref_key = ?'),
   // Договоры без выдачи (event_id пуст) — договор, подготовленный на бронь, в карточке вопроса
   drafts: db.raw.prepare("SELECT id, number, data FROM documents WHERE kind = 'contract' AND event_id IS NULL ORDER BY id DESC LIMIT 300"),
@@ -737,7 +737,9 @@ function cancelRefs(car, d, list, comment, by) {
   const keys = [...new Set(list.filter((x) => x?.ref).map(refKey))];
   if (!keys.length || q.cancelByKey.get(keys[0])) return null;
   q.cancel.run(keys[0], JSON.stringify(keys.slice(1)), key, car?.plate || d.plate, b.from || null, b.to || null, comment,
-    b.client?.name || null, b.client?.phone || null, by?.email || null, by?.name || null, new Date().toISOString());
+    b.client?.name || null, b.client?.phone || null, by?.email || null, by?.name || null, new Date().toISOString(),
+    // Перенесли — предоплата ушла вместе с бронью; отказался или не пришёл — осталась у нас
+    /перенесена/i.test(comment) ? 'moved' : 'kept');
   const row = q.cancelByKey.get(keys[0]);
   invalidateStatuses();
   return row?.id || null;

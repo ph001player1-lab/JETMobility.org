@@ -1121,7 +1121,7 @@ export async function dealRoute(staff, req, res, url) {
   // Бронь из портала: отменить и поменять технику — как во вкладке «Операции» (те же права)
   if (card.kind === 'booking' && card.src === 'portal' && ['planned', 'waiting', 'missed'].includes(card.state)) card.ops = opsRights(`ev${card.ref}`, staff);
   // Бронь из отчёта группы: «✖ Отменить бронь» с причиной (bookingCancel.js) — менеджер, владелец, админ
-  if (card.kind === 'booking' && card.src === 'group' && ['planned', 'waiting', 'missed'].includes(card.state) && canFixDeals(staff)) card.cancel = { reasons: ['gone', 'refused', 'ours', 'other'] };
+  if (card.kind === 'booking' && card.src === 'group' && ['planned', 'waiting', 'missed'].includes(card.state) && canFixDeals(staff)) card.cancel = { reasons: ['gone', 'refused', 'ours', 'other'], prepaid: Math.round(bookingPaidThb(c)) };
   // Аренда: откуда сумма («в договоре нет цены» — видно всем), «Бесплатно» с причиной; суммы — тем, кому открыты оплаты
   if (card.kind === 'rent') card.recon = await reconForCard(c.id, staff);
   // Удалить статус (поставили по ошибке) — только админ; бронь из «＋ Операция» — «✖ Отменить»

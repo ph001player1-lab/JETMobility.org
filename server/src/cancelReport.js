@@ -58,7 +58,7 @@ const q = () => Q || (Q = {
   // Брони из отчётов группы, где машину ещё не назвали: карточки сделки у них нет
   loose: db.raw.prepare(`SELECT id, ts, text, status, data, author_name FROM wa_messages WHERE source = 'live' AND kind = 'booking' AND repeat_of IS NULL
     AND ts >= ? AND instr(COALESCE(text, ''), '[portal ') = 0 AND (status != 'ignored' OR json_extract(data, '$.cancelledBy') IS NOT NULL)`),
-  looseOff: db.raw.prepare("UPDATE wa_messages SET status = 'ignored', data = json_set(COALESCE(data, '{}'), '$.cancelledBy', ?) WHERE id = ?"),
+  looseOff: db.raw.prepare("UPDATE wa_messages SET status = 'ignored', data = json_set(COALESCE(data, '{}'), '$.cancelledBy', ?, '$.cancelledAt', ?, '$.cancelRefund', json(?)) WHERE id = ?"),
   // Наш вопрос, на который ответили: сам вопрос или напоминание о нём
   asked: db.raw.prepare("SELECT * FROM analyst_questions WHERE sent_id = ? OR (data LIKE '%' || ? || '%') ORDER BY id DESC LIMIT 1"),
   askedById: db.raw.prepare('SELECT * FROM analyst_questions WHERE id = ?'),
@@ -275,6 +275,7 @@ async function closeOne(row, b, f, { answer, by, partial = true }, now) {
   const said = `${saidOf(row.text, cancelOf(row)?.text)}${answer ? `. ${answer}` : ''}`;
   const why = cancelReasonOf(said);
   if (!partial && why.refund.mode === 'partial') why.refund = { mode: 'kept' };
+  why.keptAt = row.ts; // отказ — день сообщения, даже если бронь закрываем позже, после ответа
   const staff = answerStaff(by, answer ? 'group' : 'message');
   const { recordBookingAnswer } = await import('./analyst.js');
   const key = `msg:${row.id}`;
@@ -284,7 +285,7 @@ async function closeOne(row, b, f, { answer, by, partial = true }, now) {
       code: why.code, comment: why.comment, refund: why.refund.mode, ...data });
   };
   if (b.loose) {
-    q().looseOff.run(row.id, b.loose.id);
+    q().looseOff.run(row.id, row.ts, JSON.stringify(why.refund), b.loose.id);
     for (const x of q().askedOf.all(b.loose.id)) q().gone.run(x.id);
     save({ plate: null, what: b.show.model || 'бронь без номера машины', undo: { loose: [{ id: b.loose.id, status: b.loose.status }] } });
     invalidateStatuses();
