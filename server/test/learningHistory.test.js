@@ -67,8 +67,9 @@ test('новая версия: сравнение на одних и тех же
   noteRun('new1', { ...good, total: 5, good: 4, topics: { dates: 1 } }, { was: 0, now: 1, compared: 5 }, iso(now + 3600000));
   const last = rows().at(-1);
   assert.deepEqual([rows().length, last.total, last.bad, last.was, last.now], [n + 1, 5, 1, 1, 0]);
-  // В журнале об этой версии нет строки про чтение отчётов — она в ленте сама
-  const auto = changesFeed().find((c) => c.version === 'new1' && c.kind === 'version');
+  // В журнале о версии нет строки про чтение отчётов — она в ленте сама (строки без версии уже получили new1)
+  noteRun('new1b', good, { was: 1, now: 0, compared: 3 }, iso(now + 5400000));
+  const auto = changesFeed().find((c) => c.version === 'new1b' && c.kind === 'version');
   assert.deepEqual([auto.was, auto.now, auto.compared, auto.verdict], [1, 0, 3, 'helped']);
   // Без разницы — в ленте пусто
   noteRun('new2', good, { was: 0, now: 0, compared: 5 }, iso(now + 7200000));

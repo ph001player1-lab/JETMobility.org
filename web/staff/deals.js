@@ -76,7 +76,7 @@
 
     /** Даты карточки одной строкой */
     function datesText(c) {
-      if (c.kind === 'booking') return `${d(c.from)} → ${d(c.to)}`;
+      if (c.kind === 'booking') return c.noDates ? tr('даты не указаны') : `${d(c.from)} → ${d(c.to)}`;
       if (c.kind === 'service') return `${c.start ? d(c.start) : '?'} → ${c.end ? d(c.end) : c.until ? `${d(c.until)} (${tr('план')})` : tr('сейчас')}`;
       // Возврат по плану — с часом (расчётный час или время из договора)
       const planHm = c.planEnd ? ` ${new Date(Date.parse(c.planEnd) + 7 * 3600000).toISOString().slice(11, 16)}` : '';
@@ -99,6 +99,7 @@
         not_issued: () => esc(tr('Бронь не выдана: выдача была {date}', { date: d(p.since) })),
         missed: () => esc(tr('Бронь не выдана — отмените её или отметьте выдачу')),
         no_client: () => esc(tr('Нет клиента')),
+        no_dates: () => esc(tr('В отчёте нет дат брони: машину она не занимает, даты спросит Аналитик')),
         no_return: () => esc(tr('Возврат не отмечен: аренду закрыла следующая выдача')),
         no_act: () => esc(tr('Нет акта возврата по договору')),
         debt: () => esc(tr('Долг по договору: {sum}', { sum: money(p.sum) })),
@@ -494,7 +495,7 @@
           s.push({ t: tr('Выдача'), sub: d(c.end || c.from), done: true });
           if (c.issuedTo) s.push({ t: `→ ${tr('Аренда')}`, sub: noOf(c.issuedTo), done: true, open: c.issuedTo.id });
         } else {
-          s.push({ t: tr('Выдача'), sub: d(c.from), cur: true, bad: c.state === 'missed' || (c.problems || []).some((p) => p.code === 'not_issued') });
+          s.push({ t: tr('Выдача'), sub: c.noDates ? tr('даты не указаны') : d(c.from), cur: true, bad: c.state === 'missed' || (c.problems || []).some((p) => p.code === 'not_issued') });
           s.push({ t: `→ ${tr('Аренда')}`, sub: '' });
         }
       } else {

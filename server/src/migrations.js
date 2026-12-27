@@ -1919,7 +1919,8 @@ export const MIGRATIONS = [
   { version: 86, name: 'Учёт счетов: Алексей USDT, рубли, баты и счёт компании', up: accountTables },
   { version: 87, name: 'Вкладка «Сервер»: самые долгие запросы', up: slowRequestsTable },
   { version: 88, name: 'Необработанные входящие: после перезапуска ни один диалог не теряется', up: inboxTable },
-  { version: 89, name: 'Обучение: что показала каждая версия на проверенных отчётах', up: learningRunsTable }
+  { version: 89, name: 'Обучение: что показала каждая версия на проверенных отчётах', up: learningRunsTable },
+  { version: 90, name: 'Отмены броней из рабочей группы; события, для которых у портала ещё нет правила', up: cancelReportsTable }
 ];
 
 /**
@@ -3364,4 +3365,26 @@ function learningRunsTable(db) {
   if (db.prepare('SELECT 1 FROM learning_runs LIMIT 1').get()) return;
   const add = db.prepare('INSERT INTO learning_runs (version, at, last_at, total, bad, topics, typo, was, now, compared) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)');
   PAST_RUNS.forEach((r, i) => add.run(r.version, r.at, r.at, PAST_TOTAL, r.bad, JSON.stringify(r.topics), r.typo, i ? PAST_RUNS[i - 1].bad : null, i ? r.bad : null, i ? PAST_TOTAL : null));
+}
+
+/**
+ * «Booking cancelled» в рабочей группе: что уже разобрали (cancelReport.js); new_events — о чём написали в группе,
+ * а такого вида отчёта у портала нет (newEvents.js): список во вкладке «Обучение»
+ */
+function cancelReportsTable(db) {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS cancel_reports (
+      message_id TEXT PRIMARY KEY,
+      at         TEXT NOT NULL,
+      state      TEXT NOT NULL,
+      sig        TEXT NOT NULL,
+      data       TEXT NOT NULL DEFAULT '{}'
+    );
+    CREATE TABLE IF NOT EXISTS new_events (
+      message_id TEXT PRIMARY KEY,
+      at         TEXT NOT NULL,
+      kind       TEXT,
+      event      TEXT NOT NULL
+    );
+  `);
 }

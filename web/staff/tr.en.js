@@ -4186,5 +4186,19 @@ window.STAFF_TR.en = {
   "🌙 ночью в Telegram": "🌙 at night to Telegram",
   "💾 архив на компьютер": "💾 archive to computer",
   "некому: ни у кого нет Telegram ID": "nobody to send to: no Telegram ID",
-  "Excel не собрался, база ушла": "Excel was not built, the database was sent"
+  "Excel не собрался, база ушла": "Excel was not built, the database was sent",
+  "отмена брони": "booking cancelled",
+  "даты не указаны": "dates not given",
+  "В отчёте нет дат брони: машину она не занимает, даты спросит Аналитик": "The report has no booking dates: it does not hold the vehicle, the Analyst will ask for the dates",
+  "Система этого ещё не умеет": "The system cannot do this yet",
+  "В группе написали о том, чего портал ещё не умеет записывать. Он ничего не выдумывает и ждёт нового правила в коде. Делать вам ничего не нужно.": "Someone wrote in the group about something the portal cannot record yet. It invents nothing and waits for a new rule in the code. You do not need to do anything.",
+  "Таких сообщений нет": "No such messages",
+  "Отчёты с опечатками, лишними пробелами и пропущенными буквами читаются верно": "Reports with typos, extra spaces and missing letters are read correctly",
+  "опечатки в первой строке": "typos in the first line",
+  "«Booking cancelled» в группе — отмена, а не новая бронь: Аналитик сам снимает бронь клиента": "«Booking cancelled» in the group is a cancellation, not a new booking: the Analyst cancels the client's booking itself",
+  "подходят несколько броней — один вопрос со списком; условие «если клиент отменит» отменой не считается": "several bookings match — one question with a list; «if the client cancels» is not a cancellation",
+  "Бронь без дат не занимает машину": "A booking without dates does not hold a vehicle",
+  "спрашивает только даты": "asks only for the dates",
+  "Незнакомое событие в группе — не бронь: вопрос автору простыми словами и строка в «Система этого ещё не умеет»": "An unknown event in the group is not a booking: a plain question to the author and a line in «The system cannot do this yet»",
+  "Предоплату брони ищем и в кассе Автопроката, прежде чем спрашивать бухгалтера": "The booking prepayment is also looked up in the Avtoprokat cash book before asking the accountant"
 };

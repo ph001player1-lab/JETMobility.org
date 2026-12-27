@@ -1728,9 +1728,46 @@ export async function askDebt3782() {
   console.log(`One-off: question to the accountant about the debt on #3782 — ${ok ? 'queued' : 'nothing to do'}`);
 }
 
+/**
+ * 9546 (решение владельца 27.12): отчёт «Booking cancelled» стал второй бронью, а настоящая (22.12–03.01) осталась занимать
+ * мотоцикл. Перечитываем отчёт как отмену, снимаем настоящую бронь (клиент отказался, предоплата осталась у компании) и
+ * молча закрываем вопросы: менеджеру — о самом отчёте и «выдали?», бухгалтеру — о предоплате, она есть в кассе Автопроката.
+ * В группу ничего не пишем. Бронь уже сняли в портале — только закрываем вопросы
+ */
+export async function cancelBooking9546On636(now = Date.now()) {
+  const FLAG = 'fix:cancel-9546-636';
+  if (db.getSetting(FLAG)) return;
+  const ID = 'AC6D7095B595317D51013EC94715188D';
+  const row = db.raw.prepare('SELECT * FROM wa_messages WHERE id = ?').get(ID);
+  const parsed = row ? parseMessage(row.text, new Date(row.ts)) : null;
+  let result = 'left';
+  if (parsed?.kind === 'cancel' && row.status !== 'ignored' && ['booking', 'note', 'cancel'].includes(row.kind) && (!row.edited_by || row.edited_by === 'ai:analyst')) {
+    setRecord(ID, { kind: 'cancel', status: parsed.status, data: { ...JSON.parse(row.data || '{}'), plates: parsed.plates, fields: parsed.fields } });
+    invalidateStatuses();
+    (await import('./deals.js')).invalidateDeals();
+    result = await (await import('./cancelReport.js')).cancelNow(ID, now) || 'left';
+  }
+  // Вопросы закрываем в любом случае: отвечать на них больше не нужно
+  const at = new Date(now).toISOString();
+  const { prepaidInCashbook } = await import('./wsImport.js');
+  const off = db.raw.prepare("UPDATE analyst_questions SET state = 'gone' WHERE state IN ('queued', 'asked', 'escalated') AND (deal = ? OR key LIKE ? || ':%' OR key = ?)");
+  const hypOff = db.raw.prepare("UPDATE analyst_hypotheses SET state = 'gone', decided_at = ? WHERE id = ? AND state = 'open'");
+  let closed = result === 'left' ? 0 : Number(off.run('-', '-', 'notissued:9546:2026-12-22').changes);
+  for (const h of db.raw.prepare("SELECT id, key, data FROM analyst_hypotheses WHERE state = 'open' AND (key = ? OR key LIKE 'wsprepay:%')").all(`obs:${ID}`)) {
+    const d = JSON.parse(h.data || '{}');
+    if (h.key.startsWith('wsprepay:') ? !prepaidInCashbook(d) : result === 'left') continue;
+    hypOff.run(at, h.id);
+    closed += Number(off.run(`hyp:${h.id}`, `hyp:${h.id}`, '-').changes);
+  }
+  (await import('./fleet.js')).invalidateFleet();
+  (await import('./dashboard.js')).resetProblemsCache();
+  db.setSetting(FLAG, `done ${at}: ${result}, questions closed ${closed}`);
+  console.log(`One-off: cancelled booking of #9546 — ${result}, questions closed: ${closed}`);
+}
+
 const FIXES = [fixRequest47, mergeRequests48to50, presetAvatars, markRequest83Staff, glueRepeats, fixAnalystIssued, closeTestRequest82, fixPlate9534,
   fixBooking4039Parts, fixJolionPeak, rereadMultiBlockReports, adsAgentSource, agentCommission10, markRent198Agent, mergeAgentDuplicates75,
-  fixAgentAdvance5257, markPartners434, linkAgentMarks437, reapplyBookingAnswers440, fixBooking3961Moved, restoreContacts475, fixTwoOrders479, fixOldTwoOrders483, archiveMoneyRequests484, fixSwap486, rereadReports488, forgetBotQuestions489, provenReports494, delivery1367Euro499, rental3961ToRequest107, reportQuestions514, aiLimit100, booking1788Note519, rent744November525, splitRent276On527, returnFiveRents528, inventoryQuestion550, stockCheck554, swapBookings558, portalTagPlates568, linkMoney575, rent4198Zero581, dupExpense3954, fixMileageScore616, fixMileage3652, askDebt3782];
+  fixAgentAdvance5257, markPartners434, linkAgentMarks437, reapplyBookingAnswers440, fixBooking3961Moved, restoreContacts475, fixTwoOrders479, fixOldTwoOrders483, archiveMoneyRequests484, fixSwap486, rereadReports488, forgetBotQuestions489, provenReports494, delivery1367Euro499, rental3961ToRequest107, reportQuestions514, aiLimit100, booking1788Note519, rent744November525, splitRent276On527, returnFiveRents528, inventoryQuestion550, stockCheck554, swapBookings558, portalTagPlates568, linkMoney575, rent4198Zero581, dupExpense3954, fixMileageScore616, fixMileage3652, askDebt3782, cancelBooking9546On636];
 export const _oneOffFixes = FIXES;
 
 export function startOneOffFixes() {

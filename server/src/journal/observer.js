@@ -29,6 +29,7 @@ import { stopwatch } from '../metrics.js';
 import { handleFinInternal } from '../finbot.js';
 import { bangkokDay } from '../util.js';
 import { readSoon } from '../groupReader.js';
+import { cancelSoon } from '../cancelReport.js';
 
 const MAX_MESSAGE_BYTES = 256 * 1024;
 const MAX_MEDIA_BYTES = 25 * 1024 * 1024;
@@ -127,10 +128,16 @@ async function handleInternal(req, res) {
 
   if (url.pathname === '/internal/wa/message') {
     const body = await readJson(req, MAX_MESSAGE_BYTES);
-    if (body.op === 'revoke') return sendJson(res, 200, { ok: journal.revokeMessage(String(body.id)) });
+    if (body.op === 'revoke') {
+      const ok = journal.revokeMessage(String(body.id));
+      cancelSoon();
+      return sendJson(res, 200, { ok });
+    }
     if (body.op === 'edit') {
       const ok = journal.editMessage(String(body.id), String(body.text || '').slice(0, 20000));
       if (ok) readSoon(String(body.id), { edited: true });
+      // «Booking cancelled» исправили на другое — бронь вернётся
+      if (ok) cancelSoon();
       return sendJson(res, 200, { ok });
     }
     if (body.op === 'edit_unread') return sendJson(res, 200, { ok: journal.markEditUnread(String(body.id)) });
@@ -144,6 +151,8 @@ async function handleInternal(req, res) {
     status.lastMessageAt = new Date().toISOString();
     // Первым отчёт читает ИИ — сразу (решение владельца 24.12); запись кода выше — черновик на эти секунды
     if (stored && stored.kind !== 'media' && !stored.repeatOf) readSoon(String(body.id));
+    // Отмена брони: код снимает её сам, не дожидаясь ИИ (cancelReport.js)
+    if (stored && (stored.kind === 'cancel' || stored.fields?.cancel)) cancelSoon();
     return sendJson(res, 200, { ok: true });
   }
 

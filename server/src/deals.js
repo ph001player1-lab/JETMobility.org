@@ -115,7 +115,7 @@ function collect(now) {
         kind: 'booking', origin: bookingOrigin(b, key), part: b.part || null, key, v, start: b.at, from: b.from, to: b.to, src: b.src, ref: b.ref,
         client: clientOf(b.client || b.contact), docId: b.docId || null, fixed: Boolean(b.fixed), by: b.by || null, opId: b.opId || null, note: b.note || null,
         dups: b.dups || [], issued: b.issued ? { ts: b.issued.ts, origin: `rent:${b.issued.src}:${b.issued.ref}:${key}` } : null,
-        same: Boolean(b.same),
+        same: Boolean(b.same), noDates: Boolean(b.noDates),
         // «✖ Отменить бронь» (bookingCancel.js): причина-код и комментарий
         cancelled: b.cancelled ? { ts: b.cancelled.ts, by: b.cancelled.by, reason: b.cancelled.comment || null, code: b.cancelled.code } : null
       });
@@ -364,7 +364,10 @@ function shape(c, { today, now, byOrigin }) {
     c.to = last.to;
     c.due = cur.from;
     c.issuedTo = given ? byOrigin.get(given) || null : null;
-    c.state = cur.cancelled ? 'cancelled' : cur.issued ? 'issued' : cur.to < today ? 'missed' : cur.from <= today ? 'waiting' : 'planned';
+    // Дат в отчёте нет: неделю ждём ответа автора — «впереди»; не ответили — как обычная не выданная бронь
+    c.noDates = Boolean(cur.noDates && !cur.cancelled && !cur.issued);
+    const waits = c.noDates && now - cur.start < 7 * DAY_MS;
+    c.state = cur.cancelled ? 'cancelled' : cur.issued ? 'issued' : waits ? 'planned' : cur.to < today ? 'missed' : cur.from <= today ? 'waiting' : 'planned';
     c.end = cur.cancelled ? cur.cancelled.ts : cur.issued ? first.issued?.ts ?? cur.issued.ts : null;
   } else {
     c.end = last.end;
@@ -473,7 +476,7 @@ function overlaps(cards, today) {
     };
     if (c.kind === 'rent' && c.open) add(p, [dayOf(p.start), c.until || '9999-12-31']);
     // Бронь на две машины подряд: у каждой — свои дни
-    if (c.kind === 'booking' && ['planned', 'waiting'].includes(c.state)) for (const x of c.parts) if (!x.issued) add(x, [x.from, x.to]);
+    if (c.kind === 'booking' && ['planned', 'waiting'].includes(c.state)) for (const x of c.parts) if (!x.issued && !x.noDates) add(x, [x.from, x.to]);
   }
   for (const list of byVeh.values()) {
     for (let i = 0; i < list.length; i++) {
@@ -497,6 +500,7 @@ function problems(c, { today, now }) {
   if (c.kind === 'rent' && c.overdueDays) out.push({ level: 'bad', code: 'overdue', days: c.overdueDays });
   if (c.kind === 'booking' && c.state === 'waiting' && c.due < today) out.push({ level: 'bad', code: 'not_issued', since: c.due });
   if (c.kind === 'booking' && c.state === 'missed' && dayStart(c.to) > now - MISSED_DAYS * DAY_MS) out.push({ level: 'warn', code: 'missed' });
+  if (c.kind === 'booking' && c.noDates) out.push({ level: 'warn', code: 'no_dates' });
   if (live && c.kind !== 'service' && !c.client && !c.docId) out.push({ level: 'warn', code: 'no_client' });
   if (c.kind === 'rent' && c.noReturn) out.push({ level: 'warn', code: 'no_return' });
   if (c.wsOverride) out.push({ level: 'info', code: 'ws_override' });
@@ -654,6 +658,8 @@ function brief(c, { vehicleId = null, contacts = false } = {}) {
     start: iso(c.start), end: iso(c.end ?? null), until: c.until || null,
     // Бронь на две машины подряд: в карточке техники — дни этой машины
     from: (c.kind === 'booking' && parts[0]?.from) || c.from || null, to: (c.kind === 'booking' && parts[parts.length - 1]?.to) || c.to || null,
+    // Бронь без дат машину не занимает: вместо дат — «даты не указаны»
+    noDates: Boolean(c.noDates),
     overdueDays: c.overdueDays || 0, planEnd: iso(c.planEnd ?? null), what: c.what || '',
     client: c.client ? { name: c.client.name, phone: contacts ? c.client.phone : '' } : null,
     docId: c.docId || null,
@@ -980,6 +986,9 @@ export function parseDealNo(text) {
   const kind = 'АAR'.includes(letter) ? 'rent' : 'БB'.includes(letter) ? 'booking' : 'СCS'.includes(letter) ? 'service' : null;
   return kind ? { kind, num: Number(m[2]) } : null;
 }
+
+/** Карточки всех броней (cancelReport.js): и открытые, и снятые */
+export const bookingCards = (now = Date.now()) => [...build(now).cards.values()].filter((c) => c.kind === 'booking');
 
 export function dealById(id, now = Date.now()) {
   const { cards } = build(now);

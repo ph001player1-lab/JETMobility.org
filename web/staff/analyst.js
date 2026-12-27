@@ -374,7 +374,8 @@
       if (kind === 'bookans') {
         const who = { who: d.by || '—', where: t(d.where === 'portal' ? 'an.ov.portal' : 'an.ov.group') };
         if (d.mode === 'move') return t('an.do.bookAnsMove', { car: car(d), was: dates(bkDay(d.wasFrom), bkDay(d.wasTo)), x: dates(bkDay(d.from), bkDay(d.to)), ...who });
-        return t('an.do.bookAnsCancel', { car: car(d), x: dates(bkDay(d.from), bkDay(d.to)), why: tOr(`ops.cx.${d.code}`, d.code || ''), ...who })
+        // «Booking cancelled» в группе: снял сам, без вопроса. У брони без номера машины — модель из отчёта
+        return t(d.where === 'message' ? 'an.do.bookMsgCancel' : 'an.do.bookAnsCancel', { car: d.plate ? car(d) : esc(d.what || '—'), x: d.from ? dates(bkDay(d.from), bkDay(d.to)) : '', why: tOr(`ops.cx.${d.code}`, d.code || ''), ...who })
           + (d.refund && d.refund !== 'kept' ? ` · ${t(`an.do.bookAnsRefund.${d.refund}`)}` : '');
       }
       return kind;
@@ -1494,7 +1495,7 @@
       if (a.kind === 'bookans' && d.mode === 'issued') return t(`an.rs.auto.issued.${d.src}`, { x: d.wsFrom ? dates(bkDay(d.wsFrom), bkDay(d.wsTo)) : '—', at: d.at ? atText(d.at) : '—' });
       if (a.kind === 'bookans' && d.mode === 'stale') return t(`an.rs.auto.stale.${d.why}`, { car: d.other?.plate ? `#${d.other.plate}` : '—', at: d.other?.from ? dShort(d.other.from) : atText(d.freedAt), who: d.freedBy || '—', n: d.days ?? '—' });
       if (a.kind === 'bookans' && d.mode === 'ws_rent') return t('an.rs.auto.wsRent', { who: d.by || '—', text: quote(d.answer) });
-      if (a.kind === 'bookans') return t(d.mode === 'move' ? 'an.rs.auto.bookAnsMove' : 'an.rs.auto.bookAnsCancel', { who: d.by || '—', text: quote(d.answer) });
+      if (a.kind === 'bookans') return t(d.mode === 'move' ? 'an.rs.auto.bookAnsMove' : d.where === 'message' ? 'an.rs.auto.bookMsgCancel' : 'an.rs.auto.bookAnsCancel', { who: d.by || '—', text: quote(d.answer) });
       if (a.kind === 'act') return t('an.rs.auto.act', { text: quote(d.text), why: d.aiWhy || '', pct: d.aiConf ?? a.confidence });
       const list = d.why || d.rental?.why;
       return list?.length ? t('an.rs.auto.match', { list: whyText(list) }) : '';
@@ -1585,7 +1586,7 @@
 
     const ERR = { gone: 'an.err.gone', already_decided: 'an.err.decided', bad_threshold: 'an.err.threshold', analyst_off: 'an.err.off', not_applied: 'an.err.gone',
       questions_off: 'an.err.questionsOff', no_group: 'an.err.noGroup', empty: 'an.err.empty', bad_how: 'an.err.other',
-      not_open: 'an.err.decided', not_found: 'an.err.gone', text_required: 'an.q.needText', date_required: 'an.q.needDate', no_vehicle: 'an.st.noCar',
+      not_open: 'an.err.decided', not_found: 'an.err.gone', text_required: 'an.q.needText', cancel_not_clear: 'an.q.cancelNotClear', date_required: 'an.q.needDate', no_vehicle: 'an.st.noCar',
       busy: 'ov.pickErr.busy', unknown_plate: 'ov.pickErr.unknown_plate', has_plate: 'ov.pickErr.has_plate' };
 
     /** Ответ на вопрос группы из портала */

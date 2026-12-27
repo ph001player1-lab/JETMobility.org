@@ -176,7 +176,7 @@
         s.issuePlace ? `📍 ${s.issuePlace}` : ''
       ].filter(Boolean);
       const pay = x.prepaid?.amount ? `<p class="jr-small">💰 ${esc(t('wsi.prepaid', { sum: money(x.prepaid.amount) }))} · ${esc(x.prepaid.found
-        ? t(x.prepaid.found.src === 'group' ? 'wsi.payGroup' : 'wsi.payPortal', { text: x.prepaid.found.text })
+        ? t({ group: 'wsi.payGroup', cashbook: 'wsi.payCashbook' }[x.prepaid.found.src] || 'wsi.payPortal', { text: x.prepaid.found.text })
         : x.state === 'done' ? t('wsi.payAsk') : t('wsi.payLater'))}</p>` : '';
       const place = x.placeFrom && x.placeFrom !== 'ws'
         ? `<p class="jr-small">📍 ${esc(t(x.placeFrom === 'chat' ? 'wsi.placeChat' : 'wsi.placeGroup'))}${x.placeQuote ? `: «${esc(x.placeQuote)}»` : ''}</p>` : '';

@@ -232,7 +232,7 @@ function histories() {
 
   const byPlate = new Map();
   const stateOf = (plate) => {
-    if (!byPlate.has(plate)) byPlate.set(plate, { rent: null, rents: [], bookings: [], allBookings: [], last: null, log: [] });
+    if (!byPlate.has(plate)) byPlate.set(plate, { rent: null, rents: [], bookings: [], undated: [], allBookings: [], last: null, log: [] });
     return byPlate.get(plate);
   };
   // Шаг для карточек брони, аренды и сервиса: что было, когда, кто, откуда
@@ -255,9 +255,12 @@ function histories() {
       // Выдача по брони: бронь на эти дни выполнена. Выдали другому клиенту — чужая бронь остаётся живой вместе
       // с её предоплатой (решение владельца 24.12: бронь клиента пропала, когда байк выдали другому)
       const day = dayOf(it.ts);
-      const done = st.bookings.filter((b) => b.from <= addDays(day, 1) && b.to >= addDays(day, -1) && !otherClient(b, it));
+      const done = [...st.bookings.filter((b) => b.from <= addDays(day, 1) && b.to >= addDays(day, -1) && !otherClient(b, it)),
+        // Бронь без дат: этому клиенту (или клиент не назван) технику выдали — выполнена
+        ...st.undated.filter((b) => !otherClient(b, it))];
       for (const b of done) { b.issued = { ts: it.ts, src: it.src, ref: it.ref }; st.rent.bookings.push(b); }
       st.bookings = st.bookings.filter((b) => !done.includes(b));
+      st.undated = st.undated.filter((b) => !done.includes(b));
     };
     // Прошлая аренда (внесена задним числом): закрытая аренда на свои даты — в календаре, карточках и сверке денег.
     // Текущий статус она не трогает: ни открытой аренды, ни «последнего события»
@@ -307,6 +310,8 @@ function histories() {
           const cx = cancels.get(it.src === 'group' ? `group:${it.ref}:${keyOf(it.plate)}` : `portal:${it.ref}`) || null;
           const b = { from, to: it.to && it.to >= from ? it.to : from, at: it.ts, src: it.src, ref: it.ref, client: it.client || null, contact: it.contact || null, docId: it.docId || null, fixed: it.fixed || false,
             by: it.by || null, opId: it.opId || null, note: it.note || null, fixAt: it.fixAt || null, cancelled: cx, same: it.same || false,
+            // Отчёт о брони без дат машину не занимает: какие дни — неизвестно (решение 27.12), даты спросит Аналитик
+            ...(it.src === 'group' && !it.from ? { noDates: true } : {}),
             // Дни на машинах одной аренды с пересадками; part — клиент возвращается на эту же машину (какая часть)
             ...(it.multi ? { multi: true } : {}), ...(it.part ? { part: it.part } : {}) };
           // Та же бронь второй раз (те же даты, клиент тот же или не указан) — одна бронь.
@@ -324,7 +329,7 @@ function histories() {
             break;
           }
           // Отменённая — только в истории (карточка брони «отменена»), машину не занимает
-          if (!cx) st.bookings.push(b);
+          if (!cx) (b.noDates ? st.undated : st.bookings).push(b);
           st.allBookings.push(b);
         }
         break;

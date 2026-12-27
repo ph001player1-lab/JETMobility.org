@@ -237,7 +237,7 @@ export function selfDoubt(row, rec, habit = null) {
 
 /* ------------------------------------------------------------ Вопрос автору */
 
-const KIND_EN = { booking: 'booking', issue: 'rental start', extension: 'extension', return: 'return', changed: 'vehicle change', payment: 'payment',
+const KIND_EN = { booking: 'booking', cancel: 'booking cancelled', issue: 'rental start', extension: 'extension', return: 'return', changed: 'vehicle change', payment: 'payment',
   service: 'repair', pickup_task: 'pick-up task', change_task: 'vehicle change task', reschedule: 'new date or time', expense: 'expense', expense_report: 'expense report', income: 'income',
   note: 'not a report, nothing to record' };
 const CUR = { THB: '฿', USD: '$', EUR: '€', RUB: '₽' };
@@ -273,18 +273,25 @@ function recordWords(rec, diff, kind = rec.kind) {
 }
 
 /** «Is this message …?» — чем ИИ счёл сообщение, которое код принял за переписку */
-const ASK_NOTE = { booking: 'a booking', pickup_task: 'a pick-up task', change_task: 'a task to change a vehicle', reschedule: 'a new date or time' };
+const ASK_NOTE = { booking: 'a booking', cancel: 'about a cancelled booking', pickup_task: 'a pick-up task', change_task: 'a task to change a vehicle', reschedule: 'a new date or time' };
 const NAME_EN = { parts: 'which vehicle the client has on which days', plate: 'the plate', plateFrom: 'the old vehicle', plateTo: 'the new vehicle', dFrom: 'the start date', dTo: 'the return date', km: 'the mileage', fuel: 'the fuel level' };
 /** «the return date and the rent» */
 function namesOf(d) {
   const both = ['dFrom', 'dTo'].every((k) => (d.diff || []).includes(k));
-  const list = [...new Set((d.diff || []).map((k) => (k === 'kind' ? 'what this report is' : both && /^d(From|To)$/.test(k) ? 'the dates' : NAME_EN[k] || `the ${moneyName(k, d.fix?.kind)}`)))];
+  const list = [...new Set((d.diff || []).map((k) => (k === 'kind' ? 'what happened' : both && /^d(From|To)$/.test(k) ? 'the dates' : NAME_EN[k] || `the ${moneyName(k, d.fix?.kind)}`)))];
   return list.length > 1 ? `${list.slice(0, -1).join(', ')} and ${list.at(-1)}` : list[0] || 'this report';
 }
+
+// «What happened here?» — виды отчётов обычными словами
+const KIND_ASK = { booking: 'a new booking', cancel: 'the booking is cancelled', issue: 'the vehicle was given to the client', return: 'the vehicle came back', extension: 'the client extended the rental',
+  changed: 'the client changed the vehicle', payment: 'the client paid', service: 'the vehicle needs repair', pickup_task: 'a task to pick up the vehicle', change_task: 'a task to change the vehicle',
+  reschedule: 'a new date or time' };
 
 /** Варианты ответа: как прочитал ИИ и как записано сейчас. Одинаковые словами — выбирать не из чего */
 export function obsOptions(d) {
   const diff = d.diff || [];
+  // Другое событие: варианты — словами, как сказал бы человек
+  if (d.event) return [{ key: 'fix', label: d.event }, { key: 'keep', label: KIND_ASK[d.record?.kind] || KIND_EN[d.record?.kind] || 'as recorded' }];
   if (d.typo?.swap) return [{ key: 'fix', label: `#${d.typo.now}` }, { key: 'keep', label: `the client changed from #${d.typo.now} to #${d.typo.was}` }];
   const fix = recordWords(d.fix, diff);
   if (!fix) return [];
@@ -312,6 +319,8 @@ export function obsQuestion(d) {
   // Модель автор не написал — берём из парка
   const model = d.model || (plate && nameOf(listVehicles().find((v) => canonKey(v.plate) === canonKey(plate)))) || '';
   const what = [String(model).replace(/\s+/g, ' ').trim(), plate ? `#${plate}` : ''].filter(Boolean).join(' ') || 'This report';
+  // Неясно только, что произошло: спрашиваем прямо, без слова «отчёт» и названий видов
+  if (d.event || ((d.diff || []).length === 1 && d.diff[0] === 'kind' && d.record?.kind !== 'note' && !senseWords(d))) return `${what}: what happened here?`;
   if (onlyMissing(d)) {
     if (d.record.kind === 'note') return `Is this message ${ASK_NOTE[d.fix.kind] || `a ${KIND_EN[d.fix.kind] || ''} report`.replace(/ {2,}/, ' ')}${plate ? ` for ${what}` : ''}?`;
     return `${what}: I can't clearly see ${namesOf(d)} in this report. Is it ${recordWords(d.fix, d.diff)}?`;

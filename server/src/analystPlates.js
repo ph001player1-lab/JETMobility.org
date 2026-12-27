@@ -46,7 +46,7 @@ const FRESH_MS = 2 * DAY_MS;
 // Отчёты об идущей аренде: её клиент уже известен
 const RENT_KINDS = new Set(['pickup_task', 'extension', 'return']);
 // Отчёты, где госномер — та машина, о которой речь
-const KINDS = ['booking', 'issue', 'return', 'pickup_task', 'change_task', 'changed', 'reschedule', 'extension', 'service'];
+const KINDS = ['booking', 'cancel', 'issue', 'return', 'pickup_task', 'change_task', 'changed', 'reschedule', 'extension', 'service'];
 
 const q = {
   msg: db.raw.prepare('SELECT id, ts, author, author_name, text, kind, status, data, edited_by, wa_edit_at, source, repeat_of FROM wa_messages WHERE id = ?'),

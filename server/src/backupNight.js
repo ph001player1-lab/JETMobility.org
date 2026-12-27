@@ -19,7 +19,6 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
-import { once } from 'node:events';
 import * as db from './db.js';
 import { config } from './config.js';
 import { HttpError, sendJson, readJson } from './http.js';
@@ -195,6 +194,13 @@ function photoFiles() {
     try { return [{ name: PHOTOS + path.relative(root, file).split(path.sep).join('/'), file, size: fs.statSync(file).size }]; } catch { return []; }
   });
 }
+/** Подождать, пока получатель примет кусок (или закроет соединение). Слушателей за собой убираем: кусков в архиве сотни */
+const drained = (res) => new Promise((resolve) => {
+  const done = () => { res.off('drain', done); res.off('close', done); resolve(); };
+  res.on('drain', done);
+  res.on('close', done);
+});
+
 /** Примерный размер архива: фото и последняя сжатая копия базы */
 const archiveSize = () => photoFiles().reduce((n, f) => n + f.size, 0) + (listCopies(config.dataDir).find((c) => c.name.endsWith('.gz'))?.bytes || 0);
 
@@ -239,7 +245,7 @@ export async function backupAll(staff, req, res) {
   try {
     for await (const part of zip.parts()) {
       if (res.destroyed) return;
-      if (!res.write(part)) await Promise.race([once(res, 'drain'), once(res, 'close')]);
+      if (!res.write(part)) await drained(res);
     }
     res.end();
   } catch (err) {

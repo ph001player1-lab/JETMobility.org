@@ -35,7 +35,8 @@ const parseAmended = (text, add, ref) => canonParsed(parseAmendedRaw(text, add, 
 // 3 — строка «Courier:» / «Кто вёз:» (курьер поездки для Диспетчера ⑥)
 export const PARSER_VERSION = 3;
 
-export const OPERATION_KINDS = ['booking', 'issue', 'return', 'pickup_task', 'change_task', 'changed', 'reschedule', 'extension', 'payment', 'service'];
+// cancel — «Booking cancelled»: сама бронь снимается в cancelReport.js
+export const OPERATION_KINDS = ['booking', 'cancel', 'issue', 'return', 'pickup_task', 'change_task', 'changed', 'reschedule', 'extension', 'payment', 'service'];
 export const SHIFT_KINDS = ['shift_start', 'shift_end'];
 // Отчёты, к фото которых могут попасть паспорт и договор
 const SENSITIVE_KINDS = new Set(['booking', 'issue', 'changed']);
@@ -314,6 +315,8 @@ export function editMessage(id, text, { repeat = false } = {}) {
   }
   const add = row.edited_by === ANALYST ? JSON.parse(row.data || '{}').analystAdd || '' : '';
   const parsed = add ? parseAmended(text, add, new Date(row.ts)) : parseMessage(text, new Date(row.ts));
+  // Сам отчёт о брони исправили на «Booking cancelled»: этой брони больше нет, спрашивать «какая?» не нужно
+  if (parsed.kind === 'cancel' && parsed.fields.cancel && (row.kind === 'booking' || JSON.parse(row.data || '{}').fields?.cancel?.own)) parsed.fields.cancel.own = true;
   // Исправление пришло повтором отчёта — это не правка в WhatsApp: отметку «исправлено» не ставим
   db.raw.prepare(`UPDATE wa_messages SET text = ?, kind = ?, status = ?, data = ?, parser = ?${repeat ? '' : ", wa_edit = 'ok', wa_edit_at = ?"} WHERE id = ?`)
     .run(text, parsed.kind, row.status === 'ignored' ? 'ignored' : parsed.status,

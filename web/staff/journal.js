@@ -17,7 +17,7 @@
 
   const FILTERS = {
     all: '',
-    booking: 'booking',
+    booking: 'booking,cancel',
     issue: 'issue',
     return: 'return',
     changed: 'changed,change_task',
@@ -33,10 +33,10 @@
   // Не операции: в карточке — сам текст сообщения, а не «машина без госномера»
   const CHAT_KINDS = ['note', 'question', 'media'];
   const KIND_TONE = {
-    booking: 'reserve', issue: 'rent', return: 'free', changed: 'service', change_task: 'task', pickup_task: 'task',
+    booking: 'reserve', cancel: 'service', issue: 'rent', return: 'free', changed: 'service', change_task: 'task', pickup_task: 'task',
     extension: 'reserve', reschedule: 'task', payment: 'free', service: 'service', shift_start: 'task', shift_end: 'task', note: 'task', question: 'task', media: 'task'
   };
-  const FIX_KINDS = ['booking', 'issue', 'return', 'pickup_task', 'change_task', 'changed', 'reschedule', 'extension', 'payment', 'service', 'shift_start', 'shift_end'];
+  const FIX_KINDS = ['booking', 'cancel', 'issue', 'return', 'pickup_task', 'change_task', 'changed', 'reschedule', 'extension', 'payment', 'service', 'shift_start', 'shift_end'];
   const PAGE = 50;
 
   function create(ctx) {

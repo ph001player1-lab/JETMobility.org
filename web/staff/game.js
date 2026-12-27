@@ -3102,7 +3102,7 @@ const LATER = [];
 function later(sec, fn) { LATER.push({ at: S.gt + sec, fn }); }
 
 /* ---------- данные портала → мир ---------- */
-const KIND_RU = { booking: trRu('бронь'), issue: trRu('выдача'), return: trRu('возврат'), pickup_task: trRu('забрать технику'), change_task: trRu('замена'), changed: trRu('замена'), reschedule: trRu('перенос'), extension: trRu('продление'), payment: trRu('оплата'), service: trRu('сервис') };
+const KIND_RU = { booking: trRu('бронь'), cancel: trRu('отмена брони'), issue: trRu('выдача'), return: trRu('возврат'), pickup_task: trRu('забрать технику'), change_task: trRu('замена'), changed: trRu('замена'), reschedule: trRu('перенос'), extension: trRu('продление'), payment: trRu('оплата'), service: trRu('сервис') };
 const STATUS_RU = { rent: trRu('в аренде'), free: trRu('свободна'), reserve: trRu('бронь'), service: trRu('в ремонте') };
 const STATUS_ACT = { rent: trRu('Выдача'), free: trRu('Возврат'), reserve: trRu('Бронь'), service: trRu('В ремонт') };
 const CH_RU = { site: trRu('с сайта'), web: trRu('с сайта'), telegram: trRu('из Telegram'), tg: trRu('из Telegram'), whatsapp: trRu('из WhatsApp'), wa: trRu('из WhatsApp'), wabot: trRu('из WhatsApp'), agent: trRu('от агента'), partner: trRu('от партнёра') };

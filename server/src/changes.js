@@ -63,5 +63,10 @@ export const CHANGES = [
   { key: 'replaced', kind: 'analyst', metric: 'actions', rules: ['replaced'], title: 'Бухгалтер внёс сумму заново — старая запись не считается', note: 'старую строку он убрал из Daily Report; запись остаётся в «Финансах» с пометкой «заменена»' },
   { key: 'deposit-currency', kind: 'code', metric: 'uncertainty', title: 'Залог в долларах сверяется в долларах, а ещё не полученный по брони — ни с чем' },
   { key: 'photo-km', kind: 'analyst', metric: 'actions', rules: ['photo_km'], title: 'Пробег с фото: немного больше — Аналитик ставит сам, скачок или меньше — спрашивает', note: 'панель соседней машины, попавшую в чужой отчёт, узнаёт и не спрашивает' },
-  { key: 'debt-rent', kind: 'code', metric: 'uncertainty', title: 'Долг клиента — по каждой аренде', note: 'оплата следующего клиента чужой долг больше не закрывает, часть оплаты — уменьшает' }
+  { key: 'debt-rent', kind: 'code', metric: 'uncertainty', title: 'Долг клиента — по каждой аренде', note: 'оплата следующего клиента чужой долг больше не закрывает, часть оплаты — уменьшает' },
+  { key: 'head-typos', kind: 'code', metric: 'library', title: 'Отчёты с опечатками, лишними пробелами и пропущенными буквами читаются верно', topics: { kind: 'опечатки в первой строке' } },
+  { key: 'cancel-report', kind: 'analyst', metric: 'actions', rules: ['book_answer'], title: '«Booking cancelled» в группе — отмена, а не новая бронь: Аналитик сам снимает бронь клиента', note: 'подходят несколько броней — один вопрос со списком; условие «если клиент отменит» отменой не считается' },
+  { key: 'no-dates', kind: 'code', metric: 'uncertainty', title: 'Бронь без дат не занимает машину', note: 'спрашивает только даты' },
+  { key: 'other-event', kind: 'code', metric: 'library', title: 'Незнакомое событие в группе — не бронь: вопрос автору простыми словами и строка в «Система этого ещё не умеет»' },
+  { key: 'prepay-cashbook', kind: 'code', metric: 'uncertainty', title: 'Предоплату брони ищем и в кассе Автопроката, прежде чем спрашивать бухгалтера' }
 ];

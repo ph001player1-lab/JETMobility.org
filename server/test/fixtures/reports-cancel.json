@@ -1,0 +1,16 @@
+[
+{"ts": "2026-12-27T09:51Z", "text": "Booking cancelled \n\nH.D Sportster1250 #9546\n\nCustomer decided to go to other islands.\n\nWe didnt refund the booking payment (20,000 rub).\n\nContact\n+66 80 000 0000", "right": {"kind": "cancel", "status": "ok", "main": ["9546"], "model": "H.D Sportster1250"}},
+{"ts": "2026-09-17T05:10Z", "text": "The client canceled the booking. He decided to come back in a few days and choose one of the motorcycles we have available.", "right": {"kind": "cancel", "status": "ok"}},
+{"ts": "2026-11-29T06:20Z", "text": "The client cancelled the booking.", "right": {"kind": "cancel", "status": "ok"}},
+{"ts": "2026-12-20T07:30Z", "text": "Cancelled, customer rented Xmax300 #4596 instead of BYD.", "right": {"kind": "cancel", "status": "ok"}},
+{"ts": "2026-12-22T07:30Z", "text": "Cancelled", "right": {"kind": "cancel", "status": "ok"}},
+{"ts": "2026-12-15T10:15Z", "text": "Accepted \n\nR.E Himalayan #5813\n\nMileage: 9120\nFuel: 50%\n\nReturn deposit: 10,000 thb\n\nNote! Customer cancelled the booking for R.E Meteor350 as his wife got a bike.\n\nContact\n+66 80 000 0000", "right": {"kind": "return", "status": "ok", "main": ["5813"], "model": "R.E Himalayan", "km": 9120, "fuel": 50, "deposit": {"amount": 10000, "currency": "THB"}}},
+{"ts": "2026-12-05T08:00Z", "text": "Booking received: 5,000 thb\n\nAnd booking will not be refunded if customer cancel the booking or change the dates.", "right": {"kind": "booking", "status": "ok"}},
+{"ts": "2026-12-27T10:00Z", "text": "Boking canceld\n\nHonda Forza350 #7601\n\nFrom: 02.01.27\nTo: 09.01.27\n\nContact\n+66 80 000 0000", "right": {"kind": "cancel", "status": "ok", "main": ["7601"], "model": "Honda Forza350", "dFrom": "2027-01-02", "dTo": "2027-01-09"}},
+{"ts": "2026-12-27T10:01Z", "text": "Book ing  cancel led\nHonda ADV350 #5951\nContact: +66 80 000 0000", "right": {"kind": "cancel", "status": "ok", "main": ["5951"], "model": "Honda ADV350"}},
+{"ts": "2026-12-27T10:02Z", "text": "Бронь отминена\n\nHonda PCX 160 #7603\n\nКлиент передумал, предоплату вернули 1,000 thb\n\nКонтакт\n+66 80 000 0000", "right": {"kind": "cancel", "status": "ok", "main": ["7603"], "model": "Honda PCX 160"}},
+{"ts": "2026-12-27T10:03Z", "text": "отмена брони ямаха xmax #4596, клиент не отвечает", "right": {"kind": "cancel", "status": "ok", "main": ["4596"]}},
+{"ts": "2026-12-27T10:04Z", "text": "❌ Reservation cancelled\nFord Ranger #4039\nCustomer found another car", "right": {"kind": "cancel", "status": "ok", "main": ["4039"], "model": "Ford Ranger"}},
+{"ts": "2026-12-27T10:05Z", "text": "Reservation H.D Sportster1250 #9546\n\nFrom: 22.12.26\nTo: 03.01.27\n13 days\n\nRent: 63,570 thb\nDeposit: 30,000 thb\n\nBooking received: 20,000 rub\n\nContact\n+66 80 000 0000", "right": {"kind": "booking", "status": "ok", "main": ["9546"], "dFrom": "2026-12-22", "dTo": "2027-01-03", "deposit": {"amount": 30000, "currency": "THB"}, "rent": {"amount": 63570, "currency": "THB"}}},
+{"ts": "2026-12-27T10:06Z", "text": "booking and dalivery\n\nToyota Veloz #276\n\nFrom 28.12.26\nTo 03.01.27\n\nRent 9,000 thb\nDeposit 10,000 thb\n\nContact\n+66 80 000 0000", "right": {"kind": "booking", "status": "ok", "main": ["276"], "model": "Toyota Veloz", "dFrom": "2026-12-28", "dTo": "2027-01-03", "deposit": {"amount": 10000, "currency": "THB"}, "rent": {"amount": 9000, "currency": "THB"}}}
+]

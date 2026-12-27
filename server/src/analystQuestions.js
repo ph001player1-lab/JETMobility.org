@@ -51,6 +51,7 @@ import { nowIso, DAY_MS, workingMinutes, WORK_FROM_H, WORK_TO_H, BANGKOK_MS, esc
 import { analystOn, analystTasks, isDry, BY } from './analyst.js';
 import { amendReport } from './journal/journal.js';
 import { parseDate, datesFor, contactIn, openPart } from './journal/parse.js';
+import { cancelIn } from './journal/cancelText.js';
 import { TAX_PER_DAY } from './analystDocs.js';
 import { getPortalSnapshot, portalSnapshotNow, invalidateFleet, plateKey, freePlatesLike, freeUnitsLike } from './fleet.js';
 import { addStatusEvent, addCheck, confirmAfterEvent, setEventWa, invalidateStatuses, StatusError, cancelledBookings, freeOnDates, repairStarts } from './vehicleStatus.js';
@@ -377,6 +378,8 @@ function freeLine(fr, from, to) {
 function freshText(row, missing, how, d = null) {
   if (d?.kind === 'msg') {
     const head = how === 'again' ? '🤔 Thanks! One more question' : how === 'unclear' ? '🤔 Sorry, I didn\'t get it' : '🔎 Please clarify';
+    // «Какая бронь отменена?» — варианты строками (cancelReport.js)
+    if (d.cancel) return `🔎 ${d.question}\n${MARK(row.id)}`;
     return `${head}: ${d.question}\nReply to this message.\n${MARK(row.id)}`;
   }
   const list = missing.map((k) => hintOf(k, d)).join(', ');
@@ -447,7 +450,6 @@ const RE = {
   returned: /\b(returned|is back|came back|got (it|the \w+) back|accepted|вернул[аи]?|вернули|сдал[аи]?|приняли)\b/i,
   extended: /\b(extend(ed|s)?|extension|prolong(ed)?|продлил[аи]?|продлили|продлен[аы]?)\b/i,
   issued: /\b(issued|rented( out)?|given|handed( over)?|delivered|picked up|took it|выдал[аи]?|выдали|выдан[аы]?)\b/i,
-  cancelled: /\b(cancel+ed|cancel|canceled|not coming|отмен\w*)/i,
   newDate: /\b(new date|moved|postponed?|reschedul\w*|another date|перенес\w*|перенос\w*)\b/i,
   yes: /^\s*(yes|yep|yeah|correct|right|true|confirmed?|да|верно|ок|ok|okay|👍)(?![\p{L}])/iu,
   no: /^\s*(no|nope|wrong|incorrect|not true|нет|неверно)(?![\p{L}])/iu,
@@ -481,7 +483,8 @@ export function ruleAnswer(kind, text, now = Date.now()) {
     return null;
   }
   if (kind === 'notissued') {
-    if (RE.cancelled.test(s)) return { action: 'cancelled', date: null };
+    // «Canseled», «отменили» — да; «not cancelled», «if he cancels» — нет (cancelText.js)
+    if (cancelIn(s)?.sure || /\bnot\s+coming\b/i.test(s)) return { action: 'cancelled', date: null };
     // «issued 12.12» — выдали в этот день (не позже сегодня); просто «issued» — в день брони
     if (RE.issued.test(s)) return { action: 'issued', date: date && date <= todayIso(new Date(now)) ? date : null };
     if (date && (RE.newDate.test(s) || /^\s*[\d./\s-]+\s*$/.test(s))) return { action: 'new_date', date };
@@ -692,6 +695,25 @@ async function freshAnswer(row, d, replies, now) {
   const text = replies.map((r) => String(r.text || '').trim()).filter(Boolean).join('\n');
   const last = replies[replies.length - 1];
   d.answers.push({ at: last.ts, by: last.author_name || (last.author ? `+${last.author}` : ''), text: clip(text, 500) });
+  const { answerCancel, isCancelMessage, scanCancels } = await import('./cancelReport.js');
+  // «Какая бронь отменена?» — по ответу снимаем бронь; не поняли — спрашиваем ещё раз
+  if (d.kind === 'msg' && d.cancel) {
+    const r = await answerCancel(row.msg_id, d.cancel, text, d.answers[d.answers.length - 1].by, now);
+    if (r.again) Object.assign(d, { question: r.again, cancel: r.cancel, next: 'unclear' });
+    else d.result = r.result;
+    q.answered.run(r.again ? 'asked' : r.result === 'unclear' ? 'unclear' : 'answered', clip(text, 500), last.id, last.ts, JSON.stringify(d), row.id);
+    console.log(`Analyst question ${row.key}: ${r.again ? 'asked again which booking is cancelled' : `booking ${r.result}`}`);
+    if (r.again && !isDry()) await askFresh(q.byId.get(row.id), d, now);
+    return;
+  }
+  // Просили дополнить отчёт о брони, а в ответ — «Booking cancelled»: дополнять нечего, бронь снимает cancelReport.js
+  if (replies.some((r) => isCancelMessage(r.id))) {
+    await scanCancels(now);
+    d.result = 'cancelled';
+    q.answered.run('answered', clip(text, 500), last.id, last.ts, JSON.stringify(d), row.id);
+    console.log(`Analyst question ${row.key}: the booking is cancelled, nothing to add`);
+    return;
+  }
   if (d.kind === 'msg') {
     await msgAnswer(row, d, text, now);
     q.answered.run('answered', clip(text, 500), last.id, last.ts, JSON.stringify(d), row.id);
@@ -805,15 +827,15 @@ function reread(msgId) {
  * сразу, без перерыва; ответ дописывается в сообщение и оно проверяется заново. Уже ждём ответа — не дублируем;
  * после 4 вопросов — задача админу. true — вопрос задан или ждёт отправки
  */
-export async function askAboutMessage(msg, question, now = Date.now()) {
+export async function askAboutMessage(msg, question, now = Date.now(), { cancel = null } = {}) {
   if (!analystOn() || !analystTasks().questions || !msg?.id) return false;
-  const text = clip(question, 300);
+  const text = cancel ? String(question).slice(0, 700) : clip(question, 300);
   if (!text) return false;
   const key = `msg:${msg.id}`;
   const row = q.byKey.get(key);
   if (!row) {
-    q.add.run(new Date(now).toISOString(), key, `group:${msg.id}`, msg.id, null, 1, freshText({ id: 0 }, [], 'first', { kind: 'msg', question: text }),
-      JSON.stringify({ kind: 'msg', question: text, tries: 0, asks: [], answers: [], author: msg.author || null, authorName: msg.author_name || null }));
+    q.add.run(new Date(now).toISOString(), key, `group:${msg.id}`, msg.id, null, 1, freshText({ id: 0 }, [], 'first', { kind: 'msg', question: text, cancel }),
+      JSON.stringify({ kind: 'msg', question: text, ...(cancel ? { cancel } : {}), tries: 0, asks: [], answers: [], author: msg.author || null, authorName: msg.author_name || null }));
     return true;
   }
   if (row.state === 'queued' || row.state === 'asked') return true;
@@ -825,6 +847,7 @@ export async function askAboutMessage(msg, question, now = Date.now()) {
     return true;
   }
   d.question = text;
+  if (cancel) d.cancel = cancel; else delete d.cancel;
   d.next = 'again';
   q.msgAnswered.run('queued', freshText({ id: row.id }, [], 'again', d), JSON.stringify(d), row.id);
   return true;
@@ -2034,6 +2057,14 @@ export async function answerInPortal(id, body, staff, now = Date.now()) {
     const text = String(body?.text || '').trim().slice(0, 1000);
     if (!text) throw new HttpError(400, 'text_required');
     if (!q.report.get(row.msg_id)) { q.setState.run('gone', JSON.stringify(d), row.id); return { state: 'gone' }; }
+    if (d.cancel) {
+      // «Какая бронь отменена?» — ответ из портала: снимаем её от имени ответившего
+      const { answerCancel } = await import('./cancelReport.js');
+      const r = await answerCancel(row.msg_id, d.cancel, text, by, now);
+      if (r.again) throw new HttpError(400, 'cancel_not_clear');
+      d.result = r.result;
+      return done('answered', text);
+    }
     await msgAnswer(row, d, text, now);
     return done('answered', text);
   }
@@ -2485,7 +2516,9 @@ export function questionOfAnswer(from) {
 let timer = null;
 export function startAnalystQuestions() {
   if (timer) return;
-  const run = () => scanQuestions().catch((err) => console.error('Analyst questions failed:', err.message));
+  // Отмены броней — раньше вопросов и даже когда вопросы выключены (cancelReport.js)
+  const run = () => import('./cancelReport.js').then((m) => m.scanCancels()).catch((err) => console.error('Cancel reports failed:', err.message))
+    .then(() => scanQuestions()).catch((err) => console.error('Analyst questions failed:', err.message));
   setTimeout(run, 4 * 60 * 1000).unref();
   timer = setInterval(run, 2 * 60 * 1000);
   timer.unref();

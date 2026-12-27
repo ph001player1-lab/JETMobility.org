@@ -24,6 +24,7 @@ import { version } from './serverStats.js';
 import { isOwnerOrAdmin } from './opPerms.js';
 import { getPortalSnapshot } from './fleet.js';
 import { collectErrors, byWeek, byType, lastErrors, logLost } from './errorLog.js';
+import { newEvents } from './newEvents.js';
 import { rememberRun, lastRun } from './reportLibrary.js';
 import { loadDictionary, rebuildDictionary, dictionaryRules, switchRule } from './dictionary.js';
 import { runSanity, openOddities, closedOddities } from './sanityCheck.js';
@@ -113,6 +114,8 @@ export function learningRoute(staff, req, res) {
     weeks: byWeek(),
     types: byType(),
     last: withText(lastErrors(40)),
+    // О чём пишут в группе, а правила для этого ещё нет (newEvents.js)
+    events: newEvents(),
     rules: dictionaryRules(),
     library: run && { at: run.at, total: run.total, good: run.good },
     odd: withText(openOddities()),

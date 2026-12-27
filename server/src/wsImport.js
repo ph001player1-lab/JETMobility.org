@@ -40,6 +40,7 @@ import { todayIso } from './dates.js';
 import { getPortalSnapshot, invalidateFleet, plateKey } from './fleet.js';
 import { getVehicle, vehicleByPlate, listVehicles } from './fleetStore.js';
 import { canonKey } from './plateAlias.js';
+import { PURPOSE_GROUP } from './cashbook.js';
 import { endedWsRents, wsRentStory, markWsMistake, unmarkWsMistake, wsMistakes, enterWsRent, undoWsRent } from './wsMissing.js';
 
 export const DIR = path.join(config.dataDir, 'ws-imports');
@@ -95,6 +96,8 @@ const q = () => Q || (Q = {
   // Предоплата в «Финансах»: приход портала той же суммой (±1 ฿) по этой машине или клиенту
   moneyIn: db.raw.prepare(`SELECT id, at, thb, plate, vehicle_id, party, note, kind FROM cash_moves WHERE deleted_at IS NULL AND dir = 'in'
     AND ABS(thb - ?) <= 1 AND at >= ? ORDER BY at DESC LIMIT 50`),
+  // …в загруженной кассе Автопроката (предоплата за бронь или аренду)
+  cashbook: db.raw.prepare('SELECT id, ts, client, purpose, account, plate, income FROM fin_cashbook WHERE ABS(income - ?) <= 1 AND ts >= ? ORDER BY ts DESC LIMIT 50'),
   // …и в отчётах рабочей группы с этим госномером
   groupAbout: db.raw.prepare(`SELECT id, ts, text, author_name FROM wa_messages WHERE ts >= ?
     AND id IN (SELECT message_id FROM wa_message_plates WHERE plate = ?) ORDER BY ts DESC LIMIT ?`),
@@ -516,7 +519,14 @@ async function setPrepaid(imp, d, amount, staff) {
   return d.prepaid;
 }
 
-/** Такой же приход за 120 дней: портал (машина или имя клиента) или отчёт группы с госномером и суммой */
+/** Предоплата уже есть в загруженной кассе Автопроката: та же сумма и та же машина. d — { plate, amount, ts? } */
+export function prepaidInCashbook({ plate, amount, ts = null }) {
+  const since = new Date((Date.parse(ts || '') || Date.now()) - PREPAY_DAYS * DAY_MS).toISOString();
+  const r = q().cashbook.all(Number(amount) || 0, since).find((x) => ['prepaid', 'rent'].includes(PURPOSE_GROUP[x.purpose]) && plate && canonKey(x.plate) === canonKey(plate));
+  return r ? { src: 'cashbook', id: r.id, at: r.ts, text: `${r.income} ฿ · ${r.purpose}${r.account ? ` · ${r.account}` : ''}`.slice(0, 160) } : null;
+}
+
+/** Такой же приход за 120 дней: портал (машина или имя клиента), касса Автопроката или отчёт группы с госномером и суммой */
 export function findPrepaid(imp, d, amount) {
   const since = new Date(Date.now() - PREPAY_DAYS * DAY_MS).toISOString();
   const v = vehicleByPlate(imp.plate);
@@ -528,6 +538,8 @@ export function findPrepaid(imp, d, amount) {
       return { src: 'portal', id: m.id, at: m.at, text: `${m.thb} ฿${m.party ? ` · ${m.party}` : ''}${m.note ? ` · ${m.note}` : ''}`.slice(0, 160) };
     }
   }
+  const booked = prepaidInCashbook({ plate: imp.plate, amount });
+  if (booked) return booked;
   const variants = [String(amount), new Intl.NumberFormat('en-US').format(amount), new Intl.NumberFormat('en-US').format(amount).replace(/,/g, ' '),
     amount >= 1000 && amount % 1000 === 0 ? `${amount / 1000}k` : null].filter(Boolean);
   for (const m of q().groupAbout.all(since, canonKey(imp.plate), 100)) {

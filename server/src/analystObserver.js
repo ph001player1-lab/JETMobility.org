@@ -45,6 +45,7 @@ import { contextOf, previousOf, senseOf, selfDoubt, maskPhones, textOf } from '.
 import { provenByText, moneyInText, dateInText, dateStands, endByDays, isBack } from './reportProof.js';
 import { MONEY, moneyKeys, moneyRow, moneyOf, recordOf } from './reportRecord.js';
 import { impossibleProposal } from './analystDateTypos.js';
+import { noteEvent, dropEvent } from './newEvents.js';
 export { recordOf };
 
 /** obs_fix — по прочтению ИИ; obs_text — новая запись доказана текстом отчёта (своя точность) */
@@ -68,6 +69,8 @@ const ANALYST = 'ai:analyst';
 /** Ниже этой точности (из 10 и больше проверенных за неделю) — Кадровик ставит задачу админу */
 export const OBS_LOW_PCT = 90;
 const AI_KINDS = [...OPERATION_KINDS, 'note'];
+// «Другое событие»: такого вида отчёта у портала нет — не подгоняем под ближайший (newEvents.js)
+const OTHER = 'other';
 const SWAP = new Set(['changed', 'change_task']);
 const ACTIONS = ['none', 'repair_until', 'repair_done', 'service', 'breakdown', 'delivery', 'money', 'ask'];
 const WORKS = ['oil', 'oil_filter', 'air_filter', 'brakes', 'tires', 'other'];
@@ -328,7 +331,7 @@ function setParts(row, fix, fields, plates) {
 export function statusOf(kind, plates, was) {
   if (was === 'ignored') return 'ignored';
   if (!OPERATION_KINDS.includes(kind)) return 'ok';
-  const needsPlate = !['booking', 'payment', 'service'].includes(kind);
+  const needsPlate = !['booking', 'cancel', 'payment', 'service'].includes(kind);
   const changeOk = !SWAP.has(kind) || plates.some((p) => p.role === 'to');
   return (needsPlate && !plates.some((p) => !['mention', 'later'].includes(p.role))) || !changeOk ? 'review' : 'ok';
 }
@@ -343,12 +346,13 @@ const SCHEMA = {
       type: 'array',
       items: {
         type: 'object', additionalProperties: false,
-        required: ['id', 'verdict', 'kind', 'plate', 'plateFrom', 'plateTo', 'from', 'to', 'parts', 'deposit', 'depositCur', 'rent', 'delivery', 'km', 'fuel',
+        required: ['id', 'verdict', 'kind', 'event', 'plate', 'plateFrom', 'plateTo', 'from', 'to', 'parts', 'deposit', 'depositCur', 'rent', 'delivery', 'km', 'fuel',
           'action', 'until', 'nextKm', 'works', 'amount', 'currency', 'dir', 'category', 'corrects', 'question', 'confidence', 'why'],
         properties: {
           id: str('Message id as given (M1, M2…)'),
           verdict: { type: 'string', enum: ['ok', 'fix', 'unclear', 'chat'] },
-          kind: { type: 'string', enum: AI_KINDS, description: 'The right kind of the message' },
+          kind: { type: 'string', enum: [...AI_KINDS, OTHER], description: 'The right kind of the message; other — an event none of the kinds describes' },
+          event: str('Only for kind other: what happened, in 3–8 simple English words for the staff («client left the helmet»). Else empty'),
           plate: str('Main vehicle plate digits (2–5 digits after #) or empty'),
           plateFrom: str('Only for changed / change_task: the old vehicle plate, else empty'),
           plateTo: str('Only for changed / change_task: the new vehicle plate, else empty'),
@@ -386,13 +390,16 @@ const SYSTEM = `You check the Observer — a program that reads the WhatsApp wor
 (scooters, motorbikes, cars) and turns every message into a record: kind of operation, vehicle plate(s), dates, sums, mileage, fuel.
 Staff write reports in English by templates; the first line is the kind:
 - booking — «Booking …» (a new booking);
+- cancel — the client's booking is cancelled («Booking cancelled», «The client canceled the booking»); it is never a booking;
 - issue — «Rented …» (the vehicle is handed to the client);
 - return — «Accepted …» (the vehicle came back);
 - pickup_task — «To pick up …»; change_task — «To change …» (tasks for couriers);
 - changed — «Changed …» (vehicle swapped: plateFrom → plateTo); reschedule — «Change the date/time …»;
 - extension — «Extension …»; payment — «Payment / Monthly payment / Extra payment …»;
 - service — «Need service / Service …» (repair);
-- note — ordinary chat, not an operation.
+- note — ordinary chat, not an operation;
+- other — something happened with a booking, a rental, a vehicle or money, but none of the kinds above describes it. Never pick
+  the nearest kind by the first word: say other and describe the event in «event».
 Plates are 2–5 digits after «#». Dates are in the text (From / To / Date / Return …). Sums: «Deposit: 5000 THB», «Rent: 12000», «Delivery: 500».
 In return and pickup_task the client gives the vehicle back, so the same fields mean other lines: deposit is the deposit given
 back («Returned: 15,000», «To return: 6,000»), delivery is the pick-up fee («Pick up: 500», «Received: 500 (pick up)»), rent is
@@ -502,7 +509,9 @@ export async function checkObserver({ now = Date.now(), propose, ask = null, ask
     // Без ИИ: переписка и ответы на вопросы бота — проверены
     for (const row of all) {
       if (rows.length >= MAX_RUN) break;
-      const verdict = isBotAnswer(row) ? 'answer' : !worthChecking(row) ? 'chat' : null;
+      // Отмену брони читает и выполняет код (cancelReport.js): ИИ её не меняет и ничего о ней не спрашивает
+      const cancelled = row.kind === 'cancel' && Boolean(parse(row.data, {}).fields?.cancel);
+      const verdict = isBotAnswer(row) ? 'answer' : cancelled ? 'ok' : !worthChecking(row) ? 'chat' : null;
       if (verdict) {
         q().addCheck.run(row.id, iso(now), row.ts, verdict, row.kind === 'note' ? 'note' : row.status, 0);
         out.checked += 1;
@@ -578,6 +587,9 @@ async function handle(row, a, now, propose, ctx) {
   // 1. Запись Наблюдателя: вид, номер, даты, суммы, пробег, топливо
   const target = correctedOf(row, a);
   if (target) return mark(await handleCorrection(row, target, a, conf, now, run));
+  // 0. Вида отчёта для этого события у портала нет
+  if (a.kind === OTHER) return mark(await handleOther(row, rec, a, conf, now, run));
+  dropEvent(row.id);
   // Возврат раньше выдачи: верный срок ищем в заявке и переписке клиента, а не верим догадке ИИ (решение 26.12)
   const dates = impossibleProposal(row, now, { said: { from: a.from, to: a.to } });
   if (dates) return mark(await handleDates(row, rec, dates, a, { old, now, ctx, run }));
@@ -641,6 +653,20 @@ async function handleDates(row, rec, p, a, { old, now, ctx, run }) {
   if (a.verdict !== 'fix' || !diff.length) return 'fixed';
   const next = await run(await fixProposal(fresh, now2, fix, diff, a, Math.max(0, Math.min(99, Math.round(Number(a.confidence) || 0))), now));
   return next === 'asked' || next === 'exists' ? 'asked' : 'fixed';
+}
+
+/**
+ * Портал посчитал сообщение операцией (бронь, выдача…), а это другое событие: запись — просто сообщение. Уверен — сам,
+ * нет — вопрос автору словами («what happened here?»). Переписку не спрашиваем. Случай — в «Обучение» (newEvents.js)
+ */
+async function handleOther(row, rec, a, conf, now, run) {
+  const event = clip(a.event || a.why, 160);
+  noteEvent(row, event, row.kind);
+  if (!OPERATION_KINDS.includes(rec.kind) || rec.kind === 'cancel') { sameDoubt(row); return 'ok'; }
+  const p = await fixProposal(row, rec, { ...rec, kind: 'note' }, ['kind'], a, conf, now);
+  p.data.event = event;
+  const r = sameDoubt(row, p) ? 'exists' : await run(p);
+  return r === 'applied' ? 'fixed' : r === 'skipped' ? 'unclear' : 'asked';
 }
 
 // Доходы и расходы отчёта в «Финансах» (залог — не доход: он вернётся клиенту)

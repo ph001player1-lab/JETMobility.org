@@ -16,7 +16,7 @@ import { nowIso } from './util.js';
 import { parseMessage, parseAmended } from './journal/parse.js';
 import { recordOf } from './reportRecord.js';
 
-export const REPORT_KINDS = ['booking', 'issue', 'return', 'pickup_task', 'change_task', 'reschedule', 'changed', 'extension', 'payment', 'service'];
+export const REPORT_KINDS = ['booking', 'cancel', 'issue', 'return', 'pickup_task', 'change_task', 'reschedule', 'changed', 'extension', 'payment', 'service'];
 const KEYS = ['kind', 'main', 'from', 'to', 'dFrom', 'dTo', 'rent', 'deposit', 'delivery', 'km', 'fuel', 'parts'];
 const LIMIT = 4000;
 const LAST = 'library.last';
@@ -47,6 +47,8 @@ const flat = (k, v) => JSON.stringify(k === 'main' ? [...(v || [])].sort() : k =
 const EMPTY = new Set(['null', '[]']);
 /** Чем прочитанное хуже верного: ['deposit', …]. В верной записи пусто, а прочитали — это не хуже */
 export function worse(right, got) {
+  // Отмену брони портал узнаёт с 27.12: раньше такого вида не было, и верным ответом стояла заметка
+  if (right.kind === 'note' && got.kind === 'cancel') return [];
   if (right.kind !== got.kind) return ['kind'];
   return KEYS.filter((k) => { const a = flat(k, right[k]); return a !== flat(k, got[k]) && !EMPTY.has(a); });
 }

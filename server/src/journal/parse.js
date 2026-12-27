@@ -9,11 +9,14 @@
  * Price: 1.250 * 3 = 3.750 thb, Number, Received (получено).
  * Машина определяется по госномеру после «#» (только цифры — как в Автопрокате).
  * Две машины в одном отчёте (вторая — под чертой): у каждой свои даты (fields.blocks) и деньги (money[].plate).
+ * Отмену брони («Booking cancelled») ищет cancelText.js — раньше остальных видов; опечатки и пробелы — words.js.
  * Функция чистая: текст → { kind, plates, fields, status }. Что не похоже на
  * операцию — kind 'note' (обычная переписка), её не показываем как операцию.
  * ============================================================================
  */
 import { plainText } from '../util.js';
+import { unmix, fixWords, fixLabel, fixHead, addColon } from './words.js';
+import { cancelIn, takenInstead } from './cancelText.js';
 
 /** Виды операций в порядке проверки первой строки */
 const KINDS = [
@@ -69,6 +72,8 @@ const MONEY_LABELS = [
 
 // Подпись вопросов Аналитика в конце сообщения (MARK в analystQuestions.js)
 const ANALYST_ASK = /\[portal #an\d+\]\s*$/;
+// Сообщение отправил сам портал («Cancelled … [portal #bc4 · Имя]»): он уже знает об этом
+const OWN = /\[portal #/i;
 // Метка сообщений, которые портал отправил сам: «[portal #51 · JM-… · Имя]». 51 — номер операции, а не машины
 export const PORTAL_TAG = /\[portal #(?:op)?\d+[^\]\n]*\]/gi;
 
@@ -249,31 +254,10 @@ function swappedFrom(line) {
   return m ? { plate: m[2], model: m[1].replace(/[^\p{L}\p{N} .-]+/gu, ' ').replace(/\s+/g, ' ').trim() || null } : null;
 }
 
-// Слова шаблона, в которых ошибаются: «Boking», «Depositv», «Recieved», «Extention», «Delivary»
-const TEMPLATE_WORDS = ['booking', 'rented', 'accepted', 'extension', 'changed', 'payment', 'deposit', 'delivery', 'received', 'returned', 'mileage', 'contact', 'location', 'amount'];
-// Похожие настоящие слова — не опечатка
-const REAL_WORDS = new Set(['booked', 'bookings', 'rental', 'rent', 'renter', 'accept', 'accepts', 'extend', 'extended', 'extensions', 'change', 'changes', 'changing', 'payments', 'deposits',
-  'deposited', 'deliver', 'delivered', 'receive', 'receives', 'receiver', 'return', 'returns', 'contacts', 'contract', 'contacted', 'locations', 'amounts', 'charged', 'looking', 'cooking', 'accepter']);
-
-/** Сколько букв отличается: замена, лишняя, пропущенная, две соседние местами (для коротких слов хватает) */
-function typos(a, b) {
-  const d = Array.from({ length: a.length + 1 }, (_, i) => [i, ...Array(b.length).fill(0)]);
-  for (let j = 0; j <= b.length; j += 1) d[0][j] = j;
-  for (let i = 1; i <= a.length; i += 1) for (let j = 1; j <= b.length; j += 1) {
-    d[i][j] = Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
-    if (i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) d[i][j] = Math.min(d[i][j], d[i - 2][j - 2] + 1);
-  }
-  return d[a.length][b.length];
-}
-
-/** Слово шаблона с одной опечаткой → как надо; остальные слова — как есть */
-const fixWords = (s) => s.replace(/[a-z]{5,}/g, (w) => (REAL_WORDS.has(w) || TEMPLATE_WORDS.includes(w) ? w
-  : TEMPLATE_WORDS.find((t) => t[0] === w[0] && Math.abs(t.length - w.length) <= 1 && typos(w, t) <= 1) || w));
-
 export const labelOf = (line) => {
   // «https://…» — ссылка, а не подпись поля
   const m = line.match(/^\s*([^:;]{1,40}?)\s*[:;](?!\/\/)\s*(.*)$/);
-  return m ? { label: fixWords(m[1].trim().toLowerCase().replace(/\s*\(.*?\)\s*/g, ' ').trim()), value: m[2].trim() } : null;
+  return m ? { label: fixLabel(fixWords(unmix(m[1]).trim().toLowerCase().replace(/\s*\(.*?\)\s*/g, ' ').trim())), value: m[2].trim() } : null;
 };
 
 // «Changed the location» + ссылка на карту: поменяли место встречи, а не машину
@@ -286,9 +270,10 @@ export function kindOf(text) {
   const body = clean(text);
   if (!body || placeChange(text)) return null;
   const rows = body.split('\n').filter((l) => l.trim());
-  const said = body.split('\n')[0].replace(/[\p{Extended_Pictographic}️]/gu, '').trim().toLowerCase();
-  // Первое слово с опечаткой («Boking») или другим словом («Reservation») — в отчёте из нескольких строк
-  const first = rows.length < 3 ? said : said.replace(/^[a-z]+/, (w) => (/^(reservation|reserved|reserve)$/.test(w) ? 'booking' : fixWords(w)));
+  const said = unmix(body.split('\n')[0]).replace(/[\p{Extended_Pictographic}️*_~]/gu, ' ').replace(/\s+/g, ' ').trim().toLowerCase();
+  // Опечатки, пробелы внутри слова, «Reservation» (words.js) — в отчёте: из нескольких строк, с госномером или из пары
+  // слов. Длинную фразу из переписки в отчёт не превращаем
+  const first = rows.length >= 3 || /#\s?\d{2,5}\b/.test(body) || said.split(' ').length <= 3 ? fixHead(said) : said;
   // «Changed the bikes & Extension» — замена (продление учтём по датам)
   for (const [kind, re] of KINDS) if (re.test(first)) return kind;
   const short = body.replace(/[\p{Extended_Pictographic}️.!]/gu, '').trim().toLowerCase();
@@ -522,14 +507,22 @@ export function parsePlain(text, ref = new Date(), knownKind = null) {
   if (!body) return { kind: 'media', status: 'ok', plates: [], fields: {} };
   // Вопрос самого Аналитика («🔎 Booking … Reply with the plate (#1234)») — не отчёт
   if (ANALYST_ASK.test(body)) return { kind: 'note', status: 'ok', plates: [], fields: {} };
-  const kind = kindOf(body) || knownKind;
+  const base = kindOf(body);
+  // Отмена брони — раньше остальных видов: «Booking cancelled» начинается как бронь (решение владельца 27.12)
+  const cancel = OWN.test(text) || body.length > 1500 ? null : cancelIn(body);
+  if (cancel && (cancel.head ? [null, 'booking', 'question', 'reschedule'].includes(base) : [null, 'question'].includes(base))) return parseCancel(body, cancel, ref);
+  // Словарь узнал отмену по первой строке, которой код ещё не знает: сам не отменяет, спросит автора
+  if (!base && knownKind === 'cancel') return parseCancel(body, { text: body.split('\n')[0].slice(0, 300), sure: false }, ref);
+  const kind = base || knownKind;
   if (!kind) return { kind: 'note', status: 'ok', plates: platesMentioned(body), fields: {} };
   if (kind === 'shift_start' || kind === 'shift_end' || kind === 'question') {
     return { kind, status: 'ok', plates: platesMentioned(body), fields: kind === 'question' ? { text: body.slice(0, 300) } : {} };
   }
 
-  const lines = splitLabels(body).split('\n').map((l) => l.trim());
+  const lines = splitLabels(body).split('\n').map((l) => addColon(l.trim()));
   const fields = { money: [], notes: [], assignees: [] };
+  // Отмена другой брони в примечании: «Note! Customer cancelled the booking for …»
+  if (cancel) fields.cancel = { text: cancel.text, sure: cancel.sure };
   const plates = [];
   // Госномер прямо в первой строке: «Rented #6907»
   const firstPlate = plateOf(lines[0]);
@@ -763,6 +756,36 @@ export function parsePlain(text, ref = new Date(), knownKind = null) {
   const changeOk = kind !== 'changed' && kind !== 'change_task' || plates.some((p) => p.role === 'to');
   const status = (needsPlate && !plates.length) || !changeOk ? 'review' : 'ok';
   return { kind, status, plates, fields };
+}
+
+/**
+ * «Booking cancelled»: чья бронь — машина, контакт, даты; суммы не читаем (что с предоплатой — решает cancelReport.js).
+ * Машина, которую клиент взял вместо этой («rented Xmax #4596 instead»), — только упоминание
+ */
+function parseCancel(body, cancel, ref) {
+  const lines = body.split('\n').map((l) => addColon(l.trim())).filter(Boolean);
+  const fields = { cancel: { text: cancel.text, sure: cancel.sure } };
+  const plates = [];
+  for (const [i, line] of lines.entries()) {
+    if (/^contact\s*(:|$)/i.test(line)) {
+      const value = line.split(':').slice(1).join(':').trim() || lines[i + 1] || '';
+      if (value && !fields.contact) fields.contact = value.replace(/\s+/g, ' ').trim();
+    }
+    for (const m of line.matchAll(/#\s?(\d{2,5})\b/g)) {
+      if (plates.some((p) => p.plate === m[1])) continue;
+      const model = modelOf(line);
+      plates.push({ plate: m[1], model: model && model.length <= 40 && !SENTENCE.test(model) ? model.replace(/[\s:;,–—-]+$/, '') : null,
+        role: takenInstead(line.slice(0, m.index)) ? 'mention' : 'main' });
+    }
+    const lv = labelOf(line);
+    const r = rangeOf(line, ref);
+    if (r && !fields.from) Object.assign(fields, { from: r.from, to: r.to });
+    else if (lv && /^(from|fron|date|rental start(ed)?)$/.test(lv.label)) fields.from ||= reportDate(lv.value, ref) || undefined;
+    else if (lv && /^(to|return|rental ends?)$/.test(lv.label)) fields.to ||= reportDate(lv.value, ref) || undefined;
+    if (i > 0 && !fields.model && !plates.length && line.length <= 40 && !lv && !SENTENCE.test(line) && /[a-z]{2}/i.test(line) && !PHONE_LINE.test(line) && !/^contact$/i.test(line)) fields.model = modelOf(line);
+  }
+  fields.contact ||= contactIn(body) || undefined;
+  return { kind: 'cancel', status: 'ok', plates, fields: JSON.parse(JSON.stringify(fields)) };
 }
 
 const nextDay = (iso, n = 1) => new Date(Date.parse(`${iso}T00:00:00Z`) + n * 86400000).toISOString().slice(0, 10);

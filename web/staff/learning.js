@@ -23,7 +23,7 @@
   };
   const FIELD = { dFrom: 'дата начала', dTo: 'дата возврата', km: 'пробег', fuel: 'топливо', deposit: 'залог', rent: 'сумма аренды', delivery: 'доставка' };
   const KIND = {
-    booking: 'бронь', issue: 'выдача', return: 'возврат', extension: 'продление', changed: 'замена', change_task: 'задача на замену', pickup_task: 'задача забрать',
+    booking: 'бронь', cancel: 'отмена брони', issue: 'выдача', return: 'возврат', extension: 'продление', changed: 'замена', change_task: 'задача на замену', pickup_task: 'задача забрать',
     payment: 'оплата', note: 'заметка', service: 'сервис'
   };
   const STATUS = { free: 'свободна', rent: 'в аренде', reserve: 'бронь', service: 'в сервисе' };
@@ -355,7 +355,15 @@
 
     /* ---------------------------------------------------- Сборка */
 
-    const log = (d) => [['По неделям', weeks], ['Виды ошибок', types], ['Последние', last]].map(([title, fn]) => `<h3>${esc(tr(title))}</h3>${fn(d)}`).join('');
+    /** О чём писали в группе, а такого вида отчёта ещё нет: по этому списку в код добавляют правила */
+    function unknown(d) {
+      const lead = `<p class="muted jr-small">${esc(tr('В группе написали о том, чего портал ещё не умеет записывать. Он ничего не выдумывает и ждёт нового правила в коде. Делать вам ничего не нужно.'))}</p>`;
+      const list = d.events || [];
+      if (!list.length) return `${lead}<p class="ok-line">✅ ${esc(tr('Таких сообщений нет'))}</p>`;
+      return `${lead}<ul class="lrn-list">${list.map((e) => `<li><span class="muted">${esc(when(e.ts))}</span> ${esc(e.event)}${report({ ...e, id: `e${e.messageId}` })}</li>`).join('')}</ul>`;
+    }
+
+    const log = (d) => [['Система этого ещё не умеет', unknown], ['По неделям', weeks], ['Виды ошибок', types], ['Последние', last]].map(([title, fn]) => `<h3>${esc(tr(title))}</h3>${fn(d)}`).join('');
     /** Как читали отчёты последние версии: видно, что выкатка ничего не испортила */
     function versions(runs) {
       const list = runs.slice(-10).reverse();

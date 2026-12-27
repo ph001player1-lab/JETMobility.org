@@ -25,7 +25,7 @@ const STATUS = { rent: 'В аренде', free: 'Свободна', reserve: 'Б
 const RENT = { active: 'Идёт', overdue: 'Просрочена', closed: 'Закончена' };
 const BOOKING = { planned: 'Ждёт выдачи', waiting: 'День выдачи настал', missed: 'Не выдана', issued: 'Выдана', cancelled: 'Отменена' };
 const REPAIR = { ok: '', needs_repair: 'Нужен ремонт', in_repair: 'В ремонте' };
-const OP = { booking: 'Бронь', issue: 'Выдача', extension: 'Продление', payment: 'Оплата', return: 'Возврат', changed: 'Замена', pickup_task: 'Задание забрать', income: 'Приход', deposit_refund: 'Возврат залога' };
+const OP = { booking: 'Бронь', cancel: 'Отмена брони', issue: 'Выдача', extension: 'Продление', payment: 'Оплата', return: 'Возврат', changed: 'Замена', pickup_task: 'Задание забрать', income: 'Приход', deposit_refund: 'Возврат залога' };
 const CHANNEL = { whatsapp: 'WhatsApp', telegram: 'Telegram', site: 'Сайт' };
 const phoneKey = (p) => String(p || '').replace(/\D/g, '').slice(-9);
 const breathe = () => new Promise((r) => setImmediate(r));

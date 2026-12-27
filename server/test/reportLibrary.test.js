@@ -14,8 +14,10 @@ const { worse } = await import('../src/reportLibrary.js');
 const { parsePlain } = await import('../src/journal/parse.js');
 const { recordOf } = await import('../src/reportRecord.js');
 
-const raw = fs.readFileSync(new URL('./fixtures/reports.json', import.meta.url), 'utf8');
-const reports = JSON.parse(raw);
+// reports-cancel.json — отмены броней (настоящие, обезличенные) и первые строки с опечатками: пополняется руками (решение 27.12)
+const load = (name) => JSON.parse(fs.readFileSync(new URL(`./fixtures/${name}`, import.meta.url), 'utf8'));
+const cancels = load('reports-cancel.json');
+const reports = [...load('reports.json'), ...cancels];
 const read = (x) => {
   const p = parsePlain(x.text, new Date(x.ts));
   return recordOf({ kind: p.kind, status: p.status, data: JSON.stringify({ plates: p.plates, fields: p.fields }) });
@@ -36,4 +38,9 @@ test('в библиотеке нет телефонов, ников, ссыло�
     assert.deepEqual((text.match(/@\S+/g) || []).filter((m) => !/^@staff\b/.test(m)), []);
     assert.deepEqual((text.match(/https?:\/\/\S+/g) || []).filter((m) => m !== 'https://maps.app.goo.gl/xxx'), []);
   }
+});
+
+test('отмена брони — точно тот вид, что надо: ни отмена бронью, ни бронь отменой', () => {
+  assert.ok(cancels.filter((x) => x.right.kind === 'cancel').length >= 9);
+  assert.deepEqual(cancels.filter((x) => read(x).kind !== x.right.kind).map((x) => x.text.slice(0, 60)), []);
 });

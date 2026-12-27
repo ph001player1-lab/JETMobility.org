@@ -31,13 +31,15 @@ const addDays = (day, n) => new Date(Date.parse(`${day}T00:00:00Z`) + n * DAY_MS
 /* ------------------------------------------------------------ Причина по словам ответа */
 
 const WHY = {
-  gone: /не\s*(при(шёл|шел|шла|шли|ехал\w*)|отвеча\w*|выход\w*\s+на\s+связь)|пропал\w*|игнор\w*|исчез\w*|no[\s-]?show|did\s*n[o']t\s+(come|show|answer|respond|reply)|didn'?t\s+(come|show|answer|respond|reply)|not\s+(answer\w*|respond\w*|reply\w*|reachable)|no\s+(answer|response|reply)|disappear\w*|ghost\w*|can'?t\s+reach|ไม่มา|ไม่ตอบ|ติดต่อไม่ได้/i,
-  refused: /отказал\w*|передумал\w*|нашл?[её]л?\w*\s+друг\w*|не\s+нужн\w*|refus\w*|declin\w*|changed\s+(his|her|their)?\s*mind|found\s+(another|other|a\s+different)|not\s+coming|won'?t\s+come|does\s*n'?t\s+need|no\s+longer\s+need|เปลี่ยนใจ|ไม่เอา/i,
-  ours: /мы\s+отмен\w*|сломал\w*|поломк\w*|не\s+исправ\w*|в\s+ремонт\w*|broke\w*|breakdown|in\s+repair|we\s+cancel\w*|our\s+side|เสีย/i
+  gone: /не\s*(при(шёл|шел|шла|шли|ехал\p{L}*)|отвеча\p{L}*|выход\p{L}*\s+на\s+связь)|пропал\p{L}*|игнор\p{L}*|исчез\p{L}*|no[\s-]?show|did\s*n[o'’]?t\s+(come|show|answer|respond|reply)|did\s+not\s+(come|show|answer|respond|reply)|not\s+(answer\p{L}*|respond\p{L}*|reply\p{L}*|reachable)|no\s+(answer|response|reply)|disappear\p{L}*|ghost\p{L}*|can['’]?t\s+reach|ไม่มา|ไม่ตอบ|ติดต่อไม่ได้/iu,
+  refused: /отказал\p{L}*|передумал\p{L}*|наш[её]?л\p{L}*\s+(себе\s+)?друг\p{L}*|не\s+нужн\p{L}*|решил\p{L}*\s+(не\s|поехать|ехать|улететь|уехать|взять|позже|потом)|взял\p{L}*\s+(себе\s+)?друг\p{L}*|(поменял|изменил)\p{L}*\s+план\p{L}*|план\p{L}*\s+(поменял|изменил)\p{L}*|refus\p{L}*|declin\p{L}*|changed?\s+(his|her|their)?\s*(mind|plans?)|plans?\s+(ha(s|ve)\s+)?changed|deci[dt]ed?\s+(to|not)|found\s+(another|other|a\s+different)|other\s+islands?|instead(\s+of)?|(wife|husband|friend)\s+(got|has|bought|rented)|not\s+coming|won['’]?t\s+come|does\s*n['’]?t\s+need|no\s+longer\s+need|เปลี่ยนใจ|ไม่เอา/iu,
+  ours: /мы\s+отмен\p{L}*|сломал\p{L}*|поломк\p{L}*|не\s+исправ\p{L}*|в\s+ремонт\p{L}*|broke\p{L}*|breakdown|in\s+repair|we\s+((need|have|had)\s+to\s+)?cancel\p{L}*|our\s+side|เสีย/iu
 };
-const REFUND = /(вернул\w*|возврат\w*|returned|refund\w*|gave\s+back|paid\s+back|คืน)/i;
-const PREPAY = /(предоплат\w*|аванс\w*|деньг\w*|prepa\w*|deposit|money|advance|มัดจำ|เงิน)/i;
-const NO_PREPAY = /(без\s+предоплат\w*|предоплат\w*\s+не\s+было|no\s+prepa\w*|without\s+prepa\w*)/i;
+const REFUND = /(вернул\p{L}*|возврат\p{L}*|returned|refund\p{L}*|gave\s+back|paid\s+back|คืน)/iu;
+// «We didnt refund the booking payment», «не вернули», «non-refundable», «оставили себе» — предоплата остаётся
+const NO_REFUND = /(did\s*n[o'’]?t|did\s+not|do\s*n[o'’]?t|will\s+not|won['’]?t|was\s*n['’]?t|not|never|no|non|without)[\s-]*(be\s+|been\s+|to\s+|give\s+|any\s+|give\s+any\s+)?(re?fund\p{L}*|return\p{L}*|give\s+back|pay\s+back)|non[\s-]?refundable|(we|company)\s+(keep|kept)|не\s*(будем\s+|буду\s+|был[аои]?\s+)?(верн\p{L}*|возвра\p{L}*)|без\s+возврат\p{L}*|невозврат\p{L}*|остав(или|ляем|ил|ила|лена)|осталась\s+у\s+нас|ไม่คืน/iu;
+const PREPAY = /(предоплат\p{L}*|аванс\p{L}*|деньг\p{L}*|(booking|reservation)\s+(payment|fee|money)|prepa\p{L}*|deposit|money|advance|payment|มัดจำ|เงิน)/iu;
+const NO_PREPAY = /(без\s+предоплат\p{L}*|предоплат\p{L}*\s+не\s+было|no\s+prepa\p{L}*|without\s+prepa\p{L}*)/iu;
 
 /**
  * Причина отмены по словам ответа: { code, comment, refund } — code для bookingCancel.js,
@@ -49,7 +51,7 @@ export function cancelReasonOf(text) {
   const code = WHY.gone.test(s) ? 'gone' : WHY.ours.test(s) ? 'ours' : WHY.refused.test(s) ? 'refused' : 'other';
   const comment = !quote ? 'причина не названа' : code === 'other' ? `причина не названа: «${quote}»` : `«${quote}»`;
   let refund = { mode: 'kept' };
-  if (!NO_PREPAY.test(s) && REFUND.test(s) && PREPAY.test(s)) {
+  if (!NO_PREPAY.test(s) && !NO_REFUND.test(s) && REFUND.test(s) && PREPAY.test(s)) {
     const m = /(\d[\d\s,.]{1,9})\s*(฿|thb|бат\w*|baht|b\b)/i.exec(s);
     const amount = m ? Number(m[1].replace(/[\s,]/g, '').replace(/\.(?=\d{3}\b)/g, '')) : 0;
     refund = amount > 0 ? { mode: 'partial', amount: Math.round(amount) } : { mode: 'returned' };
@@ -90,7 +92,7 @@ function refsOf(c) {
 /* ------------------------------------------------------------ Отменить */
 
 /** Кто отменил — так видно в карточке брони: «🔎 Аналитик по ответу Ника в группе» */
-export const answerStaff = (by, where) => ({ email: 'ai:analyst', name: `🔎 Аналитик по ответу ${clip(by, 40) || '—'} ${where === 'portal' ? 'в портале' : 'в группе'}` });
+export const answerStaff = (by, where) => ({ email: 'ai:analyst', name: `🔎 Аналитик по ${where === 'message' ? 'сообщению' : 'ответу'} ${clip(by, 40) || '—'} ${where === 'portal' ? 'в портале' : 'в группе'}` });
 
 /**
  * Отменить бронь по ответу: { done: true, undo, code, refund, no } · { done: true, already: true } (брони уже нет)
@@ -168,6 +170,10 @@ export async function undoCancelByAnswer(undo, staff) {
   if (!undo) return;
   const { restoreOperation } = await import('./opsRegistry.js');
   for (const u of undo.ops || []) await restoreOperation(u, staff);
+  // Бронь без номера машины (отчёт группы): снова в силе
+  for (const x of undo.loose || []) {
+    db.raw.prepare("UPDATE wa_messages SET status = ?, data = json_remove(COALESCE(data, '{}'), '$.cancelledBy') WHERE id = ? AND json_extract(data, '$.cancelledBy') IS NOT NULL").run(x.status || 'review', x.id);
+  }
   for (const id of undo.undone || []) {
     try { redoEvent(id); } catch (err) { console.error(`Analyst undo cancel ev${id}:`, err.message); }
   }
