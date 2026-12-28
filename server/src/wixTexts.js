@@ -18,7 +18,8 @@
  * Второе дело той же команды — русские описания из wixRu.json (#673) для страниц, где
  * по-русски было пусто или стоял английский текст. Чужой русский текст не заменяем. У одной записи в Wix бывает два
  * русских перевода — прежний и нынешний, сайт читает один. Какой — узнаём по страницам, где русский текст уже виден
- * (liveAddress), и пишем туда же. Ключ: WIX_TEXTS_KEY (вводят на один
+ * (liveAddress), и пишем туда же. Перевод записан верно, а страница английская — чиним показ (heal): пробуем на одной
+ * записи и, только если помогло, повторяем на остальных. Ключ: WIX_TEXTS_KEY (вводят на один
  * запуск, нигде не хранится) или WIX_API_KEY с сервера, если у него хватает прав.
  * ============================================================================
  */
@@ -319,9 +320,9 @@ async function readLive(call) {
 }
 
 /**
- * Откуда сайт берёт русский текст раздела: { schemaId, entity }. Записи, заведённые до смены настроек перевода, хранят
- * ещё и прежний русский перевод под другой схемой: запись в него проходит, а страница остаётся английской (28.12 так
- * не показывались 18 мотоциклов из 28). Верный адрес — у тех переводов, текст которых сайт уже отдаёт. null — таких нет
+ * Откуда сайт берёт русский текст раздела: { schemaId, entity }. У записи может быть и второй русский перевод под другой
+ * схемой: запись в него проходит, а страница остаётся английской. Верный адрес — у тех переводов, текст которых сайт уже
+ * отдаёт. null — таких нет. 18 мотоциклов 28.12 — другой случай: перевод у них один и по верному адресу (см. heal)
  */
 function liveAddress({ ru, live, items, collection, field, key }) {
   if (!live) return null;
@@ -384,15 +385,18 @@ async function planRu(call, { items, list, texts }) {
       const content = at ? all.find((c) => c.schemaId === at.schemaId && c.entityId === at.entity.replace('{id}', it.id)) : all.find((c) => c.fields?.[key]?.textValue) || all[0];
       const was = content?.fields?.[key]?.textValue ?? null;
       if (isRussian(seen) && !same(seen, it.data[field])) { foreign.push(nameOf(it.data)); continue; }
-      if (same(was, text)) { if (live) silent.push({ name: nameOf(it.data), page, about: aboutContents(it.id, all, key, seen) }); continue; }
+      if (same(was, text)) { if (live) silent.push({ name: nameOf(it.data), page, itemId: it.id, entityId: content.entityId, schemaId: content.schemaId, key, field, text, about: aboutContents(it.id, all, key, seen) }); continue; }
       if (isRussian(was)) { foreign.push(nameOf(it.data)); continue; }
       mine.push({ kind: 'ru', collection, id: content?.id || null, schemaId: content?.schemaId || at?.schemaId || target.id, itemId: it.id, entityId: content?.entityId || (at?.entity || target.entity).replace('{id}', it.id), name: nameOf(it.data), page, lang: 'русский', field, key, before: was, english: String(it.data[field] || ''), after: text,
         ...(all.some((c) => c !== content && same(c.fields?.[key]?.textValue, text)) ? { unseen: true } : {}) });
     }
     if (silent.length) {
       // Рядом — страница того же раздела, где всё видно: разница и есть причина
-      const good = pages.find(({ it, text }) => same(live.get(it.id)?.[field], text));
-      stuck.push({ collection, list: silent, good: good ? { name: nameOf(good.it.data), about: aboutContents(good.it.id, ruOf.get(good.it.id) || [], key, live.get(good.it.id)?.[field]) } : null });
+      const seen = pages.filter(({ it, text }) => same(live.get(it.id)?.[field], text)).map(({ it }) => ({ itemId: it.id, name: nameOf(it.data), entityId: ruOf.get(it.id)?.[0]?.entityId || it.id }));
+      const good = seen[0];
+      const s = { collection, list: silent, good: good ? { name: good.name, about: aboutContents(good.itemId, ruOf.get(good.itemId) || [], key, live.get(good.itemId)?.[field]) } : null };
+      s.wix = await publishedAbout(call, s, seen);
+      stuck.push(s);
     }
     if (!mine.length) continue;
     const define = !!info?.fields && !info.fields.has(field);
@@ -404,9 +408,6 @@ async function planRu(call, { items, list, texts }) {
     changes.push(...mine);
   }
   if (foreign.length) notes.push(`Русский текст уже есть, не трогаю: ${foreign.join(', ')}.`);
-  for (const s of stuck) {
-    notes.push(`«${SECTION[s.collection]}»: русский текст записан, но сайт его пока не показывает (${s.list.length}): ${s.list.map((x) => x.name).join(', ')}.\n   ${s.list[0].name} — ${s.list[0].about}.${s.good ? `\n   ${s.good.name}, где русский виден, — ${s.good.about}.` : ''}`);
-  }
   return { changes, notes, trouble, stuck };
 }
 
@@ -471,6 +472,108 @@ async function writeRu(call, change, value) {
   if (lost.length) throw new Error(`после записи пропали поля перевода: ${lost.join(', ')}`);
   if (saved.publishStatus && saved.publishStatus !== 'PUBLISHED') change.unpublished = true;
 }
+
+// ── Перевод записан, а страница английская ──────────────────────────────────
+/**
+ * Посетителям Wix отдаёт переводы из отдельного списка опубликованных и заполняет его сам. Одна строка: сколько в нём
+ * записей, которых не видно, сколько видимых и что лежит у первой из них. По ней ясно, где перевод потерялся
+ */
+async function publishedAbout(call, { list, good }, seen) {
+  const first = list[0];
+  const say = async (what, fn) => { try { return await fn(); } catch (err) { return `${what}: не прочитать (${err.message.slice(0, 160)})`; } };
+  const published = await say('Опубликованные переводы', async () => {
+    const k = (await call('GET', `/translation-schema/v1/schemas/${encodeURIComponent(first.schemaId)}`)).schema?.key;
+    if (!k?.appId) return 'Опубликованные переводы: Wix не назвал схему';
+    const ids = [...list, ...seen].map((x) => x.entityId);
+    const got = (await call('POST', '/translation-published-content/v3/published-contents/query', { query: { filter: { 'schemaKey.appId': k.appId, 'schemaKey.entityType': k.entityType, 'schemaKey.scope': k.scope || 'SITE', entityId: { $in: ids.slice(0, 100) } }, cursorPaging: { limit: PAGE } } })).publishedContent || [];
+    const has = (x) => got.some((c) => c.entityId === x.entityId && c.locale === 'ru');
+    const tell = (x) => got.filter((c) => c.entityId === x.entityId).map((c) => `${c.locale}: ${(c.fields || []).slice(0, 6).map((f) => `${f.schemaFieldKey} ${String(f.textValue || '').length} знаков${isRussian(f.textValue) ? ', русский' : ''}`).join('; ') || 'без полей'}`).join(' | ') || 'нет';
+    return `Опубликованные переводы Wix (${k.entityType}): из скрытых есть ${list.filter(has).length} из ${list.length}, из видимых ${seen.filter(has).length} из ${seen.length}. ${first.name} — ${tell(first)}${good && seen[0] ? `; ${good.name} — ${tell(seen[0])}` : ''}`;
+  });
+  const langs = await say('Записи на других языках', async () => {
+    const got = (await call('POST', '/translation-content/v1/contents/query', { query: { filter: { entityId: { $in: [first, seen[0]].filter(Boolean).map((x) => x.entityId) } }, cursorPaging: { limit: PAGE } } })).contents || [];
+    const tell = (x) => got.filter((c) => c.entityId === x.entityId).map((c) => `${c.locale}${c.schemaId === first.schemaId ? '' : ` (схема ${c.schemaId})`}`).sort().join(', ') || 'нет';
+    return `Языки: ${first.name} — ${tell(first)}${seen[0] ? `; ${seen[0].name} — ${tell(seen[0])}` : ''}`;
+  });
+  return `${published}. ${langs}.`;
+}
+
+/** Способы вернуть перевод на страницу — от самого лёгкого. Ни один не меняет текст: ни русский, ни английский */
+const CURES = [
+  { name: 'опубликовать перевод заново', does: 'Заново опубликовал перевод', async run(call, x) {
+    for (const published of [false, true]) {
+      const now = await contentOf(call, x);
+      await call('PATCH', `/translation-content/v1/contents/${encodeURIComponent(now.id)}`, { content: { id: now.id, schemaId: now.schemaId, fields: { ...now.fields, [x.key]: { ...now.fields[x.key], textValue: x.text, updatedBy: 'USER', published } } } });
+    }
+  } },
+  { name: 'удалить его и записать снова', does: 'Записал перевод заново', async run(call, x, wait) {
+    const now = await contentOf(call, x);
+    const fields = { ...now.fields, [x.key]: { ...now.fields[x.key], textValue: x.text, updatedBy: 'USER', published: true } };
+    await call('DELETE', `/translation-content/v1/contents/${encodeURIComponent(now.id)}`);
+    for (let turn = 1; ; turn++) {
+      try { await call('POST', '/translation-content/v1/contents', { content: { schemaId: now.schemaId, entityId: now.entityId, locale: 'ru', ...(now.parentEntityId ? { parentEntityId: now.parentEntityId } : {}), fields } }); return; }
+      catch (err) {
+        if (await contentOf(call, x)) return;
+        if (turn > 3) throw new Error(`перевод «${x.name}» удалён, а записать его снова Wix не дал: ${err.message}. Запустите команду ещё раз, она запишет текст`);
+        await wait(5000);
+      }
+    }
+  } },
+  { name: 'пересохранить карточку модели без изменений', does: 'Пересохранил карточку', async run(call, x) {
+    const item = (await readItems(call)).find((it) => it.id === x.itemId);
+    await write(call, { kind: 'item', collection: item.collection, id: item.id, field: x.field }, item.data[x.field]);
+  } }
+];
+
+/**
+ * Починить показ. 28.12 у 18 мотоциклов из 28 перевод записан и опубликован так же, как у остальных, а страница английская;
+ * причину Wix не сообщает. Поэтому проверяем делом: каждый способ — сначала на одной записи; помог — на остальных, нет — следующий.
+ * Возвращает строки для человека и то, что так и не показалось
+ */
+export async function heal(call, stuck, { dir, now = new Date(), wait = sleep } = {}) {
+  // Копия отдельно от копий текстов: «--back» возвращает тексты, а здесь они не меняются
+  const at = path.join(dir, 'heal');
+  fs.mkdirSync(at, { recursive: true });
+  const all = (await readTranslations(call)).filter((c) => stuck.some((s) => s.list.some((x) => x.entityId === c.entityId)));
+  fs.writeFileSync(path.join(at, `${now.toISOString().slice(0, 19).replace(/[:T]/g, '-')}.json`), JSON.stringify(all, null, 1), { mode: 0o600 });
+  const lines = [];
+  const left = [];
+  for (const s of stuck) {
+    let rest = s.list;
+    const hidden = async (list, turns) => {
+      for (let turn = 1; ; turn++) {
+        const live = await readLive(call);
+        const still = list.filter((x) => !same(live?.get(x.itemId)?.[x.field], x.text));
+        if (!still.length || turn >= turns) return still;
+        await wait(5000);
+      }
+    };
+    for (const cure of CURES) {
+      if (!rest.length) break;
+      const [first, ...others] = rest;
+      try {
+        await cure.run(call, first, wait);
+        if ((await hidden([first], 5)).length) { lines.push(`${cure.does}: ${first.name} — не помогло.`); continue; }
+        for (const x of others) await cure.run(call, x, wait);
+        const still = await hidden(rest, 5);
+        lines.push(`${cure.does}: помогло, русский теперь виден у ${rest.length - still.length} из ${rest.length}.`);
+        rest = still;
+      } catch (err) {
+        if (err instanceof NoAccess) throw err;
+        lines.push(`${cure.does}: остановился — ${err.message}.`);
+        if (!(await contentOf(call, first).catch(() => true))) break; // перевод не на месте: дальше не экспериментируем
+      }
+    }
+    left.push(...rest);
+  }
+  return { lines, left };
+}
+
+/** Чем не показанная страница отличается от показанной — это читает Claude */
+const details = (s) => [`${s.list[0].name} — ${s.list[0].about}.`, s.good && `${s.good.name}, где русский виден, — ${s.good.about}.`, s.wix].filter(Boolean).map((l) => `\n   ${l}`).join('');
+
+const describeStuck = (stuck) => stuck.map((s) => `● «${SECTION[s.collection]}»: русский текст записан, но сайт его не показывает (${s.list.length}): ${s.list.map((x) => x.name).join(', ')}.\n`
+  + `   Тексты и цены не меняю. На одной модели (${s.list[0].name}) попробую по очереди: ${CURES.map((c) => c.name).join('; ')}.\n   Что поможет, сделаю для остальных.\n   Что видно в Wix:${details(s).replace(/\n {3}/g, '\n   · ')}`).join('\n\n');
 
 /** Сколько русских описаний отдаёт сам сайт: читаем записи так же, как русская страница */
 async function shownInRussian(call, changes) {
@@ -617,7 +720,10 @@ export async function main(argv = process.argv.slice(2), { fetchImpl, log = cons
   if (!key) { log('Ключа Wix нет.'); return EXIT.noItems; }
   const call = wixApi({ key, ...(fetchImpl ? { fetchImpl } : {}), ...(wait ? { wait } : {}) });
   const dir = path.join(process.env.DATA_DIR || './data', 'wix-texts');
-  const notes = (p) => { for (const n of p.notes) log(`⚠ ${n}`); };
+  const notes = (p, hidden = p.stuck) => {
+    for (const n of p.notes) log(`⚠ ${n}`);
+    for (const s of hidden) log(`⚠ «${SECTION[s.collection]}»: русский текст записан, но сайт его пока не показывает (${s.list.length}): ${s.list.map((x) => x.name).join(', ')}.${details(s)}`);
+  };
   try {
     if (argv[0] === 'undo') {
       const r = await undo(call, { dir });
@@ -629,12 +735,25 @@ export async function main(argv = process.argv.slice(2), { fetchImpl, log = cons
     if (argv[0] !== 'apply') {
       log(`Прочитал в Wix: моделей ${p.read.items}, переводов ${p.read.translations}.`);
       if (p.changes.length) log(`\n${describe(p.changes)}\n\nИтого ${count(p.changes)}.`);
-      notes(p);
+      if (p.stuck.length) log(`\n${describeStuck(p.stuck)}`);
+      notes(p, []);
       if (!p.translations) { log('К русским переводам этот ключ не пускает.'); return EXIT.noTranslations; }
-      if (!p.changes.length) { log(p.trouble || p.stuck.length ? 'Записать ничего не получится.' : 'Менять нечего: тексты на сайте уже правильные.'); return p.trouble || p.stuck.length ? EXIT.failed : EXIT.nothing; }
+      if (!p.changes.length && !p.stuck.length) { log(p.trouble ? 'Записать ничего не получится.' : 'Менять нечего: тексты на сайте уже правильные.'); return p.trouble ? EXIT.failed : EXIT.nothing; }
       return EXIT.ok;
     }
-    if (!p.changes.length) { log('Менять нечего: тексты на сайте уже правильные.'); return EXIT.nothing; }
+    const repair = async (stuck) => {
+      log('Чиню показ русских описаний, это займёт до пары минут…');
+      const h = await heal(call, stuck, { dir, ...(wait ? { wait } : {}) });
+      for (const l of h.lines) log(`   ${l}`);
+      return plan(call, { texts });
+    };
+    if (!p.changes.length) {
+      if (!p.stuck.length) { log('Менять нечего: тексты на сайте уже правильные.'); return EXIT.nothing; }
+      const after = await repair(p.stuck);
+      log(after.stuck.length || after.changes.length ? '⚠ Русский текст виден не везде.' : '✅ Русские описания видны на всех страницах.');
+      notes(after);
+      return after.stuck.length || after.changes.length ? EXIT.failed : EXIT.ok;
+    }
     let r = await apply(call, p.changes, { dir, ...(wait ? { wait } : {}) });
     if (r.failed.length) {
       log(`⛔ Записано ${r.done} из ${p.changes.length}.`);
@@ -651,6 +770,7 @@ export async function main(argv = process.argv.slice(2), { fetchImpl, log = cons
     }
     // Новый текст Wix отдаёт не сразу: подождать, прежде чем говорить, что его не видно
     for (let turn = 0; turn < 3 && left.stuck.length; turn++) { await (wait || sleep)(5000); left = await plan(call, { texts }); }
+    if (left.stuck.length) left = await repair(left.stuck);
     log(`✅ Записано: ${count(p.changes)}. Повторная проверка: осталось — ${left.changes.length}.`);
     const shown = await shownInRussian(call, p.changes);
     if (shown) log(shown.ok === shown.all ? `Русская версия сайта отдаёт новые описания: ${shown.ok} из ${shown.all}.` : `⚠ Русская версия сайта пока отдаёт ${shown.ok} описаний из ${shown.all}. Пришлите этот текст Claude.`);

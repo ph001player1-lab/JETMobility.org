@@ -94,7 +94,7 @@ main() {
   esac
 
   echo
-  read -r -p "Записать эти тексты на сайт? Напишите «да»: " answer || true
+  read -r -p "Сделать это на сайте? Напишите «да»: " answer || true
   case "$answer" in да|Да|ДА|yes|y) ;; *) echo "Ничего не менял."; exit 0 ;; esac
 
   attempt apply "3"
