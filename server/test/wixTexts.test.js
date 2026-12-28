@@ -542,8 +542,8 @@ test('китайский: раздел без перевода включаем 
   assert.match(first.out, /Китайская версия сайта отдаёт новые описания: 1 из 1/);
 });
 
-test('на карточках: Jolion — 190 л. с., жёлтый Meteor — 350 см³; у других моделей и в описании ничего', async () => {
-  for (const [name, was, now] of [['Jolion Ultra White', '200 h.p.', '190 h.p.'], ['Meteor 350 YELLOW', 'Varies', '350 cm³'], ['Ranger Expedition ULTRA', '200 h.p.', '200 h.p.'], ['Rebel 300/500', 'Varies', 'Varies']]) {
+test('на карточках число из описания: Jolion, жёлтый Meteor, Ranger 4WD, Roadster, Vulcan Orange, Boulevard; у других моделей и в описании ничего', async () => {
+  for (const [name, was, now] of [['Jolion Ultra White', '200 h.p.', '190 h.p.'], ['Meteor 350 YELLOW', 'Varies', '350 cm³'], ['Ranger Expedition ULTRA', '200 h.p.', '200 h.p.'], ['RANGER 4WD MAX', '168 h.p.', '213 h.p.'], ['Roadster', '160 h.p.', '132 h.p.'], ['Vulcan Orange', '590 cm³', '649 cm³'], ['Boulevard 900 GT', '900 cm³', '805 cm³'], ['Vulcan S 650', '650 cm³', '650 cm³'], ['TRACER 900 GT', '900 cm³', '900 cm³'], ['Rebel 300/500', 'Varies', 'Varies']]) {
     assert.equal(fixText(was, name, 'engineCapacity'), now, name);
     assert.equal(fixText(now, name, 'engineCapacity'), now, name);
   }

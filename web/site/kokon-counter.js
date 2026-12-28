@@ -97,7 +97,7 @@
  * Вид kokoncar.com: ровные карточки и подписи на языке страницы (#676).
  * Рамка фото в карточке Wix берёт пропорции самого снимка, поэтому кнопки в ряду стояли на разной высоте. Здесь рамка у
  * всех одна, новые фото тоже встают ровно. Подписи («See more», «from», «h.p.») Wix в списках не переводит. Числа не
- * меняем и нигде не храним: цену показывает Wix, мы переводим только слова вокруг неё.
+ * меняем и нигде не храним: цену показывает Wix, мы переводим только слова вокруг неё. Слова на рисунке главной – тоже (#691).
  * Заголовок заменяем, только если на его месте стоит известный неверный текст: исправят в Wix – останется их вариант.
  */
 (function () {
@@ -161,11 +161,52 @@
       ['comp-lol2nqy5', '查看汽车', '查看踏板车'], ['comp-ln8ji3pe', '查看自行车', '查看踏板车']]
   };
 
+  // Рисунок на главной: слова в нём – контуры, а не текст, поэтому Wix их не переводит, и в одном опечатка («Insuarance»).
+  // Контур узнаём по началу его линии: поставят другой рисунок – он останется каким есть. Дальше – где стоит слово
+  // и само слово по языкам, до двух строк
+  var PICTURE = 'comp-lmywt66d';
+  var SIGNS = [
+    { d: 'M25.227 87.546V105', x: 146, y: 105, end: true, en: ['Insurance'], ru: ['Страховка'], zh: ['保险'] },
+    { d: 'M554.114 105V87.546', x: 553, y: 105, en: ['Help on the', 'road'], ru: ['Помощь', 'на дороге'], zh: ['道路救援'] },
+    { d: 'M2.114 493v-17.455', x: 146, y: 493, end: true, en: ['Fast delivery'], ru: ['Быстрая', 'доставка'], zh: ['快速送车'] },
+    { d: 'M563.659 479.909', x: 553, y: 493, en: ['Service 24/7'], ru: ['Поддержка', '24/7'], zh: ['24小时服务'] }
+  ];
+  function sign(svg, lang) {
+    var old = svg.querySelector('.kokon-signs');
+    if (old && old.getAttribute('lang') === lang) return;
+    if (old) old.parentNode.removeChild(old);
+    var NS = 'http://www.w3.org/2000/svg', g = document.createElementNS(NS, 'g'), hide = [];
+    g.setAttribute('class', 'kokon-signs');
+    g.setAttribute('lang', lang);
+    g.setAttribute('fill', '#969895');
+    g.setAttribute('font-size', '24');
+    g.setAttribute('font-family', 'wf_bfdf700093d54e959dae6ed47,orig_inter_regular,Inter,Arial,sans-serif');
+    for (var i = 0; i < SIGNS.length; i++) {
+      var s = SIGNS[i], path = svg.querySelector('path[d^="' + s.d + '"]');
+      if (!path) continue;
+      hide.push(path);
+      for (var j = 0; j < s[lang].length; j++) {
+        var t = document.createElementNS(NS, 'text');
+        t.setAttribute('x', s.x);
+        t.setAttribute('y', s.y + 29 * j);
+        if (s.end) t.setAttribute('text-anchor', 'end');
+        t.textContent = s[lang][j];
+        g.appendChild(t);
+      }
+    }
+    if (!hide.length) return;
+    svg.appendChild(g);
+    // Старое слово убираем, только когда новое уже стоит
+    for (i = 0; i < hide.length; i++) hide[i].style.display = 'none';
+  }
+
   var started = Date.now();
   // Wix «оживляет» готовую страницу и сверяет тексты кнопок со своими: поменять раньше – перерисует всё заново
   function ready(el) {
     if (el.closest('.wixui-rich-text')) return true; // эти тексты Wix не сверяет
-    if (Date.now() - started > 15000) return true;
+    // Не дождались – меняем всё равно. Срок с запасом: на медленном интернете Wix оживает и через 20 секунд, а правка
+    // раньше него заставляет страницу мигнуть
+    if (Date.now() - started > 60000) return true;
     for (var e = el, i = 0; e && i < 4; e = e.parentElement, i++) {
       for (var k in e) if (k.lastIndexOf('__react', 0) === 0) return true;
     }
@@ -212,6 +253,8 @@
       var btn = n.parentElement.closest('[aria-label]');
       if (btn && btn.getAttribute('aria-label') === t) btn.setAttribute('aria-label', to);
     }
+    var svg = document.querySelector('#' + PICTURE + ' svg');
+    if (svg && SIGNS[0][lang]) { if (ready(svg)) sign(svg, lang); else wait = true; }
     if (wait) plan(400);
   }
   function plan(ms) { if (!again) again = setTimeout(function () { try { look(); } catch (e) { /* подпись не важнее сайта */ } }, ms); }

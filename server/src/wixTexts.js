@@ -69,6 +69,11 @@ export const RULES = [
   { from: '200 h.p.', to: '190 h.p.', title: /jolion/i, field: 'engineCapacity' },
   // Объём на карточке жёлтого Meteor — как у красного: мотор один
   { from: 'Varies', to: '350 cm³', title: /^meteor[\s-]*350/i, field: 'engineCapacity' },
+  // На карточке одно, в описании другое — ставим число из описания (#690)
+  { from: '168 h.p.', to: '213 h.p.', title: /^ranger[\s-]*4wd/i, field: 'engineCapacity' },
+  { from: '160 h.p.', to: '132 h.p.', title: /^roadster/i, field: 'engineCapacity' },
+  { from: '590 cm³', to: '649 cm³', title: /^vulcan[\s-]*orange/i, field: 'engineCapacity' },
+  { from: '900 cm³', to: '805 cm³', title: /^boulevard/i, field: 'engineCapacity' },
   // Lambretta V200 — 169 см³
   { from: 'Lambretta V200 — 200 cm³ scooter', to: 'Lambretta V200 — 169 cm³ scooter' },
   // Yamaha Tracer и Niken — 847 см³; у Tracer в английском описании стояла русская строка

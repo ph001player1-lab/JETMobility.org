@@ -22,7 +22,8 @@ function el(tag, { id = '', label = null, react = false, rich = false } = {}, ..
 const leaves = (n) => (n.kids ? n.kids.flatMap(leaves) : [n]);
 const find = (n, id) => (n.id === id ? n : (n.kids || []).map((k) => find(k, id)).find(Boolean) || null);
 
-function open(lang, ...kids) {
+function open(lang, ...kids) { return openWith(lang, null, ...kids); }
+function openWith(lang, svg, ...kids) {
   const body = el('body', {}, ...kids);
   const timers = [];
   const styles = [];
@@ -30,15 +31,23 @@ function open(lang, ...kids) {
   const document = {
     referrer: '', addEventListener() {}, body, documentElement: { lang }, head: { appendChild: (s) => styles.push(s.textContent) }, createElement: () => ({}),
     getElementById: (id) => find(body, id),
+    querySelector: (sel) => (sel === '#comp-lmywt66d svg' ? svg : null), createElementNS: (ns, tag) => shape(tag),
     createTreeWalker: (root) => { const list = leaves(root); return { nextNode: () => list.shift() || null }; }
   };
+  let clock = 0;
   const context = {
-    URL, encodeURIComponent, setTimeout: (f, ms) => timers.push({ f, ms }), document, location: { hostname: 'www.kokoncar.com', pathname: '/', search: '', href: 'https://www.kokoncar.com/' },
+    Date: class extends Date { static now() { return clock; } }, URL, encodeURIComponent, setTimeout: (f, ms) => timers.push({ f, ms }), document, location: { hostname: 'www.kokoncar.com', pathname: '/', search: '', href: 'https://www.kokoncar.com/' },
     navigator: { sendBeacon: () => true }, sessionStorage: { getItem: () => '1', setItem() {} }, history: { pushState() {}, replaceState() {} },
     window: { addEventListener() {} }, MutationObserver: class { constructor(f) { changed = f; } observe() {} }
   };
   vm.runInNewContext(SCRIPT, context);
-  return { body, styles, changed: () => changed(), tick: () => { for (const t of timers.splice(0)) t.f(); }, get waiting() { return timers.length; }, texts: () => leaves(body).map((x) => x.data) };
+  return { body, styles, changed: () => changed(), tick: (ms = 0) => { clock += ms; for (const t of timers.splice(0)) t.f(); }, get waiting() { return timers.length; }, texts: () => leaves(body).map((x) => x.data) };
+}
+/** Рисунок главной: контуры и то, что скрипт в него добавил */
+function shape(tag, attrs = {}) {
+  return { tag, attrs, style: {}, kids: [], textContent: '', setAttribute(k, v) { this.attrs[k] = String(v); }, getAttribute(k) { return this.attrs[k] ?? null; },
+    appendChild(k) { k.parentNode = this; this.kids.push(k); }, removeChild(k) { this.kids.splice(this.kids.indexOf(k), 1); }, closest: () => null,
+    querySelector(sel) { const d = /^path\[d\^="(.+)"\]$/.exec(sel)?.[1]; return this.kids.find((k) => (d ? k.attrs.d?.startsWith(d) : `.${k.attrs.class}` === sel)) || null; } };
 }
 const card = (...texts) => texts.map((t) => el('p', { rich: true }, t));
 
@@ -83,4 +92,38 @@ test('рамка фото одна у всех карточек: списки �
   for (const id of ['comp-mxx34o2z', 'comp-mxx7heyi', 'comp-mxx5uvv1']) assert.ok(ribbons.includes(`[id^="${id}__"]`), id);
   for (const id of ['comp-lonkcntu1', 'comp-lonso2qo1', 'comp-lniwmeth1']) assert.ok(lists.includes(`[id^="${id}__"]`) && !ribbons.includes(id), id);
   assert.equal((css.match(/aspect-ratio:1\.46\/1!important/g) || []).length, 2);
+});
+
+test('слова на рисунке главной: текст на языке страницы вместо контуров; пока Wix не оживил и у чужого рисунка – ничего', () => {
+  const picture = (...starts) => { const svg = shape('svg'); for (const d of starts) svg.appendChild(shape('path', { d: `${d}h1` })); return svg; };
+  const OURS = ['M25.227 87.546V105', 'M554.114 105V87.546', 'M2.114 493v-17.455', 'M563.659 479.909'];
+  const words = (svg) => (svg.querySelector('.kokon-signs')?.kids || []).map((t) => t.textContent);
+  const hidden = (svg) => svg.kids.filter((k) => k.tag === 'path' && k.style.display === 'none').length;
+  const now = (lang, svg) => { svg.__reactFiber$x = {}; openWith(lang, svg); return words(svg); };
+
+  assert.deepEqual(now('ru', picture(...OURS)), ['Страховка', 'Помощь', 'на дороге', 'Быстрая', 'доставка', 'Поддержка', '24/7']);
+  assert.deepEqual(now('zh', picture(...OURS)), ['保险', '道路救援', '快速送车', '24小时服务']);
+  const en = picture(...OURS);
+  assert.deepEqual(now('en', en), ['Insurance', 'Help on the', 'road', 'Fast delivery', 'Service 24/7'], 'без опечатки «Insuarance»');
+  assert.equal(hidden(en), 4);
+  assert.equal(now('en', en).length, 5, 'второй раз не добавляем');
+  assert.deepEqual([now('ru', en)[0], en.kids.filter((k) => k.tag === 'g').length], ['Страховка', 1], 'язык сменили – слова новые, старых нет');
+
+  const other = picture('M1 1', 'M2 2');
+  assert.deepEqual([now('ru', other), hidden(other)], [[], 0], 'другой рисунок не трогаем');
+
+  const early = picture(...OURS);
+  const p = openWith('ru', early);
+  assert.deepEqual([words(early), hidden(early)], [[], 0]);
+  early.__reactFiber$x = {};
+  p.tick();
+  assert.equal(words(early).length, 7);
+});
+
+test('медленный интернет: 20 секунд ждём Wix, через минуту меняем всё равно', () => {
+  const p = open('ru', el('span', {}, 'See more'));
+  p.tick(20000);
+  assert.deepEqual([p.texts(), p.waiting], [['See more'], 1], 'раньше Wix менять нельзя: он перерисует страницу');
+  p.tick(41000);
+  assert.deepEqual([p.texts(), p.waiting], [['Подробнее'], 0]);
 });
