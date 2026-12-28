@@ -129,7 +129,7 @@ export function wixApi({ key, fetchImpl = fetch, wait = sleep } = {}) {
       await wait(turn * 5000);
     }
     if (res.status === 401 || res.status === 403) throw new NoAccess(`Wix не пустил с этим ключом (${res.status})`);
-    if (!res.ok) throw new Error(`Wix ответил ${res.status}: ${(await res.text().catch(() => '')).slice(0, 200)}`);
+    if (!res.ok) throw new Error(`Wix ответил ${res.status}: ${(await res.text().catch(() => '')).slice(0, 400)}`);
     return res.json();
   };
 }
@@ -182,8 +182,9 @@ export async function plan(call, { texts = RU_TEXTS } = {}) {
   let translations = true;
   try { list = await readTranslations(call); } catch (err) { if (!(err instanceof NoAccess)) throw err; translations = false; }
   const names = new Map(items.map((it) => [it.id, nameOf(it.data)]));
+  for (const c of list) c.item = itemIn(c.entityId, names);
   for (const c of list) {
-    const name = names.get(c.entityId) || '';
+    const name = names.get(c.item) || '';
     for (const [field, value] of Object.entries(c.fields || {})) {
       const before = value?.textValue;
       if (!isText(field, before)) continue;
@@ -213,20 +214,101 @@ const keysOf = (it) => {
 const descField = (data) => (String(data.longDescription || '').trim() ? 'longDescription' : 'shortDescription');
 const isRussian = (s) => { const t = String(s || ''); const ru = (t.match(/[а-яё]/gi) || []).length; return ru > 20 && ru > (t.match(/[a-z]/gi) || []).length; };
 
-/** Схемы переводов сайта. null — ключ их не показывает */
+/** Чей это перевод: номер записи бывает и отдельно, и внутри длинной строки */
+const itemIn = (entityId, ids) => (ids.has(entityId) ? entityId : (String(entityId).match(/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}/gi) || []).find((x) => ids.has(x)) || null);
+const norm = (v) => String(v || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+
+/** Схемы переводов: общих (меню, кнопки) много, схемы разделов CMS могут прийти не на первой странице или только по scope=SITE */
 async function siteSchemas(call) {
-  try { return (await call('GET', '/translation-schema/v1/schemas/site?paging.limit=100')).schemas || []; } catch { return null; }
+  const all = new Map();
+  const soft = async (...a) => { try { return await call(...a); } catch { return {}; } };
+  const read = async (ask) => {
+    let cursor = '';
+    for (let page = 0; page < 20; page++) {
+      const got = await ask(cursor);
+      for (const x of got.schemas || []) all.set(x.id, x);
+      const next = got.pagingMetadata?.cursors?.next || '';
+      if (!next || next === cursor || !got.schemas?.length) return;
+      cursor = next;
+    }
+  };
+  for (const scope of ['scope=SITE&', '']) await read((cursor) => soft('GET', `/translation-schema/v1/schemas/site?${scope}paging.limit=${PAGE}${cursor && `&paging.cursor=${encodeURIComponent(cursor)}`}`));
+  await read((cursor) => soft('POST', '/translation-schema/v1/schemas/query', { query: cursor ? { cursorPaging: { limit: PAGE, cursor } } : { filter: { 'key.scope': 'SITE' }, cursorPaging: { limit: PAGE } } }));
+  return [...all.values()];
 }
 
-/** К какой схеме относится раздел: по уже переведённым моделям, иначе по названию. Поля в схеме нет — её мало */
-function schemaOf(schemas, { collection, field, items, list }) {
+/** Раздел CMS: поля и перевод. null — Wix не сказал */
+async function sectionInfo(call, collection) {
+  let c;
+  try { c = (await call('GET', `/wix-data/v2/collections/${encodeURIComponent(collection)}`)).collection; } catch { return null; }
+  if (!c) return null;
+  const p = (c.plugins || []).find((x) => x.type === 'MULTILINGUAL');
+  return { title: c.displayName || '', fields: c.fields?.length ? new Map(c.fields.map((f) => [f.key, f.displayName || ''])) : null, on: !!p, keys: p?.multilingualOptions?.translatableFieldKeys || [] };
+}
+
+/** Под каким именем поле раздела лежит в схеме перевода. null — его там нет */
+function schemaKey(schema, field, title) {
+  const keys = Object.entries(schema.fields || {});
+  if (schema.fields?.[field]) return field;
+  const alike = keys.filter(([k, v]) => norm(k) === norm(field) || (title && norm(v?.displayName) === norm(title)));
+  return alike.length === 1 ? alike[0][0] : null;
+}
+
+/**
+ * Куда писать перевод поля: { id, key, entity }. key: null — схема есть, поля в ней ещё нет; id: null — схему не нашли.
+ * Сначала — по уже переведённым моделям раздела, иначе — по названию раздела.
+ */
+async function targetOf(call, { collection, field, info, items, list }) {
   const ids = new Set(items.filter((it) => it.collection === collection).map((it) => it.id));
-  const used = [...new Set(list.filter((c) => ids.has(c.entityId)).map((c) => c.schemaId))];
-  if (!schemas) return used.length === 1 ? used[0] : null;
-  const norm = (v) => String(v || '').toLowerCase().replace(/[^a-z0-9]/g, '');
-  const mine = schemas.filter((s) => s.fields?.[field]
-    && (used.length ? used.includes(s.id) : [s.key?.entityType, s.displayName].some((v) => norm(v).endsWith(norm(collection)))));
-  return mine.length === 1 ? mine[0].id : null;
+  let used = list.filter((c) => ids.has(c.item));
+  if (!used.length && ids.size) {
+    // Русских записей нет: Wix хранит рядом и записи на основном языке
+    try {
+      const got = await call('POST', '/translation-content/v1/contents/query', { query: { filter: { entityId: { $in: [...ids].slice(0, 50) } }, cursorPaging: { limit: PAGE } } });
+      used = (got.contents || []).map((c) => ({ ...c, item: itemIn(c.entityId, ids) })).filter((c) => c.item);
+    } catch { /* узнаем по названию */ }
+  }
+  const sample = used[0] || list.find((c) => c.item);
+  const entity = sample ? sample.entityId.replace(sample.item, '{id}') : '{id}';
+  const title = info?.fields?.get(field) || '';
+  const schemas = await siteSchemas(call);
+  const usedIds = [...new Set(used.map((c) => c.schemaId))];
+  const mine = [];
+  const byId = async (id) => {
+    const known = schemas.find((x) => x.id === id);
+    if (known) return known;
+    try { return (await call('GET', `/translation-schema/v1/schemas/${encodeURIComponent(id)}`)).schema || null; } catch { return null; }
+  };
+  for (const id of usedIds) mine.push(await byId(id) || { id, blind: true });
+  if (!usedIds.length) {
+    const names = [collection, info?.title].filter(Boolean).map(norm);
+    mine.push(...schemas.filter((x) => [x.key?.entityType, x.displayName].some((v) => names.some((nm) => norm(v).endsWith(nm)))));
+  }
+  if (!mine.length) {
+    // Переводов в разделе нет и в списке его схемы тоже: спрашиваем по образцу соседнего раздела, где переводы есть
+    const other = new Map(items.filter((it) => it.collection !== collection).map((it) => [it.id, it.collection]));
+    const near = new Map(list.filter((c) => other.has(c.item)).map((c) => [c.schemaId, other.get(c.item)]));
+    for (const [id, name] of near) {
+      const { appId, entityType, scope } = (await byId(id))?.key || {};
+      if (!appId || !String(entityType || '').includes(name)) continue;
+      try {
+        const got = await call('GET', `/translation-schema/v1/schemas/app-id/${encodeURIComponent(appId)}/entity-type/${encodeURIComponent(entityType.replace(name, collection))}/scope/${encodeURIComponent(scope || 'SITE')}`);
+        if (got.schema) { mine.push(got.schema); break; }
+      } catch { /* такой схемы нет */ }
+    }
+  }
+  const seen = used.some((c) => c.fields?.[field]);
+  const ready = mine.map((x) => ({ id: x.id, key: x.blind ? (seen || info?.keys.includes(field) ? field : null) : schemaKey(x, field, title) }));
+  // Схем с нужным полем несколько — та, по которой в разделе уже больше переводов; поровну — не угадываем
+  const weight = (x) => used.filter((c) => c.schemaId === x.id).length;
+  const exact = ready.filter((x) => x.key).sort((a, b) => weight(b) - weight(a));
+  const sure = exact.length === 1 || (exact.length > 1 && weight(exact[0]) > weight(exact[1]));
+  const pick = sure ? exact[0] : !exact.length && ready.length === 1 ? ready[0] : { id: null, key: null };
+  const about = () => {
+    const cms = schemas.filter((x) => !/^(wixui|document|ecommerce)\./.test(x.key?.entityType || ''));
+    return `Схем перевода: ${schemas.length}, из них не служебных: ${cms.length}${cms.length ? ` (${cms.slice(0, 8).map((x) => `${x.key?.entityType} «${x.displayName || ''}» [${Object.keys(x.fields || {}).slice(0, 5).join(', ')}]`).join('; ')})` : ''}. Переводов в разделе: ${used.length}${used.length ? `, схемы ${usedIds.join(', ')}, запись ${entity}, поля [${Object.keys(used[0].fields || {}).slice(0, 8).join(', ')}]` : ''}`;
+  };
+  return { ...pick, entity, about };
 }
 
 async function planRu(call, { items, list, texts }) {
@@ -237,84 +319,98 @@ async function planRu(call, { items, list, texts }) {
   if (!wanted.length) return { changes, notes, trouble };
   const byPage = new Map();
   for (const it of items) for (const k of keysOf(it)) byPage.set(k, [...(byPage.get(k) || []), it]);
-  const ruOf = new Map(list.filter((c) => c.locale === 'ru').map((c) => [c.entityId, c]));
+  const ruOf = new Map(list.filter((c) => c.locale === 'ru' && c.item).map((c) => [c.item, c]));
   const missing = [];
   const foreign = [];
-  const todo = [];
+  const parts = new Map();
   for (const [page, text] of wanted) {
     const found = byPage.get(pageKey(page)) || [];
     if (found.length !== 1) { missing.push(found.length ? `${page} (записей: ${found.length})` : page); continue; }
     const it = found[0];
     const field = descField(it.data);
-    const content = ruOf.get(it.id);
-    const was = content?.fields?.[field]?.textValue ?? null;
-    if (same(was, text)) continue;
-    if (isRussian(was)) { foreign.push(nameOf(it.data)); continue; }
-    todo.push({ kind: 'ru', collection: it.collection, id: content?.id || null, schemaId: content?.schemaId || null, entityId: it.id, name: nameOf(it.data), page, lang: 'русский', field, before: was, english: String(it.data[field] || ''), after: text });
+    const key = `${COLLECTIONS.indexOf(it.collection)} ${field}`;
+    if (!parts.has(key)) parts.set(key, { collection: it.collection, field, list: [] });
+    parts.get(key).list.push({ it, page, text });
   }
   if (missing.length) trouble = !!notes.push(`Не нашёл в Wix страницы: ${missing.join(', ')}.`);
-  if (foreign.length) notes.push(`Русский текст уже есть, не трогаю: ${foreign.join(', ')}.`);
-  const schemas = todo.length ? await siteSchemas(call) : [];
-  for (const collection of COLLECTIONS) {
-    const mine = todo.filter((c) => c.collection === collection);
-    for (const field of new Set(mine.map((c) => c.field))) {
-      const part = mine.filter((c) => c.field === field);
-      const schemaId = schemaOf(schemas, { collection, field, items, list });
-      if (schemaId) for (const c of part) c.schemaId ||= schemaId;
-      else {
-        // Раздел ещё не переводили: включаем перевод описаний, схема появится после этого
-        const plugin = await pluginOf(call, collection);
-        if (!plugin || plugin.keys.includes(field)) {
-          trouble = !!notes.push(`«${SECTION[collection]}»: не понял, как Wix хранит перевод, описания (${part.length}) пропускаю. Поле ${field}, перевод раздела ${plugin ? 'включён' : 'не читается'}. Схемы сайта: ${(schemas || []).map((s) => `${s.key?.entityType || '?'} [${Object.keys(s.fields || {}).slice(0, 6).join(', ')}]`).slice(0, 12).join('; ') || 'пусто'}.`);
-          continue;
-        }
-        changes.push({ kind: 'enable', collection, field, keys: [...plugin.keys, field], existed: plugin.on, name: SECTION[collection], lang: 'настройка', before: '', after: '' });
-      }
-      changes.push(...part);
+  for (const [, { collection, field, list: pages }] of [...parts].sort()) {
+    const info = await sectionInfo(call, collection);
+    const target = await targetOf(call, { collection, field, info, items, list });
+    const key = target.key || field;
+    const mine = [];
+    for (const { it, page, text } of pages) {
+      const content = ruOf.get(it.id);
+      const was = content?.fields?.[key]?.textValue ?? null;
+      if (same(was, text)) continue;
+      if (isRussian(was)) { foreign.push(nameOf(it.data)); continue; }
+      mine.push({ kind: 'ru', collection, id: content?.id || null, schemaId: content?.schemaId || target.id, itemId: it.id, entityId: content?.entityId || target.entity.replace('{id}', it.id), name: nameOf(it.data), page, lang: 'русский', field, key, before: was, english: String(it.data[field] || ''), after: text });
     }
+    if (!mine.length) continue;
+    const define = !!info?.fields && !info.fields.has(field);
+    if (!target.key || define) {
+      if (!info) { trouble = !!notes.push(`«${SECTION[collection]}»: не понял, как Wix хранит перевод, описания (${mine.length}) пропускаю. Раздел не читается, поле ${field}. ${target.about()}.`); continue; }
+      const has = info.keys.includes(field);
+      changes.push({ kind: 'enable', collection, field, define, again: has && !define, keys: has ? info.keys : [...info.keys, field], existed: info.on, about: target.about(), name: SECTION[collection], lang: 'настройка', before: '', after: '' });
+    }
+    changes.push(...mine);
   }
+  if (foreign.length) notes.push(`Русский текст уже есть, не трогаю: ${foreign.join(', ')}.`);
   return { changes, notes, trouble };
-}
-
-/** Включён ли перевод раздела и каких полей. null — Wix не сказал, тогда решит сама запись */
-async function pluginOf(call, collection) {
-  let got;
-  try { got = await call('GET', `/wix-data/v2/collections/${encodeURIComponent(collection)}`); } catch { return null; }
-  if (!got.collection) return null;
-  const p = (got.collection.plugins || []).find((x) => x.type === 'MULTILINGUAL');
-  return { on: !!p, keys: p?.multilingualOptions?.translatableFieldKeys || [] };
 }
 
 const contentOf = async (call, change) => (await call('POST', '/translation-content/v1/contents/query', { query: { filter: { entityId: change.entityId, locale: 'ru' }, cursorPaging: { limit: PAGE } } })).contents?.find((c) => c.entityId === change.entityId && c.locale === 'ru');
 
-/** Включить перевод описаний раздела и дождаться схемы: Wix создаёт её не сразу */
+/**
+ * Включить перевод описаний раздела и дождаться схемы: Wix создаёт её не сразу.
+ * define — поля в разделе нет, хотя тексты в карточках есть: сначала возвращаем поле, иначе Wix отвечает WDE0147
+ */
 async function enable(call, change, changes, wait) {
-  await call('POST', `/wix-data/v2/collections/${change.existed ? 'update' : 'add'}-multilingual-plugin`, { dataCollectionId: change.collection, multilingualOptions: { translatableFieldKeys: change.keys } });
+  const { collection, field } = change;
+  const mine = changes.filter((c) => c.kind === 'ru' && c.collection === collection && c.field === field);
+  if (change.define) {
+    await call('POST', '/wix-data/v2/collections/create-field', { dataCollectionId: collection, field: { key: field, displayName: field === 'longDescription' ? 'Long description' : 'Short description', type: 'TEXT' } });
+    const now = new Map((await readItems(call)).map((it) => [it.id, it.data]));
+    const lost = mine.filter((c) => !same(now.get(c.itemId)?.[field], c.english));
+    if (lost.length) throw new Error(`поле вернул, но изменились английские тексты: ${lost.map((c) => c.name).join(', ')}`);
+  }
+  for (let turn = 1; ; turn++) {
+    try { await call('POST', `/wix-data/v2/collections/${change.existed ? 'update' : 'add'}-multilingual-plugin`, { dataCollectionId: collection, multilingualOptions: { translatableFieldKeys: change.keys } }); break; }
+    // Новое поле видно не сразу
+    catch (err) { if (!/WDE0147/.test(err.message) || turn > 5) throw err; await wait(5000); }
+  }
+  let target;
   for (let turn = 0; turn < 12; turn++) {
-    const id = schemaOf(await siteSchemas(call), { collection: change.collection, field: change.field, items: [], list: [] });
-    if (id) { for (const c of changes) if (c.kind === 'ru' && c.collection === change.collection && c.field === change.field) c.schemaId = id; return; }
+    const items = await readItems(call);
+    const ids = new Set(items.map((it) => it.id));
+    const list = (await readTranslations(call)).map((c) => ({ ...c, item: itemIn(c.entityId, ids) }));
+    target = await targetOf(call, { collection, field, info: await sectionInfo(call, collection), items, list });
+    if (target.key) {
+      for (const c of mine) Object.assign(c, { schemaId: c.id ? c.schemaId : target.id, key: target.key, entityId: c.id ? c.entityId : target.entity.replace('{id}', c.itemId) });
+      return;
+    }
     await wait(5000);
   }
-  throw new Error('перевод раздела включён, но Wix ещё готовит его — запустите команду снова через 10 минут');
+  throw new Error(`перевод раздела включён, но Wix не показывает, куда писать. ${target.about()}`);
 }
 
 /** Записать русское описание (value: null — убрать то, что добавили) */
 async function writeRu(call, change, value) {
+  const key = change.key || change.field;
   const now = await contentOf(call, change);
-  const others = Object.keys(now?.fields || {}).filter((k) => k !== change.field);
+  const others = Object.keys(now?.fields || {}).filter((k) => k !== key);
   if (value === null) {
     if (!now) return;
     if (!others.length) await call('DELETE', `/translation-content/v1/contents/${encodeURIComponent(now.id)}`);
-    else await call('PATCH', `/translation-content/v1/contents/${encodeURIComponent(now.id)}`, { content: { id: now.id, schemaId: now.schemaId, fields: { ...now.fields, [change.field]: {} } } });
-    const left = (await contentOf(call, change))?.fields?.[change.field]?.textValue;
+    else await call('PATCH', `/translation-content/v1/contents/${encodeURIComponent(now.id)}`, { content: { id: now.id, schemaId: now.schemaId, fields: { ...now.fields, [key]: {} } } });
+    const left = (await contentOf(call, change))?.fields?.[key]?.textValue;
     if (left) throw new Error('Wix не убрал перевод');
     return;
   }
-  const fields = { ...now?.fields, [change.field]: { ...now?.fields?.[change.field], textValue: value, updatedBy: 'USER', published: true } };
+  const fields = { ...now?.fields, [key]: { ...now?.fields?.[key], textValue: value, updatedBy: 'USER', published: true } };
   if (now) await call('PATCH', `/translation-content/v1/contents/${encodeURIComponent(now.id)}`, { content: { id: now.id, schemaId: now.schemaId, fields } });
   else await call('POST', '/translation-content/v1/contents', { content: { schemaId: change.schemaId, entityId: change.entityId, locale: 'ru', fields } });
   const saved = await contentOf(call, change);
-  if (!same(saved?.fields?.[change.field]?.textValue, value)) throw new Error('Wix не подтвердил новый перевод');
+  if (!same(saved?.fields?.[key]?.textValue, value)) throw new Error('Wix не подтвердил новый перевод');
   const lost = others.filter((k) => !saved.fields[k]);
   if (lost.length) throw new Error(`после записи пропали поля перевода: ${lost.join(', ')}`);
   if (saved.publishStatus && saved.publishStatus !== 'PUBLISHED') change.unpublished = true;
@@ -326,7 +422,7 @@ async function shownInRussian(call, changes) {
   if (!ru.length) return null;
   try {
     const items = new Map((await readItems(call, { language: 'ru' })).map((it) => [it.id, it.data]));
-    return { ok: ru.filter((c) => same(items.get(c.entityId)?.[c.field], c.after)).length, all: ru.length };
+    return { ok: ru.filter((c) => same(items.get(c.itemId)?.[c.field], c.after)).length, all: ru.length };
   } catch { return null; }
 }
 
@@ -357,19 +453,30 @@ async function write(call, change, value) {
   if (now.publishStatus === 'PUBLISHED' && saved.publishStatus && saved.publishStatus !== 'PUBLISHED') change.unpublished = true;
 }
 
-/** Сохранить прежние тексты и записать новые по одному; первая же ошибка останавливает правку */
+/**
+ * Сохранить прежние тексты и записать новые по одному. Ошибка в русских описаниях останавливает только свой раздел:
+ * у каждого раздела в Wix своё устройство. Любая другая — всю правку
+ */
 export async function apply(call, changes, { dir, now = new Date(), wait = sleep } = {}) {
   fs.mkdirSync(dir, { recursive: true });
   const file = path.join(dir, `${now.toISOString().slice(0, 19).replace(/[:T]/g, '-')}.json`);
-  fs.writeFileSync(file, JSON.stringify(changes, null, 1), { mode: 0o600 });
+  const keep = () => fs.writeFileSync(file, JSON.stringify(changes, null, 1), { mode: 0o600 });
+  keep();
   let done = 0;
+  const failed = [];
   for (const c of changes) {
+    const own = c.kind === 'ru' || c.kind === 'enable';
+    if (own && failed.some((f) => f.at.collection === c.collection)) continue;
     try {
-      if (c.kind === 'enable') await enable(call, c, changes, wait); else await put(call, c, c.after);
+      // После настройки раздела адрес перевода может стать другим: обновляем копию, иначе --back его не найдёт
+      if (c.kind === 'enable') { await enable(call, c, changes, wait); keep(); } else await put(call, c, c.after);
       done++;
-    } catch (err) { return { done, file, error: err, at: c }; }
+    } catch (error) {
+      failed.push({ at: c, error });
+      if (!own || error instanceof NoAccess) break;
+    }
   }
-  return { done, file, unpublished: changes.filter((c) => c.unpublished).length };
+  return { done, file, failed, unpublished: changes.filter((c) => c.unpublished).length };
 }
 
 /** Вернуть прежние тексты из последней копии. Текст, который потом поменяли в Wix, не трогаем */
@@ -385,7 +492,7 @@ export async function undo(call, { dir }) {
   const skipped = [];
   for (const c of saved) {
     if (c.kind === 'enable') continue; // включённый перевод раздела на сайте не виден, оставляем
-    const current = c.kind === 'item' ? items.get(c.id)?.[c.field] : (c.kind === 'ru' ? russian.get(c.entityId) : contents.get(c.id))?.[c.field]?.textValue;
+    const current = c.kind === 'item' ? items.get(c.id)?.[c.field] : (c.kind === 'ru' ? russian.get(c.entityId) : contents.get(c.id))?.[c.key || c.field]?.textValue;
     if (same(current, c.before)) continue;
     if (!same(current, c.after)) { skipped.push(c.name || c.field); continue; }
     await put(call, c, c.before);
@@ -424,7 +531,9 @@ export function describe(changes) {
     const was = firstLine(c.before ?? c.english);
     return `● ${c.name} — /ru/${c.page}\n   было:  ${was ? `по-английски «${around(was)}»` : 'пусто'}\n   стало: ${around(firstLine(c.after))} … (${c.after.length} знаков)`;
   });
-  const on = changes.filter((c) => c.kind === 'enable').map((c) => `● Раздел «${c.name}»: включить в Wix перевод описаний. Сейчас он выключен, без него русский текст не записать.`);
+  const on = changes.filter((c) => c.kind === 'enable').map((c) => `● Раздел «${c.name}»: ${c.define ? 'вернуть в Wix поле описания и включить для него перевод. Тексты в карточках есть, на сайте они не изменятся, но само поле из раздела удалено, и русский текст записать некуда.'
+    : c.again ? 'заново сохранить настройку перевода. Она включена, но Wix не показывает, куда писать русский текст.'
+      : 'включить в Wix перевод описаний. Сейчас он выключен, без него русский текст не записать.'}`);
   for (const c of changes) {
     if (c.kind === 'ru' || c.kind === 'enable') continue;
     const { was, now } = diffLines(c.before, c.after);
@@ -445,7 +554,7 @@ const count = (changes) => {
   const ru = changes.filter((c) => c.kind === 'ru').length;
   const on = changes.filter((c) => c.kind === 'enable').length;
   const fixes = changes.length - ru - on;
-  return [ru && `русских описаний: ${ru}`, on && `включить перевод разделов: ${on}`, (fixes || !(ru + on)) && `правок: ${fixes}`].filter(Boolean).join(', ');
+  return [ru && `русских описаний: ${ru}`, on && `настройка разделов: ${on}`, (fixes || !(ru + on)) && `правок: ${fixes}`].filter(Boolean).join(', ');
 };
 
 export async function main(argv = process.argv.slice(2), { fetchImpl, log = console.log, texts, wait } = {}) {
@@ -472,9 +581,10 @@ export async function main(argv = process.argv.slice(2), { fetchImpl, log = cons
     }
     if (!p.changes.length) { log('Менять нечего: тексты на сайте уже правильные.'); return EXIT.nothing; }
     const r = await apply(call, p.changes, { dir, ...(wait ? { wait } : {}) });
-    if (r.error) {
-      log(`⛔ Записано ${r.done} из ${p.changes.length}, остановился на «${r.at.name || r.at.field}» (${r.at.lang}): ${r.error.message}.`);
-      return r.error instanceof NoAccess && !r.done ? EXIT.noItems : EXIT.failed;
+    if (r.failed.length) {
+      log(`⛔ Записано ${r.done} из ${p.changes.length}.`);
+      for (const { at, error } of r.failed) log(`   ${at.collection && at.kind !== 'item' && at.kind !== 'enable' ? `«${SECTION[at.collection]}», ` : ''}остановился на «${at.name || at.field}» (${at.lang}): ${error.message}.`);
+      return r.failed[0].error instanceof NoAccess && !r.done ? EXIT.noItems : EXIT.failed;
     }
     const left = await plan(call, { texts });
     log(`✅ Записано: ${count(p.changes)}. Повторная проверка: осталось — ${left.changes.length}.`);
