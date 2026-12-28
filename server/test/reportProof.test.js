@@ -50,6 +50,13 @@ const read = async (id, over) => {
 for (const [plate, brand, model] of [['8801', 'Honda', 'CR-V'], ['8802', 'Royal Enfield', 'Meteor 350'], ['8803', 'Kawasaki', 'Vulcan S 650'], ['8804', 'Yamaha', 'Grand Filano'], ['8805', 'Yamaha', 'Grand Filano']]) {
   saveVehicle({ plate, type: 'motorcycle', brand, model, clientModel: `${brand} ${model}` }, 'admin@test');
 }
+/** Запись, сделанная до 28.12: даты возврата в ней нет (с 28.12 срок «Day: 2» считает сам код — journal/term.js) */
+const beforeTerm = (id) => {
+  const data = JSON.parse(row(id).data);
+  delete data.fields.to;
+  db.raw.prepare('UPDATE wa_messages SET data = ? WHERE id = ?').run(JSON.stringify(data), id);
+  return id;
+};
 const dates = `From: ${dot(day(5))}\nTo: ${dot(day(8))}`;
 
 test('две подписи в одной строке: залог отдельно, доставка отдельно', () => {
@@ -198,7 +205,12 @@ test('«Price: 1.780 * 2 = 3.560» — аренда 3 560 ฿; пример не
 
 test('«Date + Day: 2» без даты возврата: автор считает сутками — дату пишет сам; неизвестно — вопрос простыми словами', async () => {
   const text = `Booking\nKawasaki Vulcan S 650 #8803\nDate: ${dot(day(5))}\nDay: 2\nPrice: 1.780 * 2 = 3.560\nDeposit: 15.000 thb`;
-  const first = msg(text);
+  // Новый отчёт: дату посчитал код, спрашивать не о чем
+  const fresh = msg(text.replace(dot(day(5)), dot(day(35))));
+  assert.equal(JSON.parse(row(fresh).data).fields.to, day(37));
+  await read(fresh, { verdict: 'fix', kind: 'booking', plate: '8803', from: day(35), to: day(37), rent: '3560' });
+  assert.equal(about(fresh).length, 0);
+  const first = beforeTerm(msg(text));
   await read(first, { verdict: 'fix', kind: 'booking', plate: '8803', from: day(5), to: day(7), rent: '3560' });
   const h = about(first)[0];
   assert.deepEqual([h?.rule, h?.data.diff], ['obs_fix', ['dTo']]);
@@ -210,7 +222,7 @@ test('«Date + Day: 2» без даты возврата: автор счита�
   assert.match(JSON.stringify(ask.ruleAnswer(h, opts, 'no')), /keep/);
   // Четыре отчёта того же автора: «N дней» = начало + N
   for (let k = 1; k <= 4; k += 1) msg(`Booking\nHonda CR-V #8801\nFrom: ${dot(day(20 * k))}\nTo: ${dot(day(20 * k + 3))}\nDays: 3`);
-  const second = msg(text.replace(dot(day(5)), dot(day(15))));
+  const second = beforeTerm(msg(text.replace(dot(day(5)), dot(day(15)))));
   // ИИ посчитал день начала первым — берём так, как считает автор
   await read(second, { verdict: 'fix', kind: 'booking', plate: '8803', from: day(15), to: day(16), rent: '3560' });
   assert.equal(JSON.parse(row(second).data).fields.to, day(17));
@@ -240,7 +252,7 @@ test('разовая правка 25.12: спрашивать не о чем —
   };
   const back = msg(`Accepted\nHonda CR-V #8801\nPick up: 500 thb\nReturned: 15,000 thb`);
   const none = open(back, { deposit: { amount: 15000, currency: 'THB' }, delivery: { amount: 500, currency: 'THB' } }, ['deposit', 'delivery']);
-  const days = msg(`Booking\nKawasaki Vulcan S 650 #8803\nDate: ${dot(day(25))}\nDay: 2`);
+  const days = beforeTerm(msg(`Booking\nKawasaki Vulcan S 650 #8803\nDate: ${dot(day(25))}\nDay: 2`));
   const text = open(days, { dTo: day(27) }, ['dTo']);
   const asks = () => db.raw.prepare("SELECT COUNT(*) n FROM analyst_questions WHERE state = 'asked'").get().n;
   const was = asks();
