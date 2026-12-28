@@ -390,7 +390,7 @@
     function actText(kind, d) {
       if (d.mode === 'repair_cost') return t('an.act.repair_cost', { car: car(d) || '—', from: day(d.from), to: day(d.to) });
       if (kind === 'cash') {
-        return t(d.dir === 'in' ? 'an.do.cashIn' : 'an.do.cashOut', { sum: money(d.amount, d.currency), cat: catName(d.category), car: car(d) || '—', day: day(d.day) });
+        return t(d.dir === 'in' ? 'an.do.cashIn' : 'an.do.cashOut', { sum: money(d.amount, d.currency), cat: catName(d.category), car: car(d) || '—', day: day(d.day) }) + (d.own ? ` · ${t('an.do.ownMoney', { who: d.author || '—' })}` : '');
       }
       const vars = { car: car(d) || '—', until: day(d.until), from: day(d.from), to: day(d.to), when: d.when ? day(d.when) : '—',
         works: works(d.works) || '—', km: d.km ? `${num(d.km)} km` : '', next: d.nextKm ? `${num(d.nextKm)} km` : '',

@@ -165,9 +165,10 @@ const TEXTS = { 'cars-1/atto': CAR, 'motorbikes-1/cb-150-r': BIKE, 'scooters/x-a
  * Подставной Wix строже настоящего: чего нет в PATCH — пропадает, запись не по схеме — отказ.
  * scooters — перевод раздела «Скутеры»: 'schema' (настроен), 'off' (выключен), 'odd' (включён, но схемы не видно),
  * 'live' — как на сайте 28.12: перевод включён для других полей, а поля longDescription в разделе нет, хотя текст в карточках есть.
+ * twice — как у 18 мотоциклов 28.12: у записи m1 есть прежний русский перевод под старой схемой, сайт его не читает; у новых m2 и m3 перевод один
  * lists — как Wix показывает схемы: 'all' (все сразу), 'pages' (сначала общие, разделы на второй странице), 'byId' (в списке их нет совсем)
  */
-function wixRu({ scooters = 'schema', atto = null, broken = null, busy = 0, hidden = false, lists = 'all', wipes = false } = {}) {
+function wixRu({ scooters = 'schema', atto = null, broken = null, busy = 0, hidden = false, lists = 'all', wipes = false, twice = false } = {}) {
   const db = {
     Cars: [{ _id: 'c1', model: 'Atto', longDescription: 'BYD Atto 1 — Electric.\nDeposit — 6.000฿', 'link-cars-all': '/cars/', 'link-cars-1-model-2': '/cars-1/atto' }, { _id: 'c2', model: 'City', longDescription: 'Honda City' }],
     Items: [{ _id: 'm1', title: 'CB 150 R', shortDescription: '⚡HONDA CB 150 R⚡\nDeposit — 6.000฿' }],
@@ -177,6 +178,12 @@ function wixRu({ scooters = 'schema', atto = null, broken = null, busy = 0, hidd
   if (atto) contents.push({ id: 't1', schemaId: 'cars', entityId: 'c1', locale: 'ru', publishStatus: 'PUBLISHED', fields: { price: { textValue: 'от 480฿', published: true }, ...(atto === true ? {} : { longDescription: { textValue: atto, published: true } }) } });
   const schema = (id, entityType, field) => ({ id, key: { appId: 'data', entityType, scope: 'SITE' }, fields: { [field]: { type: 'LONG_TEXT' }, price: { type: 'SHORT_TEXT' } } });
   const schemas = [schema('cars', 'Cars', 'longDescription'), schema('items', 'Items', 'shortDescription'), schema('header', 'menu-items', 'label')];
+  if (twice) {
+    db.Items.push({ _id: 'm2', title: 'Versys 650', shortDescription: 'Kawasaki Versys 650 — motorbike.' }, { _id: 'm3', title: 'Bobber', shortDescription: '⚡Bobber⚡' });
+    schemas.push(schema('items-old', 'ItemsOld', 'shortDescription'));
+    contents.push({ id: 'o1', schemaId: 'items-old', entityId: 'm1', locale: 'ru', publishStatus: 'PUBLISHED', fields: { shortDescription: { textValue: '⚡HONDA CB 150 R⚡', published: true } } },
+      ...['m2', 'm3'].map((id) => ({ id: `o${id}`, schemaId: 'items', entityId: id, locale: 'ru', publishStatus: 'PUBLISHED', fields: { price: { textValue: 'от 480฿', published: true } } })));
+  }
   if (scooters === 'schema') schemas.push(schema('scooters', 'Scooters', 'longDescription'));
   if (scooters === 'live') {
     // Часть полей скутеров уже переведена: схема раздела есть, описания в ней нет
@@ -201,7 +208,7 @@ function wixRu({ scooters = 'schema', atto = null, broken = null, busy = 0, hidd
     if (busy > 0 && method === 'POST' && p === '/translation-content/v1/contents') { busy--; return reply(429, {}); }
     if (p === '/wix-data/v2/items/query') {
       return reply(200, { dataItems: db[b.dataCollectionId].slice(b.query.paging.offset).map((data) => {
-        const tr = b.language && !hidden ? contents.find((c) => c.entityId === data._id && c.locale === b.language) : null;
+        const tr = b.language && hidden !== true ? contents.find((c) => c.entityId === data._id && c.locale === b.language && c.schemaId !== 'items-old' && hidden !== data._id) : null;
         return { id: data._id, data: { ...data, ...Object.fromEntries(Object.entries(tr?.fields || {}).filter(([, v]) => v.published).map(([k, v]) => [k, v.textValue])) } };
       }) });
     }
@@ -246,6 +253,7 @@ function wixRu({ scooters = 'schema', atto = null, broken = null, busy = 0, hidd
     const known = [...schemas, schema('scooters', 'Scooters', 'longDescription')].find((s) => s.id === b.content.schemaId);
     if (!known || Object.entries(b.content.fields).some(([k, v]) => !known.fields[k] || (v.textValue && k !== 'price' && v.updatedBy !== 'USER'))) return reply(400, { message: 'schema' });
     const fields = Object.fromEntries(Object.entries(b.content.fields).filter(([, v]) => Object.keys(v).length));
+    if (method === 'POST' && contents.some((c) => ['schemaId', 'entityId', 'locale'].every((k) => c[k] === b.content[k]))) return reply(409, { message: 'already exists' });
     if (method === 'POST') contents.push({ ...b.content, fields, id: `n${contents.length}`, publishStatus: 'PUBLISHED' }); else it.fields = fields;
     return reply(200, { content: {} });
   };
@@ -361,6 +369,47 @@ test('Wix сломался или не показывает перевод на 
   assert.equal(ruOf(w, 'c1'), undefined);
   const hidden = await run('apply', wixRu({ hidden: true }), 'ru-hidden', 'good', TEXTS);
   assert.match(hidden.out, /⚠ Русская версия сайта пока отдаёт 0 описаний из 3/);
+});
+
+test('28.12: у старых записей два перевода, сайт читает новый — пишем туда, откуда он читает', async () => {
+  const VERSYS = 'Kawasaki Versys 650\nВысокий мотоцикл для дальних дорог: 649 см³, прямая посадка, мягкая подвеска.\nЗалог — 9.000฿';
+  const texts = { 'motorbikes-1/cb-150-r': BIKE, 'motorbikes-1/versys-650': VERSYS };
+  const at = (w, id, schemaId) => w.contents.find((c) => c.entityId === id && c.schemaId === schemaId)?.fields.shortDescription?.textValue;
+  // С нуля: верный перевод находится сам, второй раз «да» не нужно
+  const w = wixRu({ twice: true });
+  const before = structuredClone([w.db, w.contents]);
+  const done = await run('apply', w, 'ru-twice', 'good', texts);
+  assert.equal(done.code, EXIT.ok, done.out);
+  assert.match(done.out, /Русская версия сайта отдаёт новые описания: 2 из 2/);
+  assert.deepEqual([at(w, 'm1', 'items'), at(w, 'm2', 'items')], [BIKE, VERSYS]);
+  assert.equal((await run('show', w, 'ru-twice', 'good', texts)).code, EXIT.nothing);
+  // Вернуть — два раза: сначала второй шаг, потом первый
+  await run('undo', w, 'ru-twice', 'good', texts);
+  await run('undo', w, 'ru-twice', 'good', texts);
+  for (const c of w.contents) for (const v of Object.values(c.fields)) delete v.updatedBy;
+  assert.deepEqual([w.db, w.contents], before);
+
+  // Как сейчас на сервере: прошлый запуск записал текст в прежний перевод
+  const now = wixRu({ twice: true });
+  now.contents.find((c) => c.id === 'o1').fields.shortDescription.textValue = BIKE;
+  now.contents.find((c) => c.id === 'om2').fields.shortDescription = { textValue: VERSYS, published: true };
+  const shown = await run('show', now, 'ru-twice-now', 'good', texts);
+  assert.equal(shown.code, EXIT.ok, shown.out);
+  assert.match(shown.out, /● CB 150 R — \/ru\/motorbikes-1\/cb-150-r\n {3}русский текст записан, но сайт читает другой перевод/);
+  assert.match(shown.out, /Итого русских описаний: 1\./);
+  assert.equal((await run('apply', now, 'ru-twice-now', 'good', texts)).code, EXIT.ok);
+  assert.equal(at(now, 'm1', 'items'), BIKE);
+});
+
+test('текст записан куда надо, а страница английская — не молчим и показываем, чем запись отличается', async () => {
+  const w = wixRu({ twice: true, hidden: 'm3' });
+  const texts = { 'motorbikes-1/bobber': BIKE, 'motorbikes-1/versys-650': SCOOT };
+  const done = await run('apply', w, 'ru-stuck', 'good', texts);
+  assert.equal(done.code, EXIT.failed, done.out);
+  assert.match(done.out, /⚠ «Мотоциклы»: русский текст записан, но сайт его пока не показывает \(1\): Bobber\.\n {3}Bobber — переводов 1: схема items, запись \{id\}, PUBLISHED.*сайт отдаёт английский\.\n {3}Versys 650, где русский виден, — переводов 1/);
+  const again = await run('show', w, 'ru-stuck', 'good', texts);
+  assert.equal(again.code, EXIT.failed);
+  assert.match(again.out, /Записать ничего не получится/);
 });
 
 test('47 русских описаний: адреса не путаются, контакты верные, прежние ошибки не вернулись', () => {

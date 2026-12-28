@@ -14,7 +14,7 @@
  */
 import * as db from './db.js';
 import { nowIso } from './util.js';
-import { parseMessage, parseAmended } from './journal/parse.js';
+import { parseMessage, parseAmended, pickUpReport } from './journal/parse.js';
 import { recordOf } from './reportRecord.js';
 import { moneyInText } from './reportProof.js';
 
@@ -86,7 +86,8 @@ export function runLibrary(rows = trustedRows()) {
   for (const row of rows) {
     const right = recordOf(row);
     const got = readNow(row);
-    const diff = worse(right, got).filter((k) => !betterSum(row, k, got));
+    // «Pick up at 11:00» без «To» портал узнаёт с 28.12: раньше верным ответом стояла заметка
+    const diff = right.kind === 'note' && !row.edited_by && got.kind !== 'note' && pickUpReport(row.text) ? [] : worse(right, got).filter((k) => !betterSum(row, k, got));
     if (!diff.length) continue;
     bad[row.id] = diff;
     if (plateTypo(row.text, right, diff)) typo += 1;

@@ -363,7 +363,19 @@
       return `${lead}<ul class="lrn-list">${list.map((e) => `<li><span class="muted">${esc(when(e.ts))}</span> ${esc(e.event)}${report({ ...e, id: `e${e.messageId}` })}</li>`).join('')}</ul>`;
     }
 
-    const log = (d) => [['Система этого ещё не умеет', unknown], ['По неделям', weeks], ['Виды ошибок', types], ['Последние', last]].map(([title, fn]) => `<h3>${esc(tr(title))}</h3>${fn(d)}`).join('');
+    const DONE = { fixed: 'исправил Аналитик', wrong: 'исправил человек', parsed: 'разобрал Аналитик', asked: 'ждёт ответа', author: 'спросили автора' };
+    /** Отчёты недели, которые портал прочитал неверно или не понял: Кадровик больше не ставит по ним задачу людям */
+    function misread(d) {
+      const w = d.week;
+      if (!w) return '';
+      const a = w.accuracy;
+      const lead = `<p class="muted jr-small">${esc(a.pct == null ? tr('За неделю проверенных отчётов ещё нет.')
+        : tr('Верно {pct} %: {ok} из {of}. По этому списку правим код, делать вам ничего не нужно.', { pct: a.pct, ok: num(a.ok), of: num(a.ok + a.wrong + a.missed) }))}</p>`;
+      if (!w.list.length) return `${lead}<p class="ok-line">✅ ${esc(tr('Таких сообщений нет'))}</p>`;
+      return `${lead}<ul class="lrn-list">${w.list.map((e) => `<li><span class="muted">${esc(when(e.ts))}</span> ${esc(tr(e.what === 'wrong' ? 'прочитали неверно' : 'не поняли'))} · ${esc(tr(DONE[e.verdict] || e.verdict))}${report({ ...e, id: `w${e.messageId}` })}</li>`).join('')}</ul>`;
+    }
+
+    const log = (d) => [['За неделю прочитали неверно', misread], ['Система этого ещё не умеет', unknown], ['По неделям', weeks], ['Виды ошибок', types], ['Последние', last]].map(([title, fn]) => `<h3>${esc(tr(title))}</h3>${fn(d)}`).join('');
     /** Как читали отчёты последние версии: видно, что выкатка ничего не испортила */
     function versions(runs) {
       const list = runs.slice(-10).reverse();

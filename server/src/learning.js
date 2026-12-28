@@ -25,6 +25,7 @@ import { isOwnerOrAdmin } from './opPerms.js';
 import { portalOnlySnapshot } from './fleet.js';
 import { collectErrors, byWeek, byType, lastErrors, logLost } from './errorLog.js';
 import { newEvents } from './newEvents.js';
+import { observerWeek } from './analystObserver.js';
 import { rememberRun, lastRun } from './reportLibrary.js';
 import { loadDictionary, rebuildDictionary, dictionaryRules, switchRule } from './dictionary.js';
 import { runSanity, openOddities, closedOddities } from './sanityCheck.js';
@@ -113,6 +114,12 @@ function withText(list) {
   });
 }
 
+/** Неделя глазами проверки: точность и сами отчёты */
+function misread() {
+  const w = observerWeek();
+  return { ...w, list: withText(w.list) };
+}
+
 const guard = (staff) => { if (!isOwnerOrAdmin(staff)) throw new HttpError(403, 'no_section_access'); };
 
 /** GET /api/staff/learning — владелец и админ */
@@ -123,6 +130,8 @@ export function learningRoute(staff, req, res) {
     weeks: byWeek(),
     types: byType(),
     last: withText(lastErrors(40)),
+    // Что за неделю прочитали неверно или не поняли: раньше об этом Кадровик ставил задачу админу (решение 28.12)
+    week: misread(),
     // О чём пишут в группе, а правила для этого ещё нет (newEvents.js)
     events: newEvents(),
     rules: dictionaryRules(),

@@ -9,7 +9,8 @@
  * Price: 1.250 * 3 = 3.750 thb, Number, Received (получено).
  * Машина определяется по госномеру после «#» (только цифры — как в Автопрокате).
  * Две машины в одном отчёте (вторая — под чертой): у каждой свои даты (fields.blocks) и деньги (money[].plate).
- * Отмену брони («Booking cancelled») ищет cancelText.js — раньше остальных видов; опечатки и пробелы — words.js.
+ * Отмену брони («Booking cancelled») ищет cancelText.js — раньше остальных видов; опечатки и пробелы — words.js;
+ * срок днями, «Chenge» между машинами и «Pick up at 11:00» без «To» — term.js; «заплатил из своих» — ownMoney.js.
  * Функция чистая: текст → { kind, plates, fields, status }. Что не похоже на
  * операцию — kind 'note' (обычная переписка), её не показываем как операцию.
  * ============================================================================
@@ -17,6 +18,8 @@
 import { plainText } from '../util.js';
 import { unmix, fixWords, fixLabel, fixHead, addColon, nearest } from './words.js';
 import { cancelIn, takenInstead } from './cancelText.js';
+import { termOf, endBy, splitDates, noTime, swapLine, pickHead, timeOf } from './term.js';
+import { ownMoneyIn } from './ownMoney.js';
 
 /** Виды операций в порядке проверки первой строки */
 const KINDS = [
@@ -235,6 +238,11 @@ function rangeOf(line, ref) {
   return null;
 }
 
+/** Срок «1 month» или «45 days» → поле отчёта или блока; дни сверх месяцев («1 month + 7 days») — не весь срок, их не пишем */
+function setTerm(t, term) {
+  if (term.months) t.months = term.months; else t.days = term.days;
+}
+
 /** «To: 20.20.26», 9 дней с 12.12 → 20.12: месяц не читается, но день совпал с «дата начала + дни» */
 function dateByDays(raw, from, days) {
   const day = Number(String(raw || '').match(/^\D*(\d{1,2})[./]\d/)?.[1]) || 0;
@@ -287,6 +295,17 @@ const PLACE_CHANGE = /^\W*change(d)?\s+(the\s+)?(delivery |pick ?up |drop ?off |
 /** Сообщение — о новом месте встречи (первая строка), а не о замене машины */
 export const placeChange = (text) => PLACE_CHANGE.test(clean(text).split('\n')[0] || '');
 
+/**
+ * «Pick up at 11:00», «Pick up:» без «To» — задание забрать машину, если ниже в отчёте есть сама машина (решение владельца
+ * 28.12). «Pick up: 500 thb» и фраза в переписке — нет
+ */
+const pickTask = (said, rows) => rows.length >= 3 && pickHead(said) !== null
+  && rows.slice(1, 4).some((l) => !amountsIn(l).length && !SENTENCE.test(l) && (plateOf(l) || (saysCar(l) && l.length <= 40)));
+/** Отчёт начинается с «Pick up» без «To» (для библиотеки: до 28.12 такие считались заметками) */
+export const pickUpReport = (text) => { const body = clean(text); return pickTask(unmix(body.split('\n')[0]).toLowerCase(), body.split('\n').filter((l) => l.trim())); };
+/** Под «Pick up» уже топливо, пробег и «Returned: 30,000 thb»: машину забрали и залог отдали — это возврат */
+const pickedUp = (rows) => [/^\W*fuel\b.*\d/i, /^\W*mileage\b.*\d/i, /^\W*(returned|refunded)\b(?!.*\b(will|to be)\b).*\d/i].every((re) => rows.some((l) => re.test(l)));
+
 /** Вид операции по первой строке; null — не операция */
 export function kindOf(text) {
   const body = clean(text);
@@ -298,6 +317,7 @@ export function kindOf(text) {
   const first = rows.length >= 3 || /#\s?\d{2,5}\b/.test(body) || said.split(' ').length <= 3 ? fixHead(said) : said;
   // «Changed the bikes & Extension» — замена (продление учтём по датам)
   for (const [kind, re] of KINDS) if (re.test(first)) return kind;
+  if (pickTask(said, rows)) return pickedUp(rows) ? 'return' : 'pickup_task';
   const short = body.replace(/[\p{Extended_Pictographic}️.!]/gu, '').trim().toLowerCase();
   if (short.length <= 24 && SHIFT_START.test(short)) return 'shift_start';
   if (short.length <= 24 && SHIFT_END.test(short)) return 'shift_end';
@@ -618,12 +638,16 @@ export function parsePlain(text, ref = new Date(), knownKind = null) {
   // Словарь узнал отмену по первой строке, которой код ещё не знает: сам не отменяет, спросит автора
   if (!base && knownKind === 'cancel') return parseCancel(body, { text: body.split('\n')[0].slice(0, 300), sure: false }, ref);
   const kind = base || knownKind;
-  if (!kind) return { kind: 'note', status: 'ok', plates: platesMentioned(body), fields: {} };
+  if (!kind) {
+    // «-2856 / I paid the agent's commission out of my own funds» — расход из своих денег: сумму подтвердит бухгалтер
+    const own = OWN.test(text) ? null : ownMoneyIn(body, amountsIn);
+    return { kind: 'note', status: 'ok', plates: platesMentioned(body), fields: own ? { ownMoney: own } : {} };
+  }
   if (kind === 'shift_start' || kind === 'shift_end' || kind === 'question') {
     return { kind, status: 'ok', plates: platesMentioned(body), fields: kind === 'question' ? { text: body.slice(0, 300) } : {} };
   }
 
-  const lines = splitLabels(body).split('\n').map((l) => addColon(l.trim()));
+  const lines = splitDates(splitLabels(body)).split('\n').map((l) => addColon(l.trim()));
   const fields = { money: [], notes: [], assignees: [] };
   // Отмена другой брони в примечании: «Note! Customer cancelled the booking for …»
   if (cancel) fields.cancel = { text: cancel.text, sure: cancel.sure };
@@ -644,6 +668,12 @@ export function parsePlain(text, ref = new Date(), knownKind = null) {
   const mine = () => (order === 'common' ? { common: true } : typeof order === 'number' ? { order } : order ? { plate: order } : {});
   // Пересадки в одной аренде: первая часть — даты операции, остальные — fields.blocks (см. partOf)
   let parts = 0;
+  // «Day: 2» — сутки, «7 days» — вместе с первым днём: так считаем дату возврата, если её не написали (term.js)
+  const byDay = new Set();
+  const terms = new Map();
+  // «Chenge» между машинами: следующая — та, на которую клиент пересядет в этой же аренде
+  let swap = false;
+  if (kind === 'pickup_task') fields.time = timeOf(pickHead(unmix(lines[0]).toLowerCase())) || undefined;
   // Строка только с датами перед машиной («Jan 10 - 24», ниже «ADV350 #284») — дни следующей машины
   let ahead = null;
 
@@ -697,6 +727,8 @@ export function parsePlain(text, ref = new Date(), knownKind = null) {
       continue;
     }
 
+    if (['booking', 'issue'].includes(kind) && plates.length && fields.from && swapLine(line)) { swap = true; continue; }
+
     const lv = labelOf(line);
     const plate = plateOf(line);
 
@@ -731,11 +763,13 @@ export function parsePlain(text, ref = new Date(), knownKind = null) {
       // Вторая машина после дат первой («Changed the bikes»: новая машина с датами, ниже старая со своим
       // продлением): с этой строки даты, дни и цена в сутки — её, а не всей операции (datesFor)
       if (role === 'main' && plates.length > 1 && (fields.from || fields.to || fields.days)) {
-        block = { plate, from: ahead?.from || null, to: ahead?.to || null, days: null, months: null, perDay: null };
+        block = { plate, from: ahead?.from || null, to: ahead?.to || null, days: null, months: null, perDay: null, part: swap || null };
         ahead = null;
         (fields.blocks ||= []).push(block);
       }
-      if (role === 'main' && plates.length > 1 && (block || fields.money.length)) order = plate;
+      // Пересадка в одной аренде — деньги одни на обе машины
+      if (role === 'main' && plates.length > 1 && !swap && (block || fields.money.length)) order = plate;
+      swap = false;
       continue;
     }
     // Следующая машина без номера со своими датами и деньгами — отдельный заказ
@@ -778,10 +812,8 @@ export function parsePlain(text, ref = new Date(), knownKind = null) {
       if (lastLabel === 'fuel' && /%/.test(line)) { pushPercent(fields, line); continue; }
       if (lastLabel === 'mileage' && /\d/.test(line)) { pushMileage(fields, line); continue; }
       if (lastLabel === 'location' && !fields.location) { fields.location = line; continue; }
-      const days = line.match(/^(\d+)\s*days?\b/i);
-      const months = line.match(/^(\d+)\s*months?\b/i);
-      if (days) { (block || fields).days = Number(days[1]); continue; }
-      if (months) { (block || fields).months = Number(months[1]); continue; }
+      const term = /^\d+(?:[.,]5)?\s*(days?|months?)\b/i.test(line) ? termOf(line) : null;
+      if (term) { setTerm(block || fields, term); terms.set(block || fields, term); continue; }
       const perDay = line.match(/([\d,.]+)\s*(thb|baht|usd|usdt|€|\$)\s*per day/i);
       if (perDay) { (block || fields).perDay = { amount: parseNumber(perDay[1]), currency: CURRENCIES[perDay[2].toLowerCase()] }; continue; }
       if (/^no helmets?\b/i.test(line)) { fields.helmets = 0; continue; }
@@ -809,6 +841,12 @@ export function parsePlain(text, ref = new Date(), knownKind = null) {
     // Даты — операции или машины своего блока; первая дата операции дальше уже не перезаписывается чужой
     // Срок по частям уже известен — общие «From / To» его не меняют
     if (parts && !block && /^(from|fron|date|to|return|rental start(ed)?|rental ends?)$/.test(label) && reportDate(value, ref)) continue;
+    const dated = /^(from|fron|date|to|return|rental start(ed)?|rental ends?)$/.test(label);
+    // Дни пересадки у обеих машин уже известны — ниже общий срок аренды: «Date: 26.12.26 / Return: 6.01.26 / Day: 11»
+    if (dated && block?.part && block.from && block.to && reportDate(value, ref)) { block = null; parts += 1; continue; }
+    // «Date: 26.12.26 - 2.01.27, at: 16:00» — обе даты в одной строке
+    const both = /^(from|fron|date|rental start(ed)?)$/.test(label) ? rangeOf(noTime(value), ref) : null;
+    if (both) { Object.assign(block || fields, { from: both.from, to: both.to }); continue; }
     if (/^(from|fron|date|rental start(ed)?)$/.test(label)) { const t = block || fields; t.from = reportDate(value, ref) || t.from; continue; }
     if (/^(to|return|rental end(s)?|rental ends)$/.test(label)) {
       const t = block || fields;
@@ -816,7 +854,11 @@ export function parsePlain(text, ref = new Date(), knownKind = null) {
       if (d) t.to = d; else if (/\d/.test(value)) unread.push([t, value]);
       continue;
     }
-    if (label === 'day' || label === 'days') { const n = parseInt(value, 10); if (n) (block || fields).days = n; continue; }
+    if (label === 'day' || label === 'days') {
+      const term = termOf(value, { bare: true });
+      if (term) { setTerm(block || fields, term); terms.set(block || fields, term); byDay.add(block || fields); }
+      continue;
+    }
     if (label === 'next payment' || label === 'next pay' || label === 'payment next month') { fields.nextPayment = parseDate(value, ref); continue; }
     if (/^(time|delivery time|pick up time)$/.test(label)) { fields.time = value; continue; }
     // Кто вёз: курьер, который сам доставил или забрал (отчёт пишет другой) — Диспетчер засчитает поездку ему
@@ -857,6 +899,15 @@ export function parsePlain(text, ref = new Date(), knownKind = null) {
   }
 
   for (const [t, value] of unread) if (!t.to) { const d = dateByDays(value, t.from, t.days); if (d) t.to = d; }
+  // Дату возврата не написали, но есть начало и срок («Date: 25.12.26 / Day: 2») — считаем сами (решение владельца 28.12)
+  if (['booking', 'issue', 'extension'].includes(kind)) {
+    for (const t of [fields, ...(fields.blocks || [])]) {
+      if (t.to || !t.from || unread.some(([x]) => x === t)) continue;
+      const d = endBy(t.from, terms.get(t) || t, byDay.has(t));
+      if (d) t.to = d;
+    }
+  }
+  if (fields.time === undefined) delete fields.time;
 
   // Слова «Contact» нет, но телефон стоит отдельной строкой — это контакт клиента
   if (!fields.contact) {

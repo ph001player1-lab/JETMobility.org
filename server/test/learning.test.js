@@ -223,12 +223,18 @@ test('самопроверка этой версии на базе теста п
 });
 
 test('вкладка: владелец и админ видят всё, остальным закрыто', async () => {
+  const misread = report(odd('2222', 7), { ago: DAY, checked: false });
+  run("INSERT INTO analyst_obs_checks (message_id, ts, at, verdict, rec_status) VALUES (?, ?, ?, 'fixed', 'ok')", misread, iso(now - DAY), iso(now));
   for (const role of ['owner', 'admin']) {
     const res = fakeRes();
     learningRoute({ role, email: `${role}@test.dev` }, {}, res);
     assert.equal(res.status, 200);
     for (const k of ['weeks', 'types', 'last', 'rules', 'odd']) assert.ok(Array.isArray(res.body[k]), k);
     assert.ok(res.body.last.some((e) => e.text), 'с текстом отчёта');
+    // Неверно прочитанные за неделю — здесь, а не задачей людям (решение 28.12)
+    const w = res.body.week;
+    assert.equal(w.total, w.accuracy.wrong + w.accuracy.missed);
+    assert.ok(w.list.some((e) => e.messageId === misread && e.what === 'wrong' && e.text.includes('Rented')), 'с текстом отчёта');
   }
   for (const role of ['manager', 'finance', 'agent', 'guest', 'mechanic']) {
     assert.throws(() => learningRoute({ role, email: 'x@test.dev' }, {}, fakeRes()), (e) => e.status === 403);

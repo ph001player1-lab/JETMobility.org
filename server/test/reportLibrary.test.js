@@ -17,7 +17,8 @@ const { recordOf } = await import('../src/reportRecord.js');
 // reports-cancel.json — отмены броней (настоящие, обезличенные) и первые строки с опечатками: пополняется руками (решение 27.12)
 const load = (name) => JSON.parse(fs.readFileSync(new URL(`./fixtures/${name}`, import.meta.url), 'utf8'));
 const cancels = load('reports-cancel.json');
-const reports = [...load('reports.json'), ...cancels];
+// reports-rules.json — срок днями, «Chenge» между машинами, «Pick up» без «To», «из своих денег» (решение 28.12)
+const reports = [...load('reports.json'), ...cancels, ...load('reports-rules.json')];
 const read = (x) => {
   const p = parsePlain(x.text, new Date(x.ts));
   return recordOf({ kind: p.kind, status: p.status, data: JSON.stringify({ plates: p.plates, fields: p.fields }) });

@@ -296,6 +296,12 @@ export function accountantTag() {
   return n.length >= 8 ? { id: n, at: n } : null;
 }
 
+// Статьи расходов по-тайски: вопрос читает бухгалтер
+const CAT_THAI = {
+  agents: 'ค่าคอมมิชชันตัวแทน', fuel: 'น้ำมัน', wash: 'ล้างรถ', delivery: 'ส่งรถ/แท็กซี่', repair: 'ซ่อม', office: 'สำนักงาน', insurance: 'ประกัน',
+  tax: 'ภาษี', ads: 'โฆษณา', it: 'ไอที', salary: 'เงินเดือน', overtime: 'ค่าล่วงเวลา', other: 'อื่นๆ'
+};
+
 /* ------------------------------------------------------------ Сумма вопроса (для очереди: где больше денег — раньше) */
 
 export function moneyOf(kind, d = {}) {
@@ -340,7 +346,8 @@ export function accQuestionThai(h) {
   }
   if (h.kind === 'cash') {
     const what = d.dir === 'in' ? 'รายรับ' : 'รายจ่าย';
-    return `ข้อความในกลุ่มงาน: ${what} ${thb(d.amount)} ${d.currency || 'THB'}${d.category ? ` (${d.category})` : ''}${d.plate ? ` #${d.plate}` : ''} วันที่ ${dm(d.day)} — ต้องลงในระบบไหมคะ?`;
+    const cat = CAT_THAI[d.category] || d.category;
+    return `ข้อความในกลุ่มงาน: ${what} ${thb(d.amount)} ${d.currency || 'THB'}${cat ? ` (${cat})` : ''}${d.own ? `, พนักงาน${d.author ? ` ${clip(d.author, 30)}` : ''} จ่ายด้วยเงินส่วนตัว` : ''}${d.plate ? ` #${d.plate}` : ''} วันที่ ${dm(d.day)} — ต้องลงในระบบไหมคะ?`;
   }
   return 'ช่วยตรวจสอบรายการนี้หน่อยค่ะ';
 }

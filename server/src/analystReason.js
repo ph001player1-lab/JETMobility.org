@@ -214,7 +214,7 @@ export function optionsOf(h) {
 /** Действие или деньги по сообщению — для ИИ */
 function actEn(d) {
   const car = [d.model, d.plate ? `#${d.plate}` : ''].filter(Boolean).join(' ') || 'no vehicle';
-  if (d.amount) return `${d.dir === 'in' ? 'income' : 'expense'} ${d.amount} ${d.currency || 'THB'}, ${d.category || 'other'}, ${car}, ${d.day || ''}`;
+  if (d.amount) return `${d.dir === 'in' ? 'income' : 'expense'} ${d.amount} ${d.currency || 'THB'}, ${d.category || 'other'}, ${car}, ${d.day || ''}${d.own ? `, paid by ${d.author || 'the author'} from own money` : ''}`;
   return {
     repair_until: `${car} in repair until ${d.until}`,
     repair_done: `${car} repair finished${d.swapBack ? ' (a client was moved back to it)' : ''}`,

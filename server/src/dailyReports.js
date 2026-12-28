@@ -50,7 +50,7 @@ import { isOwnerOrAdmin } from './opPerms.js';
 import { prepayReviewsBetween } from './prepayReviews.js';
 import { draftCounts } from './siteDrafts.js';
 import { isStaffDialog } from './staffSender.js';
-import { observerAccuracy, accuracyLow, observerWeekTask } from './analystObserver.js';
+import { observerAccuracy, accuracyLow } from './analystObserver.js';
 
 export const LOST_KEYS = ['expensive', 'no_vehicle', 'no_answer', 'changed_mind', 'no_show', 'other'];
 const DOCS_DAYS = 14;
@@ -659,10 +659,6 @@ export async function sendReport(kind, { only = null, group = null, now = Date.n
   // Финансы — только в личные сообщения (владельцу и админу), в группу не уходят
   if (people.length) data.finance = await financeFor(win);
   const texts = reportTexts(win, data);
-  // Неделя по расписанию: Наблюдатель ошибается — задача админу (раз в неделю)
-  if (kind === 'week' && !only && personal && accuracyLow(data.observer)) {
-    observerWeekTask(data.observer, bangkokDay(win.from)).catch((err) => console.error('Observer accuracy task failed:', err.message));
-  }
   const status = { at: new Date(now).toISOString(), kind, manual: Boolean(only) || !personal, delivered: [], failed: [], group: null, ai: data.ai?.error || (data.ai?.off ? 'off' : 'ok') };
   const sentCount = new Map();
   for (const person of people) {

@@ -219,7 +219,7 @@ const TEXTS = {
     'rep.ahead': '📆 Брони на ближайшие 7 дней: {n}',
     'rep.obsTitle': '👥 Кадровик: Наблюдатель ошибается',
     'rep.obsLow': 'Верных записей за неделю {pct} %: верно {ok} из {of}, ошибок и непонятых {wrong}. Аналитик проверяет все сообщения группы 4 раза в день.',
-    'rep.obsTask': 'Админу поставлена задача поправить правила разбора отчётов (вкладка «Заявки»).',
+    'rep.obsTask': 'Делать ничего не нужно: эти отчёты собраны в «Настройки» → «🧠 Обучение» → «Журнал ошибок», по ним правим код.',
     // Финансы (4-е личное сообщение владельцу и админу)
     'rep.fin.title': '💰 <b>Финансы · {date}</b> (предварительно)',
     'rep.fin.free': 'Свободные деньги: <b>{usd}</b> ({thb})',
@@ -514,7 +514,7 @@ const TEXTS = {
     'rep.ahead': '📆 Bookings in the next 7 days: {n}',
     'rep.obsTitle': '👥 HR Officer: the Observer makes mistakes',
     'rep.obsLow': 'Right records this week: {pct} % — {ok} of {of} right, {wrong} wrong or not understood. Analyst checks every group message 4 times a day.',
-    'rep.obsTask': 'The admin got a task to fix the report reading rules («Requests» tab).',
+    'rep.obsTask': 'Nothing to do: these reports are listed in «Settings» → «🧠 Learning» → the error log, the code is fixed by this list.',
     'rep.fin.title': '💰 <b>Finance · {date}</b> (preliminary)',
     'rep.fin.free': 'Free cash: <b>{usd}</b> ({thb})',
     'rep.fin.equity': 'Equity: <b>{usd}</b> ({thb})',

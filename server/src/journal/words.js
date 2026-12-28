@@ -106,5 +106,7 @@ const NO_COLON_DATE = /^(from|fron|to|date|return|rental start(?:ed)?|rental end
 // «Deposit 400 usdt used for Xadv #3954» — фраза о деньгах, а не поле отчёта
 const SUM = '[~≈=]?\\s*[$€£฿₽]?\\s*\\d[\\d\\s.,]*\\s*(?:thb|baht|usdt|usd|rub|gbp|euros?|eur|aud|[$€£฿₽])?';
 const NO_COLON_SUM = new RegExp(`^(rent|price|deposit|delivery|total|received|returned|left amount|to return|to receive|booking received|rent \\+ delivery|pick ?up)\\s*[-–—=]?\\s*(?=${SUM}(?:\\s*[/+=]\\s*${SUM}){0,3}\\s*[.,]?\\s*(?:\\/\\s*month)?\\s*(?:\\(?(?:in )?(?:cash|transfer|paid|bank transfer)\\)?)?\\s*[.,!]?$)(?=.*(?:thb|baht|usd|rub|gbp|eur|aud|[$€£฿₽]))`, 'i');
+// «Mileage 15822 km», «Fuel 95%»
+const NO_COLON_CAR = /^(mileage|fuel)\s*[-–—=]?\s*(?=\d[\d.,\s]*(?:km|%|\(\d|$))/i;
 /** Подпись без двоеточия → с двоеточием, чтобы поле прочиталось */
-export const addColon = (line) => line.replace(NO_COLON_DATE, '$1: ').replace(NO_COLON_SUM, '$1: ');
+export const addColon = (line) => line.replace(NO_COLON_DATE, '$1: ').replace(NO_COLON_SUM, '$1: ').replace(NO_COLON_CAR, '$1: ');

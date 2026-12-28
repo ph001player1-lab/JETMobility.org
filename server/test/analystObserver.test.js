@@ -163,6 +163,33 @@ test('точность: в карточке Наблюдателя (теперь
   assert.ok(!ob.accuracyLow({ ...low, ok: 5, wrong: 1, pct: 83 }), 'мало проверенных — рано судить');
   assert.match(formatObserver(win, { observer: low }), /Наблюдатель ошибается/);
   assert.match(formatObserver(win, { observer: low }), /75 %/);
+  assert.match(formatObserver(win, { observer: low }), /Обучение/);
+  assert.doesNotMatch(formatObserver(win, { observer: low }), /задача/);
   assert.equal(formatObserver(win, { observer: { ...low, ok: 19, wrong: 1, pct: 95 } }), '', 'точность в норме — строки нет');
   assert.equal(formatObserver({ ...win, kind: 'day' }, { observer: low }), '', 'в дневном отчёте — нет');
+});
+
+test('«заплатил из своих»: бухгалтеру — один вопрос со статьёй и автором, ИИ и люди не нужны (решение 28.12)', async () => {
+  const props = [];
+  const asked = [];
+  const ownId = msg("-2856\nI paid the agent's commission out of my own funds.", now - 2 * HOUR);
+  const enteredId = msg('Paid for petrol 417 thb from my own mony', now - 2 * HOUR);
+  const strangerId = msg('The client paid 3111 thb with his own money', now - 2 * HOUR);
+  db.raw.prepare("INSERT INTO expenses (date, amount, currency, thb, category, created_at) VALUES (?, 417, 'THB', 417, 'fuel', ?)").run(new Date(now - 2 * HOUR + 7 * HOUR).toISOString().slice(0, 10), iso(now));
+  await ob.checkObserver({ now, propose: async (p) => { props.push(p); }, ask: async (rows) => { asked.push(...rows.map((r) => r.id)); return fakeAi(rows); } });
+  assert.equal(props.filter((p) => p.kind === 'cash').length, 1, 'внесённый расход и чужие деньги — без вопроса');
+  const p = props.find((x) => x.data.messageId === ownId);
+  assert.equal(p.rule, 'cash_msg');
+  assert.deepEqual([p.data.amount, p.data.currency, p.data.dir, p.data.category, p.data.own, p.data.author], [2856, 'THB', 'out', 'agents', true, 'Test Writer']);
+  assert.equal(check(ownId).verdict, 'ok');
+  assert.equal(check(enteredId).verdict, 'ok');
+  assert.ok(!asked.includes(ownId) && asked.includes(strangerId));
+});
+
+test('Кадровик задачу людям не ставит: неверно прочитанные отчёты — списком для «🧠 Обучения»', () => {
+  assert.equal(ob.observerWeekTask, undefined);
+  const w = ob.observerWeek(now);
+  assert.equal(w.total, w.accuracy.wrong + w.accuracy.missed, 'в списке — ровно то, что снизило точность');
+  assert.ok(w.list.every((x) => ['wrong', 'missed'].includes(x.what) && x.messageId && x.ts));
+  assert.equal(db.raw.prepare("SELECT COUNT(*) AS n FROM requests WHERE comment LIKE '%Наблюдатель%'").get().n, 0);
 });

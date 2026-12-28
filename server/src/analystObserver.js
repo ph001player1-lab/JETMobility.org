@@ -34,8 +34,6 @@ import { nowIso, DAY_MS } from './util.js';
 import { HttpError } from './http.js';
 import { aiAllowed } from './itSettings.js';
 import { OPERATION_KINDS, setRecord, setRepeat, unsetRepeat } from './journal/journal.js';
-import { activeStaff } from './access.js';
-import { roleOf } from './roles.js';
 import { invalidateFleet } from './fleet.js';
 import { invalidateStatuses } from './vehicleStatus.js';
 import { fromMessage, cashExists } from './analystActs.js';
@@ -108,6 +106,9 @@ const q = () => Q || (Q = {
   dropCheck: db.raw.prepare('DELETE FROM analyst_obs_checks WHERE message_id = ?'),
   // Даты отчёта исправили — в связи с заявкой они те же
   linkDates: db.raw.prepare('UPDATE request_links SET date_from = ?, date_to = ? WHERE ref = ?'),
+  // Что за неделю прочитали неверно или не поняли — список для «🧠 Обучения»
+  badWeek: db.raw.prepare(`SELECT c.message_id, c.ts, c.verdict, c.rec_status, m.kind FROM analyst_obs_checks c LEFT JOIN wa_messages m ON m.id = c.message_id
+    WHERE c.ts > ? AND c.ts <= ? AND c.verdict IN ('fixed', 'wrong', 'parsed', 'author', 'asked') ORDER BY c.ts DESC LIMIT 300`),
   stats: db.raw.prepare('SELECT verdict, rec_status, COUNT(*) n FROM analyst_obs_checks WHERE ts > ? AND ts <= ? GROUP BY verdict, rec_status'),
   // Открытые вопросы владельцу по старым сообщениям (старше 2 дней)
   oldOpen: db.raw.prepare(`SELECT COUNT(*) n FROM analyst_hypotheses WHERE state = 'open' AND kind IN ('obs', 'act', 'cash')
@@ -556,6 +557,13 @@ export async function checkObserver({ now = Date.now(), propose, ask = null, ask
         out.ok += 1;
         continue;
       }
+      // «Заплатил из своих» узнал код (journal/ownMoney.js): расход, сумму и статью подтвердит бухгалтер — ИИ не нужен (решение 28.12)
+      if (propose && row.kind === 'note' && await askOwnMoney(row, propose, now)) {
+        q().addCheck.run(row.id, iso(now), row.ts, 'ok', 'note', 99);
+        out.checked += 1;
+        out.ok += 1;
+        continue;
+      }
       rows.push(row);
     }
     for (let i = 0; i < rows.length; i += BATCH) {
@@ -610,6 +618,22 @@ async function correctPlate(row, propose, now) {
     console.error(`Correction ${row.id}: failed, the AI will read it:`, err.message);
     return null;
   }
+}
+
+/** Сотрудник заплатил за компанию своими деньгами → вопрос бухгалтеру, если такого расхода в «Финансах» ещё нет */
+async function askOwnMoney(row, propose, now) {
+  const own = parse(row.data, {}).fields?.ownMoney;
+  if (!own?.amount || now - Date.parse(row.ts) > SELF_FIX_MS) return false;
+  const p = fromMessage(row, { action: 'money', dir: 'out', amount: own.amount, currency: own.currency, category: own.about, plate: ownPlate(row) }, { now, conf: 90 });
+  if (!p) return false;
+  p.data.own = true;
+  if (!cashExists(p.data)) await propose(p);
+  return true;
+}
+/** Машина в таком сообщении — только если она одна */
+function ownPlate(row) {
+  const plates = [...new Set((parse(row.data, {}).plates || []).map((x) => x.plate))];
+  return plates.length === 1 ? plates[0] : '';
 }
 
 const PLATE_ASK_RE = /\bplate\b|\bwhich\s+(?:vehicle|car|bike|scooter|motorbike)\b|\bin\s+(?:our|the)\s+fleet\b/i;
@@ -1018,30 +1042,20 @@ export function observerAccuracy(fromIso, toIso) {
 export const accuracyLow = (a) => Boolean(a) && a.pct !== null && a.ok + a.wrong + (a.missed || 0) >= 10 && a.pct < OBS_LOW_PCT;
 
 /**
- * Недельный отчёт: точность ниже 90 % — Кадровик ставит админу задачу поправить правила разбора (раз в неделю).
- * weekKey — день начала недели
+ * Что за неделю прочитали неверно или не поняли — для «Настройки → 🧠 Обучение» (решение владельца 28.12: задачу
+ * людям Кадровик больше не ставит). { accuracy, low, list: [{ id, ts, what: 'wrong' | 'missed', verdict, kind }] }
  */
-export async function observerWeekTask(a, weekKey) {
-  if (!accuracyLow(a) || db.getSetting('analyst.obs_task_week') === weekKey) return null;
-  db.setSetting('analyst.obs_task_week', weekKey);
-  const body = {
-    title: `👥 Наблюдатель ошибается: верных записей за неделю ${a.pct} %`,
-    details: [`Аналитик проверил сообщения рабочей группы за неделю: верно ${a.ok}, ошибок ${a.wrong} (исправил Аналитик или вы), `
-      + `не понял ${a.missed} (из них разобрал Аналитик ${a.parsed}), ждут ответа ${a.asked}.`,
-      '', `Это меньше ${OBS_LOW_PCT} %. Посмотрите во вкладке «🔎 Аналитик» (журнал, значок 👁), какие отчёты Наблюдатель читает неверно,`,
-      'и поправьте правила разбора или попросите сотрудников писать отчёты по шаблону.'].join('\n'),
-    priority: 'normal'
-  };
-  const { createTask, TaskError } = await import('./internalRequests.js');
-  const admins = activeStaff().filter((s) => roleOf({ role: s.roleId }) === 'admin');
-  const admin = admins.find((s) => s.telegramId) || admins[0] || null;
-  const hr = { email: 'ai:head_hr', name: '👥 Кадровик' };
-  try {
-    return await createTask(hr, { ...body, assigneeEmail: admin?.email || '' }, { quiet: true });
-  } catch (err) {
-    if (!(err instanceof TaskError) || err.code !== 'bad_assignee') throw err;
-    return createTask(hr, { ...body, assigneeEmail: '' }, { quiet: true });
-  }
+export function observerWeek(now = Date.now(), limit = 40) {
+  const from = iso(now - 7 * DAY_MS);
+  const accuracy = observerAccuracy(from, iso(now));
+  let rows = [];
+  try { rows = q().badWeek.all(from, iso(now)); } catch { rows = []; }
+  const list = rows.map((r) => {
+    const known = r.rec_status === 'ok' || r.rec_status === 'ignored';
+    const what = known ? (WRONG.has(r.verdict) ? 'wrong' : null) : MISSED.has(r.verdict) ? 'missed' : null;
+    return what && { messageId: r.message_id, ts: r.ts, what, verdict: r.verdict, kind: r.kind || null };
+  }).filter(Boolean);
+  return { accuracy, low: OBS_LOW_PCT, total: list.length, list: list.slice(0, limit) };
 }
 
 /** Точность за сегодня и за 7 дней — для карточки Наблюдателя и Кадровика */
