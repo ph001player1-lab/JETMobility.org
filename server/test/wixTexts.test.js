@@ -7,7 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { fixText, describe, main, EXIT } from '../src/wixTexts.js';
+import { fixText, describe, main, pageKey, EXIT } from '../src/wixTexts.js';
 import { specConflict } from '../src/site/specCheck.js';
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'kokon-wix-'));
@@ -63,7 +63,7 @@ function wix({ translations = true, writable = true, broken = null } = {}) {
   const reply = (status, body) => ({ ok: status < 300, status, json: async () => structuredClone(body), text: async () => JSON.stringify(body) });
   const fetchImpl = async (url, { method, headers, body }) => {
     const p = new URL(url).pathname;
-    const b = JSON.parse(body);
+    const b = body ? JSON.parse(body) : null;
     calls.push(`${method} ${p}`);
     if (headers.Authorization !== 'good') return reply(403, {});
     if (p.startsWith('/translation-content') && !translations) return reply(403, {});
@@ -86,11 +86,11 @@ function wix({ translations = true, writable = true, broken = null } = {}) {
   return { db, contents, calls, fetchImpl };
 }
 
-async function run(cmd, w, dir, key = 'good') {
+async function run(cmd, w, dir, key = 'good', texts = {}) {
   const env = { DATA_DIR: process.env.DATA_DIR, WIX_TEXTS_KEY: process.env.WIX_TEXTS_KEY };
   Object.assign(process.env, { DATA_DIR: path.join(root, dir), WIX_TEXTS_KEY: key });
   const lines = [];
-  try { return { code: await main([cmd], { fetchImpl: w.fetchImpl, log: (s) => lines.push(s) }), get out() { return lines.join('\n'); } }; } finally {
+  try { return { code: await main([cmd], { fetchImpl: w.fetchImpl, log: (s) => lines.push(s), texts, wait: async () => {} }), get out() { return lines.join('\n'); } }; } finally {
     for (const [k, v] of Object.entries(env)) { if (v === undefined) delete process.env[k]; else process.env[k] = v; }
   }
 }
@@ -102,13 +102,13 @@ test('показать → исправить → вернуть: прежние
   assert.equal(shown.code, EXIT.ok);
   assert.match(shown.out, /● MG3 Max \(английский\)\n {3}было: .*194 hp Hybrid\+/);
   assert.match(shown.out, /MG3 Max \(русский\)/);
-  assert.match(shown.out, /Итого правок: 5/);
+  assert.match(shown.out, /Итого правок: 5\./);
   assert.ok(!w.calls.some((c) => c.startsWith('PATCH')), 'показ ничего не меняет');
   assert.deepEqual([w.db, w.contents], before);
 
   const done = await run('apply', w, 'full');
   assert.equal(done.code, EXIT.ok, done.out);
-  assert.match(done.out, /Исправлено: 5\. Повторная проверка: осталось ошибок — 0/);
+  assert.match(done.out, /Записано: правок: 5\. Повторная проверка: осталось — 0/);
   assert.match(w.db.Cars[0].longDescription, /106 hp/);
   assert.equal(w.db.Items[0].brand, 'Royal Enfield');
   assert.equal(w.db.Items[0].title, 'Meteor 350 YELLOW', 'из названия Wix делает адрес страницы');
@@ -130,18 +130,18 @@ test('права ключа: нет доступа — ничего не мен�
   const partial = wix({ translations: false });
   const shown = await run('show', partial, 'partial');
   assert.equal(shown.code, EXIT.noTranslations);
-  assert.match(shown.out, /Итого правок: 4/);
+  assert.match(shown.out, /Итого правок: 4\./);
   const readOnly = wix({ writable: false });
   const r = await run('apply', readOnly, 'readonly');
   assert.equal(r.code, EXIT.noItems);
-  assert.match(r.out, /Исправлено 0 из 5/);
+  assert.match(r.out, /Записано 0 из 5/);
 });
 
 test('Wix сломался посередине: остановились, сделанное можно вернуть', async () => {
   const w = wix({ broken: 'm1' });
   const r = await run('apply', w, 'broken');
   assert.equal(r.code, EXIT.failed);
-  assert.match(r.out, /Исправлено 1 из 5, остановился на «Meteor 350 YELLOW»/);
+  assert.match(r.out, /Записано 1 из 5, остановился на «Meteor 350 YELLOW»/);
   assert.match(w.db.Scooters[0].shortDescription, /200 cm³/, 'после ошибки дальше не идём');
   assert.match((await run('undo', w, 'broken')).out, /Вернул прежние тексты: 1\./);
   assert.equal(w.db.Cars[0].longDescription, MG3);
@@ -152,6 +152,156 @@ test('длинная строка в показе сокращается до м
   const text = describe([{ kind: 'item', name: 'X', lang: 'русский', field: 'f', before: long, after: long.replace('ОШИБКА', 'ВЕРНО') }]);
   assert.match(text, /было: {2}….*ОШИБКА.*…\n {3}стало: ….*ВЕРНО.*…/);
   assert.ok(text.length < 400);
+});
+
+// ── Русские описания (#673) ─────────────────────────────────────────────────
+const WIX_RU = JSON.parse(fs.readFileSync(new URL('../src/wixRu.json', import.meta.url), 'utf8'));
+const BIKE = '❗ Сейчас этой модели нет в наличии — напишите нам.\nHonda CB150R\nЛёгкий городской мотоцикл: 149 см³, механическая коробка на шесть передач.\nЗалог — 6.000฿';
+const SCOOT = 'Honda X-ADV 750, 2023 г.\nБольшой скутер с характером мотоцикла: два цилиндра, 745 см³.\nЗалог — 30.000฿';
+const CAR = 'BYD Atto 1, электромобиль\nКомпактный городской электромобиль: мотор 55 кВт (75 л. с.), запас хода 300 км.\nЗалог — 6.000฿';
+const TEXTS = { 'cars-1/atto': CAR, 'motorbikes-1/cb-150-r': BIKE, 'scooters/x-adv750': SCOOT };
+
+/**
+ * Подставной Wix строже настоящего: чего нет в PATCH — пропадает, запись не по схеме — отказ.
+ * scooters — перевод раздела «Скутеры»: 'schema' (настроен), 'off' (выключен), 'odd' (включён, но схемы не видно)
+ */
+function wixRu({ scooters = 'schema', atto = null, broken = null, busy = 0, hidden = false } = {}) {
+  const db = {
+    Cars: [{ _id: 'c1', model: 'Atto', longDescription: 'BYD Atto 1 — Electric.\nDeposit — 6.000฿', 'link-cars-all': '/cars/', 'link-cars-1-model-2': '/cars-1/atto' }, { _id: 'c2', model: 'City', longDescription: 'Honda City' }],
+    Items: [{ _id: 'm1', title: 'CB 150 R', shortDescription: '⚡HONDA CB 150 R⚡\nDeposit — 6.000฿' }],
+    Scooters: [{ _id: 's1', model1: 'Honda', model: 'X-ADV 750', shortDescription: 'Honda X-ADV 750 — scooter.', longDescription: 'Honda X-ADV 750 — scooter.\nDeposit — 30.000฿', 'link-scooters-1-title': '/scooters/x-adv750' }]
+  };
+  const contents = [{ id: 't2', schemaId: 'cars', entityId: 'c2', locale: 'ru', publishStatus: 'PUBLISHED', fields: { longDescription: { textValue: 'Седан', published: true } } }];
+  if (atto) contents.push({ id: 't1', schemaId: 'cars', entityId: 'c1', locale: 'ru', publishStatus: 'PUBLISHED', fields: { price: { textValue: 'от 480฿', published: true }, ...(atto === true ? {} : { longDescription: { textValue: atto, published: true } }) } });
+  const schema = (id, entityType, field) => ({ id, key: { appId: 'data', entityType, scope: 'SITE' }, fields: { [field]: { type: 'LONG_TEXT' }, price: { type: 'SHORT_TEXT' } } });
+  const schemas = [schema('cars', 'Cars', 'longDescription'), schema('items', 'Items', 'shortDescription'), schema('header', 'menu-items', 'label')];
+  if (scooters === 'schema') schemas.push(schema('scooters', 'Scooters', 'longDescription'));
+  const plugins = { Scooters: scooters === 'odd' ? [{ type: 'MULTILINGUAL', multilingualOptions: { translatableFieldKeys: ['longDescription'] } }] : [{ type: 'PUBLISH' }] };
+  const calls = [];
+  let pending = 2;
+  const reply = (status, body) => ({ ok: status < 300, status, json: async () => structuredClone(body), text: async () => JSON.stringify(body) });
+  const fetchImpl = async (url, { method, body }) => {
+    const u = new URL(url);
+    const p = u.pathname;
+    const b = body ? JSON.parse(body) : null;
+    if (method === 'GET') assert.equal(body, undefined, 'у GET нет тела');
+    calls.push(`${method} ${p}`);
+    if (busy > 0 && method === 'POST' && p === '/translation-content/v1/contents') { busy--; return reply(429, {}); }
+    if (p === '/wix-data/v2/items/query') {
+      return reply(200, { dataItems: db[b.dataCollectionId].slice(b.query.paging.offset).map((data) => {
+        const tr = b.language && !hidden ? contents.find((c) => c.entityId === data._id && c.locale === b.language) : null;
+        return { id: data._id, data: { ...data, ...Object.fromEntries(Object.entries(tr?.fields || {}).filter(([, v]) => v.published).map(([k, v]) => [k, v.textValue])) } };
+      }) });
+    }
+    if (p === '/translation-schema/v1/schemas/site') {
+      if (scooters === 'on' && --pending < 0) scooters = 'schema';
+      return reply(200, { schemas: scooters === 'schema' && !schemas.some((s) => s.id === 'scooters') ? [...schemas, schema('scooters', 'Scooters', 'longDescription')] : schemas });
+    }
+    if (method === 'GET' && p.startsWith('/wix-data/v2/collections/')) return reply(200, { collection: { id: p.split('/').at(-1), plugins: plugins[p.split('/').at(-1)] || [] } });
+    if (p === '/wix-data/v2/collections/add-multilingual-plugin') { assert.deepEqual(b, { dataCollectionId: 'Scooters', multilingualOptions: { translatableFieldKeys: ['longDescription'] } }); scooters = 'on'; return reply(200, {}); }
+    if (p === '/translation-content/v1/contents/query') {
+      const f = b.query.filter || {};
+      return reply(200, { contents: contents.filter((c) => ['locale', 'id', 'entityId'].every((k) => !f[k] || c[k] === f[k])), pagingMetadata: { cursors: {} } });
+    }
+    const it = method === 'POST' ? b.content : contents.find((c) => c.id === p.split('/').at(-1));
+    if (it.entityId === broken) return reply(500, { message: 'oops' });
+    if (method === 'DELETE') { contents.splice(contents.indexOf(it), 1); return reply(200, {}); }
+    const known = [...schemas, schema('scooters', 'Scooters', 'longDescription')].find((s) => s.id === b.content.schemaId);
+    if (!known || Object.entries(b.content.fields).some(([k, v]) => !known.fields[k] || (v.textValue && k !== 'price' && v.updatedBy !== 'USER'))) return reply(400, { message: 'schema' });
+    const fields = Object.fromEntries(Object.entries(b.content.fields).filter(([, v]) => Object.keys(v).length));
+    if (method === 'POST') contents.push({ ...b.content, fields, id: `n${contents.length}`, publishStatus: 'PUBLISHED' }); else it.fields = fields;
+    return reply(200, { content: {} });
+  };
+  return { db, contents, calls, fetchImpl };
+}
+const ruOf = (w, id) => w.contents.find((c) => c.entityId === id && c.locale === 'ru')?.fields;
+
+test('русские описания: показать → записать → вернуть; второй запуск ничего не меняет', async () => {
+  const w = wixRu({ atto: true });
+  const before = structuredClone([w.db, w.contents]);
+  const shown = await run('show', w, 'ru', 'good', TEXTS);
+  assert.equal(shown.code, EXIT.ok, shown.out);
+  assert.match(shown.out, /● CB 150 R — \/ru\/motorbikes-1\/cb-150-r\n {3}было: {2}по-английски «⚡HONDA CB 150 R⚡»\n {3}стало: Honda CB150R … \(\d+ знаков\)/);
+  assert.match(shown.out, /Итого русских описаний: 3\./);
+  assert.deepEqual([w.db, w.contents], before, 'показ ничего не меняет');
+
+  const done = await run('apply', w, 'ru', 'good', TEXTS);
+  assert.equal(done.code, EXIT.ok, done.out);
+  assert.match(done.out, /Записано: русских описаний: 3\. Повторная проверка: осталось — 0\.\nРусская версия сайта отдаёт новые описания: 3 из 3/);
+  assert.equal(ruOf(w, 'c1').longDescription.textValue, CAR);
+  assert.equal(ruOf(w, 'c1').price.textValue, 'от 480฿', 'прежний перевод цены цел');
+  assert.equal(ruOf(w, 'm1').shortDescription.textValue, BIKE);
+  assert.equal(ruOf(w, 's1').longDescription.textValue, SCOOT, 'у скутеров на странице стоит длинное описание');
+  assert.equal(ruOf(w, 's1').shortDescription, undefined);
+  assert.deepEqual(w.db, before[0], 'английские тексты не тронуты');
+  assert.equal((await run('show', w, 'ru', 'good', TEXTS)).code, EXIT.nothing);
+
+  ruOf(w, 'm1').shortDescription.textValue = 'Текст, который потом поправили в Wix';
+  const back = await run('undo', w, 'ru', 'good', TEXTS);
+  assert.match(back.out, /Вернул прежние тексты: 2\. Не трогал, их потом поменяли в Wix: CB 150 R/);
+  assert.deepEqual(w.contents.filter((c) => c.entityId !== 'm1'), before[1]);
+});
+
+test('чужой русский текст не заменяем, английский на его месте — заменяем', async () => {
+  const mine = wixRu({ atto: 'Маленький электромобиль, который владелец описал сам и просил не менять' });
+  const shown = await run('show', mine, 'ru-mine', 'good', TEXTS);
+  assert.match(shown.out, /Итого русских описаний: 2\.\n⚠ Русский текст уже есть, не трогаю: Atto\./);
+  await run('apply', mine, 'ru-mine', 'good', TEXTS);
+  assert.match(ruOf(mine, 'c1').longDescription.textValue, /владелец описал сам/);
+  assert.equal((await run('show', mine, 'ru-mine', 'good', TEXTS)).code, EXIT.nothing, 'свой текст владельца — не поломка');
+  const english = wixRu({ atto: 'BYD Atto 1 — Electric.' });
+  await run('apply', english, 'ru-english', 'good', TEXTS);
+  assert.equal(ruOf(english, 'c1').longDescription.textValue, CAR);
+  await run('undo', english, 'ru-english', 'good', TEXTS);
+  assert.equal(ruOf(english, 'c1').longDescription.textValue, 'BYD Atto 1 — Electric.');
+});
+
+test('перевод раздела выключен: говорим об этом до «да», включаем и дожидаемся Wix', async () => {
+  const w = wixRu({ scooters: 'off', busy: 1 });
+  const shown = await run('show', w, 'ru-off', 'good', TEXTS);
+  assert.match(shown.out, /● Раздел «Скутеры»: включить в Wix перевод описаний/);
+  assert.match(shown.out, /Итого русских описаний: 3, включить перевод разделов: 1\./);
+  assert.ok(!w.calls.some((c) => /plugin/.test(c)));
+  const done = await run('apply', w, 'ru-off', 'good', TEXTS);
+  assert.equal(done.code, EXIT.ok, done.out);
+  assert.equal(ruOf(w, 's1').longDescription.textValue, SCOOT);
+  assert.match((await run('undo', w, 'ru-off', 'good', TEXTS)).out, /Вернул прежние тексты: 3\./);
+});
+
+test('Wix устроен не так, как ждали, — раздел пропускаем и объясняем, остальное пишем', async () => {
+  const w = wixRu({ scooters: 'odd' });
+  const done = await run('apply', w, 'ru-odd', 'good', { ...TEXTS, 'scooters/no-such': SCOOT });
+  assert.equal(done.code, EXIT.ok, done.out);
+  assert.match(done.out, /Записано: русских описаний: 2/);
+  assert.match(done.out, /Не нашёл в Wix страницы: scooters\/no-such\./);
+  assert.match(done.out, /«Скутеры»: не понял, как Wix хранит перевод, описания \(1\) пропускаю.*Cars \[longDescription, price\]/);
+  assert.equal(ruOf(w, 's1'), undefined);
+  assert.equal((await run('show', w, 'ru-odd', 'good', { ...TEXTS, 'scooters/no-such': SCOOT })).code, EXIT.failed, 'осталось незаписанное — просим прислать текст');
+});
+
+test('Wix сломался или не показывает перевод на сайте — говорим прямо', async () => {
+  const w = wixRu({ broken: 'm1' });
+  const r = await run('apply', w, 'ru-broken', 'good', TEXTS);
+  assert.equal(r.code, EXIT.failed);
+  assert.match(r.out, /Записано 1 из 3, остановился на «CB 150 R» \(русский\)/);
+  assert.match((await run('undo', w, 'ru-broken', 'good', TEXTS)).out, /Вернул прежние тексты: 1\./);
+  assert.equal(ruOf(w, 'c1'), undefined);
+  const hidden = await run('apply', wixRu({ hidden: true }), 'ru-hidden', 'good', TEXTS);
+  assert.match(hidden.out, /⚠ Русская версия сайта пока отдаёт 0 описаний из 3/);
+});
+
+test('47 русских описаний: адреса не путаются, контакты верные, прежние ошибки не вернулись', () => {
+  const pages = Object.keys(WIX_RU);
+  assert.equal(pages.length, 47);
+  assert.equal(new Set(pages.map(pageKey)).size, 47);
+  assert.equal(pageKey('/scooters/x-adv750'), pageKey('scooters/X-ADV 750'));
+  assert.equal(pageKey('motorbikes-1/rebel-300%2F500'), pageKey('/motorbikes-1/Rebel 300/500'));
+  for (const [page, text] of Object.entries(WIX_RU)) {
+    assert.equal(fixText(text, page), text, page);
+    assert.match(text, /WhatsApp: \+66 98 227 6467\nTelegram: @JetRental_bot/, page);
+    if (!text.startsWith('❗')) assert.match(text, /Залог — [\d.]+฿/, page);
+    assert.doesNotMatch(text, /\+7|AlexeyMoscow|страхов/i, page);
+  }
 });
 
 // ── Команда в терминале ─────────────────────────────────────────────────────

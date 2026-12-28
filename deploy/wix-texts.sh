@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # ============================================================================
-# KOKON — исправить тексты kokoncar.com в Wix
+# KOKON — тексты kokoncar.com в Wix: исправить ошибки и заполнить русские описания
 # ============================================================================
 # Показать и исправить:      bash /opt/kokon/app/deploy/wix-texts.sh
 # Вернуть прежние тексты:    bash /opt/kokon/app/deploy/wix-texts.sh --back
@@ -10,7 +10,7 @@
 # Ключ Wix — тот, что уже на сервере (WIX_API_KEY, на нём статистика сайта). Не
 # хватает прав — их добавляют этому же ключу в Wix, второй не нужен. Если всё же
 # вставить другой ключ, он живёт до конца этой команды и никуда не записывается.
-# Что именно исправляется — server/src/wixTexts.js.
+# Что именно исправляется — server/src/wixTexts.js, русские описания — server/src/wixRu.json.
 # ============================================================================
 
 set -euo pipefail
@@ -94,10 +94,11 @@ main() {
   esac
 
   echo
-  read -r -p "Исправить эти тексты на сайте? Напишите «да»: " answer || true
+  read -r -p "Записать эти тексты на сайт? Напишите «да»: " answer || true
   case "$answer" in да|Да|ДА|yes|y) ;; *) echo "Ничего не менял."; exit 0 ;; esac
 
   attempt apply "3"
+  [[ "$code" -eq 10 ]] && exit 0
   if [[ "$code" -eq 0 ]]; then
     echo "Вернуть как было: bash $app_dir/deploy/wix-texts.sh --back"
     if [[ -n "$WIX_TEXTS_KEY" ]]; then echo "Вставленный ключ больше не нужен, удалите его: https://manage.wix.com/account/api-keys"

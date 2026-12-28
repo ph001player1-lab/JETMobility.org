@@ -251,7 +251,8 @@ test('аренда без даты возврата: вопрос по-чело�
   assert.doesNotMatch(a.first.text, /r other|r_other/);
   assert.equal(a.car.until, day(14), 'дата из ответа — в портале');
   assert.equal(a.q.state, 'answered');
-  assert.match(sent.at(-1).text, new RegExp(`Done: rented until ${dm(14).replace('.', '\\.')}`));
+  // В рабочие часы следом может уйти следующий вопрос из очереди — смотрим все сообщения
+  assert.ok(sent.some((x) => x.text.includes(`Done: rented until ${dm(14)}`)), 'сказали, что записано');
 
   const b = await once('4652', ['2', dm(20)]);
   assert.ok(sent.some((x) => /Until what date is it rented/.test(x.text)), '«2» без даты — попросили дату');
