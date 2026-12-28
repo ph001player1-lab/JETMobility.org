@@ -9,6 +9,9 @@
  * браузера, как журнал jetmobility.org. Кнопкам WhatsApp и Telegram без метки сайта ставит
  * метку в момент нажатия: иначе бот не знает, что клиент пришёл с kokoncar.com. Страницы Wix меняются без перезагрузки —
  * следим за history.pushState. Любая ошибка здесь сайту не мешает.
+ *
+ * Вторая часть файла – внешний вид карточек и подписи на русском и китайском (#676): она здесь, потому что эта строка
+ * уже стоит на всех страницах, и новых прав или кода в Wix не нужно.
  */
 (function () {
   'use strict';
@@ -89,3 +92,137 @@
 
   view();
 }());
+
+/*
+ * Вид kokoncar.com: ровные карточки и подписи на языке страницы (#676).
+ * Рамка фото в карточке Wix берёт пропорции самого снимка, поэтому кнопки в ряду стояли на разной высоте. Здесь рамка у
+ * всех одна, новые фото тоже встают ровно. Подписи («See more», «from», «h.p.») Wix в списках не переводит. Числа не
+ * меняем и нигде не храним: цену показывает Wix, мы переводим только слова вокруг неё.
+ * Заголовок заменяем, только если на его месте стоит известный неверный текст: исправят в Wix – останется их вариант.
+ */
+(function () {
+  'use strict';
+  try {
+    if (!/(^|\.)kokoncar\.com$/i.test(location.hostname)) return;
+  } catch (e) { return; }
+
+  // Блоки с фото: страницы машин, скутеров и мотоциклов; три ленты на главной
+  var LISTS = ['comp-lonkcntu1', 'comp-lonso2qo1', 'comp-lniwmeth1'];
+  var RIBBONS = ['comp-mxx34o2z', 'comp-mxx7heyi', 'comp-mxx5uvv1'];
+  var MORE = { ru: 'Подробнее', zh: '查看详情' };
+
+  function frame(ids) {
+    var box = [], img = [];
+    for (var i = 0; i < ids.length; i++) {
+      box.push('[id^="' + ids[i] + '__"]');
+      img.push('[id^="' + ids[i] + '__"] wow-image', '[id^="' + ids[i] + '__"] img');
+    }
+    return box.join(',') + '{aspect-ratio:1.46/1!important}' + img.join(',') + '{height:100%!important}';
+  }
+  function css() {
+    // На телефоне страницы идут в одну колонку, там выравнивать нечего; ленты на главной – в ряд и там
+    var out = frame(RIBBONS) + '@media(min-width:751px){' + frame(LISTS) + '}';
+    // Кнопку закрываем переводом сразу: сам текст можно менять только после того, как Wix оживит страницу
+    for (var l in MORE) {
+      out += 'html[lang="' + l + '"] [aria-label="See more"] .wixui-button__label{font-size:0!important}'
+        + 'html[lang="' + l + '"] [aria-label="See more"] .wixui-button__label::after{content:"' + MORE[l] + '";font-size:14px}';
+    }
+    return out;
+  }
+
+  // Целая подпись → перевод
+  var WORDS = {
+    ru: { 'Not available': 'Нет в наличии', 'HYBRID': 'Гибрид', 'Make a route': 'Построить маршрут',
+      '1 day': '1 день', '3 days': '3 дня', '7 days': '7 дней', '14 days': '14 дней', '30 days': '30 дней',
+      '1.5L petrol': 'Бензин 1,5 л', '2.0L bi-turbo diesel': 'Дизель 2,0 л битурбо' },
+    zh: { 'Not available': '暂无现车', 'HYBRID': '混合动力', 'Make a route': '查看路线',
+      '1 day': '1天', '3 days': '3天', '7 days': '7天', '14 days': '14天', '30 days': '30天',
+      '1.5L petrol': '1.5升汽油', '2.0L bi-turbo diesel': '2.0升双涡轮柴油',
+      'Contact us': '联系我们', 'First name': '您的姓名', 'Phone': '电话', 'Email': '电子邮箱', 'Message': '留言', 'Submit': '提交' }
+  };
+  // Слова рядом с числом
+  var UNITS = {
+    ru: [[/^from (?=[\d.,]+฿$)/, 'от '], [/^([\d.,]+฿)\/(?:per )?day$/, '$1/день'], [/^(\d+) ?h\.?p\.?$/, '$1 л. с.'],
+      [/^Electric, (\d+) ?hp$/, 'Электро, $1 л. с.'], [/^(\d+) ?cm³$/, '$1 см³']],
+    zh: [[/^from ([\d.,]+฿)$/, '$1起'], [/^([\d.,]+฿)\/(?:per )?day$/, '$1/天'], [/^(\d+) ?h\.?p\.?$/, '$1马力'],
+      [/^Electric, (\d+) ?hp$/, '纯电，$1马力'], [/^(\d+) ?cm³$/, '$1毫升'], [/^(\d+)\.(\d{3}฿.*)$/, '$1,$2']]
+  };
+  // Неверные заголовки: номер блока, что там стоит сейчас (без пробелов), что должно быть
+  var RIDERS = '各种摩托车初学者,中间和高级骑手';
+  var ANY = '适合所有场合的各种摩托车';
+  var HEADS = {
+    ru: [['comp-lniwmexd3', 'Широкийвыбормотоциклов для новички,середина и продвинутые гонщики', 'Широкий выбор мотоциклов для новичков, любителей и опытных водителей']],
+    zh: [['comp-lonkcnzi', '摩托车', '汽车'], ['comp-lonkcnzl1', RIDERS, '多种级别的汽车，满足不同出行需求'],
+      ['comp-lonso2vl', '摩托车', '踏板车'], ['comp-lonso2vp', RIDERS, '多款踏板车，新手和有经验的骑手都合适'],
+      ['comp-lniwmexd3', RIDERS, '多款摩托车，适合新手、进阶和资深骑手'],
+      ['comp-lom9wozy', '摩托车', '汽车'], ['comp-lom9wp01', ANY, '适合各种出行需要的汽车'],
+      ['comp-lombw8pw1', '摩托车', '踏板车'], ['comp-lombw8pz', ANY, '适合各种出行需要的踏板车'],
+      ['comp-lmzqba82', '查看自行车', '查看摩托车'], ['comp-lo29jir3', '查看自行车', '查看摩托车'],
+      ['comp-lol2nqy5', '查看汽车', '查看踏板车'], ['comp-ln8ji3pe', '查看自行车', '查看踏板车']]
+  };
+
+  var started = Date.now();
+  // Wix «оживляет» готовую страницу и сверяет тексты кнопок со своими: поменять раньше – перерисует всё заново
+  function ready(el) {
+    if (el.closest('.wixui-rich-text')) return true; // эти тексты Wix не сверяет
+    if (Date.now() - started > 15000) return true;
+    for (var e = el, i = 0; e && i < 4; e = e.parentElement, i++) {
+      for (var k in e) if (k.lastIndexOf('__react', 0) === 0) return true;
+    }
+    return false;
+  }
+  var tight = function (s) { return s.replace(/[\s\u200b]+/g, ''); };
+  function texts(root) {
+    var out = [], w = document.createTreeWalker(root, 4 /* только тексты */), n;
+    while ((n = w.nextNode())) out.push(n);
+    return out;
+  }
+
+  function translate(t, lang) {
+    if (/^What['’]sApp$/.test(t)) return 'WhatsApp';
+    if (t === 'See more') return MORE[lang] || t;
+    if (!WORDS[lang]) return t;
+    if (Object.prototype.hasOwnProperty.call(WORDS[lang], t)) return WORDS[lang][t];
+    for (var i = 0; i < UNITS[lang].length; i++) t = t.replace(UNITS[lang][i][0], UNITS[lang][i][1]);
+    return t;
+  }
+
+  var again = null;
+  function look() {
+    again = null;
+    var lang = String(document.documentElement.lang || '').slice(0, 2).toLowerCase();
+    var wait = false, i, j;
+    var heads = HEADS[lang] || [];
+    for (i = 0; i < heads.length; i++) {
+      var el = document.getElementById(heads[i][0]);
+      if (!el || tight(el.textContent) !== tight(heads[i][1])) continue;
+      if (!ready(el)) { wait = true; continue; }
+      var parts = texts(el), done = false;
+      for (j = 0; j < parts.length; j++) { if (!tight(parts[j].data)) continue; parts[j].data = done ? '' : heads[i][2]; done = true; }
+    }
+    var all = texts(document.body);
+    for (i = 0; i < all.length; i++) {
+      var n = all[i], raw = n.data;
+      if (raw.length > 60 || !n.parentElement || /^(SCRIPT|STYLE|NOSCRIPT|TEXTAREA)$/i.test(n.parentElement.tagName)) continue;
+      var t = raw.replace(/[\s\u200b]+/g, ' ').trim();
+      var to = t && translate(t, lang);
+      if (!to || to === t) continue;
+      if (!ready(n.parentElement)) { wait = true; continue; }
+      n.data = to;
+      var btn = n.parentElement.closest('[aria-label]');
+      if (btn && btn.getAttribute('aria-label') === t) btn.setAttribute('aria-label', to);
+    }
+    if (wait) plan(400);
+  }
+  function plan(ms) { if (!again) again = setTimeout(function () { try { look(); } catch (e) { /* подпись не важнее сайта */ } }, ms); }
+
+  try {
+    var style = document.createElement('style');
+    style.id = 'kokon-look';
+    style.textContent = css();
+    document.head.appendChild(style);
+    look();
+    // Карточки ниже по странице и соседние страницы Wix дорисовывает без перезагрузки
+    new MutationObserver(function () { plan(150); }).observe(document.body, { childList: true, subtree: true, characterData: true });
+  } catch (e) { /* сайт останется как есть */ }
+})();

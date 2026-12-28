@@ -90,7 +90,7 @@ async function run(cmd, w, dir, key = 'good', texts = {}) {
   const env = { DATA_DIR: process.env.DATA_DIR, WIX_TEXTS_KEY: process.env.WIX_TEXTS_KEY };
   Object.assign(process.env, { DATA_DIR: path.join(root, dir), WIX_TEXTS_KEY: key });
   const lines = [];
-  try { return { code: await main([cmd], { fetchImpl: w.fetchImpl, log: (s) => lines.push(s), texts, wait: async () => {} }), get out() { return lines.join('\n'); } }; } finally {
+  try { return { code: await main([cmd], { fetchImpl: w.fetchImpl, log: (s) => lines.push(s), texts: texts.ru || texts.zh ? texts : { ru: texts }, wait: async () => {} }), get out() { return lines.join('\n'); } }; } finally {
     for (const [k, v] of Object.entries(env)) { if (v === undefined) delete process.env[k]; else process.env[k] = v; }
   }
 }
@@ -447,7 +447,7 @@ test('текст записан куда надо, а страница англ�
     assert.equal(done.code, EXIT.ok, done.out);
     assert.match(done.out, new RegExp(`${tries[cure]}: помогло, русский теперь виден у 2 из 2\\.`));
     assert.equal((done.out.match(/Versys 650 — не помогло/g) || []).length, i);
-    assert.match(done.out, /✅ Русские описания видны на всех страницах/);
+    assert.match(done.out, /✅ Описания видны на всех страницах/);
     assert.deepEqual(clean(w), before, 'тексты и карточки те же слово в слово');
     assert.equal((await run('show', w, `ru-heal-${cure}`, 'good', texts)).code, EXIT.nothing);
     assert.equal((await run('undo', w, `ru-heal-${cure}`, 'good', texts)).code, EXIT.nothing, 'починка показа — не правка текста');
@@ -458,7 +458,7 @@ test('текст записан куда надо, а страница англ�
   const none = await run('apply', w, 'ru-heal-none', 'good', texts);
   assert.equal(none.code, EXIT.failed);
   assert.equal((none.out.match(/Versys 650 — не помогло/g) || []).length, 3);
-  assert.match(none.out, /⚠ Русский текст виден не везде\.\n⚠ «Мотоциклы»: русский текст записан, но сайт его пока не показывает \(2\)/);
+  assert.match(none.out, /⚠ Перевод виден не везде\.\n⚠ «Мотоциклы»: русский текст записан, но сайт его пока не показывает \(2\)/);
   assert.deepEqual(clean(w), before);
   assert.equal(w.calls.filter((c) => /rm3$/.test(c)).length, 0);
   // Wix удалил перевод, а записать не дал: дальше не экспериментируем, следующий запуск предлагает записать текст
@@ -492,6 +492,97 @@ test('47 русских описаний: адреса не путаются, к
     assert.match(text, /WhatsApp: \+66 98 227 6467\nTelegram: @JetRental_bot/, page);
     if (!text.startsWith('❗')) assert.match(text, /Залог — [\d.]+฿/, page);
     assert.doesNotMatch(text, /\+7|AlexeyMoscow|страхов/i, page);
+  }
+});
+
+// ── Китайские описания и цифры на карточках (#677) ─────────────────────────
+const WIX_ZH = JSON.parse(fs.readFileSync(new URL('../src/wixZh.json', import.meta.url), 'utf8'));
+const zhOf = (w, id) => w.contents.find((c) => c.entityId === id && c.locale === 'zh')?.fields;
+const ZH = { 'cars-1/atto': WIX_ZH['cars-1/atto'], 'motorbikes-1/cb-150-r': WIX_ZH['motorbikes-1/cb-150-r'], 'scooters/x-adv750': WIX_ZH['scooters/x-adv750'] };
+
+test('китайские описания: пишем рядом с русскими, русские и английские целы, вернуть можно', async () => {
+  const w = wixRu({ atto: true });
+  w.contents.push({ id: 'z1', schemaId: 'cars', entityId: 'c1', locale: 'zh', publishStatus: 'PUBLISHED', fields: { price: { textValue: '从 480฿', published: true }, longDescription: { textValue: 'BYD Atto 1 — Electric.', published: true, updatedBy: 'USER' } } });
+  const before = structuredClone([w.db, w.contents]);
+  const both = { ru: TEXTS, zh: ZH };
+  const shown = await run('show', w, 'zh', 'good', both);
+  assert.match(shown.out, /● Китайские описания: 3\. Сейчас на китайских страницах стоит английский текст\.\n {3}Модели: Atto, CB 150 R, X-ADV 750\./);
+  assert.match(shown.out, /Итого русских описаний: 3, китайских описаний: 3\./);
+  assert.deepEqual([w.db, w.contents], before, 'показ ничего не меняет');
+  const done = await run('apply', w, 'zh', 'good', both);
+  assert.equal(done.code, EXIT.ok, done.out);
+  assert.match(done.out, /Русская версия сайта отдаёт новые описания: 3 из 3\.\nКитайская версия сайта отдаёт новые описания: 3 из 3\./);
+  assert.equal(ruOf(w, 'c1').longDescription.textValue, CAR);
+  assert.equal(zhOf(w, 'c1').longDescription.textValue, ZH['cars-1/atto']);
+  assert.equal(zhOf(w, 'c1').price.textValue, '从 480฿', 'прежний перевод цены цел');
+  assert.equal(zhOf(w, 's1').longDescription.textValue, ZH['scooters/x-adv750']);
+  assert.deepEqual(w.db, before[0]);
+  assert.equal((await run('show', w, 'zh', 'good', both)).code, EXIT.nothing);
+  assert.match((await run('undo', w, 'zh', 'good', both)).out, /Вернул прежние тексты: 6\./);
+  assert.deepEqual(w.contents, before[1]);
+});
+
+test('китайский: раздел без перевода включаем один раз; свой китайский текст не трогаем; пишем туда, откуда сайт читает русский', async () => {
+  const off = wixRu({ scooters: 'off' });
+  const done = await run('apply', off, 'zh-off', 'good', { ru: TEXTS, zh: ZH });
+  assert.equal(done.code, EXIT.ok, done.out);
+  assert.equal(off.calls.filter((c) => /plugin/.test(c)).length, 1);
+  assert.equal(zhOf(off, 's1').longDescription.textValue, ZH['scooters/x-adv750']);
+  const mine = wixRu();
+  mine.contents.push({ id: 'z1', schemaId: 'cars', entityId: 'c1', locale: 'zh', publishStatus: 'PUBLISHED', fields: { longDescription: { textValue: '这是车主自己写的中文说明，请不要替换这段文字，谢谢大家的配合。', published: true } } });
+  assert.match((await run('show', mine, 'zh-mine', 'good', { zh: ZH })).out, /Итого китайских описаний: 2\.\n⚠ Китайский текст уже есть, не трогаю: Atto\./);
+  // У записи два перевода под разными схемами: русский виден в новой — туда и китайский
+  const twice = wixRu({ twice: true });
+  const ru = { 'motorbikes-1/cb-150-r': BIKE, 'motorbikes-1/versys-650': SCOOT };
+  assert.equal((await run('apply', twice, 'zh-twice-ru', 'good', ru)).code, EXIT.ok);
+  twice.contents.push({ id: 'z0', schemaId: 'items-old', entityId: 'm1', locale: 'zh', publishStatus: 'PUBLISHED', fields: { shortDescription: { textValue: '⚡HONDA CB 150 R⚡', published: true } } });
+  const texts = { ru, zh: { 'motorbikes-1/cb-150-r': ZH['motorbikes-1/cb-150-r'] } };
+  const first = await run('apply', twice, 'zh-twice', 'good', texts);
+  assert.equal(first.code, EXIT.ok, first.out);
+  assert.match(first.out, /Китайская версия сайта отдаёт новые описания: 1 из 1/);
+});
+
+test('на карточках: Jolion — 190 л. с., жёлтый Meteor — 350 см³; у других моделей и в описании ничего', async () => {
+  for (const [name, was, now] of [['Jolion Ultra White', '200 h.p.', '190 h.p.'], ['Meteor 350 YELLOW', 'Varies', '350 cm³'], ['Ranger Expedition ULTRA', '200 h.p.', '200 h.p.'], ['Rebel 300/500', 'Varies', 'Varies']]) {
+    assert.equal(fixText(was, name, 'engineCapacity'), now, name);
+    assert.equal(fixText(now, name, 'engineCapacity'), now, name);
+  }
+  assert.equal(fixText('Varies by year', 'Meteor 350 RED', 'shortDescription'), 'Varies by year');
+  const w = wix();
+  w.db.Cars.push({ _id: 'j1', model: 'Jolion Ultra Red', engineCapacity: '200 h.p.' });
+  const shown = await run('show', w, 'jolion');
+  assert.match(shown.out, /● Jolion Ultra Red \(английский\)\n {3}было: {2}200 h\.p\.\n {3}стало: 190 h\.p\./);
+  await run('apply', w, 'jolion');
+  assert.equal(w.db.Cars.at(-1).engineCapacity, '190 h.p.');
+  await run('undo', w, 'jolion');
+  assert.equal(w.db.Cars.at(-1).engineCapacity, '200 h.p.');
+});
+
+test('китайское описание целиком и правка фразы в нём же не спорят; прежняя копия (вид «ru») возвращается', async () => {
+  const w = wixRu();
+  const wrong = 'Haval Jolion ULTRA (Hybrid, 200 hp)';
+  w.contents.push({ id: 'z1', schemaId: 'cars', entityId: 'c1', locale: 'zh', publishStatus: 'PUBLISHED', fields: { longDescription: { textValue: wrong, published: true } } });
+  const done = await run('apply', w, 'zh-one', 'good', { zh: ZH });
+  assert.equal(done.code, EXIT.ok, done.out);
+  assert.equal(zhOf(w, 'c1').longDescription.textValue, ZH['cars-1/atto']);
+  const old = wixRu({ atto: CAR });
+  fs.mkdirSync(path.join(root, 'old-copy', 'wix-texts'), { recursive: true });
+  fs.writeFileSync(path.join(root, 'old-copy', 'wix-texts', '2026-12-28-05-00-00.json'), JSON.stringify([{ kind: 'ru', collection: 'Cars', id: 't1', schemaId: 'cars', itemId: 'c1', entityId: 'c1', name: 'Atto', field: 'longDescription', key: 'longDescription', before: 'BYD Atto 1 — Electric.', after: CAR }]));
+  assert.match((await run('undo', old, 'old-copy')).out, /Вернул прежние тексты: 1\./);
+  assert.equal(ruOf(old, 'c1').longDescription.textValue, 'BYD Atto 1 — Electric.');
+});
+
+test('66 китайских описаний: те же страницы, цены и залоги, что в русских; контакты верные', () => {
+  const pages = Object.keys(WIX_ZH);
+  assert.equal(pages.length, 66);
+  assert.equal(new Set(pages.map(pageKey)).size, 66);
+  const sums = (text) => (text.match(/[\d.,]+(?=฿)/g) || []).map((s) => s.replace(/[.,]/g, ''));
+  for (const [page, text] of Object.entries(WIX_RU)) assert.deepEqual(sums(WIX_ZH[page]), sums(text), page);
+  for (const [page, text] of Object.entries(WIX_ZH)) {
+    assert.equal(fixText(text, page), text, page);
+    assert.match(text, /WhatsApp: \+66 98 227 6467\nTelegram: @JetRental_bot\nKokon Car 现已更名为 Jet Mobility。$/, page);
+    if (!text.startsWith('❗')) assert.match(text, /押金 — [\d,]+฿/, page);
+    assert.doesNotMatch(text, /[а-яё]|\d\.\d{3}฿|保险|undefined/i, page);
   }
 });
 
@@ -557,7 +648,7 @@ test('команда: доступа нет или отказались — ни
   // К русским страницам не пускает, добавлять права не стали: остальное исправить можно
   const half = terminal('half', { stored: [4, 0], input: 'нет\nда\n' });
   assert.equal(half.code, 0, half.out);
-  assert.match(half.out, /Русские страницы этим ключом не исправить/);
+  assert.match(half.out, /Русские и китайские страницы этим ключом не исправить/);
 });
 
 test('команда: другой ключ вводится скрыто и не попадает ни в команду, ни на экран', () => {
