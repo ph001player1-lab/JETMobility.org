@@ -48,6 +48,7 @@ const inv = await import('../src/investor.js');
 const book = await import('../src/investorBook.js');
 const { readSheets } = await import('../src/xlsx.js');
 const { writeBook } = await import('../src/xlsxBook.js');
+const { unzip } = await import('../src/zip.js');
 const { PURPOSE_GROUP } = await import('../src/cashbook.js');
 
 const NOW = Date.parse('2026-12-20T05:00:00.000Z');
@@ -83,13 +84,14 @@ issue('8103', '2026-12-05T05:00:00.000Z', 10000, '2026-12-05', '2026-12-08');
 
 const ROWS = [
   { plate: '8101', day: '2025-06-12', type: 'rent', thb: 10000, from: '2025-06-12', to: '2025-06-20', note: 'клиент Test Client' },
-  { plate: '8101', day: '2025-07-01', type: 'cost', cat: 'repair', thb: 3000, text: 'Замена шин' },
+  { plate: '8101', day: '2025-07-01', type: 'cost', cat: 'repair', thb: 3000, text: 'Замена шин', origin: 'own', was: 0 },
   { plate: '8101', day: '2025-07-02', type: 'loan', thb: 20000, text: 'Взнос за машину' },
-  { plate: '8101', day: '2026-12-02', type: 'rent', thb: 9800, from: '2026-12-02', to: '2026-12-11', note: 'в отчёте 98 000 — лишний ноль', mark: 'fix' },
+  { plate: '8101', day: '2026-12-02', type: 'rent', thb: 9800, from: '2026-12-02', to: '2026-12-11', note: 'в отчёте 98 000 — лишний ноль', mark: 'fix', origin: 'acc', was: 98000 },
   { plate: '8102', day: '2026-01-10', type: 'rent', thb: 4000, from: '2026-01-10', to: '2026-01-12' },
   { plate: '8102', day: '2026-01-11', type: 'cost', cat: 'insurance', thb: 1000, text: 'Страховка', mark: 'split', note: 'поделено на две машины' }
 ];
-saveLedger({ from: '2025-06-10', to: '2026-12-15', rows: ROWS, questions: ['Проверить страховку'], by: 'тест' });
+const SKIPPED = [{ plate: '8101', day: '2025-08-01', cat: 'repair', thb: 700, text: 'Покраска двери', why: 'Повтор: уже есть в списке владельца' }];
+saveLedger({ from: '2025-06-10', to: '2026-12-15', rows: ROWS, questions: ['Проверить страховку'], skipped: SKIPPED, by: 'тест' });
 
 const FULL = { from: '2025-06-10', to: '2026-12-31' };
 const text = (sheets) => JSON.stringify(sheets);
@@ -106,10 +108,11 @@ test('Сверенные месяцы — из таблицы: опечатка 
 
 test('Плохая строка — не записываем ничего: прежний расчёт цел', () => {
   const before = text(ledgerInfo().questions);
-  for (const bad of [{ type: 'other' }, { day: '2024-01-01' }, { thb: 0 }, { thb: NaN }, { plate: '' }, { type: 'cost', cat: 'wash' }]) {
+  for (const bad of [{ type: 'other' }, { day: '2024-01-01' }, { thb: 0 }, { thb: NaN }, { plate: '' }, { type: 'cost', cat: 'wash' }, { origin: 'other' }, { was: NaN }]) {
     assert.throws(() => saveLedger({ from: '2025-06-10', to: '2026-12-15', rows: [...ROWS, { ...ROWS[0], ...bad }] }), /bad ledger/, text(bad));
   }
   assert.throws(() => saveLedger({ from: '2026-12-15', to: '2025-06-10', rows: ROWS }), /bad ledger/);
+  for (const bad of [{ day: '2024-01-01' }, { thb: 0 }, { cat: 'wash' }, { plate: '' }]) assert.throws(() => saveLedger({ from: '2025-06-10', to: '2026-12-15', rows: ROWS, skipped: [{ ...SKIPPED[0], ...bad }] }), /bad ledger/, text(bad));
   assert.equal(db.raw.prepare('SELECT COUNT(*) AS n FROM investor_ledger').get().n, ROWS.length);
   assert.equal(text(ledgerInfo().questions), before);
 });
@@ -255,6 +258,58 @@ test('Файл инвестора: только его машины — ни д�
   assert.match(text(empty), /не было/);
 });
 
+/** Все ячейки с переходом или примечанием: { sheet, cell, target } */
+const opened = (sheets) => {
+  const by = new Map(sheets.map((s) => [s.name, s]));
+  return sheets.flatMap((s) => s.grid.flatMap((r) => (r || []).filter((c) => c?.to || c?.note).map((cell) => ({ sheet: s, cell, target: cell.to && by.get(cell.to.sheet) }))));
+};
+
+test('Любая сумма раскрывается: переход открывает ровно те строки, из которых она сложилась', async () => {
+  for (const id of [null, petr.id]) {
+    const sheets = await book.bookSheets({ ...FULL, id }, NOW);
+    let exact = 0;
+    for (const { sheet, cell, target } of opened(sheets).filter((x) => x.cell.to)) {
+      const [, a, b] = /^A(\d+)(?::[A-Z]+(\d+))?$/.exec(cell.to.ref);
+      const where = `${sheet.name}: ${cell.v} → ${cell.to.sheet}!${cell.to.ref}`;
+      assert.ok(target && Number(b || a) <= target.grid.length, where);
+      if (typeof cell.v !== 'number' || !cell.to.exact) continue;
+      // «Все операции»: аренда — G, расход — I; лист машины в файле инвестору: C и E
+      const [rent, cost] = target.name === 'Все операции' ? [6, 8] : [2, 4];
+      const rows = flat({ grid: target.grid.slice(a - 1, b) });
+      assert.equal(Math.round(rows.reduce((s, r) => s + (r[rent] || 0) + (r[cost] || 0), 0) * 100) / 100, cell.v, where);
+      exact += 1;
+    }
+    assert.ok(exact > 30, `раскрывается сумм: ${exact}`);
+  }
+});
+
+test('Лист инвестора: сверху все машины вместе и остаток, ниже — каждая; в примечании — за что заплатили', async () => {
+  run('UPDATE access_staff SET investor_opening = -2000 WHERE id = ?', petr.id);
+  const s = (await book.bookSheets(FULL, NOW)).find((x) => x.name === 'Test Petr');
+  run('UPDATE access_staff SET investor_opening = NULL WHERE id = ?', petr.id);
+  const rows = flat(s);
+  const at = (t) => rows.findIndex((r) => r[0] === t);
+  assert.ok(at('Все машины') < at('Все машины по месяцам') && at('Все машины по месяцам') < rows.findIndex((r, i) => /8102/.test(r[0]) && i > at('Все машины по месяцам')));
+  assert.equal(rows[at('Осталось')][8], 12720, '14 720 к выплате минус долг 2 000');
+  assert.equal(rows[at('Всего')][8], 14720);
+  const tyres = s.grid.flat().find((c) => c?.v === 3000 && /Замена шин/.test(c.note || ''));
+  assert.match(tyres.note, /^01\.07\.2025 – 3.000 ฿ – Замена шин$/);
+  assert.doesNotMatch(s.grid.flat().map((c) => c?.note || '').join('\n'), /Test Client|лишний ноль|поделено/, 'в примечаниях — ни клиентов, ни пометок');
+});
+
+test('Сравнение с бухгалтером: что исправлено, добавлено и не вошло; суммы сходятся с расчётом', async () => {
+  const sheets = await book.bookSheets(FULL, NOW);
+  const rows = flat(sheets.find((s) => s.name === 'Сравнение с бухгалтером'));
+  const first = rows.find((r) => /8101/.test(r[0]));
+  // Аренда: у бухгалтера 10 000 + 98 000; расходы: у него взнос 20 000 и покраска 700, у нас — шины 3 000
+  assert.deepEqual(first.slice(2, 8), [108000, -88200, 19800, 20700, -17700, 3000]);
+  const list = rows.slice(rows.findIndex((r) => r[0] === 'Что отличается') + 2).map((r) => [r[1].split(',')[0], r[5], r[6], r[7]]);
+  assert.deepEqual(list, [['Аренда', 98000, -88200, 9800], ['Замена шин', 0, 3000, 3000], ['Взнос за машину', 20000, -20000, 0], ['Покраска двери', 700, -700, 0]]);
+  assert.match(text(rows), /уже есть в списке владельца/);
+  const own = text(await book.bookSheets({ ...FULL, id: petr.id }, NOW));
+  assert.doesNotMatch(own, /бухгалтер|Покраска двери|списк/i, 'инвестору сравнение не показываем');
+});
+
 test('Excel открывается: листы, числа и формулы на месте', async () => {
   const sheets = await book.bookSheets(FULL, NOW);
   const file = await writeBook(sheets, NOW);
@@ -263,6 +318,23 @@ test('Excel открывается: листы, числа и формулы н�
   const list = Array.isArray(back) ? back : Object.values(back);
   assert.equal(list.length, sheets.length);
   assert.match(JSON.stringify(back), /белый 8101/);
+  // Примечания и переходы: у каждого листа с примечаниями — текст, рамки и связь с ними
+  const parts = unzip(file);
+  const xml = (name) => parts.get(name)().toString('utf8');
+  sheets.forEach((s, i) => {
+    const cells = s.grid.flat();
+    const [notes, links] = [cells.filter((c) => c?.note).length, cells.filter((c) => c?.to).length];
+    const page = xml(`xl/worksheets/sheet${i + 1}.xml`);
+    assert.equal((page.match(/<hyperlink /g) || []).length, links, s.name);
+    assert.equal(page.includes('<legacyDrawing'), notes > 0, s.name);
+    if (!notes) return;
+    assert.equal((xml(`xl/comments${i + 1}.xml`).match(/<comment /g) || []).length, notes, s.name);
+    assert.equal((xml(`xl/drawings/vmlDrawing${i + 1}.vml`).match(/<v:shape /g) || []).length, notes, s.name);
+    assert.match(xml(`xl/worksheets/_rels/sheet${i + 1}.xml.rels`), new RegExp(`vmlDrawing${i + 1}\\.vml.*comments${i + 1}\\.xml`));
+  });
+  const ids = [...parts.keys()].filter((k) => k.endsWith('.vml')).flatMap((k) => xml(k).match(/_x0000_s\d+/g));
+  assert.equal(new Set(ids).size, ids.length, 'номера рамок не повторяются');
+  assert.match(xml('xl/worksheets/sheet1.xml'), /location="'Все операции'!A\d+:N\d+"/);
 });
 
 const call = async (staff, id) => {
@@ -309,6 +381,11 @@ test('Google-таблица: свои вкладки пишем и убирае�
   assert.ok(titles().includes('Моя вкладка') && titles().includes('По месяцам') && titles().includes('Test Inna'));
   const sent = JSON.stringify(google.calls);
   assert.match(sent, /SUBTOTAL\(109;/, 'таблица на русском — формулы с «;»');
+  const cells = google.calls.flat().flatMap((x) => x.updateCells?.rows || []).flatMap((x) => x.values);
+  const gids = new Set(google.tabs.map((t) => String(t.properties.sheetId)));
+  const uris = cells.flatMap((c) => [c.userEnteredFormat?.textFormat?.link?.uri, /^=HYPERLINK\("([^"]+)";/.exec(c.userEnteredValue?.formulaValue || '')?.[1]]).filter(Boolean);
+  assert.ok(uris.length > 30 && uris.every((u) => gids.has(/^#gid=(\d+)&range=A\d+(:[A-Z]\d+)?$/.exec(u)?.[1])), 'переход — на вкладку, которая есть');
+  assert.ok(cells.some((c) => /Замена шин/.test(c.note || '')), 'за что заплатили — примечанием');
   assert.ok(!google.calls.flat().some((x) => x.updateCells && (x.updateCells.range || x.updateCells.start).sheetId === 7), 'чужая вкладка не изменена');
   // Инвестора убрали — его вкладка исчезает, чужая остаётся; второй раз лишних вкладок не появляется
   run('UPDATE fleet_vehicles SET investor_id = NULL WHERE plate = ?', '8103');

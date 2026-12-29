@@ -5,9 +5,12 @@
  * До рабочей группы и портала деньги писали в кассу, часто без номера, с опечатками, а при пересадке клиента вся
  * аренда оставалась на первой машине. Эти месяцы сверены вручную и лежат в таблице investor_ledger построчно.
  *
- * Настройка investors.ledger = { from, to, plates, questions, by }: за эти дни у машин из plates аренда, расходы
+ * Настройка investors.ledger = { from, to, plates, questions, skipped, by }: за эти дни у машин из plates аренда, расходы
  * инвестора и кредиты — только из таблицы; допы и наши расходы (мойка, топливо, такси) — как обычно. После to —
  * сами, по записям портала и группы (vehicleMoney.js), а пересадки — по дням (swapShares.js). Поэтому поправка старого отчёта сверенный месяц не меняет.
+ *
+ * skipped — записи бухгалтера о ремонте, страховке и кредите, которые в расчёт не вошли: [{ plate, day, cat, thb, text,
+ * why }]; вместе с origin и was строк они дают лист «Сравнение с бухгалтером» (investorBook.js).
  *
  * Строк и условий в коде нет: репозиторий открытый. Их передаёт разовая правка, зашифрованными ключом сервера.
  * ============================================================================
@@ -23,20 +26,21 @@ const NOON = 12 * 3600000;
 const TYPES = new Set(['rent', 'cost', 'loan']);
 // Строка вида loan — запись кассы для сверки, в расчёт не входит; платёж по кредиту, который вычитаем, — расход cost/loan
 const CATS = new Set(['repair', 'insurance', 'tax', 'loan']);
+const ORIGINS = new Set(['acc', 'own', 'group']);
 const isIso = (v) => /^\d{4}-\d{2}-\d{2}$/.test(String(v || ''));
 
 const q = {
   rows: db.raw.prepare('SELECT * FROM investor_ledger WHERE plate_key = ? ORDER BY day, id'),
   all: db.raw.prepare('SELECT * FROM investor_ledger ORDER BY day, id'),
   clear: db.raw.prepare('DELETE FROM investor_ledger'),
-  add: db.raw.prepare('INSERT INTO investor_ledger (plate_key, day, type, cat, thb, date_from, date_to, text, note, mark) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+  add: db.raw.prepare('INSERT INTO investor_ledger (plate_key, day, type, cat, thb, date_from, date_to, text, note, mark, origin, was) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
 };
 
-/** Какие дни и машины сверены: { from, to, plates: Set, questions } или null */
+/** Какие дни и машины сверены: { from, to, plates: Set, questions, skipped } или null */
 export function ledgerInfo() {
   try {
     const x = JSON.parse(db.getSetting('investors.ledger') || 'null');
-    return x && isIso(x.from) && isIso(x.to) ? { ...x, plates: new Set(x.plates || []), questions: x.questions || [] } : null;
+    return x && isIso(x.from) && isIso(x.to) ? { ...x, plates: new Set(x.plates || []), questions: x.questions || [], skipped: x.skipped || [] } : null;
   } catch { return null; }
 }
 
@@ -45,20 +49,21 @@ export const reportStart = () => ledgerInfo()?.from || null;
 
 /**
  * Записать сверенный расчёт целиком (прежний заменяется). Строка с неизвестным видом, датой вне периода или без
- * суммы — ошибка: лучше не записать ничего, чем записать часть. rows: [{ plate, day, type, cat, thb, from, to, text, note, mark }]
+ * суммы — ошибка: лучше не записать ничего, чем записать часть. rows: [{ plate, day, type, cat, thb, from, to, text, note, mark, origin, was }]
  */
-export function saveLedger({ from, to, rows, questions = [], by = '' }) {
+export function saveLedger({ from, to, rows, questions = [], skipped = [], by = '' }) {
   if (!isIso(from) || !isIso(to) || from > to || !rows?.length) throw new Error('bad ledger period');
   for (const r of rows) {
-    const ok = canonKey(r.plate) && isIso(r.day) && r.day >= from && r.day <= to && TYPES.has(r.type) && Number.isFinite(r.thb) && r.thb !== 0 && (r.type !== 'cost' || CATS.has(r.cat));
+    const ok = canonKey(r.plate) && isIso(r.day) && r.day >= from && r.day <= to && TYPES.has(r.type) && Number.isFinite(r.thb) && r.thb !== 0 && (r.type !== 'cost' || CATS.has(r.cat)) && (!r.origin || ORIGINS.has(r.origin)) && (r.was === null || r.was === undefined || Number.isFinite(r.was));
     if (!ok) throw new Error(`bad ledger row: ${r.day} ${r.type} ${r.cat || ''}`);
   }
+  for (const r of skipped) if (!(canonKey(r.plate) && isIso(r.day) && r.day >= from && r.day <= to && CATS.has(r.cat) && r.thb > 0)) throw new Error(`bad ledger skipped row: ${r.day}`);
   const plates = [...new Set(rows.map((r) => canonKey(r.plate)))];
   db.raw.exec('BEGIN');
   try {
     q.clear.run();
-    for (const r of rows) q.add.run(canonKey(r.plate), r.day, r.type, r.type === 'cost' ? r.cat : null, r.thb, r.from || null, r.to || null, r.text || null, r.note || null, r.mark || null);
-    db.setSetting('investors.ledger', JSON.stringify({ from, to, plates, questions, by, at: new Date().toISOString() }));
+    for (const r of rows) q.add.run(canonKey(r.plate), r.day, r.type, r.type === 'cost' ? r.cat : null, r.thb, r.from || null, r.to || null, r.text || null, r.note || null, r.mark || null, r.origin || null, r.was ?? null);
+    db.setSetting('investors.ledger', JSON.stringify({ from, to, plates, questions, skipped, by, at: new Date().toISOString() }));
     db.raw.exec('COMMIT');
   } catch (err) { db.raw.exec('ROLLBACK'); throw err; }
   return { rows: rows.length, plates: plates.length };
@@ -106,7 +111,7 @@ export function moneyEvents(plate) {
   }
   if (checked) {
     const rows = q.rows.all(key);
-    const base = (r) => ({ at: startOf(r.day) + NOON, day: r.day, thb: r.thb, text: r.text || '', note: r.note || '', mark: r.mark || '', src: 'ledger' });
+    const base = (r) => ({ at: startOf(r.day) + NOON, day: r.day, thb: r.thb, text: r.text || '', note: r.note || '', mark: r.mark || '', src: 'ledger', origin: r.origin || '', was: r.was });
     out = {
       income: [
         ...out.income.filter((x) => x.type !== 'rent' || !inside(x)),
