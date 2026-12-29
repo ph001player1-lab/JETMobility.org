@@ -180,6 +180,23 @@ test('Остаток до начала и прошлые выплаты: пре�
   assert.deepEqual(row.slice(-4), [14720, -2000, 1500, 11220]);
   const own = await book.bookSheets({ ...FULL, id: petr.id }, NOW);
   assert.match(text(own.find((s) => s.name === 'Выплаты')), /Наличными/);
+  // «Выплачено» раскрывается: в примечании — каждая выплата, по нажатию — ровно её строки; откуда запись — только нам
+  run("INSERT INTO investor_payouts (staff_id, amount, paid_on, method, note, by_email, by_name, created_at, found) VALUES (?, 500, '2025-08-02', 'Переводом', 'Пометка для нас', 'test@test.dev', 'Test Boss', '2025-08-02T05:00:00Z', 0)", petr.id);
+  run("INSERT INTO investor_payouts (staff_id, amount, paid_on, method, created_at, found) VALUES (?, 900, '2025-09-03', 'Наличными', '2025-09-03T05:00:00Z', 0)", inna.id);
+  for (const id of [null, petr.id]) {
+    const sheets = await book.bookSheets({ ...FULL, id }, NOW);
+    const paid = opened(sheets).filter((x) => x.cell.to?.sheet === 'Выплаты');
+    assert.deepEqual(paid.map((x) => [x.sheet.name, x.cell.v]), id ? [['Итог', 2000]] : [['Итог', 900], ['Итог', 2000], ['Итог', 2900], ['Test Inna', -900], ['Test Petr', -2000]]);
+    for (const { cell, target } of paid) {
+      const [, a, b] = /^A(\d+):[DF](\d+)$/.exec(cell.to.ref);
+      assert.equal(flat({ grid: target.grid.slice(a - 1, b) }).reduce((s, r) => s + r[2], 0), Math.abs(cell.v));
+    }
+    assert.match(paid.find((x) => x.cell.v === 2000).cell.note, /^15\.07\.2025 – 1.500 ฿ – Наличными\n02\.08\.2025 – 500 ฿ – Переводом/);
+    const seen = text(sheets);
+    if (id) assert.doesNotMatch(seen, /Пометка для нас|Test Boss|Записать выплату|Откуда запись/, 'инвестору — без наших пометок');
+    else for (const re of [/Кнопка «Записать выплату» 02\.08\.2025 \(Test Boss\)/, /Список владельца, сверка 03\.09\.2025/]) assert.match(seen, re);
+  }
+  run("DELETE FROM investor_payouts WHERE amount IN (500, 900)");
   // Файл за один месяц: остатка на начало и «осталось» в нём нет — выплата бывает за прошлые месяцы
   const month = await book.bookSheets({ from: '2026-12-01', to: '2026-12-31', id: petr.id }, NOW);
   assert.doesNotMatch(text(month), /Остаток на начало|Осталось/);
@@ -272,7 +289,7 @@ test('Любая сумма раскрывается: переход откры�
       const [, a, b] = /^A(\d+)(?::[A-Z]+(\d+))?$/.exec(cell.to.ref);
       const where = `${sheet.name}: ${cell.v} → ${cell.to.sheet}!${cell.to.ref}`;
       assert.ok(target && Number(b || a) <= target.grid.length, where);
-      if (typeof cell.v !== 'number' || !cell.to.exact) continue;
+      if (typeof cell.v !== 'number' || !cell.to.exact || target.name === 'Выплаты') continue;
       // «Все операции»: аренда — G, расход — I; лист машины в файле инвестору: C и E
       const [rent, cost] = target.name === 'Все операции' ? [6, 8] : [2, 4];
       const rows = flat({ grid: target.grid.slice(a - 1, b) });

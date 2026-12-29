@@ -152,7 +152,7 @@
         ${tile(t('cab.balance'), money(p ? p.accruedDue : c.balance), 'cab-stat--main')}
         ${tile(t('cab.pending'), money(p ? p.expected : c.pending))}
         ${tile(t('cab.accrued'), money(c.accrued))}
-        ${tile(t('cab.paid'), money(c.paid))}
+        ${d.payouts.length && !adminMoney(d) ? `<button type="button" class="card cab-stat cab-stat--go" data-cab-paid><span>${esc(t('cab.paid'))}</span><b>${esc(money(c.paid))} <span aria-hidden="true">▾</span></b></button>` : tile(t('cab.paid'), money(c.paid))}
         ${p?.debt > 0 ? tile(t('cab.po.debt'), money(p.debt), 'cab-stat--debt') : tile(t('cab.requests'), String(d.requests.length))}
         ${tile(t('cab.visits30'), String(d.visits.days30))}
       </div>`;
@@ -420,7 +420,7 @@
           <h4>${esc(t('cab.accruals'))}</h4>
           ${acc ? `<div class="cab-table"><table><thead><tr><th>${esc(t('cab.th.dates'))}</th><th>${esc(t('cab.th.model'))}</th><th class="num">${esc(t('cab.th.sum'))}</th><th class="num cab-pctcol">%</th><th class="num">${esc(t('cab.th.commission'))}</th></tr></thead><tbody>${acc}</tbody></table></div>`
             : `<p class="cab-muted">${esc(t('cab.noAccruals'))}</p>`}
-          <h4>${esc(t('cab.payouts'))}</h4>
+          <h4 data-cab-paylist tabindex="-1">${esc(t('cab.payouts'))}</h4>
           ${pays ? `<ul class="cab-payouts">${pays}</ul>` : `<p class="cab-muted">${esc(t('cab.noPayouts'))}</p>`}
         </section>`;
     }
@@ -615,6 +615,15 @@
     function onClick(event) {
       if (calc.onClick(event)) return true;
       if (adminMoney(st.data) && event.target.closest('.cab') && am.onClick(event.target)) return true;
+      // «Выплачено» — к списку выплат: когда, сколько и как
+      if (event.target.closest('[data-cab-paid]')) {
+        const head = document.querySelector('[data-cab-paylist]');
+        head?.scrollIntoView({ block: 'center' });
+        head?.focus({ preventScroll: true });
+        head?.nextElementSibling?.classList.remove('is-found');
+        requestAnimationFrame(() => head?.nextElementSibling?.classList.add('is-found'));
+        return true;
+      }
       const req = event.target.closest('[data-cab-req]');
       if (req && (req.matches('button') || !event.target.closest('a, button, input, select, textarea'))) { openRequest(Number(req.dataset.cabReq)); return true; }
       const el = event.target.closest('[data-cab-copy], [data-cab-qr], [data-cab-qrdl], [data-cab-season], [data-cab-close], [data-cab-url], [data-cab-cashopen], [data-cab-cashcancel], [data-cab-cashdel], [data-cab-pocancel]');

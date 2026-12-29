@@ -30,7 +30,7 @@ import { canonKey } from './plateAlias.js';
 import { vehicleColours, colourName } from './vehicleNames.js';
 import { ledgerInfo, moneyEvents, reportStart } from './investorLedger.js';
 import { rentalOf, vehicleCalendars, dayOf } from './vehicleMoney.js';
-import { investorAccount, reportPeople, termsOf, carPart, monthsBetween, lastDay, needBoss, startDayOf, payoutsOf } from './investor.js';
+import { investorAccount, reportPeople, termsOf, carPart, monthsBetween, lastDay, needBoss, startDayOf, payoutsOf, payoutOrigin } from './investor.js';
 
 const sum = (list, fn) => list.reduce((s, x) => s + (fn(x) || 0), 0);
 const cents = (n) => Math.round((Number(n) || 0) * 100) / 100;
@@ -171,6 +171,35 @@ const inColumn = (key) => (['share', 'amount'].includes(key) ? null : (x) => (ke
 const openColumn = (data, cell, key, keep, place) => { const own = inColumn(key); return own ? open(cell, detail(data, (x) => own(x) && keep(x), place)) : cell; };
 const goTo = (text, key, anchor) => ({ v: text, s: 'textLink', to: { key, anchor } });
 
+/* ------------------------------------------------ Выплаты: что стоит за «Выплачено» */
+
+const PAID = 'Выплаты';
+const paidLines = (data, person = null) => data.people.filter((p) => !person || p.name === person).flatMap((p) => p.payouts.map((x) => ({ p, x })));
+/** Откуда выплата — словами, для владельца и админа */
+const ORIGIN = { expense: 'Расход портала', cashbook: 'Касса Автопроката', accountant: 'Таблица бухгалтера', fin: 'Финансовая группа', group: 'Рабочая группа', hand: 'Кнопка «Записать выплату»', check: 'Список владельца, сверка' };
+export const originText = (list) => list.map((o) => [`${ORIGIN[o.kind]}${o.id ? ` №${o.id}` : ''}${o.day ? ` ${o.kind === 'accountant' ? 'за ' : ''}${dmy(o.day)}` : ''}${o.by ? ` (${o.by})` : ''}`, o.text].filter(Boolean).join(': ')).join('; ');
+/** Сумма выплат инвестора (или всех): в примечании — каждая выплата, по нажатию — ровно эти строки листа «Выплаты» */
+function openPaid(data, full, cell, person = null) {
+  const list = paidLines(data, person);
+  if (!list.length) return cell;
+  const a = FIRST + paidLines(data).findIndex((r) => r.x === list[0].x);
+  const many = new Set(list.map((r) => r.p.name)).size > 1;
+  const shown = list.slice(-MAX_NOTE);
+  const rest = list.slice(0, -MAX_NOTE);
+  const note = [...(rest.length ? [`Раньше ещё ${rest.length} на ${money(sum(rest, (r) => r.x.amount))} ฿`] : []),
+    ...shown.map(({ p, x }) => [dmy(x.paid_on), `${money(x.amount)} ฿`, x.method, full ? x.note : '', many ? p.name : ''].filter(Boolean).join(' – '))].join('\n');
+  return open(cell, { note, to: { key: 'payouts', ref: `A${a}:${full ? 'F' : 'D'}${a + list.length - 1}`, exact: true } });
+}
+/** Сколько выплачено: формула по листу «Выплаты», условие — ячейка с именем инвестора */
+function paidSum(data, person, ref, sign = 1) {
+  const n = paidLines(data).length;
+  const own = data.people.find((p) => p.name === person).paid;
+  const range = (c) => `'${PAID}'!$${c}$${FIRST}:$${c}$${FIRST + n - 1}`;
+  return S(own ? sign * own : 0, 'money', n ? `${sign < 0 ? '-' : ''}SUMIFS(${range('C')},${range('B')},${ref})` : undefined);
+}
+const openingNote = (p) => `До ${dmy(p.start)}. ${p.opening < 0 ? 'Минус – столько инвестор был должен компании.' : 'Столько компания была должна инвестору.'}`;
+const leftNote = (amount, p) => `К выплате ${money(amount)} ฿${p.opening ? `, остаток на начало ${money(p.opening)} ฿` : ''}${p.paid ? `, выплачено ${money(p.paid)} ฿` : ''}.${amount + p.opening - p.paid < 0 ? ' Минус – столько инвестор должен компании.' : ''}`;
+
 /** Лист «По месяцам»: строка — машина за месяц; над шапкой — сумма того, что оставил фильтр */
 function monthsSheet(data) {
   const last = FIRST + data.rows.length - 1;
@@ -207,12 +236,12 @@ const explainMoney = (data, keep, place) => (i, cell) => (i < N_MONEY ? openColu
 function totalSheet(data, full, title) {
   const grid = [[S(title, 'title')], [S(`Период: с ${dmy(data.from)} по ${dmy(data.to)}. Все суммы в батах. ${HINT}`, 'note')], []];
   const carAt = (person, car) => (full ? goTo(car, `person:${person}`, car) : goTo(car, `car:${car}`));
-  const table = (name, head, rows, makeRow, blanks, extra = 0) => {
+  const table = (name, head, rows, makeRow, blanks, extra = 0, explainMore = (i, cell) => cell) => {
     grid.push([S(name, 'sub')], heads(head));
     const first = grid.length + 1;
     const made = rows.map((r, i) => makeRow(r, first + i));
     grid.push(...made);
-    if (made.length > 1) grid.push(totalRow('Всего', blanks, made, first, first + made.length - 1, Array.from({ length: N_MONEY + extra }, (_, i) => i + blanks + 1), explainMoney(data, () => true)));
+    if (made.length > 1) grid.push(totalRow('Всего', blanks, made, first, first + made.length - 1, Array.from({ length: N_MONEY + extra }, (_, i) => i + blanks + 1), (i, cell) => (i < N_MONEY ? explainMoney(data, () => true)(i, cell) : explainMore(i - N_MONEY, cell))));
     grid.push([]);
   };
   const years = [...new Set(data.rows.map((r) => r.month.slice(0, 4)))].sort();
@@ -225,8 +254,11 @@ function totalSheet(data, full, title) {
   const more = paid ? (whole ? ['Остаток на начало, ฿', 'Выплачено, ฿', 'Осталось, ฿'] : ['Выплачено, ฿']) : [];
   table(full ? 'По инвесторам' : 'Итог', ['Инвестор', 'Доля, %', ...MONEY_HEADS, ...more], data.people, (p, n) => {
     const m = picks(data, [['A', `$A${n}`]], (r) => r.person === p.name);
-    return [full ? goTo(p.name, `person:${p.name}`) : p.name, S(p.percent / 100, 'pct'), ...m, ...(!more.length ? [] : whole ? [S(p.opening, 'money'), S(p.paid, 'money'), S(cents(m[N_MONEY - 1].v + p.opening - p.paid), 'money', `J${n}+K${n}-L${n}`)] : [S(p.paid, 'money')])];
-  }, 1, more.length);
+    const given = openPaid(data, full, paidSum(data, p.name, `$A${n}`), p.name);
+    const amount = m[N_MONEY - 1].v;
+    return [full ? goTo(p.name, `person:${p.name}`) : p.name, S(p.percent / 100, 'pct'), ...m, ...(!more.length ? [] : whole
+      ? [p.opening ? { ...S(p.opening, 'money'), note: openingNote(p) } : S(0, 'money'), given, { ...S(cents(amount + p.opening - p.paid), 'money', `J${n}+K${n}-L${n}`), note: leftNote(amount, p) }] : [given])];
+  }, 1, more.length, (i, cell) => (more[i] === 'Выплачено, ฿' ? openPaid(data, full, cell) : cell));
   table('По годам', ['Инвестор', 'Год', ...MONEY_HEADS], personYears, ({ p, y }, n) => [p.name, S(Number(y), 'year'), ...picks(data, [['A', `$A${n}`], ['B', `$B${n}`]], (r) => r.person === p.name && r.month.startsWith(y))], 1);
   table('По машинам', ['Инвестор', 'Машина', ...MONEY_HEADS], cars, (c, n) => [c.person, carAt(c.person, c.car), ...picks(data, [['A', `$A${n}`], ['D', `$B${n}`]], (r) => r.person === c.person && r.car === c.car)], 1);
   const notes = [`К выплате = доля от аренды минус страховка, налоги, ремонт, запчасти и химчистка${data.rows.some((r) => r.loan) ? ', платежи по кредиту за машину и банковские расходы по нему' : ''}.`, 'Аренда стоит в том месяце, когда за неё заплатили, расход – в месяце оплаты.'];
@@ -317,9 +349,9 @@ function personSheet(data, p) {
     const amount = cents(sum(rows, (r) => r.amount));
     const line = (title, cell, s = 'text') => [S(title, s), ...Array.from({ length: N_MONEY - 1 }, () => S('', s)), cell];
     grid.push(
-      line('Остаток на начало', { ...S(p.opening, 'money'), note: `До ${dmy(p.start)}. ${p.opening < 0 ? 'Минус – столько инвестор был должен компании.' : 'Столько компания была должна инвестору.'}` }),
-      line('Выплачено', p.payouts.length ? open(S(-p.paid, 'money'), { note: p.payouts.map((x) => `${dmy(x.paid_on)} – ${money(x.amount)} ฿${x.method ? ` – ${x.method}` : ''}`).join('\n'), to: { key: 'payouts' } }) : S(-p.paid, 'money')),
-      line('Осталось', { ...S(cents(amount + p.opening - p.paid), 'totalMoney', `SUM(I${n}:I${n + 2})`), note: 'К выплате плюс остаток на начало минус выплаты. Минус – столько инвестор должен компании.' }, 'total')
+      line('Остаток на начало', { ...S(p.opening, 'money'), note: openingNote(p) }),
+      line('Выплачено', openPaid(data, true, paidSum(data, p.name, '$A$1', -1), p.name)),
+      line('Осталось', { ...S(cents(amount + p.opening - p.paid), 'totalMoney', `SUM(I${n}:I${n + 2})`), note: leftNote(amount, p) }, 'total')
     );
   }
   grid.push([]);
@@ -350,15 +382,17 @@ function carSheet(data, car) {
   return { key: place.key, name: car, widths: [32, 19, 20, 14, 13, 40, 12, 13, 14], grid, freeze: 0 };
 }
 
-/** «Выплаты»: когда и сколько отдали инвестору, начиная с остатка до начала расчёта */
+/** «Выплаты»: когда и сколько отдали инвестору, начиная с остатка до начала расчёта; владельцу и админу — откуда запись */
 function payoutsSheet(data, full) {
-  const grid = [[S('Выплаты инвестору', 'title')], [S('Минус в остатке на начало – столько инвестор был должен компании.', 'note')], [], heads(['Дата', 'Инвестор', 'Выплачено, ฿', S('Как', 'headText'), ...(full ? [S('Примечание', 'headText')] : [])])];
+  const grid = [[S(full ? 'Выплаты инвесторам' : 'Выплаты инвестору', 'title')], [S('Минус в остатке на начало – столько инвестор был должен компании.', 'note')], [],
+    heads(['Дата', 'Инвестор', 'Выплачено, ฿', S('Как', 'headText'), ...(full ? [S('Примечание', 'headText'), S('Откуда запись', 'headText')] : [])])];
   const first = grid.length + 1;
-  const made = data.people.flatMap((p) => p.payouts.map((x) => [S(x.paid_on, 'day'), p.name, S(x.amount, 'money'), S(x.method || '', 'desc'), ...(full ? [S(x.note || '', 'desc')] : [])]));
+  if (first !== FIRST) throw new Error('investorBook: payouts sheet layout');
+  const made = paidLines(data).map(({ p, x }) => [S(x.paid_on, 'day'), p.name, S(x.amount, 'money'), S(x.method || '', 'desc'), ...(full ? [S(x.note || '', 'desc'), S(originText(payoutOrigin(x)), 'desc')] : [])]);
   grid.push(...made, totalRow('Всего', 1, made, first, first + made.length - 1, [2]), []);
   const opening = data.people.filter((p) => p.opening);
   if (opening.length) grid.push(heads(['До даты', 'Инвестор', 'Остаток, ฿']), ...opening.map((p) => [S(p.start, 'day'), p.name, S(p.opening, 'money')]));
-  return { key: 'payouts', name: 'Выплаты', widths: [14, 20, 15, 38, ...(full ? [40] : [])], grid, freeze: 4 };
+  return { key: 'payouts', name: PAID, widths: [14, 20, 15, 24, ...(full ? [34, 60] : [])], grid, freeze: 4 };
 }
 
 function loansSheet(data) {

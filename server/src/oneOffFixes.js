@@ -1734,6 +1734,19 @@ export async function askDebt3782() {
 }
 
 /**
+ * Расход №188 от 24.12: в личные записаны налог и обязательная страховка, а за какую технику — не написано. Спросить
+ * бухгалтера в финансовой группе (решение владельца 29.12). Суммы сервер берёт из самой записи; запись не меняется.
+ */
+export async function askCost188() {
+  const FLAG = 'fix:ask-cost-188-731';
+  if (db.getSetting(FLAG)) return;
+  const { queueCostAsk } = await import('./costAsk.js');
+  const ok = queueCostAsk(188);
+  db.setSetting(FLAG, `done ${new Date().toISOString()}: ${ok ? 'queued' : 'nothing'}`);
+  console.log(`One-off: question to the accountant about expense 188 — ${ok ? 'queued' : 'nothing to do'}`);
+}
+
+/**
  * 9546 (решение владельца 27.12): отчёт «Booking cancelled» стал второй бронью, а настоящая (22.12–03.01) осталась занимать
  * мотоцикл. Перечитываем отчёт как отмену, снимаем настоящую бронь (клиент отказался, предоплата осталась у компании) и
  * молча закрываем вопросы: менеджеру — о самом отчёте и «выдали?», бухгалтеру — о предоплате, она есть в кассе Автопроката.
@@ -2126,7 +2139,7 @@ export async function investorLedger716(file = new URL('./sealed/investors716.tx
 
 const FIXES = [fixRequest47, mergeRequests48to50, presetAvatars, markRequest83Staff, glueRepeats, fixAnalystIssued, closeTestRequest82, fixPlate9534,
   fixBooking4039Parts, fixJolionPeak, rereadMultiBlockReports, adsAgentSource, agentCommission10, markRent198Agent, mergeAgentDuplicates75,
-  fixAgentAdvance5257, markPartners434, linkAgentMarks437, reapplyBookingAnswers440, fixBooking3961Moved, restoreContacts475, fixTwoOrders479, fixOldTwoOrders483, archiveMoneyRequests484, fixSwap486, rereadReports488, forgetBotQuestions489, provenReports494, delivery1367Euro499, rental3961ToRequest107, reportQuestions514, aiLimit100, booking1788Note519, rent744November525, splitRent276On527, returnFiveRents528, inventoryQuestion550, stockCheck554, swapBookings558, portalTagPlates568, linkMoney575, rent4198Zero581, dupExpense3954, fixMileageScore616, fixMileage3652, askDebt3782, cancelBooking9546On636, rent4198Reread643, wsStatusesToPortal643, correctionQuestions647, swap3954To284On654, twoCarsOrder660, requestSources663, catalogSpecs670, deposit9321Reread715, twin1455712, investorLedger716];
+  fixAgentAdvance5257, markPartners434, linkAgentMarks437, reapplyBookingAnswers440, fixBooking3961Moved, restoreContacts475, fixTwoOrders479, fixOldTwoOrders483, archiveMoneyRequests484, fixSwap486, rereadReports488, forgetBotQuestions489, provenReports494, delivery1367Euro499, rental3961ToRequest107, reportQuestions514, aiLimit100, booking1788Note519, rent744November525, splitRent276On527, returnFiveRents528, inventoryQuestion550, stockCheck554, swapBookings558, portalTagPlates568, linkMoney575, rent4198Zero581, dupExpense3954, fixMileageScore616, fixMileage3652, askDebt3782, askCost188, cancelBooking9546On636, rent4198Reread643, wsStatusesToPortal643, correctionQuestions647, swap3954To284On654, twoCarsOrder660, requestSources663, catalogSpecs670, deposit9321Reread715, twin1455712, investorLedger716];
 export const _oneOffFixes = FIXES;
 
 export function startOneOffFixes() {

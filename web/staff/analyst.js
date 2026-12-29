@@ -836,7 +836,7 @@
         head = x.plate ? `#${x.plate}` : t('an.b.groupQ');
         icon = Q_ICON[x.state] || '💬';
         // Вопрос бухгалтеру — по-тайски; на доске — о чём он, на языке портала
-        gist = x.debt ? debtLine(x) : x.text;
+        gist = x.debt ? debtLine(x) : x.cost ? costLine(x) : x.text;
         meta = whenShort(x.at);
       } else if (type === 'dec') {
         icon = x.state === 'yes' ? '✔️' : x.state === 'gone' ? '💨' : '✖️';
@@ -959,6 +959,10 @@
     /** «Вопрос бухгалтеру: заплатил ли клиент долг …» */
     const debtLine = (x) => t('an.q.ctx.debt', { sum: `${x.debt.cur ? `${num(x.debt.cur.amount)} ${x.debt.cur.currency} ≈ ` : ''}${thb(x.debt.thb)}`, d: dShort(x.debt.day) });
 
+    /** «Вопрос бухгалтеру: за какую технику налог и страховка …» */
+    const costLine = (x) => t('an.q.ctx.cost', { sum: thb(x.cost.part), total: thb(x.cost.thb), n: x.cost.id, d: dShort(x.cost.day) })
+      + (x.cost.cars.length ? ` → ${x.cost.cars.join(', ')}` : '');
+
     /** Вопрос в рабочей группе: о чём спросил, что известно, и ответ прямо здесь (если вы уже знаете) */
     function qCard(x) {
       const id = x.id;
@@ -976,6 +980,7 @@
                 : x.kind === 'repair_late' ? t('an.q.ctx.repairLate', { d: dShort(x.until) })
                   : x.kind === 'repair_ready' ? t('an.q.ctx.repairReady', { d: dShort(x.doneDay), n: `S-${x.jobId}` })
                   : x.kind === 'debt' && x.debt ? debtLine(x)
+                  : x.kind === 'cost' && x.cost ? costLine(x)
                   : x.kind === 'msg' ? t('an.q.ctx.msg') : '';
       const rep = x.report ? `<div class="an-q__rep">
           <p class="an-ev__h">📝 ${esc(t('an.q.report'))}${x.report.by ? ` · ${esc(x.report.by)}` : ''} · ${esc(when(x.report.at))}</p>

@@ -77,6 +77,7 @@ import { needOf, needThai, needSent, followNeeds, needReply } from './moneyNeeds
 import { followCash, cashFinReply } from './cashAsk.js';
 import { followAccounts } from './accountAsk.js';
 import { DEBT_OPTS, debtOf, debtText, readDebtAnswer } from './debtAsk.js';
+import { COST_OPTS, costOf, costText, readCostAnswer } from './costAsk.js';
 import { groupOptions, statusWords, fieldWords, valueWords, sourceWords, isDocField, readAnswer, aiAnswer, applyAnswer, OTHER_DATES, tagOf, accountantTag, moneyOf, accQuestionThai, accOptionsThai, ACC_KINDS, APPLY_PCT } from './analystAsk.js';
 import { hasDate } from './reportDates.js';
 import { modelSaid, pickNow, plateByColour, vehicleFor } from './analystVehicle.js';
@@ -439,6 +440,7 @@ function oldText(row, d) {
   if (d.kind === 'regbooks') return `${booksText(d)}\n${MARK(row.id)}`;
   if (d.kind === 'inventory') return `${inventoryText(d)}\n${MARK(row.id)}`;
   if (d.kind === 'debt') return `${debtText(d)}\n${MARK(row.id)}`;
+  if (d.kind === 'cost') return `${costText(d)}\n${MARK(row.id)}`;
   if (d.kind === 'regbook') {
     return `🔎 ${d.what}: please send a photo of the registration book (เล่มทะเบียน) — the page with the frame number and the year.\nReply to this message with the photo. «no book» — if we don't have it here.\n${MARK(row.id)}`;
   }
@@ -1062,6 +1064,7 @@ function stillOpen(d, snap, now, docAskOpen = null) {
   if (d.kind === 'regbooks') return (d.items || []).some((x) => !(d.none || []).includes(x.vehicleId) && regbookOpen(x, now));
   if (d.kind === 'inventory') return inventoryLeft(d).length > 0;
   if (d.kind === 'debt') return Boolean(debtOf(d.msg, now));
+  if (d.kind === 'cost') return Boolean(costOf(d.expense));
   if (d.kind === 'noplate') return platelessBookings(now, snap).some((b) => String(b.id) === String(d.msgId));
   const car = (snap?.cars || []).find((c) => plateKey(c.plate) === plateKey(d.plate));
   if (!car) return false;
@@ -1460,7 +1463,7 @@ async function lateAnswers(snap, now) {
 /* ------------------------------------------------------------ Догадки: ответ, напоминания, проверка (решение 22.12) */
 
 // Заданный вопрос, дело которого решили без ответа в группе, — больше не напоминать (машинным — нужен снимок парка)
-const GONE_KINDS = new Set(['hyp', 'overdue', 'repair_late', 'repair_date', 'repair_ready', 'notissued', 'wsext', 'tax', 'regbook', 'regbooks', 'inventory', 'debt']);
+const GONE_KINDS = new Set(['hyp', 'overdue', 'repair_late', 'repair_date', 'repair_ready', 'notissued', 'wsext', 'tax', 'regbook', 'regbooks', 'inventory', 'debt', 'cost']);
 const CAR_KINDS = new Set(['overdue', 'repair_late', 'repair_date', 'repair_ready', 'notissued', 'wsext']);
 
 // Догадки, у которых есть предупреждение в «Обзоре» (после внесения — проверить, ушло ли оно)
@@ -1625,6 +1628,31 @@ async function debtAnswer(row, d, [reply], now) {
   save('answered');
   await post(await finGroupOf(), `✅ ขอบคุณค่ะ บันทึกคำตอบแล้ว\n${MARK(row.id)}`, reply.quoted);
   console.log(`Analyst question ${row.key}: answer → ${d.debt}`);
+}
+
+/** Ответ бухгалтера «за какую технику этот расход?» (costAsk.js): запоминаем и благодарим; сам расход не меняется */
+async function costAnswer(row, d, [reply], now) {
+  const by = reply.author_name || (reply.author ? `+${reply.author}` : '');
+  d.answers = [...(d.answers || []), { at: reply.ts, by, text: clip(reply.text, 500) }];
+  const save = (state) => q.answered.run(state, clip(reply.text, 300), reply.id, reply.ts, JSON.stringify(d), row.id);
+  const said = readCostAnswer(reply.text, d);
+  // Своя машина, а номера нет или такого номера нет в парке; непонятно — переспросить один раз
+  const again = said.key === null ? `🤔 ขอโทษค่ะ ไม่แน่ใจว่าหมายถึงข้อไหน ช่วยตอบเป็นตัวเลขหรือทะเบียนรถค่ะ:\n${optList(COST_OPTS)}`
+    : said.key === 'company' && !said.cars.length ? (said.plate ? `🤔 ไม่พบทะเบียน ${said.plate} ในระบบ ช่วยเช็คทะเบียนอีกครั้งค่ะ` : '✅ ขอบคุณค่ะ ทะเบียนอะไรคะ?') : null;
+  if (said.key) d.cost = said.key;
+  if (again && !d.reasks) {
+    d.reasks = 1;
+    const id = await post(await finGroupOf(), `${again}\n${MARK(row.id)}`, reply.quoted);
+    if (id) d.pingIds = [...(d.pingIds || []), id];
+    d.pingAt = new Date(now).toISOString();
+    return save('asked');
+  }
+  d.cars = said.cars.map((v) => `${v.clientModel || v.model || ''} #${v.plate}`.trim());
+  d.cost = d.cost || 'other';
+  d.result = 'noted';
+  save('answered');
+  await post(await finGroupOf(), `✅ ขอบคุณค่ะ บันทึกคำตอบแล้ว${d.cars.length ? `: ${d.cars.join(', ')}` : ''}\n${MARK(row.id)}`, reply.quoted);
+  console.log(`Analyst question ${row.key}: answer → ${d.cost}${d.cars.length ? ` ${d.cars.join(', ')}` : ''}`);
 }
 
 /**
@@ -2154,7 +2182,7 @@ export async function financeReply(body, now = Date.now()) {
     d.seenIds = [...(d.seenIds || []), String(body.id)].slice(-20);
     const reply = { id: String(body.id || ''), ts: body.ts || new Date(now).toISOString(), author: String(body.author || '').replace(/\D/g, ''),
       author_name: body.authorName || null, text, quoted: { id: body.id, participant: body.authorJid || undefined, text: clip(text) } };
-    await (d.kind === 'debt' ? debtAnswer : hypAnswer)(row, d, [reply], now);
+    await (d.kind === 'debt' ? debtAnswer : d.kind === 'cost' ? costAnswer : hypAnswer)(row, d, [reply], now);
     return true;
   }
   const quoted = { id: body.id, participant: body.authorJid || undefined, text: clip(text) };
@@ -2409,6 +2437,9 @@ export async function scanQuestions(now = Date.now()) {
     // Инвентаризация не сошлась — тоже сразу: где машина, помнят сегодня, а не через неделю
     const stock = q.inState.all('queued').map((row) => ({ row, d: parse(row.data, {}) })).find((x) => x.d.kind === 'inventory');
     if (stock && await askOld(stock.row, stock.d, now)) asked += 1;
+    // «За какую технику этот расход?» — владелец просил спросить сегодня: первым, без перерыва (решение 29.12)
+    const cost = q.inState.all('queued').map((row) => ({ row, d: parse(row.data, {}) })).find((x) => x.d.kind === 'cost');
+    if (cost && await askOld(cost.row, cost.d, now)) asked += 1;
     let pause = false;
     for (const fin of [false, true]) {
       const last = Date.parse(db.getSetting(fin ? FIN_LAST_KEY : LAST_KEY) || '') || 0;
@@ -2651,6 +2682,7 @@ function questionRow(r) {
     opts: d.opts || null, fin: Boolean(d.fin), pings: d.pings || 0, noAnswer: Boolean(d.noAnswer), picked: d.picked || null, verified: d.verified || null,
     free: d.free ? { model: d.free.model, free: (d.free.free || []).slice(0, 8) } : null,
     debt: d.kind === 'debt' ? { thb: d.thb, cur: d.cur || null, day: d.day, answer: d.debt || null } : null,
+    cost: d.kind === 'cost' ? { id: d.expense, thb: d.thb, part: d.part, day: d.day, answer: d.cost || null, cars: d.cars || [] } : null,
     answers: (d.answers || []).slice(-6).map((a) => ({ at: a.at, by: a.by || '', text: a.text || '', portal: Boolean(a.portal) })),
     report: rep ? { at: rep.ts, by: rep.author_name || '', text: String(rep.text || '').replace(/\n{3,}/g, '\n\n').trim().slice(0, 700), kind: rep.kind } : null,
     actions: PORTAL_ACTIONS[kind] || [] };

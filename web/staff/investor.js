@@ -394,7 +394,12 @@
 
   /** Остаток взаиморасчётов до первого дня расчёта: инвестор был должен компании или она ему */
   const openingLine = (esc, sum, start) => (!sum ? '' : line(esc, sum < 0 ? tr('Долг инвестора компании до {date}', { date: fullDayName(start) }) : tr('Долг компании инвестору до {date}', { date: fullDayName(start) }), money(Math.abs(sum)), { cls: sum < 0 ? 'bad' : '' }));
-  const payoutList = (esc, payouts, full) => (payouts.length ? `<ul class="cab-payouts">${payouts.map((p) => `<li><b>${esc(money(p.amount))}</b> · ${esc(dm(p.date))}${p.method ? ` · ${esc(p.method)}` : ''}${p.auto ? ` · 🔎 ${esc(tr('по записи бухгалтера'))}` : ''}${p.note ? ` · ${esc(p.note)}` : ''}
+  const dmy = (iso) => (iso ? `${dm(iso)}.${iso.slice(0, 4)}` : '');
+  /** Откуда запись о выплате (владельцу и админу): где её нашли или кто внёс */
+  const ORIGIN = { expense: 'Расход портала №{id} от {date}', cashbook: 'Касса Автопроката, {date}', accountant: 'Таблица бухгалтера за {date}', fin: 'Финансовая группа, {date}', group: 'Рабочая группа, {date}', hand: 'Записали кнопкой {date}', check: 'Список владельца, сверка {date}' };
+  const originOf = (list) => (list || []).map((o) => `${tr(ORIGIN[o.kind], { id: o.id, date: dmy(o.day) })}${o.by ? ` (${o.by})` : ''}${o.text ? `: ${o.text}` : ''}`).join('; ');
+  const payoutList = (esc, payouts, full) => (payouts.length ? `<ul class="cab-payouts iv-pays">${payouts.map((p) => `<li><b>${esc(money(p.amount))}</b> · ${esc(dmy(p.date))}${p.method ? ` · ${esc(p.method)}` : ''}${p.note ? ` · ${esc(p.note)}` : ''}
+      ${p.from?.length ? `<small class="muted">${esc(originOf(p.from))}</small>` : ''}
       ${full ? `<button type="button" class="link cab-danger" data-iv-paydel="${p.id}">${esc(tr('Удалить'))}</button>` : ''}</li>`).join('')}</ul>`
     : `<p class="cab-muted">${esc(tr('Выплат пока не было.'))}</p>`);
 
@@ -519,7 +524,7 @@
         sub: m.status === 'paid' && m.amount > 0 ? tr('выплачено') : m.status === 'debt' && m.left < m.amount ? tr('выплачено {sum}', { sum: money(m.amount - m.left) }) : ''
       })).join('');
       return `<section class="card iv-card"><h4>${esc(tr('Прошлые месяцы'))}</h4>${rows}
-        ${d.payouts.length || d.money.opening ? `<h4>💸 ${esc(tr('Выплаты'))}</h4>${openingLine(esc, d.money.opening, d.investor.start)}${d.payouts.length ? payoutList(esc, d.payouts, false) : ''}` : ''}
+        ${d.payouts.length || d.money.opening ? `<h4>💸 ${esc(tr('Выплаты'))}</h4>${openingLine(esc, d.money.opening, d.investor.start)}${d.payouts.length ? line(esc, tr('Выплачено за всё время'), money(d.money.paid)) + payoutList(esc, d.payouts, false) : ''}` : ''}
         ${months.some((m) => m.status === 'debt') ? `<p class="muted jr-small">${esc(tr('Выплаты сверяются.'))}</p>` : ''}</section>`;
     }
 
@@ -543,12 +548,17 @@
 
   function finance(ctx) {
     const { api, esc } = ctx;
-    const st = { data: null, failed: false, loading: false, open: new Set(), seq: 0 };
+    // paid — у кого раскрыт список выплат; file — за какой период скачивать: 'all' — всё время, 'shown' — что на экране
+    const st = { data: null, failed: false, loading: false, open: new Set(), paid: new Set(), file: 'all', seq: 0 };
     const period = makePeriod('fin', ['month', 'quarter', 'year', 'all', 'own'], () => load());
     const pay = makePayouts(ctx, () => load());
 
-    /** Excel за период на экране: все инвесторы — для нас, один — файл, который можно отправить ему */
-    const excel = (id) => { const { from, to } = st.data.period; ctx.openFile(`/finance/investors/excel?id=${id}.${from}.${to}`); };
+    /** Excel: все инвесторы — для нас, один — файл, который можно отправить ему. Начало «всего времени» знает сервер */
+    const wholeFile = () => st.file === 'all' || period.mode() === 'all';
+    const excel = (id) => {
+      const { from, to } = wholeFile() ? { from: '2000-01-01', to: lastDay(todayIso().slice(0, 7)) } : st.data.period;
+      ctx.openFile(`/finance/investors/excel?id=${id}.${from}.${to}`);
+    };
     const SHEET_WHY = { no_sheet: 'Таблица ещё не подключена: вставьте ссылку на неё.', no_robot: 'Робот портала для Google-таблиц не настроен («Настройки» → «Связь»).', no_access: 'Роботу не открыт доступ: в таблице «Поделиться» → адрес робота → «Редактор».', not_found: 'Таблица не найдена: проверьте ссылку.', failed: 'Не получилось обновить таблицу. Попробуйте ещё раз.' };
     async function refreshSheet(link) {
       st.sheetBusy = true; st.sheetNote = null;
@@ -563,18 +573,26 @@
       st.sheetBusy = false;
       ctx.rerender();
     }
-    /** Строка «Скачать и таблица»: Excel со всеми инвесторами и гугл-таблица */
+    /** «Скачать»: за какой период, отдельный файл для каждого инвестора, общий Excel и гугл-таблица */
     function filesRow(d) {
       const g = d.sheet || {};
       const when = g.at ? tr('обновлена {date}', { date: new Date(g.at).toLocaleString(window.STAFF_LANG === 'ru' ? 'ru-RU' : 'en-GB', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Bangkok' }) }) : '';
       const note = st.sheetNote || (g.error ? { text: tr(SHEET_WHY[g.error] || SHEET_WHY.failed) } : null);
-      return `<div class="iv-actions iv-files">
-        <button type="button" class="btn btn--small btn--primary" data-iv-excel="all">⬇ ${esc(tr('Excel: все инвесторы'))}</button>
+      const shown = d.period.month ? monthOf(d.period.month) : `${dmy(d.period.from)} – ${dmy(d.period.to)}`;
+      const chip = (id, label) => `<button type="button" class="chip" data-iv-file="${id}" aria-pressed="${st.file === id}">${esc(label)}</button>`;
+      const people = d.investors.filter((p) => !p.upcoming);
+      return `<section class="card iv-card iv-get" aria-labelledby="iv-get-h"><h3 id="iv-get-h">⬇ ${esc(tr('Скачать отчёты'))}</h3>
+        ${period.mode() === 'all' ? '' : `<div class="chips" role="group" aria-label="${esc(tr('За какой период'))}">${chip('all', tr('За всё время'))}${chip('shown', shown)}</div>`}
+        ${people.length ? `<p class="jr-small"><b>${esc(tr('Каждому инвестору'))}</b> <span class="muted">${esc(tr('Только его машины, без наших расходов и допов. Можно переслать.'))}</span></p>
+        <div class="iv-actions iv-files">${people.map((p) => `<button type="button" class="btn btn--small btn--primary" data-iv-excel="${p.id}">⬇ ${esc(p.name)}</button>`).join('')}</div>` : ''}
+        <p class="jr-small"><b>${esc(tr('Для нас'))}</b> <span class="muted">${esc(tr('Все инвесторы вместе, со сверкой. Инвесторам не пересылать.'))}</span></p>
+        <div class="iv-actions iv-files">
+        <button type="button" class="btn btn--small" data-iv-excel="all">⬇ ${esc(tr('Excel: все инвесторы'))}</button>
         ${g.link ? `<a class="btn btn--small" href="${esc(g.link)}" target="_blank" rel="noopener">📊 ${esc(tr('Гугл-таблица'))}</a>
         <button type="button" class="btn btn--small" data-iv-sheet${st.sheetBusy ? ' disabled' : ''}>⟳ ${esc(st.sheetBusy ? tr('Обновляем…') : tr('Обновить таблицу'))}</button>${when ? `<span class="muted jr-small">${esc(when)}</span>` : ''}` : ''}</div>
         ${g.link ? '' : `<form class="iv-own" data-iv-sheet-link><label>📊 ${esc(tr('Гугл-таблица'))} <input class="search" type="url" name="link" placeholder="https://docs.google.com/spreadsheets/…" required></label>
           <button type="submit" class="btn btn--small"${st.sheetBusy ? ' disabled' : ''}>${esc(st.sheetBusy ? tr('Обновляем…') : tr('Подключить'))}</button>${g.robot ? `<span class="muted jr-small">${esc(tr('Сначала откройте таблицу для {robot} с правом «Редактор».', { robot: g.robot }))}</span>` : ''}</form>`}
-        ${note ? `<p class="jr-small${note.ok ? ' muted' : ' iv-warn'}" role="status">${esc(note.text)}</p>` : ''}`;
+        ${note ? `<p class="jr-small${note.ok ? ' muted' : ' iv-warn'}" role="status">${esc(note.text)}</p>` : ''}</section>`;
     }
 
     async function load() {
@@ -604,11 +622,21 @@
       return line(esc, m.amount > 0 ? tr('{month}: выплачено', { month }) : tr('{month}: платить нечего', { month }), money(m.amount), { cls: 'muted' });
     }
 
+    /** «Выплачено»: нажали — каждая выплата: когда, сколько, как и откуда запись */
+    function paidBlock(p, label, sum) {
+      if (!p.payouts.length) return '';
+      const open = st.paid.has(p.id);
+      const days = p.payouts.map((x) => x.date).sort();
+      const when = days.length > 1 ? tr('выплат: {n}, с {from} по {to}', { n: days.length, from: dmy(days[0]), to: dmy(days[days.length - 1]) }) : dmy(days[0]);
+      return `<button type="button" class="iv-line iv-paid" data-iv-paid="${p.id}" aria-expanded="${open}"><span>${esc(label)}<small>${esc(when)}</small></span><b>${esc(money(sum))} <i aria-hidden="true">${open ? '▴' : '▾'}</i></b></button>
+        ${open ? payoutList(esc, p.payouts, true) : ''}`;
+    }
+
     /** «Всё время»: из начисленного — старый долг и уже выплаченное, и сколько осталось */
     function leftBlock(p) {
       if (period.mode() !== 'all' || p.upcoming || st.data.period.from > p.start || (!p.opening && !p.paid)) return '';
       const left = p.totals.amount + p.opening - p.paid;
-      return `<div class="iv-left">${p.opening ? line(esc, tr(p.opening < 0 ? 'Долг инвестора компании до {date}' : 'Долг компании инвестору до {date}', { date: fullDayName(p.start) }), money(p.opening)) : ''}${p.paid ? line(esc, tr('Выплачено'), money(-p.paid)) : ''}${line(esc, tr(left < 0 ? 'Инвестор должен компании' : 'Осталось'), money(Math.abs(left)), { cls: left < 0 ? 'bad' : 'good' })}</div>`;
+      return `<div class="iv-left">${p.opening ? line(esc, tr(p.opening < 0 ? 'Долг инвестора компании до {date}' : 'Долг компании инвестору до {date}', { date: fullDayName(p.start) }), money(p.opening)) : ''}${p.paid ? paidBlock(p, tr('Выплачено'), -p.paid) : ''}${line(esc, tr(left < 0 ? 'Инвестор должен компании' : 'Осталось'), money(Math.abs(left)), { cls: left < 0 ? 'bad' : 'good' })}</div>`;
     }
 
     function card(p) {
@@ -618,12 +646,13 @@
       const period1 = d.period.month ? monthOf(d.period.month, d.period.month.slice(0, 4) !== d.current.slice(0, 4)) : '';
       const past = p.months.filter((m) => m.month !== d.period.month);
       const why = costsText(p.rows);
+      const left = leftBlock(p);
       return `<article class="card iv-card${open ? ' iv-card--open' : ''}" data-iv-card="${p.id}">
         <header class="iv-top"><h3>${esc(p.name)} · ${p.percent} %${startText(p) ? ` <small class="muted">${esc(startText(p))}</small>` : ''}</h3>${p.upcoming ? '' : `<b class="iv-sum iv-sum--${tone(t.amount)}">${esc(money(t.amount))}</b>`}</header>
         ${p.upcoming ? `<p class="cab-tip">${esc(tr('До {date} машины работают на нас: доли и долга нет, цифры ниже — только для сравнения.', { date: fullDayName(p.start) }))}</p>` : ''}
         ${open ? '' : `<p class="muted jr-small">${esc(p.rows.map((r) => `${r.model} #${r.plate}`).join(', '))}</p>`}
         <p class="jr-small">${esc([period1 ? tr('Аренда за {month} {sum}', { month: period1, sum: money(t.rent) }) : tr('Аренда {sum}', { sum: money(t.rent) }), tr('доля {sum}', { sum: money(t.share) }), tr('расходы {sum}', { sum: minus(t.costs) })].join(' · '))}${why && !open ? `<small class="muted">${esc(why)}</small>` : ''}</p>
-        ${leftBlock(p)}
+        ${left}
         ${p.debtFrom ? `<p class="cab-tip">${esc(tr('Долг за время до {date} в балансе компании не учтён.', { date: fullDayName(p.debtFrom) }))}</p>` : ''}
         ${p.upcoming || d.period.from >= p.start ? '' : d.period.to < p.start ? `<p class="cab-tip">${esc(tr('Этот период — только для сравнения, в задолженность не входит.'))}</p>` : mixedTip(esc, p.start)}
         <div class="iv-actions"><button type="button" class="btn btn--small iv-eye" data-iv-eye="${p.id}">👁 ${esc(tr('Глазами инвестора'))}</button>
@@ -635,7 +664,7 @@
         <div class="iv-cars">${p.rows.map((r) => carCard(esc, r, { own: false, rows: p.rows, period: d.period, totalLabel: period1 ? tr('Итого за {month}', { month: period1 }) : tr('Итого за период') })).join('')}</div>` : ''}
         <div class="iv-months">${(open ? past : past.slice(0, 3)).map(monthLine).join('')}
         ${p.minus > 0 ? line(esc, tr('Минус переходит дальше'), money(-p.advance), { cls: 'bad' }) : p.advance > 0 ? line(esc, tr('Выплачено вперёд'), money(p.advance), { cls: 'good' }) : ''}</div>
-        ${open ? `<h4>💸 ${esc(tr('Выплаты'))}</h4>${openingLine(esc, p.opening, p.start)}${payoutList(esc, p.payouts, true)}` : ''}
+        ${left ? '' : p.payouts.length ? `${open ? openingLine(esc, p.opening, p.start) : ''}${paidBlock(p, `💸 ${tr('Выплачено за всё время')}`, p.paid)}` : open ? `<h4>💸 ${esc(tr('Выплаты'))}</h4>${openingLine(esc, p.opening, p.start)}${payoutList(esc, [], true)}` : ''}
       </article>`;
     }
 
@@ -673,6 +702,15 @@
         ctx.rerender();
         return true;
       }
+      const paid = el.closest('[data-iv-paid]');
+      if (paid) {
+        const id = Number(paid.dataset.ivPaid);
+        if (st.paid.has(id)) st.paid.delete(id); else st.paid.add(id);
+        ctx.rerender();
+        return true;
+      }
+      const range = el.closest('[data-iv-file]');
+      if (range) { st.file = range.dataset.ivFile; ctx.rerender(); return true; }
       const file = el.closest('[data-iv-excel]');
       if (file) { excel(file.dataset.ivExcel); return true; }
       if (el.closest('[data-iv-sheet]')) { refreshSheet(); return true; }

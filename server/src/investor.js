@@ -66,6 +66,9 @@ const q = {
   payouts: db.raw.prepare('SELECT * FROM investor_payouts WHERE staff_id = ? ORDER BY paid_on DESC, id DESC'),
   payout: db.raw.prepare('SELECT * FROM investor_payouts WHERE id = ?'),
   wsOwner: db.raw.prepare("SELECT ts, plate, expense, client, description FROM fin_cashbook WHERE purpose = 'payment to the owner' AND expense > 0 AND ts >= ? ORDER BY ts, id"),
+  expense: db.raw.prepare('SELECT date, note, by_name FROM expenses WHERE id = ?'),
+  finText: db.raw.prepare('SELECT ts, author_name, text FROM fin_reports WHERE id = ?'),
+  waText: db.raw.prepare('SELECT ts, author_name, text FROM wa_messages WHERE id = ?'),
   bySrc: db.raw.prepare('SELECT * FROM investor_payouts WHERE src = :src OR id = (SELECT payout_id FROM investor_payout_links WHERE src = :src)'),
   sources: db.raw.prepare('SELECT src FROM investor_payouts WHERE src IS NOT NULL UNION SELECT src FROM investor_payout_links WHERE payout_id IN (SELECT id FROM investor_payouts)'),
   links: db.raw.prepare('SELECT src FROM investor_payout_links WHERE payout_id = ? ORDER BY at'),
@@ -413,10 +416,32 @@ function periodOf(url, min, now) {
 
 const langOf = (url) => (['ru', 'en', 'th'].includes(url.searchParams.get('lang')) ? url.searchParams.get('lang') : 'ru');
 const totalsOf = (rows) => Object.fromEntries(['rent', 'share', 'costs', 'net', 'amount'].map((k) => [k, round(sum(rows, (r) => r[k]))]));
+/**
+ * Откуда выплата — для владельца и админа: записи, в которых она есть, и кто её внёс, если внесли руками.
+ * [{ kind, day, id?, by?, text? }]; kind: expense — расход портала, cashbook — касса Автопроката, accountant — таблица
+ * бухгалтера, fin | group — сообщение финансовой или рабочей группы, hand — кнопка, check — список владельца при сверке
+ */
+export function payoutOrigin(p) {
+  const day = (iso) => (iso ? dayOf(Date.parse(iso)) : null);
+  const list = sourcesOf(p).map((src) => {
+    const [type, ...rest] = String(src).split(':');
+    const id = rest.join(':');
+    if (type === 'expense') {
+      const e = q.expense.get(Number(id) || 0);
+      return { kind: 'expense', id: Number(id) || null, day: e?.date || p.paid_on, by: e?.by_name || '', text: clean(e?.note, 160) };
+    }
+    if (type === 'fin') return { kind: 'accountant', day: rest[0], by: '', text: '' };
+    if (type === 'ws') return { kind: 'cashbook', day: day(rest.slice(0, -2).join(':')) || p.paid_on, by: '', text: '' };
+    const m = (type === 'fintext' ? q.finText : q.waText).get(id);
+    return { kind: type === 'fintext' ? 'fin' : 'group', day: day(m?.ts) || p.paid_on, by: m?.author_name || '', text: clean(m?.text, 160) };
+  });
+  if (!p.found) list.unshift({ kind: p.by_email ? 'hand' : 'check', day: day(p.created_at), by: p.by_email ? p.by_name || p.by_email : '', text: '' });
+  return list;
+}
 const payoutView = (p, full) => ({
   id: p.id, amount: p.amount, date: p.paid_on, method: p.method || '',
   // Кто записал и по какой записи нашли — только владельцу и админу
-  ...(full ? { note: p.note || '', by: p.by_name || p.by_email || '', auto: Boolean(p.found) } : { note: p.found ? '' : p.note || '' })
+  ...(full ? { note: p.note || '', by: p.by_name || p.by_email || '', auto: Boolean(p.found), from: payoutOrigin(p) } : { note: p.found ? '' : p.note || '' })
 });
 
 export async function investorCabinet(staff, req, res, url) {
@@ -500,7 +525,7 @@ export async function investorsSummary(staff, req, res, url, now = Date.now()) {
       id: p.id, name: p.name, percent: p.investorPercent, since: acc.since, start: acc.start, upcoming: isUpcoming(p, now), rows, totals: totalsOf(rows),
       debt: acc.debt, debtFrom: acc.debtFrom, advance: acc.advance, minus: acc.minus, opening: acc.opening, paid: acc.paid, expected: acc.expected, openAmount: acc.openAmount, balance: acc.balance,
       months: acc.months.map((m) => ({ month: m.month, amount: round(m.amount), left: m.left, status: m.status })).reverse(),
-      payouts: q.payouts.all(p.id).slice(0, 20).map((x) => payoutView(x, true))
+      payouts: q.payouts.all(p.id).map((x) => payoutView(x, true))
     });
   }
   // Google-таблица «Инвесторы»: ссылка и когда обновляли (investorBook.js сам берёт расчёт отсюда — поэтому подключаем здесь)

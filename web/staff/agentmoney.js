@@ -116,7 +116,7 @@
       if (!m) return `<p class="mk-tip">${trRu('Загружаем…')}</p>`;
       const t = m.tiles;
       const tiles = [[trRu('Ещё ожидается'), t.expectedLeft ?? t.expected, trRu('Комиссия по броням и арендам, которые ещё идут, минус уже выплаченные авансы')], [trRu('Начислено'), t.accrued, trRu('Закончившиеся аренды, всего')],
-        [trRu('Выплачено'), t.paid, trRu('Всё, что выплатили, с авансами')], [trRu('К выплате'), t.due, trRu('Начислено минус выплаченное')], [trRu('Долг'), t.debt, trRu('Выплатили авансом больше, чем начислилось')]];
+        [trRu('Выплачено'), t.paid, trRu('Всё, что выплатили, с авансами. Нажмите, чтобы увидеть каждую выплату'), m.payouts.length > 0], [trRu('К выплате'), t.due, trRu('Начислено минус выплаченное')], [trRu('Долг'), t.debt, trRu('Выплатили авансом больше, чем начислилось')]];
       const people = m.agents.length ? `<p class="mk-agents">${m.agents.map((a) => `<span>${esc(a.name)} ${waLink(a.whatsapp) || `<span class="mk-dim">${trRu('телефон не указан в «Доступах»')}</span>`}</span>`).join('')}</p>` : '';
       const deals = m.deals.map((x) => `<li class="mk-pdeal${st.pay === x.key ? ' is-open' : ''}">
           <div class="mk-pdeal__head"><span class="mk-pdeal__what">${dealWhat(x)}</span>${dealState(x)}</div>
@@ -125,19 +125,29 @@
             ${m.canPay && x.due > 0 && st.pay !== x.key ? `<button type="button" class="btn btn--small" data-am-paydeal="${esc(x.key)}">💸 ${trRu('Выплатить')}</button>` : ''}</div>
           ${st.pay === x.key ? payForm(m, x) : ''}</li>`).join('');
       const hows = HOW_TEXT();
+      const dealOf = new Map(m.deals.map((x) => [x.key, x]));
       const payouts = m.payouts.map((p) => `<li class="mk-ppay"><span>${dd(p.date)}</span><b>${baht(p.amount)}</b>
-          <span>${p.advance ? `${trRu('аванс')} · ` : ''}${esc(hows[p.how] || p.method || '')}</span><span class="mk-dim">${esc(p.note)}${p.by ? ` · ${esc(p.by)}` : ''}</span>
+          <span>${p.advance ? `${trRu('аванс')} · ` : ''}${esc(hows[p.how] || p.method || '')}</span><span class="mk-dim">${[dealOf.has(p.key) ? dealWhat(dealOf.get(p.key)) : '', esc(p.note), esc(p.by), p.expenseId ? `${trRu('расход в «Финансах»')} №${p.expenseId}` : ''].filter(Boolean).join(' · ')}</span>
           ${m.canDelete ? `<button type="button" class="icon-btn icon-btn--plain" data-am-paydel="${p.id}" title="${trRu('Удалить ошибочную выплату')}" aria-label="${trRu('Удалить ошибочную выплату')}">✕</button>` : ''}</li>`).join('');
       const open = m.open ? `<div class="mk-popen">🕓 ${trRu('Агент запросил выплату')} <b>${baht(m.open.amount)}</b> (${when(m.open.createdAt)})${m.open.payoutTo ? ` · ${trRu('куда:')} ${esc(m.open.payoutTo)}` : ''}
           <button type="button" class="btn btn--small btn--ghost" data-am-tofinance>${trRu('Закрыть в «Финансах»')}</button>
           <span class="mk-dim">${trRu('или выплатите по сделке ниже — запрос закроется сам.')}</span></div>` : '';
       return `${people}
-        <div class="mk-stiles mk-stiles--money">${tiles.map(([l, v, hint]) => `<div class="mk-stile" title="${esc(hint)}"><span>${l}</span><b>${esc(baht(v))}</b></div>`).join('')}</div>
+        <div class="mk-stiles mk-stiles--money">${tiles.map(([l, v, hint, list]) => (list ? `<button type="button" class="mk-stile" data-am-showpaid title="${esc(hint)}"><span>${l}</span><b>${esc(baht(v))} <span aria-hidden="true">▾</span></b></button>` : `<div class="mk-stile" title="${esc(hint)}"><span>${l}</span><b>${esc(baht(v))}</b></div>`)).join('')}</div>
         ${open}
         ${st.msg && !st.pay ? `<p class="md-status is-${st.msg.kind === 'error' ? 'error' : 'ok'}" role="status">${esc(st.msg.text)}</p>` : ''}
         ${deals ? `<ul class="mk-pdeals">${deals}</ul>` : `<p class="mk-tip">${trRu('Сделок с комиссией пока нет.')}</p>`}
-        <h4 class="mk-label">${trRu('Выплаты')}</h4>
+        <h4 class="mk-label" data-am-paylist tabindex="-1">${trRu('Выплаты')}</h4>
         ${payouts ? `<ul class="mk-ppays">${payouts}</ul>` : `<p class="mk-tip">${trRu('Выплат пока не было.')}</p>`}`;
+    }
+    /** «Выплачено» нажали — показать список выплат и подсветить его */
+    function showList(head) {
+      if (!head) return;
+      head.scrollIntoView({ block: 'center' });
+      head.focus({ preventScroll: true });
+      const list = head.nextElementSibling;
+      list?.classList.remove('is-found');
+      requestAnimationFrame(() => list?.classList.add('is-found'));
     }
     const title = () => trRu('💰 Комиссия и выплаты');
     const tip = () => trRu('Пока аренда идёт, выплата — аванс по этой сделке; после возврата техники — выплата начисленной комиссии. Расход «Комиссия агентам» сам попадает в «Финансы», агенту приходит сообщение.');
@@ -150,6 +160,8 @@
       if (payDeal) { st.pay = payDeal.dataset.amPaydeal; st.msg = null; st.photo = null; opts.refresh(); return true; }
       if (el.closest('[data-am-paycancel]')) { st.pay = null; st.msg = null; st.photo = null; opts.refresh(); return true; }
       if (el.closest('[data-am-tofinance]')) { opts.toFinance(); return true; }
+      const paid = el.closest('[data-am-showpaid]');
+      if (paid) { showList(paid.parentElement.parentElement.querySelector('[data-am-paylist]')); return true; }
       const payDel = el.closest('[data-am-paydel]');
       if (payDel && st.money) { remove(Number(payDel.dataset.amPaydel)); return true; }
       return false;

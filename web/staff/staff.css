@@ -1445,6 +1445,13 @@ button.fin-cl__v:disabled { cursor: default; }
 .mk-stile { display: grid; gap: 2px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); }
 .mk-stile span { font-size: 12px; color: var(--muted); }
 .mk-stile b { font-size: 18px; font-variant-numeric: tabular-nums; }
+button.mk-stile, button.cab-stat { width: 100%; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+button.mk-stile b, button.cab-stat b { color: var(--brand); }
+button.mk-stile b span, button.cab-stat b span { font-size: inherit; color: inherit; font-weight: inherit; }
+button.mk-stile:hover, button.mk-stile:focus-visible, button.cab-stat:hover, button.cab-stat:focus-visible { border-color: var(--brand); }
+.is-found { animation: found-flash 1.6s ease-out; border-radius: 10px; }
+@keyframes found-flash { from { background: color-mix(in srgb, var(--brand) 30%, transparent); } to { background: transparent; } }
+@media (prefers-reduced-motion: reduce) { .is-found { animation: none; outline: 2px solid var(--brand); } }
 .mk-sbar { display: flex; flex-wrap: wrap; gap: 8px; }
 .mk-sreqs { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; max-height: 480px; overflow: auto; overscroll-behavior: contain; }
 .mk-sreq { display: grid; gap: 6px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); min-width: 0; }
@@ -2043,6 +2050,16 @@ button.fin-cl__v:disabled { cursor: default; }
 .iv-files { align-items: center; }
 .iv-files + p, .iv-files + form { margin-top: 0; }
 .iv-warn { margin: 0; color: var(--warn); }
+.iv-get p { margin: 4px 0 0; }
+.iv-paid { width: 100%; min-height: 44px; padding: 6px 10px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface-2); color: inherit; font: inherit; font-size: 14px; text-align: left; cursor: pointer; }
+.iv-paid:hover, .iv-paid:focus-visible { border-color: var(--brand); }
+.iv-paid b { color: var(--brand); }
+.iv-paid i { font-style: normal; }
+.iv-pays { padding: 4px 10px; }
+.iv-pays.cab-payouts li { display: block; padding: 6px 0; overflow-wrap: anywhere; }
+.iv-pays small { display: block; font-size: 12px; }
+.iv-pays li > button { min-height: 32px; padding: 4px 0; }
+.iv-pays li + li { border-top: 1px solid var(--line); }
 .iv-eye { border-color: var(--brand); color: var(--brand); }
 .iv-months { display: grid; gap: 6px; }
 .iv-card p > small { display: block; margin-top: 2px; font-size: 12px; }

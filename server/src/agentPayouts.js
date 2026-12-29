@@ -418,7 +418,7 @@ export async function agentMoneyView(staff, sourceId) {
     deals,
     payouts: b.payouts.slice(0, 100).map((p) => ({
       id: p.id, date: p.paid_on, amount: round(p.amount), note: p.note || '', by: p.by_name || p.by_email || '', advance: Boolean(p.advance), key: p.advance_key || null,
-      how: ownerFlags.has(p.expense_id) ? 'owner' : METHOD_HOW[p.method] || null, method: p.method || '', withExpense: Boolean(p.expense_id)
+      how: ownerFlags.has(p.expense_id) ? 'owner' : METHOD_HOW[p.method] || null, method: p.method || '', withExpense: Boolean(p.expense_id), expenseId: p.expense_id || null
     })),
     open: open ? { ...view(open) } : null,
     agents: agentsOfSource(s.id).filter((a) => a.workStatus !== 'fired').flatMap((a) => [
