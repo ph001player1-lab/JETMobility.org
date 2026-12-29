@@ -25,6 +25,7 @@ import { setRequestSender } from './staffSender.js';
 import { forgetBotQuestions, glueOldRepeats, parseReport, reparseBlocks, restoreContacts, setContactData, setRecord } from './journal/journal.js';
 import { parseMessage, PORTAL_TAG, fixExtraZero } from './journal/parse.js';
 import { digits } from './util.js';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import zlib from 'node:zlib';
 import { openSealed } from './push.js';
@@ -2073,13 +2074,16 @@ export async function twin1455712() {
 /**
  * Сверенный с бухгалтером расчёт машин инвесторов (решение владельца 29.12). Имена, доли, суммы и даты — только у сервера:
  * файл зашифрован его открытым ключом (push.js), прочитать его в открытом репозитории нельзя.
- * Внутри: { ledger, people: [{ plates, since, debtFrom, opening, payouts }], cash: [{ ts, booking, plate, was, now }], sheet }
+ * Внутри: { ledger, people: [{ plates, since, debtFrom, opening, payouts }], cash: [{ ts, booking, plate, was, now }], loans: { номер: { monthly, from } }, sheet }
+ * Файл поменялся (владелец уточнил суммы) — расчёт ставится заново: прежний заменяется, выплаты не повторяются
  */
 export async function investorLedger716(file = new URL('./sealed/investors716.txt', import.meta.url)) {
   const FLAG = 'fix:investor-ledger-716';
-  if (db.getSetting(FLAG)) return;
+  const sealed = fs.readFileSync(file, 'utf8').trim();
+  const version = crypto.createHash('sha256').update(sealed).digest('hex').slice(0, 12);
+  if (String(db.getSetting(FLAG) || '').includes(version)) return;
   let data;
-  try { data = JSON.parse(zlib.gunzipSync(Buffer.from(openSealed(fs.readFileSync(file, 'utf8').trim()), 'base64')).toString('utf8')); } catch (err) {
+  try { data = JSON.parse(zlib.gunzipSync(Buffer.from(openSealed(sealed), 'base64')).toString('utf8')); } catch (err) {
     // Другой сервер (стенд, новая машина) этот файл не откроет — там он и не нужен
     console.log(`One-off: investor data is not for this server (${err.message})`);
     return;
@@ -2101,7 +2105,16 @@ export async function investorLedger716(file = new URL('./sealed/investors716.tx
       paid += 1;
     }
   }
-  db.setSetting(FLAG, `done ${new Date().toISOString()}: ${saved.rows} rows, ${paid} payouts, ${cash} cash row(s)`);
+  if (data.loans) {
+    const { savePlans, loanPlan } = await import('./loanPlan.js');
+    const list = Object.entries(data.loans).filter(([plate]) => !loanPlan(plate).length);
+    // Список «Кредиты по машинам» и план платежей — одно и то же: иначе сохранение списка закрыло бы план
+    const was = JSON.parse(db.getSetting('fin_loans') || '{}') || {};
+    for (const [plate, x] of list) was[plate] = { remaining: null, setAt: null, ...(typeof was[plate] === 'object' ? was[plate] : {}), monthly: x.monthly };
+    db.setSetting('fin_loans', JSON.stringify(was));
+    if (list.length) savePlans(Object.fromEntries(Object.entries(was).map(([p, v]) => [p, typeof v === 'number' ? v : v.monthly])), list[0][1].from);
+  }
+  db.setSetting(FLAG, `done ${new Date().toISOString()} ${version}: ${saved.rows} rows, ${paid} payouts, ${cash} cash row(s)`);
   console.log(`One-off: checked investor ledger — ${saved.rows} rows, ${saved.plates} vehicles, ${paid} payouts`);
   await resetAll();
   if (data.sheet) {

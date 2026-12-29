@@ -4,7 +4,7 @@
  * ============================================================================
  * Одни и те же листы для обоих: «Итог», листы по годам (машины × месяцы), «По месяцам» и «Все операции» с фильтром,
  * дальше —
- *   владельцу и админу: лист на каждого инвестора с его машинами, «Кредиты и взносы», «Сверка» (что исправлено,
+ *   владельцу и админу: лист на каждого инвестора с его машинами, «Кредиты в кассе», «Сверка» (что исправлено,
  *     поделено, спорно) — всё, что инвестору не показываем;
  *   одному инвестору: лист на каждую его машину; ни других инвесторов, ни допов, ни наших расходов, ни имён клиентов.
  * Цифры — из investor.js (carPart): те же, что на экране «Финансы» → «📈 Инвесторы». Итоги — формулами, поэтому фильтр
@@ -37,10 +37,10 @@ const dm = (iso) => `${iso.slice(8, 10)}.${iso.slice(5, 7)}`;
 
 /* ------------------------------------------------------------------ Данные */
 
-const COST_KIND = { insurance: 'Страховка', tax: 'Налог' };
+const COST_KIND = { insurance: 'Страховка', tax: 'Налог', loan: 'Кредит за машину' };
 const kindOf = (cat) => COST_KIND[cat] || 'Ремонт и запчасти';
 const MARKS = { fix: 'Исправлено', split: 'Поделено', swap: 'Пересадка' };
-const SOURCES = { ledger: 'Сверено', ws: 'Касса', group: 'Рабочая группа', portal: 'Портал' };
+const SOURCES = { plan: 'Платёж по плану', ledger: 'Сверено', ws: 'Касса', group: 'Рабочая группа', portal: 'Портал' };
 
 /** Машина для людей: марка, модель и номер; одинаковых у инвесторов несколько — ещё и цвет: «Haval Jolion серый 6594» */
 export function carLabels(terms) {
@@ -73,8 +73,9 @@ export async function bookData({ from, to, id = null }, now = Date.now()) {
     const of = (...cats) => cents(sum(x.mine.filter((c) => cats.includes(c.cat)), (c) => c.thb - c.covered));
     const insurance = of('insurance');
     const tax = of('tax');
-    const repair = cents(x.costs - insurance - tax);
-    if (x.rents.length || x.mine.length) rows.push({ person: p.name, month, car, plate: term.plate, percent: term.percent, rent: x.rent, share: x.share, insurance, tax, repair, costs: cents(x.costs), amount: cents(x.amount), zeroed: x.amount !== x.net });
+    const loan = of('loan');
+    const repair = cents(x.costs - insurance - tax - loan);
+    if (x.rents.length || x.mine.length) rows.push({ person: p.name, month, car, plate: term.plate, percent: term.percent, rent: x.rent, share: x.share, insurance, tax, repair, loan, costs: cents(x.costs), amount: cents(x.amount), zeroed: x.amount !== x.net });
     const base = { person: p.name, car, percent: term.percent };
     const spans = await calendars({ id: term.vehicleId, plate: term.plate });
     for (const r of x.rents) {
@@ -112,8 +113,9 @@ const heads = (list) => list.map((t) => (typeof t === 'object' ? t : S(t, /[฿%
 const M = 'По месяцам';
 const FIRST = 5; // первая строка данных на листах с фильтром
 // Колонки «По месяцам» с деньгами: буква → поле
-const MONEY_COLS = [['F', 'rent'], ['G', 'share'], ['H', 'insurance'], ['I', 'tax'], ['J', 'repair'], ['K', 'costs'], ['L', 'amount']];
-const MONEY_HEADS = ['Аренда, ฿', 'Доля инвестора, ฿', 'Страховка, ฿', 'Налог, ฿', 'Ремонт и запчасти, ฿', 'Расходы, ฿', 'К выплате, ฿'];
+const MONEY_COLS = [['F', 'rent'], ['G', 'share'], ['H', 'insurance'], ['I', 'tax'], ['J', 'repair'], ['K', 'loan'], ['L', 'costs'], ['M', 'amount']];
+const MONEY_HEADS = ['Аренда, ฿', 'Доля инвестора, ฿', 'Страховка, ฿', 'Налог, ฿', 'Ремонт и запчасти, ฿', 'Кредит, ฿', 'Расходы, ฿', 'К выплате, ฿'];
+const N_MONEY = MONEY_COLS.length;
 
 /** Лист «По месяцам»: строка — машина за месяц; над шапкой — сумма того, что оставил фильтр */
 function monthsSheet(data) {
@@ -125,11 +127,11 @@ function monthsSheet(data) {
   data.rows.forEach((r, i) => {
     const n = FIRST + i;
     grid.push([r.person, S(Number(r.month.slice(0, 4)), 'year'), S(`${r.month}-01`, 'month'), r.car, S(r.percent / 100, 'pct'), S(r.rent, 'money'), S(r.share, 'money', `ROUND(F${n}*E${n},2)`),
-      S(r.insurance, 'money'), S(r.tax, 'money'), S(r.repair, 'money'), S(r.costs, 'money', `SUM(H${n}:J${n})`),
+      S(r.insurance, 'money'), S(r.tax, 'money'), S(r.repair, 'money'), S(r.loan, 'money'), S(r.costs, 'money', `SUM(H${n}:K${n})`),
       // Минус месяца обнуляется по условию — тогда это не формула, а решение
-      r.zeroed ? S(r.amount, 'money') : S(r.amount, 'money', `G${n}-K${n}`)]);
+      r.zeroed ? S(r.amount, 'money') : S(r.amount, 'money', `G${n}-L${n}`)]);
   });
-  return { name: M, widths: [18, 8, 11, 32, 10, 13, 20, 14, 11, 22, 13, 14], grid, freeze: 4, filter: { row: 4, cols: 12, last } };
+  return { name: M, widths: [18, 8, 11, 32, 10, 13, 20, 14, 11, 22, 12, 13, 14], grid, freeze: 4, filter: { row: 4, cols: 13, last } };
 }
 
 /** Сумма из «По месяцам» по условиям: conds — [[буква колонки, ячейка с условием]], keep — те же условия для готового значения */
@@ -152,7 +154,7 @@ function totalSheet(data, full, title) {
     const first = grid.length + 1;
     const made = rows.map((r, i) => makeRow(r, first + i));
     grid.push(...made);
-    if (made.length > 1) grid.push(totalRow('Всего', blanks, made, first, first + made.length - 1, Array.from({ length: 7 + extra }, (_, i) => i + blanks + 1)));
+    if (made.length > 1) grid.push(totalRow('Всего', blanks, made, first, first + made.length - 1, Array.from({ length: N_MONEY + extra }, (_, i) => i + blanks + 1)));
     grid.push([]);
   };
   const years = [...new Set(data.rows.map((r) => r.month.slice(0, 4)))].sort();
@@ -165,19 +167,20 @@ function totalSheet(data, full, title) {
   const more = paid ? (whole ? ['Остаток на начало, ฿', 'Выплачено, ฿', 'Осталось, ฿'] : ['Выплачено, ฿']) : [];
   table(full ? 'По инвесторам' : 'Итог', ['Инвестор', 'Доля, %', ...MONEY_HEADS, ...more], data.people, (p, n) => {
     const m = picks(data, [['A', `$A${n}`]], (r) => r.person === p.name);
-    return [p.name, S(p.percent / 100, 'pct'), ...m, ...(!more.length ? [] : whole ? [S(p.opening, 'money'), S(p.paid, 'money'), S(cents(m[6].v + p.opening - p.paid), 'money', `I${n}+J${n}-K${n}`)] : [S(p.paid, 'money')])];
+    return [p.name, S(p.percent / 100, 'pct'), ...m, ...(!more.length ? [] : whole ? [S(p.opening, 'money'), S(p.paid, 'money'), S(cents(m[N_MONEY - 1].v + p.opening - p.paid), 'money', `J${n}+K${n}-L${n}`)] : [S(p.paid, 'money')])];
   }, 1, more.length);
   table('По годам', ['Инвестор', 'Год', ...MONEY_HEADS], personYears, ({ p, y }, n) => [p.name, S(Number(y), 'year'), ...picks(data, [['A', `$A${n}`], ['B', `$B${n}`]], (r) => r.person === p.name && r.month.startsWith(y))], 1);
   table('По машинам', ['Инвестор', 'Машина', ...MONEY_HEADS], cars, (c, n) => [c.person, c.car, ...picks(data, [['A', `$A${n}`], ['D', `$B${n}`]], (r) => r.person === c.person && r.car === c.car)], 1);
-  const notes = ['К выплате = доля от аренды минус страховка, налоги, ремонт и запчасти.', 'Аренда стоит в том месяце, когда за неё заплатили, расход – в месяце оплаты.'];
+  const notes = [`К выплате = доля от аренды минус страховка, налоги, ремонт и запчасти${data.rows.some((r) => r.loan) ? ', платежи по кредиту за машину' : ''}.`, 'Аренда стоит в том месяце, когда за неё заплатили, расход – в месяце оплаты.'];
   for (const p of data.people) if (p.opening) notes.push(`${full ? `${p.name}: о` : 'О'}статок на начало ${Math.abs(p.opening).toLocaleString('ru-RU')} ฿ – ${p.opening < 0 ? 'столько инвестор был должен компании' : 'столько компания была должна инвестору'} до ${dmy(p.start)}.`);
   if (full) {
     notes.push('Допы (доставка, шлемы, кресла) и залоги в расчёт не входят. Мойка, топливо, такси и переработки – расходы компании.');
-    if (data.loans.length) notes.push(`Кредиты, взносы за машины и выплаты владельцу – ${Math.round(sum(data.loans, (x) => x.thb)).toLocaleString('ru-RU')} ฿, лист «Кредиты и взносы». Из суммы к выплате не вычтены.`);
+    if (data.loans.length) notes.push('Платежи по кредиту вычтены помесячно, по плану. Как их записали в кассе – лист «Кредиты в кассе»: он для сверки и в расчёт не входит.');
     for (const p of data.people) if (p.debtFrom > data.from) notes.push(`${p.name}: долг в балансе компании – с ${dmy(p.debtFrom)}, раньше – только расчёт.`);
   }
+  if (whole && data.people.some((p) => cents(sum(data.rows.filter((r) => r.person === p.name), (r) => r.amount) + p.opening - p.paid) < 0)) notes.push('Минус в «Осталось» – столько инвестор должен компании.');
   grid.push([S('Как посчитано', 'sub')], ...notes.map((t) => [S(t, 'note')]));
-  return { name: 'Итог', widths: [20, 32, 13, 20, 14, 11, 22, 13, 14, 21, 14, 14], grid, freeze: 0 };
+  return { name: 'Итог', widths: [20, 32, 13, 20, 14, 11, 22, 13, 14, 21, 14, 14, 14], grid, freeze: 0 };
 }
 
 /** Лист года: машины — строками, месяцы — колонками; к выплате, аренда, расходы */
@@ -186,7 +189,7 @@ function yearSheet(data, year) {
   const cars = [...new Map(data.rows.filter((r) => r.month.startsWith(year)).map((r) => [`${r.person}|${r.car}`, r])).values()]
     .sort((a, b) => data.people.findIndex((p) => p.name === a.person) - data.people.findIndex((p) => p.name === b.person));
   const grid = [[S(`${year} год`, 'title')], [S('Все суммы в батах. 0 – в этом месяце аренды и расходов не было.', 'note')], []];
-  for (const [title, letter] of [['К выплате', 'L'], ['Аренда', 'F'], ['Расходы инвестора', 'K']]) {
+  for (const [title, letter] of [['К выплате', 'M'], ['Аренда', 'F'], ['Расходы инвестора', 'L']]) {
     grid.push([S(title, 'sub')]);
     const h = grid.length + 1;
     grid.push([S('Инвестор', 'head'), S('Машина', 'head'), ...months.map((m) => S(`${m}-01`, 'headMonth')), S('Всего', 'headNum')]);
@@ -223,9 +226,9 @@ function carBlock(data, grid, person, car, style = 'sub') {
   grid.push(heads(['Месяц', ...MONEY_HEADS]));
   const first = grid.length + 1;
   const made = rows.map((r, i) => [S(`${r.month}-01`, 'month'), ...picks(data, [['D', `$A$${t}`], ['C', `$A${first + i}`]], (x) => x.car === car && x.month === r.month)]);
-  grid.push(...made, totalRow('Всего', 0, made, first, first + made.length - 1, [1, 2, 3, 4, 5, 6, 7]), []);
+  grid.push(...made, totalRow('Всего', 0, made, first, first + made.length - 1, MONEY_COLS.map((_, i) => i + 1)), []);
 }
-const CAR_WIDTHS = [14, 13, 20, 14, 11, 22, 13, 14];
+const CAR_WIDTHS = [14, 13, 20, 14, 11, 22, 12, 13, 14];
 
 function personSheet(data, p) {
   const grid = [[S(`${p.name} · ${p.percent} % от аренды`, 'title')], []];
@@ -239,7 +242,7 @@ function carSheet(data, car) {
   carBlock(data, grid, mine[0].person, car, 'title');
   grid.push([S('Операции', 'sub')], heads(['Дата', 'Вид', 'Аренда, ฿', 'Доля, ฿', 'Расход, ฿', S('Описание', 'headText')]));
   for (const x of mine) grid.push([S(x.day, 'day'), x.kind, S(x.rent, 'money'), S(x.share, 'money'), S(x.cost, 'money'), S(x.text, 'desc')]);
-  return { name: car, widths: [32, 19, 20, 14, 13, 40, 13, 14], grid, freeze: 0 };
+  return { name: car, widths: [32, 19, 20, 14, 13, 40, 12, 13, 14], grid, freeze: 0 };
 }
 
 /** «Выплаты»: когда и сколько отдали инвестору, начиная с остатка до начала расчёта */
@@ -254,11 +257,11 @@ function payoutsSheet(data, full) {
 }
 
 function loansSheet(data) {
-  const grid = [[S('Кредиты, взносы за машины, выплаты владельцу', 'title')], [S('Это заплатила компания. Из суммы к выплате не вычтено (решение владельца).', 'note')], [], heads(['Дата', 'Инвестор', 'Машина', 'Сумма, ฿', 'Описание', 'Откуда'])];
+  const grid = [[S('Кредиты и взносы: как записано в кассе', 'title')], [S('Для сверки. Платежи по кредиту вычтены помесячно, колонка «Кредит». Строки ниже второй раз не вычитаются.', 'note')], [], heads(['Дата', 'Инвестор', 'Машина', 'Сумма, ฿', 'Описание', 'Откуда'])];
   const first = grid.length + 1;
   const made = data.loans.map((x) => [S(x.day, 'day'), x.person, x.car, S(x.thb, 'money'), [x.text, x.note].filter(Boolean).join(' · '), SOURCES[x.src] || '']);
   grid.push(...made, totalRow('Всего', 2, made, first, first + made.length - 1, [3]));
-  return { name: 'Кредиты и взносы', widths: [12, 18, 32, 13, 56, 16], grid, freeze: 4 };
+  return { name: 'Кредиты в кассе', widths: [12, 18, 32, 13, 56, 16], grid, freeze: 4 };
 }
 
 /** «Сверка»: строки, которых в кассе нет в таком виде, и то, что ещё нужно выяснить */

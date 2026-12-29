@@ -62,6 +62,17 @@ test('свой — записывает расчёт, срок, остаток, 
   assert.deepEqual(cash(), [7000, 70000], 'соседняя строка с той же суммой цела');
 });
 
+test('файл поменялся — расчёт ставится заново, выплаты не повторяются; план кредита виден и в списке кредитов', async () => {
+  const next = { ...data, ledger: { ...data.ledger, rows: [...data.ledger.rows, { plate: '7701', day: '2026-08-01', type: 'cost', cat: 'loan', thb: 900 }] }, loans: { 7701: { monthly: 900, from: '2027-01' } } };
+  fs.writeFileSync(file, seal(zlib.gzipSync(JSON.stringify(next)).toString('base64')));
+  await investorLedger716(file);
+  await investorLedger716(file);
+  assert.equal(db.raw.prepare('SELECT COUNT(*) n FROM investor_ledger').get().n, 2);
+  assert.equal(db.raw.prepare('SELECT COUNT(*) n FROM investor_payouts').get().n, 1);
+  assert.deepEqual(JSON.parse(db.getSetting('investors.loans')), { 7701: [{ from: '2027-01', to: null, monthly: 900 }] });
+  assert.equal(JSON.parse(db.getSetting('fin_loans'))['7701'].monthly, 900);
+});
+
 test('новая загрузка кассы опечатку не возвращает; исправили в самом Автопрокате — берём оттуда', async () => {
   importCashbook(await cashFile(70000), 'test');
   assert.deepEqual(cash(), [7000, 70000]);

@@ -35,7 +35,8 @@ import { waysOf } from './moneyWays.js';
 import { portalBookingForecast } from './opsRegistry.js';
 import { withoutPaidRefund, withoutDeskIssue, sameDeposit, countedPortalRows, countedDeskRows, twinMap, twinDecision } from './moneyTwins.js';
 import { canonKey } from './plateAlias.js';
-import { investorProfitByDay } from './investor.js';
+import { investorPlateKeys, investorProfitByDay } from './investor.js';
+import { savePlans } from './loanPlan.js';
 import { separateIds, separateStamp } from './prepaySeparate.js';
 import { replacedRows } from './moneyReplaced.js';
 import { findDebts, debtAnswers, DEBT_DAYS } from './debts.js';
@@ -1106,6 +1107,7 @@ export function saveLoans(text, by, now = Date.now()) {
     }
   }
   db.setSetting('fin_loans', JSON.stringify(map));
+  savePlans(Object.fromEntries(Object.entries(map).map(([p, v]) => [p, v.monthly])), today.slice(0, 7));
   console.log(`Finance loans saved by ${by}: ${Object.keys(map).length} vehicles`);
   return loans();
 }
@@ -1755,6 +1757,7 @@ export async function financeReport({ from, to }, now = Date.now(), { clientsVis
     fleetUnits = (await getFleet()).units || [];
   } catch { /* без таблицы — только машины из отчётов */ }
   const loanMap = loans();
+  const investorCars = investorPlateKeys();
   const vehicles = new Map();
   for (const u of fleetUnits) {
     const plate = plateKey(u.plate);
@@ -1781,8 +1784,8 @@ export async function financeReport({ from, to }, now = Date.now(), { clientsVis
     const rentedDays = Math.round(rented / DAY_MS);
     const costs = expenses.byPlate.get(v.plate) || { repair: 0, other: 0, items: [] };
     const sold = soldMap.get(v.plate) || null;
-    // Кредит проданной машины не начисляем
-    const loanMonthly = sold ? 0 : loanMap[v.plate] || 0;
+    // Кредит проданной машины не начисляем; за машину инвестора — его расход, а не наш
+    const loanMonthly = sold || investorCars.has(canonKey(v.plate)) ? 0 : loanMap[v.plate] || 0;
     const loan = round((loanMonthly * days) / 30.44);
     const revenue = round(revenueByPlate.get(v.plate) || 0);
     return {

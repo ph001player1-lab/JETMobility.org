@@ -8,7 +8,7 @@
  *
  * Условия (решение владельца 24.12, уточнено 29.12 — мойка наша):
  *   - доля = % от АРЕНДЫ машины минус расходы инвестора: ремонт, запчасти, страховка,
- *     техосмотр, годовой налог. Допы целиком наши и инвестору не видны; мойка, топливо,
+ *     техосмотр, годовой налог и платежи по кредиту за машину (loanPlan.js). Допы целиком наши и инвестору не видны; мойка, топливо,
  *     доставка и такси — тоже наши, в кабинете не показываются (vehicleMoney.js);
  *   - прошлые месяцы, сверенные с кассой и бухгалтером, — построчно из investorLedger.js;
  *   - долг за время до investor_debt_from виден в отчёте, но в баланс и прибыль компании не входит:
@@ -292,7 +292,8 @@ export function investorShareByDay(from, to, now = Date.now()) {
           // Минус машины обнуляется по условию — тогда и мы его себе не возвращаем
           if (whole.net < 0 && t.rule === 'zero') continue;
           for (const x of whole.rents) if (x.day >= a && x.day <= to) out.set(x.day, (out.get(x.day) || 0) + (x.thb * t.percent) / 100);
-          for (const x of whole.mine) if (x.day >= a && x.day <= to) out.set(x.day, (out.get(x.day) || 0) - (x.thb - x.covered));
+          // Кредит за его машину — не расход компании, а деньги, отданные за инвестора: прибыль он не увеличивает
+          for (const x of whole.mine) if (x.cat !== 'loan' && x.day >= a && x.day <= to) out.set(x.day, (out.get(x.day) || 0) - (x.thb - x.covered));
         }
       }
     }
@@ -566,7 +567,7 @@ export async function vehicleReport(plate, from, to, now = Date.now(), lang = 'r
   }
   // Кто на самом деле платит: у нашей машины всё — мы; ремонт, оплаченный клиентом, — не за счёт инвестора.
   // «Выплата владельцу машины» инвестору — это его доля, второй раз не вычитаем
-  const payer = (x) => (x.payer === 'investor' ? (theirs(x.day) ? 'investor' : 'us') : x.payer === 'owner' ? (theirs(x.day) ? 'capital' : 'us') : x.payer);
+  const payer = (x) => (x.payer === 'investor' ? (theirs(x.day) ? 'investor' : x.cat === 'loan' ? 'capital' : 'us') : x.payer === 'owner' ? (theirs(x.day) ? 'capital' : 'us') : x.payer);
   const byCat = new Map();
   for (const x of out) {
     const who = payer(x);

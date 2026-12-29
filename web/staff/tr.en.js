@@ -3596,7 +3596,7 @@ window.STAFF_TR.en = {
   "Этот период — только для сравнения, в задолженность не входит.": "This period is for comparison only and is not part of the debt.",
   "Ожидается за {month}": "Expected for {month}",
   "Задолженность с {month}": "Debt since {month}",
-  "Доля считается только от аренды. Ремонт, запчасти, страховка, техосмотр и годовой налог — расходы инвестора. Допы, мойка, топливо и такси — наши, в расчёт не входят.": "The share is counted from the rent only. Repairs, parts, insurance, inspection and the annual tax are the investor's costs. Extras, washing, fuel and taxi are ours and are not in the calculation.",
+  "Доля считается только от аренды. Ремонт, запчасти, страховка, техосмотр, годовой налог и кредит за машину — расходы инвестора. Допы, мойка, топливо и такси — наши, в расчёт не входят.": "The share is counted from the rent only. Repairs, parts, insurance, inspection, the annual tax and the vehicle loan are the investor's costs. Extras, washing, fuel and taxi are ours and are not in the calculation.",
   "Отчёт по машине": "Vehicle report",
   "Инвестор: {name} · {n} % от аренды": "Investor: {name} · {n}% of the rent",
   "Не удалось загрузить отчёт. Проверьте связь и попробуйте ещё раз.": "Could not load the report. Check the connection and try again.",
@@ -4330,5 +4330,9 @@ window.STAFF_TR.en = {
   "Две машины с одинаковыми цифрами номера: код различает их по модели и буквам": "Two vehicles with the same plate digits: the code tells them apart by model and letters",
   "понимает опечатки, русский и английский; модели в отчёте нет — Аналитик коротко спросит автора": "typos, Russian and English are understood; no model in the report: the Analyst asks the author briefly",
   "нет данных": "no data",
-  "дат аренд за это время в портале нет": "no rental dates in the portal for this time"
+  "дат аренд за это время в портале нет": "no rental dates in the portal for this time",
+  "Кредит за машину": "Vehicle loan",
+  "Инвестор должен компании": "Investor owes the company",
+  "Кредит за машину инвестора вычитается каждый месяц по плану, а не по чекам": "The loan for an investor's vehicle is deducted every month by plan, not by receipts",
+  "«Installment» и «loan» код узнаёт в любой статье и с опечатками; запись кассы о том же платеже второй раз не вычитается": "the code recognises “installment” and “loan” in any category and with typos; a cash record of the same payment is not deducted twice"
 };

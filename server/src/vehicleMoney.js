@@ -25,6 +25,7 @@ import { cashbookMeta, PURPOSE_GROUP } from './cashbook.js';
 import { countedPortalRows } from './moneyTwins.js';
 import { portalExpensesBetween } from './operations.js';
 import { closedRates } from './finClose.js';
+import { isLoanPayment } from './loanPlan.js';
 import { canonKey, oldPlatesOf } from './plateAlias.js';
 import { rentalsByPlate } from './crm.js';
 import { digits } from './util.js';
@@ -56,7 +57,7 @@ const q = () => (stmts ||= {
 export const LOGISTIC = new Set(['fuel', 'delivery']);
 const INVESTOR_CATS = new Set(['repair', 'insurance', 'tax']);
 // Не расход работы машины: покупка и взносы, кредит, личные владельца
-const CAPITAL = new Set(['vehicles', 'loan', 'personal']);
+const CAPITAL = new Set(['vehicles', 'personal']);
 // Запчасти и техосмотр, записанные статьёй «Прочее» или «Мойка» (аккумулятор так и записали)
 const PARTS_RE = /\b(?:tyres?|tires?|battery|batteries|brakes?|engine oil|oil change|filters?|spare|parts?|inspection)\b|запчаст|шин[аыу]|масл[оа]\b|аккумулятор|колодк|фильтр|техосмотр|ตรวจสภาพ|อะไหล่|แบตเตอรี่|ยางรถ|น้ำมันเครื่อง/i;
 const DAMAGE_RE = /damage|scratch|поврежд|царап|ущерб/i;
@@ -64,8 +65,12 @@ const DAMAGE_RE = /damage|scratch|поврежд|царап|ущерб/i;
 const EXTRA_REFUND_RE = /deliver|достав|pick.?up|helmet|шлем|\bbox\b|seat|кресл/i;
 const DEBT_DAYS = 90; // дольше остаток не ждём — как «Долги клиентов» в «Финансах»
 
-/** Кто платит расход: 'investor' | 'logistic' | 'capital' | 'owner' (выплата владельцу машины) | 'us' */
+/**
+ * Кто платит расход: 'investor' | 'logistic' | 'capital' | 'owner' (выплата владельцу машины) | 'us'.
+ * Кредит: за машину инвестора вычитается из его доли, за нашу — не расход её работы (investor.js: vehicleReport)
+ */
 export function payerOf(category, text = '') {
+  if (category === 'loan') return 'investor';
   if (LOGISTIC.has(category)) return 'logistic';
   if (CAPITAL.has(category)) return 'capital';
   if (category === 'owners') return 'owner';
@@ -153,7 +158,10 @@ function readEvents(key) {
     const extra = EXTRA_REFUND_RE.test(text || '') && !/rent|аренд/i.test(text || '');
     push(income, at, { type: extra ? 'extras' : 'rent', cat: extra ? 'extras' : 'rent', thb: -round(thb), kind: 'refund', text: String(text || '').slice(0, 200), src, id: ref });
   };
-  const spend = (at, cat, thb, text, src, ref) => push(costs, at, { cat, payer: payerOf(cat, text), thb: round(thb), covered: 0, text: String(text || '').slice(0, 200), src, ref });
+  const spend = (at, as, thb, text, src, ref) => {
+    const cat = isLoanPayment(as, text) ? 'loan' : as;
+    push(costs, at, { cat, payer: payerOf(cat, text), thb: round(thb), covered: 0, text: String(text || '').slice(0, 200), src, ref });
+  };
 
   // Касса Автопроката: за её период — только она
   const meta = cashbookMeta();

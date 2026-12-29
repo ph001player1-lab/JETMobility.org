@@ -201,14 +201,14 @@ test('Аренда, оплаченная залогом: понимаем по-�
 test('Книга владельца: все инвесторы, фильтр, взносы и сверка; суммы сходятся', async () => {
   const sheets = await book.bookSheets(FULL, NOW);
   const names = sheets.map((s) => s.name);
-  for (const x of ['Итог', '2025', '2026', 'По месяцам', 'Все операции', 'Test Petr', 'Test Inna', 'Кредиты и взносы', 'Сверка']) assert.ok(names.includes(x), x);
+  for (const x of ['Итог', '2025', '2026', 'По месяцам', 'Все операции', 'Test Petr', 'Test Inna', 'Кредиты в кассе', 'Сверка']) assert.ok(names.includes(x), x);
   assert.equal(new Set(names.map((x) => x.toLowerCase())).size, names.length);
   const months = sheets.find((s) => s.name === 'По месяцам');
   assert.ok(months.filter.last >= months.filter.row && /SUBTOTAL\(109/.test(text(months.grid[2])));
   const rows = flat(months).slice(4);
   assert.ok(rows.every((r) => /^Test (Cross|Sedan)/.test(r[3]) && /810\d$/.test(r[3])), 'в каждой строке — марка, модель и номер');
   assert.ok(rows.some((r) => /белый 8101/.test(r[3])) && rows.some((r) => /синий 8102/.test(r[3])), 'две одинаковые модели — ещё и цвет');
-  assert.equal(rows.filter((r) => r[0] === 'Test Petr').reduce((s, r) => s + r[11], 0), 14720);
+  assert.equal(rows.filter((r) => r[0] === 'Test Petr').reduce((s, r) => s + r[12], 0), 14720);
   assert.match(text(sheets), /лишний ноль/);
   assert.match(text(sheets), /Взнос за машину/);
 });
@@ -221,7 +221,7 @@ test('Файл инвестора: только его машины — ни д�
   assert.match(all, /Замена шин/, 'за что заплатили — видно');
   const one = await book.bookSheets({ from: '2026-12-01', to: '2026-12-31', id: petr.id }, NOW);
   assert.ok(!one.some((s) => s.name === '2025'), 'за месяц — только этот месяц');
-  assert.equal(flat(one.find((s) => s.name === 'По месяцам')).slice(4).reduce((s, r) => s + r[11], 0), 9620);
+  assert.equal(flat(one.find((s) => s.name === 'По месяцам')).slice(4).reduce((s, r) => s + r[12], 0), 9620);
   const empty = await book.bookSheets({ from: '2025-09-01', to: '2025-09-30', id: petr.id }, NOW);
   assert.match(text(empty), /не было/);
 });
@@ -306,4 +306,69 @@ test('Дни без дат аренд: «нет данных», а не «сво
   const none = await inv.vehicleReport(plate, '2024-12-01', '2024-12-31', NOW);
   assert.deepEqual([none.noData, none.days, none.utilization], ['2024-12-31', 0, 0]);
   assert.equal((await inv.vehicleReport(plate, '2026-10-01', '2026-10-31', NOW)).noData, null);
+});
+
+/* ---------------------------------------------------------------- Кредит */
+
+const { isLoanPayment, loanPlan, planPayments, savePlans } = await import('../src/loanPlan.js');
+const { saveLoans, loans } = await import('../src/finance.js');
+
+test('Платёж по кредиту узнаём в любой статье, с опечатками, по-русски и по-английски', () => {
+  for (const x of ['pay Installment', 'CAR LOAN PAYMENT - TEST # 8101', 'loan payment[x2]', 'Instalment', 'instalmet', 'instllment', 'кредит за октябрь', 'кридит', 'рассрочка', 'ค่างวดรถ']) assert.ok(isLoanPayment('personal', x), x);
+  for (const x of ['last payment', 'credit card fee', 'install box', 'New battery installed', 'instant noodles', 'Installation of camera', 'personal loan', '']) assert.ok(!isLoanPayment('personal', x), x);
+  assert.ok(isLoanPayment('loan', ''));
+});
+
+test('План: поменяли или убрали платёж — прошлые месяцы остаются как были', () => {
+  savePlans({ 9901: 1000 }, '2026-03');
+  savePlans({ 9901: 1500 }, '2026-06');
+  assert.deepEqual(loanPlan('9901'), [{ from: '2026-03', to: '2026-05', monthly: 1000 }, { from: '2026-06', to: null, monthly: 1500 }]);
+  savePlans({ 9901: 1700 }, '2026-06');
+  assert.equal(loanPlan('9901').length, 2, 'поправка в том же месяце — не новый период');
+  savePlans({}, '2026-08');
+  assert.deepEqual(planPayments('9901', '2026-12-20').map((x) => [x.day, x.thb]), [['2026-03-01', 1000], ['2026-04-01', 1000], ['2026-05-01', 1000], ['2026-06-01', 1700], ['2026-07-01', 1700]]);
+  assert.deepEqual(planPayments('9901', '2026-04-30').length, 2, 'будущие месяцы не вычитаем');
+});
+
+test('Кредит уменьшает долю инвестора один раз за месяц: запись кассы о том же платеже — только для сверки', async () => {
+  // Предыдущий тест отключил этого инвестора
+  run('UPDATE fleet_vehicles SET investor_id = ? WHERE plate = ?', inna.id, '8103');
+  run('UPDATE access_staff SET active = 1 WHERE id = ?', inna.id);
+  const month = (m, plate = '8103') => inv.vehicleReport(plate, `${m}-01`, inv.lastDay(m), NOW);
+  const before = await month('2026-12');
+  note('2026-12-07T05:00:00.000Z', 'Expense: 9000 THB personal — pay Installment #8103');
+  const paid = await month('2026-12');
+  assert.equal(paid.investor.net, before.investor.net - 9000, 'плана нет — вычитаем записанный платёж');
+  assert.equal(paid.profit, before.profit, 'кредит инвестора нашу прибыль по машине не меняет');
+  const share = (list) => Math.round([...list.values()].reduce((a, b) => a + b, 0));
+  const dec = share(inv.investorShareByDay('2026-12-01', '2026-12-20', NOW));
+  savePlans({ 8103: 3000 }, '2026-12');
+  const plan = await month('2026-12');
+  assert.equal(plan.investor.net, before.investor.net - 3000, 'есть план — платёж за месяц, а чек за три месяца второй раз не вычитается');
+  assert.deepEqual(plan.capital.map((c) => c.thb), [9000], 'чек виден отдельно');
+  assert.equal(share(inv.investorShareByDay('2026-12-01', '2026-12-20', NOW)), dec, 'прибыль компании от кредита инвестора не растёт');
+  const sheets = await book.bookSheets(FULL, NOW);
+  const row = flat(sheets.find((s) => s.name === 'По месяцам')).slice(4).find((r) => /8103/.test(r[3]));
+  assert.deepEqual([row[10], row[11]], [3000, 3000]);
+  assert.match(text(sheets.find((s) => s.name === 'Кредиты в кассе')), /Installment/);
+  savePlans({}, '2026-12');
+});
+
+test('Сверенный месяц: платёж по кредиту из таблицы вычитается, у нашей машины кредит — не расход её работы', async () => {
+  saveLedger({ from: '2025-06-10', to: '2026-12-15', rows: [...ROWS, { plate: '8101', day: '2026-12-01', type: 'cost', cat: 'loan', thb: 2500, text: 'Кредит за машину' }], by: 'тест' });
+  const x = await inv.vehicleReport('8101', '2026-12-01', '2026-12-31', NOW);
+  assert.equal(x.investor.costs, 2500);
+  assert.equal(x.costs.find((c) => c.cat === 'loan').payer, 'investor');
+  car('8104', 'Own', 'чёрный', null);
+  note('2026-12-08T05:00:00.000Z', 'Expense: 4000 THB office — Installment #8104');
+  const own = await inv.vehicleReport('8104', '2026-12-01', '2026-12-31', NOW);
+  assert.deepEqual([own.profit, own.costsTotal, own.capital[0].thb], [0, 0, 4000]);
+  saveLedger({ from: '2025-06-10', to: '2026-12-15', rows: ROWS, by: 'тест' });
+});
+
+test('Список «Кредиты по машинам» и план — одно и то же', () => {
+  saveLoans('8103 — 3 000', 'test', NOW);
+  assert.deepEqual([loans()['8103'], loanPlan('8103')], [3000, [{ from: '2026-12', to: null, monthly: 3000 }]]);
+  saveLoans('', 'test', NOW);
+  assert.deepEqual(loanPlan('8103'), []);
 });

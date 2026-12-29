@@ -135,7 +135,7 @@
   // Статьи расходов машины: значок (он же — под днями календаря) и короткое название
   const COST = {
     wash: ['🧽', 'Мойка'], insurance: ['🛡', 'Страховка'], repair: ['🔧', 'Ремонт и запчасти'], tax: ['🧾', 'Налог'],
-    fuel: ['⛽', 'Топливо'], delivery: ['🚕', 'Такси'], overtime: ['👷', 'Переработка']
+    fuel: ['⛽', 'Топливо'], delivery: ['🚕', 'Такси'], loan: ['🏦', 'Кредит за машину'], overtime: ['👷', 'Переработка']
   };
   const EXTRA_ICON = { delivery: '🚚', damage: '💥', wash: '🧽', fuel: '⛽' };
   const iconOf = (x) => (x.type === 'rent' ? '🔑' : x.type === 'cost' ? COST[x.cat]?.[0] || '📦' : EXTRA_ICON[x.cat] || '➕');
@@ -608,7 +608,7 @@
     function leftBlock(p) {
       if (period.mode() !== 'all' || p.upcoming || st.data.period.from > p.start || (!p.opening && !p.paid)) return '';
       const left = p.totals.amount + p.opening - p.paid;
-      return `<div class="iv-left">${p.opening ? line(esc, tr(p.opening < 0 ? 'Долг инвестора компании до {date}' : 'Долг компании инвестору до {date}', { date: fullDayName(p.start) }), money(p.opening)) : ''}${p.paid ? line(esc, tr('Выплачено'), money(-p.paid)) : ''}${line(esc, tr('Осталось'), money(left), { cls: left < 0 ? 'bad' : 'good' })}</div>`;
+      return `<div class="iv-left">${p.opening ? line(esc, tr(p.opening < 0 ? 'Долг инвестора компании до {date}' : 'Долг компании инвестору до {date}', { date: fullDayName(p.start) }), money(p.opening)) : ''}${p.paid ? line(esc, tr('Выплачено'), money(-p.paid)) : ''}${line(esc, tr(left < 0 ? 'Инвестор должен компании' : 'Осталось'), money(Math.abs(left)), { cls: left < 0 ? 'bad' : 'good' })}</div>`;
     }
 
     function card(p) {
@@ -634,8 +634,7 @@
         ${open ? `<div class="iv-bar-row">${viewChips(esc)}${legendOf(esc, p.rows)}</div>
         <div class="iv-cars">${p.rows.map((r) => carCard(esc, r, { own: false, rows: p.rows, period: d.period, totalLabel: period1 ? tr('Итого за {month}', { month: period1 }) : tr('Итого за период') })).join('')}</div>` : ''}
         <div class="iv-months">${(open ? past : past.slice(0, 3)).map(monthLine).join('')}
-        ${p.minus > 0 ? line(esc, tr('Минус переходит дальше'), money(-p.minus), { cls: 'bad' }) : ''}
-        ${p.advance > p.minus ? line(esc, tr('Выплачено вперёд'), money(p.advance - p.minus), { cls: 'good' }) : ''}</div>
+        ${p.minus > 0 ? line(esc, tr('Минус переходит дальше'), money(-p.advance), { cls: 'bad' }) : p.advance > 0 ? line(esc, tr('Выплачено вперёд'), money(p.advance), { cls: 'good' }) : ''}</div>
         ${open ? `<h4>💸 ${esc(tr('Выплаты'))}</h4>${openingLine(esc, p.opening, p.start)}${payoutList(esc, p.payouts, true)}` : ''}
       </article>`;
     }
@@ -659,7 +658,7 @@
           ${tile(esc, tr('Задолженность с {month}', { month: monthFrom(since) }), money(d.totals.debt), d.totals.debt > 0 ? 'debt' : '', d.totals.pastDebt > 0 ? tr('и {sum} за прошлое, в баланс не входит', { sum: money(d.totals.pastDebt) }) : '')}
         </div>
         <div class="iv-list">${d.investors.map(card).join('')}</div>
-        <p class="muted jr-small">${esc(tr('Доля считается только от аренды. Ремонт, запчасти, страховка, техосмотр и годовой налог — расходы инвестора. Допы, мойка, топливо и такси — наши, в расчёт не входят.'))}</p>
+        <p class="muted jr-small">${esc(tr('Доля считается только от аренды. Ремонт, запчасти, страховка, техосмотр, годовой налог и кредит за машину — расходы инвестора. Допы, мойка, топливо и такси — наши, в расчёт не входят.'))}</p>
       </section>`;
     }
 

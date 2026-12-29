@@ -26,7 +26,8 @@ import { depositsHeldOn, closedRates, addDays } from './finClose.js';
 import { ledgerSnapshot, ledgerAt } from './groupFinance.js';
 import { itemView } from './cashOnHand.js';
 import { agentsBalance } from './agent.js';
-import { investorsDebt } from './investor.js';
+import { investorsDebt, investorPlateKeys } from './investor.js';
+import { canonKey } from './plateAlias.js';
 import { fleetValue } from './vehicleValues.js';
 import { soldList, isSold } from './sold.js';
 import { reportsBetween } from './finbot.js';
@@ -127,7 +128,9 @@ export async function computeBalance(day, now = Date.now(), { current = true } =
   const dep = depositsHeldOn(day, rates);
   // Как долги клиентов и агенты: для прошлого дня без снимка — на сегодня
   const inv = investorsDebt(now);
-  const loans = loanDetails(day, now).filter((l) => l.remaining > 0 || l.monthly > 0);
+  // Машин инвесторов в балансе нет — нет и их кредитов: платёж вычитается из доли инвестора
+  const theirs = investorPlateKeys();
+  const loans = loanDetails(day, now).filter((l) => (l.remaining > 0 || l.monthly > 0) && !theirs.has(canonKey(l.plate)));
   const liab = {
     deposits: round(dep.held), depositCars: dep.cars, depositList: dep.list,
     prepaid: round(rep.prepaidFuture?.sum), prepaidCount: rep.prepaidFuture?.count || 0, prepaidList: rep.prepaidFuture?.list || [],

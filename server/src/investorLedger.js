@@ -17,10 +17,12 @@ import * as db from './db.js';
 import { canonKey } from './plateAlias.js';
 import { vehicleEvents, startOf, dayOf } from './vehicleMoney.js';
 import { swapMoves } from './swapShares.js';
+import { loanPlan, planPayments } from './loanPlan.js';
 
 const NOON = 12 * 3600000;
 const TYPES = new Set(['rent', 'cost', 'loan']);
-const CATS = new Set(['repair', 'insurance', 'tax']);
+// Строка вида loan — запись кассы для сверки, в расчёт не входит; платёж по кредиту, который вычитаем, — расход cost/loan
+const CATS = new Set(['repair', 'insurance', 'tax', 'loan']);
 const isIso = (v) => /^\d{4}-\d{2}-\d{2}$/.test(String(v || ''));
 
 const q = {
@@ -113,6 +115,18 @@ export function moneyEvents(plate) {
       costs: [
         ...live.costs.filter((x) => !inside(x) || !['investor', 'capital'].includes(x.payer)),
         ...rows.filter((r) => r.type !== 'rent').map((r) => ({ ...base(r), cat: r.type === 'loan' ? 'loan' : r.cat, payer: r.type === 'loan' ? 'capital' : 'investor', covered: 0, ref: `ledger:${r.id}` }))
+      ].sort((a, b) => a.at - b.at)
+    };
+  }
+  // Кредит по плану: платёж каждый месяц; записи кассы и группы о нём же — только для сверки (сверенные месяцы — в таблице)
+  const plan = key ? loanPlan(key) : [];
+  if (plan.length) {
+    const first = [...plan.map((p) => p.from), checked ? info.to.slice(0, 7) : null].filter(Boolean).sort()[0];
+    out = {
+      income: out.income,
+      costs: [
+        ...out.costs.map((x) => (x.cat === 'loan' && x.src !== 'ledger' && x.payer === 'investor' && x.day.slice(0, 7) >= first ? { ...x, payer: 'capital' } : x)),
+        ...planPayments(key, dayOf(Date.now())).filter((x) => !inside(x)).map((x) => ({ at: startOf(x.day) + NOON, day: x.day, cat: 'loan', payer: 'investor', thb: x.thb, covered: 0, text: 'Кредит за машину', note: '', mark: '', src: 'plan', ref: `plan:${x.day}` }))
       ].sort((a, b) => a.at - b.at)
     };
   }
