@@ -266,7 +266,7 @@ export async function addAccountMove(x, staff, { src = 'portal', now = Date.now(
     const category = EXPENSE_CATEGORIES.includes(x.category) ? x.category : categoryOfText(note || '');
     // Личное — не расход компании; зарплата и авансы — с выбором сотрудника, это в «＋ Операция»
     if (['personal', 'salary', 'overtime'].includes(category) && x.category) throw new HttpError(400, 'bad_category');
-    const e = await addExpense({ amount, currency: a.cur, category: ['personal', 'salary', 'overtime'].includes(category) ? 'other' : category, method: 'transfer', vehicleId: vehicle?.id || null, note, date: day, account: a.key, quiet: true }, staff);
+    const e = await addExpense({ amount, currency: a.cur, category: ['personal', 'salary', 'overtime'].includes(category) ? 'other' : category, method: 'transfer', vehicleId: vehicle?.id || null, noCar: x.noCar, note, date: day, account: a.key, quiet: true }, staff);
     console.log(`Accounts: expense from ${a.key} by ${staff.email}`);
     return { id: `e${e.id}`, type: 'expense', account: a.key, cur: a.cur, amount, thb: e.thb, category: e.category, plate, day };
   }
@@ -414,7 +414,8 @@ export async function accountsTelegram(msg, now = Date.now()) {
       await sendMessage(chat, `${moveText(r)} ${leftText(r.account, now + 1)}`, undoButton([r.id])).catch(() => null);
     } catch (err) {
       if (!(err instanceof HttpError)) throw err;
-      await sendMessage(chat, err.code === 'unknown_plate' ? 'Такого номера нет в парке — проверьте, пожалуйста.' : 'Не получилось записать: проверьте сумму.').catch(() => null);
+      await sendMessage(chat, err.code === 'unknown_plate' ? 'Такого номера нет в парке — проверьте, пожалуйста.'
+        : err.code === 'car_required' ? 'Налог или страховка — за какую машину? Пришлите фразу ещё раз с номером: «оплатил с тайского счёта 2 300 бат налог #3954». Если техника личная, так и напишите: «налог за личный байк».' : 'Не получилось записать: проверьте сумму.').catch(() => null);
     }
     return true;
   }

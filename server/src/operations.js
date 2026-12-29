@@ -66,6 +66,7 @@ import { presetSwapMode } from './deals.js';
 import { recognizeOperation, OP_KINDS, SERVICE_ACTIONS } from './ai/operation.js';
 import { EXPENSE_CATEGORIES, PAY_METHODS } from './expenseCategories.js';
 import { joinNote, noteSays, needsNote } from './expenseNote.js';
+import { carFor, NO_CAR_EN } from './expenseCar.js';
 import { payCategories, payCategoryKeys, payCategoryName } from './payCategories.js';
 import { AiError } from './ai/claude.js';
 import { AI_WAIT_CODES } from './ai/codes.js';
@@ -101,8 +102,8 @@ const REPLAY_MS = 10 * 60000;
 const SYSTEM = { email: 'system', name: 'Система' };
 
 const q = {
-  insert: db.raw.prepare(`INSERT INTO expenses (date, amount, currency, thb, category, plate, vehicle_id, method, vendor, note, by_email, by_name, created_at, op_id, staff_id, owner_money, account)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`),
+  insert: db.raw.prepare(`INSERT INTO expenses (date, amount, currency, thb, category, plate, vehicle_id, method, vendor, note, by_email, by_name, created_at, op_id, staff_id, owner_money, account, no_car)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`),
   markDone: db.raw.prepare('UPDATE op_drafts SET done_at = ?, staff_name = ? WHERE id = ?'),
   setReceipt: db.raw.prepare('UPDATE expenses SET receipt = ? WHERE id = ?'),
   byId: db.raw.prepare('SELECT * FROM expenses WHERE id = ?'),
@@ -923,13 +924,17 @@ export async function addExpense(e, staff, receipt = null) {
   // Личный расход — только с пояснением, за что: иначе через неделю никто не вспомнит (решение владельца 29.12)
   if (needsNote(category) && !noteSays(e.note)) throw new HttpError(400, 'note_required');
   const date = /^\d{4}-\d{2}-\d{2}$/.test(String(e.date || '')) && e.date <= todayIso() ? e.date : todayIso();
-  const vehicle = !payee && e.vehicleId ? getVehicle(e.vehicleId) : null;
+  // Налог и страховка — за конкретную машину: без номера или отметки «личная техника» не сохраняем (решение владельца 29.12)
+  const picked = !payee && e.vehicleId ? getVehicle(e.vehicleId) : null;
+  const car = payee || category === 'agents' ? { ok: true, vehicle: picked, noCar: null } : carFor({ category, note: [e.vendor, e.note].filter(Boolean).join(' '), vehicle: picked, noCar: e.noCar });
+  if (!car.ok) throw new HttpError(400, 'car_required');
+  const vehicle = car.vehicle && !picked ? getVehicle(car.vehicle.id) : car.vehicle;
   const thb = Math.round(amount * rate);
   // Оплатил владелец из своих денег (только наличными): ни касса, ни наличные того, кто записал, не уменьшаются
   const ownerMoney = Boolean(e.ownerMoney) && method === 'cash';
   const id = Number(q.insert.run(date, amount, currency, thb, category, vehicle?.plate || null, vehicle?.id || null, method,
     payee ? payee.name : (text(e.vendor, 80) || null), text(e.note, 300) || null, staff.email, staff.name || staff.email, new Date().toISOString(), currentOpId(),
-    payee ? payee.id : null, ownerMoney ? 1 : 0, method !== 'cash' && e.account ? String(e.account) : null).lastInsertRowid);
+    payee ? payee.id : null, ownerMoney ? 1 : 0, method !== 'cash' && e.account ? String(e.account) : null, car.noCar).lastInsertRowid);
   if (receipt) {
     fs.mkdirSync(EXPENSES_DIR, { recursive: true });
     fs.writeFileSync(path.join(EXPENSES_DIR, `${id}.jpg`), receipt);
@@ -937,7 +942,7 @@ export async function addExpense(e, staff, receipt = null) {
   }
   const fmt = new Intl.NumberFormat('en-US', { maximumFractionDigits: 2 }).format(amount);
   const ddmm = date === todayIso() ? null : `for ${date.slice(8, 10)}.${date.slice(5, 7)}`;
-  const line = [`Expense: ${fmt} ${currency}`, CATEGORY_EN[category], payee ? payee.name : null, vehicle ? `${vehicle.clientModel || vehicleName(vehicle)} #${vehicle.plate}` : null, ddmm]
+  const line = [`Expense: ${fmt} ${currency}`, CATEGORY_EN[category], payee ? payee.name : null, vehicle ? `${vehicle.clientModel || vehicleName(vehicle)} #${vehicle.plate}` : NO_CAR_EN[car.noCar] || null, ddmm]
     .filter(Boolean).join(' — ') + ` (${method}${ownerMoney ? ', owner’s own money' : ''})`;
   // Расход со счёта Алексея («🏦 Счета») — мимо кассы бухгалтера: в её группу не пишем
   const wa = e.quiet ? { status: 'quiet' } : await postMoneyEvent([line, text(e.note, 200) || null, `[portal expense #${id} · ${staff.name || staff.email}]`].filter(Boolean).join('\n'), receipt ? [receipt] : []);

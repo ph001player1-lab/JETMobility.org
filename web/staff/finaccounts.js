@@ -22,7 +22,8 @@
       phrase_no_second: 'Для обмена нужны обе суммы: «обменял 500 usdt на 16 900 бат».',
       phrase_same_account: 'Счёт тот же самый. Напишите, на какой счёт перевели.',
       bad_amount: 'Впишите сумму числом.', bad_to_amount: 'Впишите, сколько получили.', bad_to_account: 'Выберите другой счёт, куда пришли деньги.',
-      bad_date: 'Дата не подходит: не позже сегодня и не старше 100 дней.', unknown_plate: 'Машины с таким номером нет в парке.', bad_category: 'Эту статью записывают в «＋ Операция».'
+      bad_date: 'Дата не подходит: не позже сегодня и не старше 100 дней.', unknown_plate: 'Машины с таким номером нет в парке.', bad_category: 'Эту статью записывают в «＋ Операция».',
+      car_required: 'Налог или страховка: впишите номер машины или выберите отметку.'
     };
     const st = { month: 'this', data: null, failed: false, loading: false, seq: 0, open: null, list: null, all: {}, msg: null, busy: false, draft: {} };
 
@@ -72,6 +73,7 @@
         st.msg = { ok: true, text: done(r) };
         ctx.onSaved?.();
       } catch (err) {
+        if (err.code === 'car_required') st.carAsk = true;
         st.msg = { ok: false, text: ERR[err.code] ? tr(ERR[err.code]) : tr('Не удалось сохранить.') };
       }
       st.busy = false;
@@ -114,6 +116,8 @@
       const to = st.draft.toAccount || (from === 'alexey_thb' ? 'company' : 'alexey_thb');
       const cur = curOf(from);
       const toCur = curOf(to);
+      // Налог и страховка — за конкретную машину: номер или отметка
+      const needCar = ['tax', 'insurance'].includes(st.draft.category) || st.carAsk;
       const chips = TYPES.map(([k, icon, label]) => `<button type="button" class="chip" data-acc-type="${k}" aria-pressed="${type === k}">${icon} ${esc(tr(label))}</button>`).join('');
       const field = (label, input) => `<label class="field"><span>${label}</span>${input}</label>`;
       return `<form class="fin-acc__form" data-acc-form="move"><div class="chips">${chips}</div>
@@ -124,7 +128,8 @@
             ${field(`${tr('Получили')}, ${SIGN[toCur]}`, `<input name="toAmount" class="search" inputmode="decimal" autocomplete="off" value="${val('toAmount')}">`)}` : ''}
           ${type === 'to_cash' && cur !== 'THB' ? field(`${tr('Касса получила')}, ฿`, `<input name="toAmount" class="search" inputmode="decimal" autocomplete="off" value="${val('toAmount')}">`) : ''}
           ${type === 'expense' ? `${field(tr('Статья'), `<select name="category" class="search">${options(st.data.categories.map((c) => [c, t(`op.cat.${c}`)]), st.draft.category || '', tr('по тексту заметки'))}</select>`)}
-            ${field(tr('Номер машины'), `<input name="plate" class="search" inputmode="numeric" autocomplete="off" value="${val('plate')}">`)}` : ''}
+            ${field(`${tr('Номер машины')}${needCar ? ' *' : ''}`, `<input name="plate" class="search" inputmode="numeric" autocomplete="off" value="${val('plate')}">`)}
+            ${needCar ? field(t('op.car.orMark'), `<select name="noCar" class="search">${options(['private', 'company'].map((k) => [k, t(`op.car.${k}`)]), st.draft.noCar || '', '—')}</select>`) : ''}` : ''}
           ${field(tr('День'), `<input name="day" type="date" class="search" max="${todayIso()}" value="${val('day', todayIso())}">`)}
           ${field(tr('Заметка'), `<input name="note" class="search" maxlength="300" autocomplete="off" value="${val('note')}">`)}
         </div>
@@ -259,7 +264,7 @@
       }
       if (!onInput(event)) return false;
       // От счёта зависят валюта и поля формы
-      if (el.name === 'account' || el.name === 'toAccount') {
+      if (el.name === 'account' || el.name === 'toAccount' || el.name === 'category') {
         if (el.name === 'account' && st.draft.toAccount === el.value) delete st.draft.toAccount;
         ctx.rerender();
       }
@@ -280,7 +285,7 @@
       }
       if (form.dataset.accForm === 'move') {
         send({ do: 'move', type: st.draft.type || 'to_cash', account: f.account, amount: number(f.amount), toAccount: f.toAccount || null, toAmount: f.toAmount ? number(f.toAmount) : null,
-          category: f.category || null, plate: f.plate || null, day: f.day || null, note: f.note || null }, (r) => { clear('amount', 'toAmount', 'note', 'plate', 'category'); st.open = null; return doneText(r.move); });
+          category: f.category || null, plate: f.plate || null, noCar: f.noCar || null, day: f.day || null, note: f.note || null }, (r) => { clear('amount', 'toAmount', 'note', 'plate', 'category', 'noCar'); st.carAsk = false; st.open = null; return doneText(r.move); });
         return true;
       }
       const values = Object.fromEntries(Object.entries(f).filter(([k, v]) => k.startsWith('v_') && v.trim()).map(([k, v]) => [k.slice(2), number(v)]));

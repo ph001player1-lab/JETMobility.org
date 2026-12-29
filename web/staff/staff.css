@@ -2048,6 +2048,12 @@ button.mk-stile:hover, button.mk-stile:focus-visible, button.cab-stat:hover, but
 .iv-left { display: grid; gap: 4px; padding: 8px 0; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); }
 .iv-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .iv-files { align-items: center; }
+.iv-people { display: grid; gap: 8px; margin: 6px 0 0; padding: 0; list-style: none; }
+.iv-people > li { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; min-width: 0; }
+.iv-people > li > b { flex: 0 1 180px; min-width: 0; overflow-wrap: anywhere; }
+.iv-people form { flex: 1 1 100%; min-width: 0; }
+.iv-get form label { flex: 0 1 460px; flex-wrap: wrap; min-width: 0; }
+.iv-get form input { flex: 1 1 200px; width: 100%; min-width: 0; }
 .iv-files + p, .iv-files + form { margin-top: 0; }
 .iv-warn { margin: 0; color: var(--warn); }
 .iv-get p { margin: 4px 0 0; }
@@ -2501,6 +2507,12 @@ input.dc-xname { font-weight: 400; }
 .op-chosen { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 6px 10px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface-2); }
 .op-chosen > span:first-child { min-width: 0; overflow-wrap: anywhere; }
 .op-chosen + p { margin: 0; }
+/* Налог и страховка: за какую машину */
+.op-car { display: grid; gap: 8px; min-width: 0; margin: 0; padding: 10px 12px; border: 1px solid var(--line); border-radius: 12px; }
+.op-car legend { float: left; width: 100%; padding: 0; font-weight: 600; }
+.op-car .pick-list:empty { display: none; }
+.op-car .chips { flex-wrap: wrap; }
+.op-car p, .op-car__ok { margin: 0; overflow-wrap: anywhere; }
 .op-vpick { display: grid; gap: 6px; }
 .op-vpick .pick-list:empty { display: none; }
 .op-newclient { align-items: center; }

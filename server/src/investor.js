@@ -529,9 +529,9 @@ export async function investorsSummary(staff, req, res, url, now = Date.now()) {
     });
   }
   // Google-таблица «Инвесторы»: ссылка и когда обновляли (investorBook.js сам берёт расчёт отсюда — поэтому подключаем здесь)
-  const { investorSheetInfo } = await import('./investorBook.js');
+  const { investorSheetInfo, investorSheets } = await import('./investorBook.js');
   sendJson(res, 200, {
-    period, first, current: today(now).slice(0, 7), reportFrom: early, sheet: investorSheetInfo(), investors: list,
+    period, first, current: today(now).slice(0, 7), reportFrom: early, sheet: investorSheetInfo(), sheets: investorSheets(), investors: list,
     totals: {
       amount: round(sum(list, (x) => x.totals.amount)), expected: round(sum(list, (x) => x.expected)), openAmount: round(sum(list, (x) => x.openAmount)),
       debt: round(sum(list, (x) => (x.debtFrom ? 0 : x.debt))), pastDebt: round(sum(list, (x) => (x.debtFrom ? x.debt : 0))), advance: round(sum(list, (x) => x.advance)), owes: investorsDebt(now).owes

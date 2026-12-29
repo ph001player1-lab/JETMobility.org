@@ -1927,6 +1927,7 @@ export const MIGRATIONS = [
   { version: 94, name: 'Инвесторы: расчёт за прошлое — тоже в балансе компании', up: (db) => addColumns(db, 'access_staff', [['investor_in_balance', 'INTEGER']]) },
   { version: 95, name: 'Инвесторы: откуда строка сверенного расчёта и сколько было у бухгалтера', up: (db) => addColumns(db, 'investor_ledger', [['origin', 'TEXT'], ['was', 'REAL']]) },
   { version: 96, name: 'Приход и возврат залога: «Что произошло» с первого шага операции', up: moneySaid },
+  { version: 97, name: 'Расход с налогом или страховкой: отметка вместо номера машины', up: (db) => addColumns(db, 'expenses', [['no_car', 'TEXT']]) },
 ];
 
 /**

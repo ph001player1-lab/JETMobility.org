@@ -2194,9 +2194,35 @@ export async function investorLedger716(file = new URL('./sealed/investors716.tx
   }
 }
 
+/**
+ * Своя Google-таблица у каждого инвестора (просьба владельца 29.12). Файлы созданы на аккаунте владельца; какой чей —
+ * только в зашифрованном файле: [{ plate, sheet }], инвестора находим по его машине. Уже подключённую не меняем.
+ */
+export async function investorSheets747(file = new URL('./sealed/investors747.txt', import.meta.url)) {
+  const FLAG = 'fix:investor-sheets-747';
+  if (db.getSetting(FLAG)) return;
+  let data;
+  try { data = JSON.parse(openSealed(fs.readFileSync(file, 'utf8').trim())); } catch (err) {
+    console.log(`One-off: investor tables are not for this server (${err.message})`);
+    return;
+  }
+  const book = await import('./investorBook.js');
+  const added = [];
+  for (const x of data) {
+    const who = listVehicles().find((v) => v.investorId && digits(v.plate) === digits(x.plate))?.investorId;
+    if (!who) throw new Error('investor not found');
+    if (book.investorSheetInfo(who).link) continue;
+    book.setInvestorSheet(x.sheet, who);
+    added.push(who);
+  }
+  db.setSetting(FLAG, `done ${new Date().toISOString()}: ${added.length}`);
+  console.log(`One-off: investor tables connected — ${added.length}`);
+  for (const who of added) await book.refreshInvestorSheet(Date.now(), who);
+}
+
 const FIXES = [fixRequest47, mergeRequests48to50, presetAvatars, markRequest83Staff, glueRepeats, fixAnalystIssued, closeTestRequest82, fixPlate9534,
   fixBooking4039Parts, fixJolionPeak, rereadMultiBlockReports, adsAgentSource, agentCommission10, markRent198Agent, mergeAgentDuplicates75,
-  fixAgentAdvance5257, markPartners434, linkAgentMarks437, reapplyBookingAnswers440, fixBooking3961Moved, restoreContacts475, fixTwoOrders479, fixOldTwoOrders483, archiveMoneyRequests484, fixSwap486, rereadReports488, forgetBotQuestions489, provenReports494, delivery1367Euro499, rental3961ToRequest107, reportQuestions514, aiLimit100, booking1788Note519, rent744November525, splitRent276On527, returnFiveRents528, inventoryQuestion550, stockCheck554, swapBookings558, portalTagPlates568, linkMoney575, rent4198Zero581, dupExpense3954, fixMileageScore616, fixMileage3652, askDebt3782, askCost188, returnExpenseNotes735, withdrawCostAsk188, cancelBooking9546On636, rent4198Reread643, wsStatusesToPortal643, correctionQuestions647, swap3954To284On654, twoCarsOrder660, requestSources663, catalogSpecs670, deposit9321Reread715, twin1455712, investorLedger716];
+  fixAgentAdvance5257, markPartners434, linkAgentMarks437, reapplyBookingAnswers440, fixBooking3961Moved, restoreContacts475, fixTwoOrders479, fixOldTwoOrders483, archiveMoneyRequests484, fixSwap486, rereadReports488, forgetBotQuestions489, provenReports494, delivery1367Euro499, rental3961ToRequest107, reportQuestions514, aiLimit100, booking1788Note519, rent744November525, splitRent276On527, returnFiveRents528, inventoryQuestion550, stockCheck554, swapBookings558, portalTagPlates568, linkMoney575, rent4198Zero581, dupExpense3954, fixMileageScore616, fixMileage3652, askDebt3782, askCost188, returnExpenseNotes735, withdrawCostAsk188, cancelBooking9546On636, rent4198Reread643, wsStatusesToPortal643, correctionQuestions647, swap3954To284On654, twoCarsOrder660, requestSources663, catalogSpecs670, deposit9321Reread715, twin1455712, investorLedger716, investorSheets747];
 export const _oneOffFixes = FIXES;
 
 export function startOneOffFixes() {

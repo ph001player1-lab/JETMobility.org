@@ -34,6 +34,7 @@ import { currentRates } from './finance.js';
 import { isOwnerOrAdmin, allowedOps, anyKind } from './opPerms.js';
 import { PAY_METHODS, EXPENSE_CATEGORIES } from './expenseCategories.js';
 import { joinNote, noteSays, needsNote } from './expenseNote.js';
+import { carFor, noCarOf } from './expenseCar.js';
 import { todayIso } from './dates.js';
 import { payCategoryName, CAT_LANGS } from './payCategories.js';
 import { bookingExtras, bookingReport, bookingCalc, extrasDiff, isDelivery, isThbDeposit } from './bookingExtras.js';
@@ -68,7 +69,7 @@ const qq = () => Q || (Q = {
   expOfOp: db.raw.prepare('SELECT * FROM expenses WHERE op_id = ? ORDER BY id'),
   expFree: db.raw.prepare('SELECT * FROM expenses WHERE op_id IS NULL AND date >= ? AND date <= ? ORDER BY id'),
   expDel: db.raw.prepare('UPDATE expenses SET deleted_at = ?, deleted_by = ?, deleted_reason = ? WHERE id = ? AND deleted_at IS NULL'),
-  expUpd: db.raw.prepare('UPDATE expenses SET amount = ?, currency = ?, thb = ?, method = ?, note = ?, category = ?, staff_id = ?, vendor = ?, plate = ?, vehicle_id = ? WHERE id = ?')
+  expUpd: db.raw.prepare('UPDATE expenses SET amount = ?, currency = ?, thb = ?, method = ?, note = ?, category = ?, staff_id = ?, vendor = ?, plate = ?, vehicle_id = ?, no_car = ? WHERE id = ?')
 });
 
 const parse = (s, fallback) => { try { return JSON.parse(s) ?? fallback; } catch { return fallback; } };
@@ -175,7 +176,7 @@ function opItem(r, staff, full = false) {
     history: parse(r.history, []) || [],
     events: events.map((e) => ({ id: e.id, kind: e.kind, plate: e.plate, from: e.date_from, to: e.date_to, client: e.client_name || '', phone: e.client_phone || '', note: e.note || '', cancelled: Boolean(e.undone_at), wa: e.wa_status })),
     moves: moves.map((m) => ({ id: m.id, dir: m.dir, kind: m.kind, category: m.category, catName: catNames(m), amount: m.amount, currency: m.currency, thb: m.thb, method: m.method, note: m.note || '', at: m.at, cancelled: Boolean(m.deleted_at), reason: m.deleted_reason || null })),
-    expenses: exps.map((e) => ({ id: e.id, thb: e.thb, amount: e.amount, currency: e.currency, category: e.category, method: e.method, vendor: e.vendor || '', staffId: e.staff_id || null, plate: e.plate || null, note: e.note || '', cancelled: Boolean(e.deleted_at), reason: e.deleted_reason || null }))
+    expenses: exps.map((e) => ({ id: e.id, thb: e.thb, amount: e.amount, currency: e.currency, category: e.category, method: e.method, vendor: e.vendor || '', staffId: e.staff_id || null, plate: e.plate || null, noCar: e.no_car || null, note: e.note || '', cancelled: Boolean(e.deleted_at), reason: e.deleted_reason || null }))
   };
 }
 
@@ -523,9 +524,24 @@ function updateExpense(x, ch) {
     plate = null;
     vehicleId = null;
   } else if (x.staff_id) vendor = null;    // была зарплата, стала другая статья — сотрудник больше не получатель
+  // Номер машины — в расход, где его не было. Налог и страховка — за конкретную машину (решение владельца 29.12);
+  // старую запись без номера править можно, пока не меняют статью и пояснение
+  let noCar = staffId ? null : x.no_car;
+  if (!staffId && !vehicleId && !plate) {
+    const said = String(ch.plate ?? '').replace(/\D/g, '');
+    const typed = said ? vehicleByPlate(said) : null;
+    if (said && !typed) throw new HttpError(400, 'unknown_plate');
+    const mark = ch.noCar === undefined ? x.no_car : noCarOf(ch.noCar);
+    const touched = category !== x.category || (note || '') !== (x.note || '') || ch.noCar !== undefined;
+    const car = category === 'agents' ? { ok: true, vehicle: typed, noCar: mark } : carFor({ category, note: [vendor, note].filter(Boolean).join(' '), vehicle: typed, noCar: mark });
+    if (!car.ok && touched) throw new HttpError(400, 'car_required');
+    if (typed || (touched && car.vehicle)) { plate = car.vehicle.plate; vehicleId = car.vehicle.id; }
+    noCar = plate ? null : car.noCar;
+  }
   qq().expUpd.run(amount, currency, Math.round(amount * rate), method, note, category,
-    staffId, vendor, plate, vehicleId, x.id);
-  return { thb: Math.round(amount * rate), category, method, payee: staffId ? vendor : null, unlinked: Boolean(x.plate) && !plate };
+    staffId, vendor, plate, vehicleId, noCar, x.id);
+  return { thb: Math.round(amount * rate), category, method, payee: staffId ? vendor : null, unlinked: Boolean(x.plate) && !plate,
+    linked: !x.plate && plate ? { plate, id: vehicleId } : null, noCar, marked: (noCar || null) !== (x.no_car || null) };
 }
 
 export async function opsEdit(staff, req, res) {
@@ -660,13 +676,16 @@ export async function opsEdit(staff, req, res) {
     if (u.category !== x.category) what.push(`статья ${x.category} → ${u.category}`);
     if (u.payee && u.payee !== x.vendor) what.push(`сотрудник → ${u.payee}`);
     if (u.unlinked) what.push(`без техники (было #${x.plate})`);
+    if (u.linked) what.push(`машина → #${u.linked.plate}`);
+    if (u.marked && !u.linked) what.push(u.noCar === 'private' ? 'личная техника' : u.noCar === 'company' ? 'налог или страховка компании' : 'без отметки');
     if ((ch.note ?? x.note ?? '') !== (x.note ?? '')) what.push('заметка');
     // Что поменялось — в форму операции (её видно в карточке)
     form.expense = { ...(form.expense || {}), amount: String(ch.amount ?? form.expense?.amount ?? x.amount), method: u.method, category: u.category,
       ...(u.payee ? { staffId: Number(ch.staffId ?? x.staff_id), vehicleId: null } : {}) };
     if (u.unlinked) form.vehicleId = null;
+    if (u.linked) { form.vehicleId = u.linked.id; form.expense.vehicleId = u.linked.id; }
     report = [`Changed: ${KIND_EN[kind]} ${money(x.thb)}${u.thb !== x.thb ? ` → ${money(u.thb)}` : ''} (${u.method})`,
-      u.payee ? `${u.category === 'overtime' ? 'Staff overtime' : 'Salary'} — ${u.payee}` : null, u.unlinked ? `Not a cost of #${x.plate}` : null].filter(Boolean).join('\n');
+      u.payee ? `${u.category === 'overtime' ? 'Staff overtime' : 'Salary'} — ${u.payee}` : null, u.unlinked ? `Not a cost of #${x.plate}` : null, u.linked ? `#${u.linked.plate}` : null].filter(Boolean).join('\n');
   } else throw new HttpError(400, 'not_editable');
 
   if (!what.length) return sendJson(res, 200, { ok: true, changed: false });

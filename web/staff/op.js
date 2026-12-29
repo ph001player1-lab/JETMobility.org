@@ -102,9 +102,9 @@
       dlg.addEventListener('input', onInput);
       // Enter в поиске техники — первая из списка
       dlg.addEventListener('keydown', (event) => {
-        if (event.key !== 'Enter' || !event.target.matches?.('[data-op-vq]')) return;
+        if (event.key !== 'Enter' || !event.target.matches?.('[data-op-vq], [data-op-carq]')) return;
         event.preventDefault();
-        dlg.querySelector('[data-op-vpick]')?.click();
+        dlg.querySelector(`${event.target.matches('[data-op-carq]') ? '[data-op-carlist] ' : ''}[data-op-vpick]`)?.click();
       });
       document.body.appendChild(dlg);
       return dlg;
@@ -120,8 +120,8 @@
       // Одна открытая (например, начатая на телефоне) — сразу она; несколько — список; нет — новая
       if (st.draft && st.drafts.some((d) => d.id === st.draft.id)) await openDraft(st.draft.id);
       else if (st.drafts.length === 1) await openDraft(st.drafts[0].id);
-      else if (st.drafts.length > 1) { st.view = 'list'; st.draft = null; }
-      else { st.view = 'draft'; st.draft = null; resetSubject(); }
+      else if (st.drafts.length > 1) { st.view = 'list'; noDraft(); }
+      else { st.view = 'draft'; noDraft(); resetSubject(); }
       render();
     }
 
@@ -136,7 +136,7 @@
     }
 
     /** Другой черновик — поиск и выбор в «С кем» с чистого листа */
-    function resetSubject() { st.vq = ''; st.vstate = null; st.vKey = null; st.clientEdit = false; st.clientTried = false; st.clientDupe = null; }
+    function resetSubject() { st.vq = ''; st.vstate = null; st.vKey = null; st.clientEdit = false; st.clientTried = false; st.clientDupe = null; st.carAsk = false; st.carTried = false; st.carQ = ''; st.note = null; }
 
     async function openDraft(id) {
       resetSubject();
@@ -231,9 +231,9 @@
               ${st.uploading ? `<span class="muted jr-small">⏳ ${esc(st.uploading)}</span>` : ''}
             </div>
           </div>
-          <label class="field"><span>${esc(t('op.note'))}</span><textarea class="search op-note" rows="2" data-op-note placeholder="${esc(t('op.noteHint'))}">${esc(d?.note || '')}</textarea></label>
+          <label class="field"><span>${esc(t('op.note'))}</span><textarea class="search op-note" rows="2" data-op-note placeholder="${esc(t('op.noteHint'))}">${esc(st.note ?? d?.note ?? '')}</textarea></label>
           <div class="dc-actions">
-            <button type="button" class="btn btn--primary btn--small" data-op-run${busy || !ready || !(d?.photos?.length || d?.note) ? ' disabled' : ''}>🤖 ${esc(t('op.run'))}</button>
+            <button type="button" class="btn btn--primary btn--small" data-op-run${busy || !ready || !(d?.photos?.length || (st.note ?? d?.note)) ? ' disabled' : ''}>🤖 ${esc(t('op.run'))}</button>
             ${hint !== 'issue' && !p ? `<button type="button" class="btn btn--small" data-op-manual${busy || !ready ? ' disabled' : ''}>✍️ ${esc(t('op.manual'))}</button>` : ''}
             ${hint === 'issue' && !p ? `<button type="button" class="btn btn--small" data-op-issue${busy || !ready ? ' disabled' : ''}>📄 ${esc(t('op.openContract'))}</button>` : ''}
           </div>
@@ -1171,6 +1171,7 @@
       if (!d) return;
       const f = d.form || (d.form = { kind: d.hint });
       st.vq = '';
+      st.carQ = '';
       st.msg = null;
       if (id) f.vehicleId = id;
       st.dirty = true;
@@ -1247,7 +1248,7 @@
     }
 
     /** «Что произошло» с первого шага — сразу, как на экране (в черновик он уходит с задержкой) */
-    const stepNote = () => String(dlg?.querySelector('[data-op-note]')?.value ?? st.draft?.note ?? '').trim();
+    const stepNote = () => String(dlg?.querySelector('[data-op-note]')?.value ?? st.note ?? st.draft?.note ?? '').trim();
 
     /** «За что»: у личных расходов обязательно. Уже написали на первом шаге — это и есть пояснение, второй раз не просим */
     function whatField(e, cat) {
@@ -1257,6 +1258,28 @@
       const miss = must && st.whatTried && !said && !String(e.note || '').trim() ? ' op-missing' : '';
       return `${fld(`${t('op.what')}${must ? ' *' : ''}`, inp('expense.note', e.note, `maxlength="300" data-op-what placeholder="${esc(hint)}"`, miss), 'dc-wide')}
           ${said ? `<p class="muted jr-small dc-wide">ℹ️ ${esc(t('op.whatFrom'))}</p>` : ''}`;
+    }
+
+    const TAX_CATS = ['tax', 'insurance'];
+    /** Налог и страховка — за конкретную машину: номер или отметка. Прячутся в другой статье — подскажет сервер (st.carAsk) */
+    function carBox(f, cat) {
+      const e = f.expense || {};
+      if (!TAX_CATS.includes(cat) && !st.carAsk && !e.noCar) return '';
+      const v = f.vehicleId ? vehicles().find((x) => x.id === f.vehicleId) : null;
+      if (f.vehicleId) return `<p class="op-car__ok dc-wide">${vIcon(v)} ${esc(t('op.car.for'))} <b>${esc(v ? `${vName(v)} · ${v.plate}` : `#${f.vehicleId}`)}</b> <button type="button" class="link jr-small" data-op-unpick="vehicle">${esc(t('op.change'))}</button></p>`;
+      return `<fieldset class="op-car dc-wide${st.carTried && !e.noCar ? ' op-missing' : ''}"><legend>🚗 ${esc(t('op.car.q'))} *</legend>
+          <input class="search" type="search" data-op-carq value="${esc(st.carQ || '')}" placeholder="${esc(t('op.car.ph'))}" autocomplete="off" enterkeyhint="search" aria-label="${esc(t('op.car.q'))}">
+          <div class="pick-list" data-op-carlist>${carHits()}</div>
+          <div class="chips">${['private', 'company'].map((k) => `<button type="button" class="chip${e.noCar === k ? ' active' : ''}" data-op-nocar="${k}" aria-pressed="${e.noCar === k}">${esc(t(`op.car.${k}`))}</button>`).join('')}</div>
+          <p class="muted jr-small">ℹ️ ${esc(t('op.car.many'))}</p></fieldset>`;
+    }
+    function carHits() {
+      const q = String(st.carQ || '').trim().toLowerCase();
+      if (!q) return '';
+      const num = plateDigits(q);
+      const list = vehicles().filter((v) => (num ? plateDigits(v.plate).includes(num) : vName(v).toLowerCase().includes(q))).slice(0, 6);
+      return list.map((v) => `<button type="button" class="pick-item" data-op-vpick="${v.id}"><span>${vIcon(v)} <b>${esc(vName(v))}</b> <span class="muted">${esc(v.plate)}</span></span></button>`).join('')
+        || `<p class="muted jr-small">${esc(t('op.vehicleNone'))}</p>`;
     }
 
     function expenseFields(f, defCat = '') {
@@ -1276,6 +1299,7 @@
           ${fld(`${t('op.method')} *`, `<select class="search" data-op-f="expense.method" data-op-method required><option value="">—</option>${METHODS.map((m) => `<option value="${m}"${e.method === m ? ' selected' : ''}>${esc(t(`op.pay.${m}`))}</option>`).join('')}</select>`)}
           ${staffPay ? '' : fld(t('op.vendor'), inp('expense.vendor', e.vendor))}
           ${staffSel}${noVehicle}
+          ${staffPay ? '' : carBox(f, cat)}
           ${whatField(e, cat)}
           ${cat === 'other' ? `<p class="muted jr-small dc-wide">ℹ️ ${esc(t('op.otherDepositTip'))}</p>` : ''}
           ${receiptSel(f)}
@@ -1346,15 +1370,20 @@
 
     /** Черновик пустой (выбран только вид, ничего не внесено) — удалить, чтобы не копились */
     async function dropIfEmpty(inAct = false) {
+      // Окно закрыли сразу после ввода — текст сначала сохраняем
+      if (!inAct && !st.busy && !st.done) { try { await flushNote(); } catch { /* сохранять некуда */ } if (!st.open) stopPoll(); }
       const d = st.draft;
       if (!d || st.done || st.uploading || (st.busy && !inAct)) return;
       await flushSave();
       const cur = st.draft?.id === d.id ? st.draft : d;
       if (cur.filled !== false || cur.status !== 'open') return;
       try { await api('/op/draft/cancel', { body: { id: cur.id } }); } catch { return; }
-      if (st.draft?.id === cur.id) st.draft = null;
+      if (st.draft?.id === cur.id) noDraft();
       st.drafts = (st.drafts || []).filter((x) => x.id !== cur.id);
     }
+
+    /** Черновика нет — и набранного в нём текста тоже */
+    function noDraft() { st.draft = null; st.note = null; }
 
     function setDraft(d) {
       st.draft = d;
@@ -1386,7 +1415,7 @@
         try {
           const fresh = (await api(`/op/draft?id=${st.draft.id}`)).draft;
           if (fresh.version === st.draft.version) return;
-          if (fresh.status !== 'open') { st.draft = null; st.view = 'list'; await loadList(); st.msg = { kind: 'ok', text: t('op.closedElsewhere') }; render(); return; }
+          if (fresh.status !== 'open') { noDraft(); st.view = 'list'; await loadList(); st.msg = { kind: 'ok', text: t('op.closedElsewhere') }; render(); return; }
           // Что-то поменяли на другом устройстве: если здесь сейчас не печатают — показываем сразу
           const typing = dlg.contains(document.activeElement) && document.activeElement.matches('input, textarea, select');
           if (typing || saveTimer || st.dirty) { st.remote = true; render(); return; }
@@ -1402,6 +1431,7 @@
       st.msg = null;
       render();
       try {
+        if (kind !== 'apply') await flushNote();
         await fn();
       } catch (err) {
         st.msg = { kind: 'error', text: errText(err) };
@@ -1536,13 +1566,25 @@
       if (draftBtn) { act('load', () => openDraft(Number(draftBtn.dataset.opDraft))); return; }
       if (el.closest('[data-op-new]')) {
         stopPoll();
-        act('load', async () => { await dropIfEmpty(true); resetSubject(); st.draft = null; st.done = null; st.view = 'draft'; });
+        act('load', async () => { await dropIfEmpty(true); resetSubject(); noDraft(); st.done = null; st.view = 'draft'; });
         return;
       }
-      if (el.closest('[data-op-list]')) { stopPoll(); act('load', async () => { await dropIfEmpty(true); await loadList(); st.view = 'list'; st.draft = null; }); return; }
+      if (el.closest('[data-op-list]')) { stopPoll(); act('load', async () => { await dropIfEmpty(true); await loadList(); st.view = 'list'; noDraft(); }); return; }
       if (el.closest('[data-op-reload]')) { act('load', () => openDraft(st.draft.id)); return; }
       const hintBtn = el.closest('[data-op-hint]');
       if (hintBtn) { if (hintBtn.dataset.opHint && hintBtn.dataset.opHint !== st.draft?.hint) setKind(hintBtn.dataset.opHint); return; }
+      const nocar = el.closest('[data-op-nocar]');
+      if (nocar) {
+        const f = st.draft.form || (st.draft.form = { kind: st.draft.hint });
+        const now = f.expense?.noCar === nocar.dataset.opNocar ? null : nocar.dataset.opNocar;
+        f.expense = { ...(f.expense || {}), noCar: now };
+        st.carAsk = true;
+        st.msg = null;
+        st.dirty = true;
+        scheduleSave();
+        render();
+        return;
+      }
       const vpick = el.closest('[data-op-vpick]');
       if (vpick) {
         if (st.draft?.form) delete st.draft.form.combo;
@@ -1598,7 +1640,7 @@
       }
       if (el.closest('[data-op-cancel]')) {
         if (!window.confirm(t('op.cancelAsk'))) return;
-        act('save', async () => { await api('/op/draft/cancel', { body: { id: st.draft.id } }); stopPoll(); st.draft = null; await loadList(); st.view = st.drafts.length ? 'list' : 'draft'; });
+        act('save', async () => { await api('/op/draft/cancel', { body: { id: st.draft.id } }); stopPoll(); noDraft(); await loadList(); st.view = st.drafts.length ? 'list' : 'draft'; });
         return;
       }
       const depOpt = el.closest('[data-op-depopt]');
@@ -1712,7 +1754,14 @@
         if (list) list.innerHTML = vehicleItems(st.draft?.hint);
         return;
       }
+      if (el.matches('[data-op-carq]')) {
+        st.carQ = el.value;
+        const list = dlg.querySelector('[data-op-carlist]');
+        if (list) list.innerHTML = carHits();
+        return;
+      }
       if (el.matches('[data-op-note]')) {
+        st.note = el.value;
         clearTimeout(noteTimer);
         noteTimer = setTimeout(flushNote, 800);
         return;
@@ -1782,15 +1831,21 @@
       if (extra) extra.placeholder = auto ? ctx.money(auto) : '฿';
     }
 
+    /** Набранное «Что произошло» → на сервер. Пока не сохранено, текст лежит в st.note и переживает перерисовку окна */
     async function flushNote() {
       clearTimeout(noteTimer);
-      const el = dlg?.querySelector('[data-op-note]');
-      if (!el) return;
-      const note = el.value.trim();
-      if ((st.draft?.note || '') === note) return;
-      if (!st.draft && !note) return;
-      await ensureDraft();
-      try { setDraft((await api('/op/draft/update', { body: { id: st.draft.id, note } })).draft); } catch { /* в следующий раз */ }
+      if (st.note == null) return;
+      const note = st.note.trim();
+      if ((st.draft?.note || '') === note) { st.note = null; return; }
+      const { id } = await ensureDraft();
+      try {
+        const saved = (await api('/op/draft/update', { body: { id, note } })).draft;
+        if (st.draft?.id !== id) return;
+        // Поля, которые ещё не ушли на сервер, ответом не затираем
+        if (st.dirty) saved.form = st.draft.form;
+        setDraft(saved);
+        if (st.note?.trim() === note) st.note = null;
+      } catch { /* в следующий раз */ }
       const run = dlg.querySelector('[data-op-run]');
       if (run) run.disabled = Boolean(st.busy) || !subjectReady(st.draft.hint, st.draft.form || {}) || !(st.draft.photos.length || st.draft.note);
     }
@@ -1901,9 +1956,14 @@
       act('apply', async () => {
         clearTimeout(noteTimer);
         const body = { id: st.draft.id, form: st.draft.form, note: stepNote() };
+        // Налог или страховка без машины — показать выбор номера и отметки прямо в форме
+        const send = (b) => api('/op/draft/apply', { body: b }).catch((err) => {
+          if (err.code === 'car_required') { st.carAsk = true; st.carTried = true; setTimeout(() => { const box = dlg.querySelector('[data-op-carq]'); box?.scrollIntoView({ block: 'center' }); box?.focus(); }, 0); }
+          throw err;
+        });
         let r;
         try {
-          r = await api('/op/draft/apply', { body });
+          r = await send(body);
         } catch (err) {
           // Такая же операция уже есть за сутки, продление на чужую бронь, залога больше взятого — спросить
           if (!['duplicate', 'warning'].includes(err.code)) throw err;
@@ -1914,11 +1974,11 @@
             st.msg = { kind: 'ok', text: t(warns.length ? 'op.warn.kept' : 'op.dupKept') };
             return;
           }
-          r = await api('/op/draft/apply', { body: { ...body, force: true } });
+          r = await send({ ...body, force: true });
         }
         st.done = r.done;
         stopPoll();
-        st.draft = null;
+        noDraft();
         await loadList();
         ctx.onApplied?.(r);
       });
@@ -1956,7 +2016,7 @@
       st.whatTried = false;
       if (!dlg.open) dlg.showModal();
       st.view = 'draft';
-      st.draft = null;
+      noDraft();
       resetSubject();
       st.pendingHint = 'booking';
       render();
@@ -1987,7 +2047,7 @@
       st.done = null;
       if (!dlg.open) dlg.showModal();
       st.view = 'draft';
-      st.draft = null;
+      noDraft();
       resetSubject();
       st.pendingHint = kind;
       render();

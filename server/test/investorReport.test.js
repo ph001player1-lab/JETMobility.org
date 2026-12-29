@@ -12,19 +12,23 @@ import { tempDataDir } from './helpers.js';
 const dir = tempDataDir();
 
 /* Свой «Google» на этой машине: запоминает вкладки и запросы, отвечает как Sheets API */
-const google = { tabs: [{ properties: { sheetId: 7, title: 'Моя вкладка', index: 0 } }], locale: 'ru_RU', calls: [], fail: 0 };
+const google = { tabs: [{ properties: { sheetId: 7, title: 'Моя вкладка', index: 0 } }], locale: 'ru_RU', calls: [], fail: 0, files: {} };
 const server = http.createServer(async (req, res) => {
   let raw = '';
   for await (const c of req) raw += c;
   const send = (status, data) => { res.writeHead(status, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(data)); };
   if (req.url === '/token') return send(200, { access_token: 't', expires_in: 3600 });
   if (google.fail) return send(google.fail, { error: { message: 'no' } });
-  if (req.method === 'GET') return send(200, { properties: { locale: google.locale }, sheets: google.tabs });
+  // Отдельные файлы инвесторов (google.files[id]) — со своими вкладками; остальные адреса — общая таблица
+  const own = google.files[/\/sheets\/([\w-]+)/.exec(req.url)?.[1]];
+  if (own?.fail) return send(own.fail, { error: { message: 'no' } });
+  if (req.method === 'GET') return send(200, { properties: { locale: google.locale }, sheets: (own || google).tabs });
   const { requests } = JSON.parse(raw);
-  google.calls.push(requests);
+  (own || google).calls.push(requests);
   const replies = requests.map((r) => {
-    if (r.addSheet) { const p = { sheetId: 100 + google.tabs.length, title: r.addSheet.properties.title }; google.tabs.push({ properties: p }); return { addSheet: { properties: p } }; }
-    if (r.deleteSheet) google.tabs = google.tabs.filter((t) => t.properties.sheetId !== r.deleteSheet.sheetId);
+    const f = own || google;
+    if (r.addSheet) { const p = { sheetId: 100 + f.tabs.length, title: r.addSheet.properties.title }; f.tabs.push({ properties: p }); return { addSheet: { properties: p } }; }
+    if (r.deleteSheet) f.tabs = f.tabs.filter((t) => t.properties.sheetId !== r.deleteSheet.sheetId);
     return {};
   });
   return send(200, { replies });
@@ -443,6 +447,47 @@ test('Google-таблица: свои вкладки пишем и убирае�
   t.mock.timers.reset();
   for (let i = 0; i < 100 && google.calls.length === calls; i++) await new Promise((ok) => { setTimeout(ok, 20); });
   assert.equal(google.calls.length, calls + 1, 'записалась сама после обрыва');
+});
+
+test('Своя таблица инвестора: только его машины; чужой или общий файл не подключить', async () => {
+  const id = (x) => `TEST_own_${x}_0123456789abcdef`;
+  const link = (x) => `https://docs.google.com/spreadsheets/d/${id(x)}/edit`;
+  run('UPDATE fleet_vehicles SET investor_id = ? WHERE plate = ?', inna.id, '8103');
+  run('UPDATE access_staff SET active = 1 WHERE id = ?', inna.id);
+  for (const x of ['petr', 'inna', 'wrong']) google.files[id(x)] = { calls: [], tabs: [{ properties: { sheetId: 0, title: 'Итог', index: 0 } }] };
+  const { petr: P, inna: I, wrong: W } = Object.fromEntries(['petr', 'inna', 'wrong'].map((x) => [x, google.files[id(x)]]));
+  const titles = (f) => f.tabs.map((t) => t.properties.title);
+  const common = google.calls.length;
+  const r = await sheet(OWNER, { link: link('petr'), id: petr.id });
+  assert.equal(r.ok, true);
+  assert.match(r.sheets[petr.id].link, /TEST_own_petr/);
+  assert.deepEqual([r.sheets[inna.id].link, google.calls.length], [null, common], 'подключили одну — остальные не тронуты');
+  // Те же листы, что в его Excel, и ничего сверх
+  assert.deepEqual(titles(P).sort(), (await book.bookSheets({ from: reportStart(), to: '2027-01-31', id: petr.id }, NOW)).map((s) => s.name).filter((t, i, a) => a.indexOf(t) === i).sort());
+  const text = JSON.stringify(P.calls);
+  assert.match(text, /8101/);
+  for (const alien of ['8103', 'Test Inna', 'Сверка', 'Сравнение с бухгалтером', 'Кредиты в кассе', 'Мойка']) assert.ok(!text.includes(alien), `в файле инвестора – «${alien}»`);
+  // Занятый файл не берём ни для кого: данные смешались бы
+  await assert.rejects(sheet(OWNER, { link: link('petr'), id: inna.id }), { status: 400, code: 'sheet_taken' });
+  await assert.rejects(sheet(OWNER, { link: link('petr') }), { status: 400, code: 'sheet_taken' });
+  await assert.rejects(sheet(OWNER, { link: 'https://docs.google.com/spreadsheets/d/TEST_sheet_id_0123456789abc/edit', id: inna.id }), { status: 400, code: 'sheet_taken' });
+  await assert.rejects(sheet(OWNER, { link: link('inna'), id: 99999 }), { status: 404 });
+  // Копия общей таблицы: в ней листы других инвесторов — не пишем и говорим почему
+  W.tabs.push({ properties: { sheetId: 5, title: 'Test Petr' } });
+  assert.deepEqual(await sheet(OWNER, { link: link('wrong'), id: inna.id }).then((x) => [x.ok, x.error, W.calls.length]), [false, 'mixed', 0]);
+  // Кнопка «Обновить таблицы» — общая и все инвесторы; у одного нет доступа — остальные обновились
+  await sheet(OWNER, { link: link('inna'), id: inna.id });
+  const before = [google.calls.length, P.calls.length];
+  I.fail = 403;
+  const all = await sheet(OWNER);
+  assert.deepEqual([all.ok, all.error, all.sheet.error, all.sheets[petr.id].error, all.sheets[inna.id].error], [false, 'no_access', null, null, 'no_access']);
+  assert.ok(google.calls.length > before[0] && P.calls.length > before[1]);
+  I.fail = 0;
+  assert.equal((await sheet(OWNER)).sheets[inna.id].error, null);
+  assert.ok(titles(I).some((t) => t.includes('8103')) && !titles(I).some((t) => /8101|8102/.test(t)));
+  // Экран инвестора ссылок не получает
+  const view = inv.investorAccount(staffById(inna.id), NOW);
+  assert.ok(!JSON.stringify(view).includes('TEST_own'));
 });
 
 test('Дни без дат аренд: «нет данных», а не «свободна», и в загрузку не идут', async () => {

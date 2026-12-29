@@ -16,7 +16,7 @@ const { saveVehicle } = await import('../src/fleetStore.js');
 const { importCashbook } = await import('../src/cashbook.js');
 const { writeXlsx } = await import('../src/xlsxWrite.js');
 const { ledgerInfo } = await import('../src/investorLedger.js');
-const { investorLedger716, deposit9321Reread715 } = await import('../src/oneOffFixes.js');
+const { investorLedger716, deposit9321Reread715, investorSheets747 } = await import('../src/oneOffFixes.js');
 const J = await import('../src/journal/journal.js');
 
 const seal = (text) => {
@@ -92,4 +92,21 @@ test('залог перенесён на другую машину: старая
   assert.deepEqual(now.plates.map((p) => p.plate), ['4596']);
   assert.equal(now.fields.blocks, undefined);
   assert.deepEqual(now.fields.money, was.fields.money);
+});
+
+test('гугл-таблицы инвесторов: чужой файл пропускаем, свой подключает каждому его таблицу; подключённую руками не меняем', async () => {
+  const book = await import('../src/investorBook.js');
+  const link = (x) => `https://docs.google.com/spreadsheets/d/TEST_fix_${x}_0123456789abcdef/edit`;
+  const other = saveStaff({ name: 'Test Second', roleId: 'investor', investorPercent: '50' }, 'test', { isAdminEmail: () => false });
+  saveVehicle({ plate: '7702', type: 'car', brand: 'TEST', model: 'CAR', clientModel: 'Test Car', investorId: other.id }, 'test');
+  fs.writeFileSync(file, 'AAAA');
+  await investorSheets747(file);
+  assert.equal(db.getSetting('fix:investor-sheets-747'), null);
+  book.setInvestorSheet(link('own'), other.id);
+  fs.writeFileSync(file, seal(JSON.stringify([{ plate: '7701', sheet: link('a') }, { plate: '7702', sheet: link('b') }])));
+  await investorSheets747(file);
+  assert.match(book.investorSheetInfo(person.id).link, /TEST_fix_a/);
+  assert.match(book.investorSheetInfo(other.id).link, /TEST_fix_own/);
+  assert.match(db.getSetting('fix:investor-sheets-747'), /: 1$/);
+  assert.ok(book.investorSheetInfo(person.id).error, 'робота нет — в портале видно, что таблица не обновилась');
 });

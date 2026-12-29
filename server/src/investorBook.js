@@ -13,11 +13,13 @@
  * Цифры — из investor.js (carPart): те же, что на экране «Финансы» → «📈 Инвесторы». Итоги — формулами, поэтому фильтр
  * в Excel и правка строки сразу видны в сумме.
  *
- * Никому ничего не отправляем: файл скачивает и передаёт сам владелец. Google-таблица — на аккаунте владельца, робот
- * портала в ней редактор; обновляется кнопкой и раз в сутки. Ссылка — в настройке investors.sheet, в коде её нет.
+ * Никому ничего не отправляем: файл скачивает и передаёт сам владелец. Google-таблицы — на аккаунте владельца, робот
+ * портала в них редактор: общая (для нас) и своя у каждого инвестора — отдельный файл, те же листы, что в его Excel.
+ * Обновляются кнопкой и раз в сутки. Ссылки — в настройках investors.sheet и investors.sheet.<номер>, в коде их нет.
+ * Один файл не бывает и общим, и чьим-то (setInvestorSheet): иначе инвестор увидел бы всех.
  *
  *   GET  /api/staff/finance/investors/excel?id=<all или номер инвестора>.<с>.<по>
- *   POST /api/staff/finance/investors/sheet  { link? }  — обновить таблицу (link — подключить другую)
+ *   POST /api/staff/finance/investors/sheet  { link?, id? }  — обновить все таблицы (link — подключить: id инвестора, без id — общую)
  * ============================================================================
  */
 
@@ -555,21 +557,31 @@ export async function investorExcel(staff, req, res, url) {
 
 /* ---------------------------------------------------------- Google-таблица */
 
-const sheetState = () => { try { return JSON.parse(db.getSetting('investors.sheet') || '{}') || {}; } catch { return {}; } };
-const saveState = (x) => db.setSetting('investors.sheet', JSON.stringify({ ...sheetState(), ...x }));
+/** who — номер инвестора; без него — общая таблица, для владельца и админа */
+const sheetKey = (who) => (who ? `investors.sheet.${who}` : 'investors.sheet');
+const sheetState = (who = null) => { try { return JSON.parse(db.getSetting(sheetKey(who)) || '{}') || {}; } catch { return {}; } };
+const saveState = (x, who = null) => db.setSetting(sheetKey(who), JSON.stringify({ ...sheetState(who), ...x }));
+/** Все, у кого может быть таблица: общая и каждый инвестор */
+const sheetOwners = () => [null, ...reportPeople().map((p) => p.id)];
 
 /** Для экрана: ссылка, когда обновляли, что не получилось */
-export function investorSheetInfo() {
-  const s = sheetState();
+export function investorSheetInfo(who = null) {
+  const s = sheetState(who);
   return { link: s.id ? `https://docs.google.com/spreadsheets/d/${s.id}/edit` : null, at: s.at || null, error: s.error || null, robot: robotEmail() };
 }
 
-/** Подключить таблицу по ссылке или id */
-export function setInvestorSheet(input) {
+/** Таблицы инвесторов: { номер: { link, at, error } } */
+export const investorSheets = () => Object.fromEntries(reportPeople().map((p) => { const { robot, ...x } = investorSheetInfo(p.id); return [p.id, x]; }));
+
+/** Подключить таблицу по ссылке или id. Файл, занятый общей или другим инвестором, не берём: данные смешались бы */
+export function setInvestorSheet(input, who = null) {
   const s = String(input || '').trim();
   const id = /\/spreadsheets\/d\/([\w-]{20,})/.exec(s)?.[1] || (/^[\w-]{20,}$/.test(s) ? s : null);
   if (!id) throw new HttpError(400, 'bad_link');
-  if (id !== sheetState().id) saveState({ id, at: null, error: null });
+  if (who && !reportPeople().some((p) => p.id === who)) throw new HttpError(404, 'unknown_investor');
+  if (db.raw.prepare("SELECT key, value FROM settings WHERE key LIKE 'investors.sheet%'").all().some((x) => x.key !== sheetKey(who) && x.value.includes(`"${id}"`))) throw new HttpError(400, 'sheet_taken');
+  // Другой файл — в нём наших вкладок ещё нет
+  if (id !== sheetState(who).id) saveState({ id, tabs: [], at: null, error: null }, who);
   return id;
 }
 
@@ -601,16 +613,25 @@ function googleCell(raw, locale, gidOf) {
   return { ...(value ? { userEnteredValue: value } : {}), userEnteredFormat: format, ...(c.note ? { note: c.note } : {}) };
 }
 
+/** Листы, которые бывают только в общей таблице */
+const OURS_ONLY = ['Сравнение с бухгалтером', 'Кредиты в кассе', 'Сверка'];
+
 /** Записать книгу в таблицу: свои вкладки создать или переписать, лишние свои убрать; чужие вкладки не трогаем */
-export async function writeInvestorSheet(now = Date.now()) {
-  const { id, tabs: mine = [] } = sheetState();
+export async function writeInvestorSheet(now = Date.now(), who = null) {
+  const { id, tabs: mine = [] } = sheetState(who);
   if (!id) return { status: 'off' };
   const min = reportStart() || reportPeople().map((p) => startDayOf(p, now)).sort()[0];
   if (!min) return { status: 'empty' };
-  const sheets = await bookSheets({ from: min, to: lastDay(dayOf(now).slice(0, 7)) }, now);
+  const sheets = await bookSheets({ from: min, to: lastDay(dayOf(now).slice(0, 7)), id: who }, now);
   const meta = await sheetsCall(id, 'GET', '?fields=properties.locale,sheets.properties(sheetId,title,index)');
   const locale = meta.properties?.locale;
   const have = new Map((meta.sheets || []).map((s) => [s.properties.title, s.properties.sheetId]));
+  // В файле инвестора не должно быть листов про других и нашей сверки: подключили не тот файл — не пишем
+  if (who) {
+    const alien = new Set([...OURS_ONLY, ...reportPeople().filter((p) => p.id !== who).map((p) => tabTitle(p.name))]);
+    const tab = [...have.keys()].find((t) => alien.has(t));
+    if (tab) throw Object.assign(new Error('the file has sheets about other investors'), { code: 'mixed' });
+  }
   const missing = sheets.filter((s) => !have.has(s.name));
   if (missing.length) {
     const res = await sheetsCall(id, 'POST', ':batchUpdate', { requests: missing.map((s) => ({ addSheet: { properties: { title: s.name } } })) });
@@ -634,41 +655,57 @@ export async function writeInvestorSheet(now = Date.now()) {
   const names = sheets.map((s) => s.name);
   for (const t of mine) if (!names.includes(t) && have.has(t)) requests.push({ deleteSheet: { sheetId: have.get(t) } });
   await sheetsCall(id, 'POST', ':batchUpdate', { requests });
-  saveState({ tabs: names, at: new Date(now).toISOString(), error: null });
+  // Пока писали, подключили другой файл — отметка не про него
+  if (sheetState(who).id === id) saveState({ tabs: names, at: new Date(now).toISOString(), error: null }, who);
   return { status: 'ok', tabs: names.length };
 }
 
-const codeOf = (err) => (err instanceof SheetsError ? { 0: 'no_robot', 403: 'no_access', 404: 'not_found' }[err.status] || 'failed' : 'failed');
-let running = null;
+const codeOf = (err) => (err.code === 'mixed' ? 'mixed' : err instanceof SheetsError ? { 0: 'no_robot', 403: 'no_access', 404: 'not_found' }[err.status] || 'failed' : 'failed');
+const running = new Map();
 /** Через сколько минут повторить, если связь с Google оборвалась: иначе таблица до суток показывала бы старые суммы */
 export const SHEET_RETRY = [1, 5, 15, 60];
-let failed = 0;
-let retry = null;
+const failed = new Map();
+const retry = new Map();
 /** Обновить таблицу; два нажатия подряд — одна запись. Ошибка — в состоянии и в ответе, без падения; обрыв связи — повтор сам */
-export function refreshInvestorSheet(now = Date.now()) {
-  clearTimeout(retry);
-  running ||= writeInvestorSheet(now).then((r) => { failed = 0; return r; }, (err) => {
-    const error = codeOf(err);
-    saveState({ error });
-    const minutes = error === 'failed' ? SHEET_RETRY[failed++] : null;
-    if (minutes) retry = setTimeout(() => refreshInvestorSheet(), minutes * 60000).unref();
-    console.error(`Investors → Google failed: ${err.message}${err.cause?.code ? ` (${err.cause.code})` : ''}${minutes ? `, retry in ${minutes} min` : ''}`);
-    return { status: 'error', error };
-  }).finally(() => { running = null; });
-  return running;
+export function refreshInvestorSheet(now = Date.now(), who = null) {
+  clearTimeout(retry.get(who));
+  if (!running.has(who)) {
+    running.set(who, writeInvestorSheet(now, who).then((r) => { failed.delete(who); return r; }, (err) => {
+      const error = codeOf(err);
+      saveState({ error }, who);
+      const tries = failed.get(who) || 0;
+      const minutes = error === 'failed' ? SHEET_RETRY[tries] : null;
+      failed.set(who, tries + 1);
+      if (minutes) retry.set(who, setTimeout(() => refreshInvestorSheet(Date.now(), who), minutes * 60000).unref());
+      console.error(`Investors → Google${who ? ` (investor ${who})` : ''} failed: ${err.message}${err.cause?.code ? ` (${err.cause.code})` : ''}${minutes ? `, retry in ${minutes} min` : ''}`);
+      return { status: 'error', error };
+    }).finally(() => { running.delete(who); }));
+  }
+  return running.get(who);
+}
+
+/** Обновить все подключённые: общую и каждого инвестора → первая ошибка, если была */
+export async function refreshInvestorSheets(now = Date.now()) {
+  const owners = sheetOwners().filter((who) => sheetState(who).id);
+  if (!owners.length) return { status: 'off' };
+  const results = await Promise.all(owners.map((who) => refreshInvestorSheet(now, who)));
+  return results.find((r) => r.status === 'error') || { status: 'ok', sheets: owners.length };
 }
 
 export async function investorSheetRoute(staff, req, res) {
   needBoss(staff);
   const body = await readJson(req).catch(() => ({}));
-  if (body?.link) setInvestorSheet(body.link);
-  const r = await refreshInvestorSheet();
-  sendJson(res, 200, { ok: r.status === 'ok', error: r.error || (r.status === 'off' ? 'no_sheet' : null), sheet: investorSheetInfo() });
+  const who = Number(body?.id) > 0 ? Number(body.id) : null;
+  if (body?.link) setInvestorSheet(body.link, who);
+  // Подключили одну — пишем её; кнопка «Обновить» — все сразу
+  const r = body?.link ? await refreshInvestorSheet(Date.now(), who) : await refreshInvestorSheets();
+  sendJson(res, 200, { ok: r.status !== 'error' && r.status !== 'off', error: r.error || (r.status === 'off' ? 'no_sheet' : null), sheet: investorSheetInfo(), sheets: investorSheets() });
 }
 
-/** Раз в сутки (и сразу после подключения) таблица обновляется сама; не получилось — следующая попытка через 3 часа */
+/** Раз в сутки (и сразу после подключения) таблицы обновляются сами; не получилось — следующая попытка через 3 часа */
 export function startInvestorSheet() {
-  const run = () => { const s = sheetState(); if (s.id && robotEmail() && (!s.at || s.error || Date.now() - Date.parse(s.at) > 23 * 3600000)) refreshInvestorSheet(); };
+  const old = (s) => s.id && (!s.at || s.error || Date.now() - Date.parse(s.at) > 23 * 3600000);
+  const run = () => { if (robotEmail()) for (const who of sheetOwners()) if (old(sheetState(who))) refreshInvestorSheet(Date.now(), who); };
   setTimeout(run, 4 * 60 * 1000).unref();
   setInterval(run, 3 * 3600000).unref();
 }

@@ -1,6 +1,7 @@
 // Пояснение к расходу (решение владельца 29.12): «Что произошло» с первого шага «＋ Операции» попадает в расход,
 // личный расход без «За что» не сохраняется, старым расходам пояснение возвращено, вопрос бухгалтеру снят. Данные выдуманные.
 import { test, after } from 'node:test';
+import fs from 'node:fs';
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import { Readable } from 'node:stream';
@@ -165,4 +166,17 @@ test('WhatsApp ещё не подключился — удаление повт�
   assert.match(db.getSetting(FLAG), /^closed/);
   await withdrawCostAsk188();
   assert.match(db.getSetting(FLAG), /^done .*deleted/);
+});
+
+// Окно «＋ Операция» перерисовывается при каждом нажатии. Текст, набранный меньше чем секунду назад, раньше стирался:
+// нажали «Вручную» сразу после ввода — пояснения нет, и правило про номер машины не сработало (найдено 29.12)
+test('окно операции: набранный текст не теряется, какую бы кнопку ни нажали', () => {
+  const op = fs.readFileSync(new URL('../../web/staff/op.js', import.meta.url), 'utf8');
+  const body = (head) => op.slice(op.indexOf(head), op.indexOf('\n    }', op.indexOf(head)));
+  assert.match(op, /<textarea [^>]*data-op-note[^>]*>\$\{esc\(st\.note \?\? d\?\.note \?\? ''\)\}<\/textarea>/, 'перерисовка показывает набранное');
+  assert.match(op, /matches\('\[data-op-note\]'\)\) \{\s*st\.note = el\.value;/, 'каждая буква запоминается сразу');
+  assert.match(body('async function act('), /flushNote\(\)[\s\S]*await fn\(\)/, 'сначала сохранить текст, потом действие');
+  assert.match(body('async function dropIfEmpty('), /flushNote\(\)/, 'закрыли окно — текст тоже сохранён');
+  assert.equal(op.split("api('/op/draft/apply'").length, 2, 'проведение — одной дорогой: и после «такая операция уже есть» вопрос о машине открывает поле');
+  assert.equal(op.split('st.draft = null').length, 2, 'черновик закрывают только через noDraft: вместе с набранным текстом');
 });

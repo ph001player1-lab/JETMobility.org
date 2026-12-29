@@ -551,7 +551,7 @@
   function finance(ctx) {
     const { api, esc } = ctx;
     // paid — у кого раскрыт список выплат; file — за какой период скачивать: 'all' — всё время, 'shown' — что на экране
-    const st = { data: null, failed: false, loading: false, open: new Set(), paid: new Set(), file: 'all', seq: 0 };
+    const st = { data: null, failed: false, loading: false, open: new Set(), paid: new Set(), file: 'all', link: null, seq: 0 };
     const period = makePeriod('fin', ['month', 'quarter', 'year', 'all', 'own'], () => load());
     const pay = makePayouts(ctx, () => load());
 
@@ -561,19 +561,34 @@
       const { from, to } = wholeFile() ? { from: '2000-01-01', to: lastDay(todayIso().slice(0, 7)) } : st.data.period;
       ctx.openFile(`/finance/investors/excel?id=${id}.${from}.${to}`);
     };
-    const SHEET_WHY = { no_sheet: 'Таблица ещё не подключена: вставьте ссылку на неё.', no_robot: 'Робот портала для Google-таблиц не настроен («Настройки» → «Связь»).', no_access: 'Роботу не открыт доступ: в таблице «Поделиться» → адрес робота → «Редактор».', not_found: 'Таблица не найдена: проверьте ссылку.', failed: 'Не получилось обновить таблицу. Попробуйте ещё раз.' };
-    async function refreshSheet(link) {
+    const SHEET_WHY = { no_sheet: 'Таблица ещё не подключена: вставьте ссылку на неё.', no_robot: 'Робот портала для Google-таблиц не настроен («Настройки» → «Связь»).', no_access: 'Роботу не открыт доступ: в таблице «Поделиться» → адрес робота → «Редактор».', not_found: 'Таблица не найдена: проверьте ссылку.', mixed: 'В этом файле есть листы других инвесторов. Подключите пустую таблицу.', failed: 'Не получилось обновить таблицу. Попробуйте ещё раз.' };
+    /** Обновить все таблицы; link — подключить: id — своя у инвестора, без id — общая */
+    async function refreshSheet(link, id) {
       st.sheetBusy = true; st.sheetNote = null;
       ctx.rerender();
       try {
-        const r = await api('/finance/investors/sheet', { body: link ? { link } : {} });
-        if (st.data) st.data.sheet = r.sheet;
-        st.sheetNote = r.ok ? { ok: true, text: tr('Таблица обновлена.') } : { text: tr(SHEET_WHY[r.error] || SHEET_WHY.failed) };
+        const r = await api('/finance/investors/sheet', { body: link ? { link, ...(id ? { id } : {}) } : {} });
+        if (st.data) { st.data.sheet = r.sheet; st.data.sheets = r.sheets; }
+        st.sheetNote = r.ok ? { ok: true, text: link ? tr('Таблица подключена.') : tr('Таблицы обновлены.') } : { text: tr(SHEET_WHY[r.error] || SHEET_WHY.failed) };
+        if (link) st.link = null;
       } catch (err) {
-        st.sheetNote = { text: tr(err.code === 'bad_link' ? 'Это не ссылка на Google-таблицу.' : SHEET_WHY.failed) };
+        st.sheetNote = { text: tr({ bad_link: 'Это не ссылка на Google-таблицу.', sheet_taken: 'Эта таблица уже подключена. Нужен отдельный файл.' }[err.code] || SHEET_WHY.failed) };
       }
       st.sheetBusy = false;
       ctx.rerender();
+    }
+    const linkFields = (label) => `<label>${label} <input class="search" type="url" name="link" placeholder="https://docs.google.com/spreadsheets/…" required></label>
+          <button type="submit" class="btn btn--small"${st.sheetBusy ? ' disabled' : ''}>${esc(st.sheetBusy ? tr('Обновляем…') : tr('Подключить'))}</button>`;
+    /** Строка инвестора: его Excel и его гугл-таблица (отдельный файл, всегда за всё время) */
+    function personFiles(d, p) {
+      const g = d.sheets?.[p.id] || {};
+      const open = st.link === p.id && !g.link;
+      return `<li><b>${esc(p.name)}</b>
+        <span class="iv-actions iv-files"><button type="button" class="btn btn--small btn--primary" data-iv-excel="${p.id}" aria-label="${esc(`Excel: ${p.name}`)}">⬇ Excel</button>
+        ${g.link ? `<a class="btn btn--small" href="${esc(g.link)}" target="_blank" rel="noopener" aria-label="${esc(`${tr('Гугл-таблица')}: ${p.name}`)}">📊 ${esc(tr('Гугл-таблица'))}</a>`
+    : `<button type="button" class="btn btn--small" data-iv-link="${p.id}" aria-expanded="${open}">＋ ${esc(tr('Гугл-таблица'))}</button>`}</span>
+        ${g.error ? `<span class="jr-small iv-warn">${esc(tr(SHEET_WHY[g.error] || SHEET_WHY.failed))}</span>` : ''}
+        ${open ? `<form class="iv-own" data-iv-sheet-link="${p.id}">${linkFields(esc(tr('Ссылка на пустую таблицу')))}${d.sheet?.robot ? `<span class="muted jr-small">${esc(tr('Сначала откройте таблицу для {robot} с правом «Редактор».', { robot: d.sheet.robot }))}</span>` : ''}</form>` : ''}</li>`;
     }
     /** «Скачать»: за какой период, отдельный файл для каждого инвестора, общий Excel и гугл-таблица */
     function filesRow(d) {
@@ -585,15 +600,14 @@
       const people = d.investors.filter((p) => !p.upcoming);
       return `<section class="card iv-card iv-get" aria-labelledby="iv-get-h"><h3 id="iv-get-h">⬇ ${esc(tr('Скачать отчёты'))}</h3>
         ${period.mode() === 'all' ? '' : `<div class="chips" role="group" aria-label="${esc(tr('За какой период'))}">${chip('all', tr('За всё время'))}${chip('shown', shown)}</div>`}
-        ${people.length ? `<p class="jr-small"><b>${esc(tr('Каждому инвестору'))}</b> <span class="muted">${esc(tr('Только его машины, без наших расходов и допов. Можно переслать.'))}</span></p>
-        <div class="iv-actions iv-files">${people.map((p) => `<button type="button" class="btn btn--small btn--primary" data-iv-excel="${p.id}">⬇ ${esc(p.name)}</button>`).join('')}</div>` : ''}
+        ${people.length ? `<p class="jr-small"><b>${esc(tr('Каждому инвестору'))}</b> <span class="muted">${esc(tr('Только его машины, без наших расходов и допов. Можно переслать. В гугл-таблице всегда всё время.'))}</span></p>
+        <ul class="iv-people">${people.map((p) => personFiles(d, p)).join('')}</ul>` : ''}
         <p class="jr-small"><b>${esc(tr('Для нас'))}</b> <span class="muted">${esc(tr('Все инвесторы вместе, со сверкой. Инвесторам не пересылать.'))}</span></p>
         <div class="iv-actions iv-files">
         <button type="button" class="btn btn--small" data-iv-excel="all">⬇ ${esc(tr('Excel: все инвесторы'))}</button>
         ${g.link ? `<a class="btn btn--small" href="${esc(g.link)}" target="_blank" rel="noopener">📊 ${esc(tr('Гугл-таблица'))}</a>
-        <button type="button" class="btn btn--small" data-iv-sheet${st.sheetBusy ? ' disabled' : ''}>⟳ ${esc(st.sheetBusy ? tr('Обновляем…') : tr('Обновить таблицу'))}</button>${when ? `<span class="muted jr-small">${esc(when)}</span>` : ''}` : ''}</div>
-        ${g.link ? '' : `<form class="iv-own" data-iv-sheet-link><label>📊 ${esc(tr('Гугл-таблица'))} <input class="search" type="url" name="link" placeholder="https://docs.google.com/spreadsheets/…" required></label>
-          <button type="submit" class="btn btn--small"${st.sheetBusy ? ' disabled' : ''}>${esc(st.sheetBusy ? tr('Обновляем…') : tr('Подключить'))}</button>${g.robot ? `<span class="muted jr-small">${esc(tr('Сначала откройте таблицу для {robot} с правом «Редактор».', { robot: g.robot }))}</span>` : ''}</form>`}
+        <button type="button" class="btn btn--small" data-iv-sheet${st.sheetBusy ? ' disabled' : ''}>⟳ ${esc(st.sheetBusy ? tr('Обновляем…') : tr('Обновить таблицы'))}</button>${when ? `<span class="muted jr-small">${esc(when)}</span>` : ''}` : ''}</div>
+        ${g.link ? '' : `<form class="iv-own" data-iv-sheet-link>${linkFields(`📊 ${esc(tr('Гугл-таблица'))}`)}${g.robot ? `<span class="muted jr-small">${esc(tr('Сначала откройте таблицу для {robot} с правом «Редактор».', { robot: g.robot }))}</span>` : ''}</form>`}
         ${note ? `<p class="jr-small${note.ok ? ' muted' : ' iv-warn'}" role="status">${esc(note.text)}</p>` : ''}</section>`;
     }
 
@@ -660,6 +674,7 @@
         <div class="iv-actions"><button type="button" class="btn btn--small iv-eye" data-iv-eye="${p.id}">👁 ${esc(tr('Глазами инвестора'))}</button>
           <button type="button" class="btn btn--small" data-iv-open="${p.id}" aria-expanded="${open}">${esc(open ? tr('Свернуть') : tr('Подробнее'))}</button>
           <button type="button" class="btn btn--small" data-iv-excel="${p.id}">⬇ ${esc(tr('Excel для инвестора'))}</button>
+          ${st.data.sheets?.[p.id]?.link ? `<a class="btn btn--small" href="${esc(st.data.sheets[p.id].link)}" target="_blank" rel="noopener">📊 ${esc(tr('Гугл-таблица'))}</a>` : ''}
           <button type="button" class="btn btn--small" data-iv-pay-open="${p.id}" data-amount="${p.debt}">${esc(tr('Записать выплату'))}</button></div>
         ${pay.form(p.id)}
         ${open ? `<div class="iv-bar-row">${viewChips(esc)}${legendOf(esc, p.rows)}</div>
@@ -716,6 +731,14 @@
       const file = el.closest('[data-iv-excel]');
       if (file) { excel(file.dataset.ivExcel); return true; }
       if (el.closest('[data-iv-sheet]')) { refreshSheet(); return true; }
+      const add = el.closest('[data-iv-link]');
+      if (add) {
+        const id = Number(add.dataset.ivLink);
+        st.link = st.link === id ? null : id;
+        ctx.rerender();
+        if (st.link) setTimeout(() => document.querySelector(`[data-iv-sheet-link="${id}"] input`)?.focus(), 0);
+        return true;
+      }
       const eye = el.closest('[data-iv-eye]');
       if (eye) { ctx.openInvestor?.(Number(eye.dataset.ivEye)); return true; }
       const deal = el.closest('[data-iv-deal]');
@@ -727,7 +750,7 @@
       const hit = event.target.closest?.('#fin-investors [data-ivp-own], #fin-investors [data-iv-pay], #fin-investors [data-iv-sheet-link]');
       if (!hit) return false;
       event.preventDefault();
-      if (hit.matches('[data-iv-sheet-link]')) { refreshSheet(hit.elements.link.value.trim()); return true; }
+      if (hit.matches('[data-iv-sheet-link]')) { refreshSheet(hit.elements.link.value.trim(), Number(hit.dataset.ivSheetLink) || null); return true; }
       return period.onSubmit(hit) || pay.onSubmit(hit);
     }
     /** Из «Парка»: раскрыть карточку этого инвестора и показать её, когда «Финансы» загрузятся */

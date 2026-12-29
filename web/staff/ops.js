@@ -116,7 +116,7 @@
       dlg.addEventListener('click', onDialogClick);
       dlg.addEventListener('change', onDialogChange);
       dlg.addEventListener('submit', onDialogSubmit);
-      dlg.addEventListener('close', () => { st.card = null; st.mode = 'view'; st.msg = null; st.editCat = null; });
+      dlg.addEventListener('close', () => { st.card = null; st.mode = 'view'; st.msg = null; st.editCat = null; st.carAsk = false; });
       document.body.appendChild(dlg);
       return dlg;
     }
@@ -126,7 +126,7 @@
       ensureDialog();
       st.mode = 'view';
       st.msg = null;
-      st.editCat = null;
+      st.editCat = null; st.carAsk = false;
       try {
         const r = await api(`/ops/one?id=${encodeURIComponent(id)}`);
         st.card = r.item;
@@ -198,7 +198,7 @@
     function cardParts(c) {
       const ev = (c.events || []).map((e) => `<li class="${e.cancelled ? 'is-off' : ''}">🚗 ${esc(t(`ops.st.${e.kind}`))} #${esc(e.plate)}${e.from || e.to ? ` · ${esc(e.from ? `${dm(e.from)}–` : '→ ')}${esc(dm(e.to))}` : ''}${e.cancelled ? ` · ${esc(t('ops.cancelled'))}` : ''}</li>`);
       const mv = (c.moves || []).map((m) => `<li class="${m.cancelled ? 'is-off' : ''}">${m.dir === 'in' ? '💰' : '💵'} ${esc(t(`ops.mv.${m.kind}`) !== `ops.mv.${m.kind}` ? t(`ops.mv.${m.kind}`) : m.kind)}${m.category === 'deposit' ? ` (${esc(t('ops.deposit'))})` : ''}${m.catName ? ` · ${esc(m.catName[ctx.lang()] || m.catName.en)}` : ''}: ${m.dir === 'in' ? '+' : '−'}${esc(money(m.thb))}${m.method ? ` · ${esc(t(`op.pay.${m.method}`))}` : ''}${m.cancelled ? ` · ${esc(t('ops.cancelled'))}${m.reason ? ` («${esc(m.reason)}»)` : ''}` : ''}</li>`);
-      const ex = (c.expenses || []).map((x) => `<li class="${x.cancelled ? 'is-off' : ''}">🧾 ${esc(t(`op.cat.${x.category}`))}: −${esc(money(x.thb))}${x.vendor ? ` · ${x.staffId ? '👤 ' : ''}${esc(x.vendor)}` : ''}${x.method ? ` · ${esc(t(`op.pay.${x.method}`))}` : ''}${x.cancelled ? ` · ${esc(t('ops.cancelled'))}` : ''}</li>`);
+      const ex = (c.expenses || []).map((x) => `<li class="${x.cancelled ? 'is-off' : ''}">🧾 ${esc(t(`op.cat.${x.category}`))}: −${esc(money(x.thb))}${x.vendor ? ` · ${x.staffId ? '👤 ' : ''}${esc(x.vendor)}` : ''}${x.method ? ` · ${esc(t(`op.pay.${x.method}`))}` : ''}${x.noCar ? ` · ${esc(t(`op.car.${x.noCar}`))}` : ''}${x.cancelled ? ` · ${esc(t('ops.cancelled'))}` : ''}</li>`);
       const docs = (c.docs || []).map((d) => `<li>📄 ${esc(d.number || '')} <button type="button" class="link jr-small" data-ops-doc="${d.contractId || d.id}">${esc(t('op.openDoc'))}</button></li>`);
       if (c.docId) docs.push(`<li>📄 <button type="button" class="link jr-small" data-ops-doc="${c.docId}">${esc(t('op.openDoc'))}</button></li>`);
       const all = [...ev, ...mv, ...ex, ...docs];
@@ -261,9 +261,14 @@
       const expRows = x ? `${fld(t('op.category'), `<select class="search" name="category" data-ops-cat>${CATEGORIES.map((k) => `<option value="${k}"${cat === k ? ' selected' : ''}>${esc(t(`op.cat.${k}`))}</option>`).join('')}</select>`)}
           ${staffPay ? fld(`👤 ${t('op.payeeStaff')} *`, `<select class="search" name="staffId" required><option value="">—</option>${(st.payees || []).map((p) => `<option value="${p.id}"${p.id === x.staffId ? ' selected' : ''}>${esc(p.name)}</option>`).join('')}</select>`) : ''}
           ${staffPay && x.plate ? `<p class="muted jr-small dc-wide">ℹ️ ${esc(t('ops.payUnlink', { plate: x.plate }))}</p>` : ''}` : '';
+      // Налог и страховка — за конкретную машину: номер или отметка, если в записи их нет
+      const carRows = x && !staffPay && !x.plate && (['tax', 'insurance'].includes(cat) || x.noCar || st.carAsk)
+        ? `${fld(`🚗 ${t('op.car.plate')} *`, inp('plate', '', `inputmode="numeric" placeholder="3954" autocomplete="off"`))}
+          ${fld(t('op.car.orMark'), `<select class="search" name="noCar"><option value="">—</option>${['private', 'company'].map((k) => `<option value="${k}"${x.noCar === k ? ' selected' : ''}>${esc(t(`op.car.${k}`))}</option>`).join('')}</select>`)}` : '';
       return `<div class="dc-grid">
           ${fld(t('op.amount'), inp('amount', cur.amount ?? '', 'inputmode="decimal"'))}${fld(`${t('op.method')}${x ? ' *' : ''}`, paySel('method', cur.method || ''))}
           ${expRows}
+          ${carRows}
           ${fld(cat === 'personal' && x ? `${t('op.what')} *` : t('ops.note'), inp('note', cur.note || '', cat === 'personal' && x ? `placeholder="${esc(t('op.whatHint'))}"` : ''), 'dc-wide')}
         </div>`;
     }
@@ -341,7 +346,7 @@
         await fn();
         st.msg = { kind: 'ok', text: okText };
         st.mode = 'view';
-        st.editCat = null;
+        st.editCat = null; st.carAsk = false;
         st.card = (await api(`/ops/one?id=${encodeURIComponent(st.card.id)}`)).item;
         st.busy = false;
         renderCard();
@@ -360,7 +365,7 @@
       const el = event.target;
       if (el === dlg || el.closest('[data-ops-close]')) { dlg.close(); return; }
       const mode = el.closest('[data-ops-mode]');
-      if (mode) { st.mode = mode.dataset.opsMode; st.msg = null; st.editCat = null; renderCard(); return; }
+      if (mode) { st.mode = mode.dataset.opsMode; st.msg = null; st.editCat = null; st.carAsk = false; renderCard(); return; }
       const doc = el.closest('[data-ops-doc]');
       if (doc) { dlg.close(); ctx.openContract(Number(doc.dataset.opsDoc)); return; }
       const asked = el.closest('[data-ops-wsasked]');
@@ -386,13 +391,16 @@
       // Статья расхода поменялась — показать или убрать выбор сотрудника (введённое не теряем)
       if (event.target.matches('[data-ops-cat]')) {
         const form = event.target.form;
-        const keep = { amount: form.elements.amount?.value, method: form.elements.method?.value, note: form.elements.note?.value };
+        const keep = formValues(form);
         st.editCat = event.target.value;
         renderCard();
         const f2 = dlg.querySelector('[data-ops-form="edit"]');
-        if (f2) for (const [k, v] of Object.entries(keep)) if (f2.elements[k] && v !== undefined) f2.elements[k].value = v;
+        keepValues(f2, keep);
       }
     }
+
+    const formValues = (form) => Object.fromEntries(['amount', 'method', 'note', 'plate', 'noCar'].map((k) => [k, form.elements[k]?.value]));
+    const keepValues = (form, keep) => { if (form) for (const [k, v] of Object.entries(keep)) if (form.elements[k] && v !== undefined) form.elements[k].value = v; };
 
     function onDialogSubmit(event) {
       const form = event.target.closest('[data-ops-form]');
@@ -415,8 +423,17 @@
       const changes = c.kind === 'booking'
         ? { vehicleId: Number(g('vehicleId')) || null, from: g('from'), to: g('to'), clientName: g('clientName'), clientPhone: g('clientPhone'), total: g('total'), paid: g('paid'), payMethod: g('payMethod'), note: g('note'),
           ...Object.fromEntries(['handover', 'perDay', 'deposit', 'depositCur', 'deliveryFee', 'clientPay', 'helmets', 'childSeat', 'deliveryTime', 'deliveryAddress', 'returnPickup', 'returnTime', 'returnFee', 'helmetMode', 'helmetPrice', 'helmetFreeReason', 'helmetFreeNote'].map((k) => [k, g(k)])) }
-        : { amount: g('amount'), method: g('method'), note: g('note'), ...(isExp ? { category: g('category'), ...(form.elements.staffId ? { staffId: Number(g('staffId')) } : {}) } : {}) };
-      act(() => api('/ops/edit', { body: { id: c.id, changes } }), t('ops.savedOk'));
+        : { amount: g('amount'), method: g('method'), note: g('note'), ...(isExp ? { category: g('category'), ...(form.elements.staffId ? { staffId: Number(g('staffId')) } : {}), ...(form.elements.plate ? { plate: g('plate'), noCar: g('noCar') || null } : {}) } : {}) };
+      const keep = formValues(form);
+      act(async () => {
+        try {
+          return await api('/ops/edit', { body: { id: c.id, changes } });
+        } catch (err) {
+          // Налог или страховка без машины — показать номер и отметку, введённое не теряем
+          if (err.code === 'car_required') { st.carAsk = true; st.editCat = changes.category || st.editCat; setTimeout(() => { if (!dlg.open) return; renderCard(); const f2 = dlg.querySelector('[data-ops-form="edit"]'); keepValues(f2, keep); f2?.elements.plate?.focus(); }, 0); }
+          throw err;
+        }
+      }, t('ops.savedOk'));
     }
 
     /* ------------------------------------------------------------ События списка */
