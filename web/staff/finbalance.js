@@ -100,6 +100,8 @@
         case 'prepaid': return list(l.prepaidList.map((p) => li(`${plates(p.plates)} ${tr('с')} ${esc(ddmm(p.from))}`, esc(main(p.prepaid)))), tr('Предоплат нет.'));
         case 'investors': return `${list((l.investorList || []).map((x) => li(`${esc(x.name)}${x.months.length ? ` <span class="muted jr-small">${esc(x.months.map((m) => (x.months.length > 1 ? `${monthName(m.month)} ${main(m.left)}` : monthName(m.month))).join(', '))}</span>` : ''}`, esc(main(x.debt)))), tr('Долга инвесторам нет.'))}
           <p class="muted jr-small">${tr('Невыплаченное за закрытые месяцы. Текущий месяц станет долгом, когда закончится.')}${openSum(l) ? ` ${tr('Сейчас по нему ожидается {sum}.', { sum: esc(main(openSum(l))) })}` : ''} ${tr('Подробно — в блоке «📈 Инвесторы».')}</p>`;
+        case 'investorsOwe': return `${list((r.investorList || []).map((x) => li(esc(x.name), esc(main(x.owes)))), tr('Инвесторы нам не должны.'))}
+          <p class="muted jr-small">${tr('Кредиты за машину, ремонт и выплаты превысили долю инвестора. Доля следующих месяцев гасит этот долг.')} ${tr('Подробно — в блоке «📈 Инвесторы».')}</p>`;
         case 'loans': return `${list(l.loanList.map((x) => li(`<span class="plate">#${esc(x.plate)}</span> <span class="muted jr-small">${tr('в месяц')} ${esc(thb(x.monthly))}${x.paidMonth ? ` · ${tr('в этом месяце заплачено')} ${esc(thb(x.paidMonth))}` : ''}${x.sold ? ` · ${tr('продана')}` : ''}</span>`, esc(main(x.remaining)))), tr('Кредитов нет.'))}
           <p class="muted jr-small">${tr('Остаток и платёж в месяц вносит админ: «Финансы» → «Машины» → «💳 Кредиты по машинам». Расход статьи «🏦 Кредит» по машине уменьшает остаток.')}</p>`;
         default: return '';
@@ -197,7 +199,8 @@
         <div class="fin-bal__group"><h3>${tr('Дебиторка')}</h3>
           ${row('running', tr('Клиенты, аренда идёт'), r.running)}${row('late30', tr('Клиенты, просрочено ≤ 30 дн'), r.late30)}
           ${row('old', `⚠ ${tr('Клиенты, просрочено > 30 дн')}`, r.old, { tone: 'warn', note: tr('под вопросом') })}
-          ${row('agents', tr('Агенты (наличные − комиссия)'), r.agents)}${total(tr('Итого'), r.total)}</div>
+          ${row('agents', tr('Агенты (наличные − комиссия)'), r.agents)}
+          ${r.investors ? row('investorsOwe', tr('Инвесторы должны нам'), r.investors) : ''}${total(tr('Итого'), r.total)}</div>
         <div class="fin-bal__group"><h3>${tr('Техника')} <span class="muted jr-small">${tr('рыночная оценка')}${v.estimated ? `, ${esc(v.estimated.slice(5, 7))}.${esc(v.estimated.slice(0, 4))}` : ''}</span></h3>
           ${row('vehicles', esc(vehNote), v.total)}${v.later ? `<p class="muted jr-small">≈ ${tr('Приблизительно: в этом месяце технику ещё не оценивали, взята оценка за {month}.', { month: `${esc(v.estimated.slice(5, 7))}.${esc(v.estimated.slice(0, 4))}` })}</p>` : ''}${v.investors?.count ? `<p class="muted jr-small">📈 ${tr('Машины инвесторов — отдельно: {n}, оценка {sum}. В сумму не входят.', { n: v.investors.count, sum: esc(main(v.investors.total)) })}</p>` : ''}</div>
         <div class="fin-bal__group"><h3>${tr('Пассивы')}</h3>

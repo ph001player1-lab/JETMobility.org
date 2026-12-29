@@ -2074,7 +2074,7 @@ export async function twin1455712() {
 /**
  * Сверенный с бухгалтером расчёт машин инвесторов (решение владельца 29.12). Имена, доли, суммы и даты — только у сервера:
  * файл зашифрован его открытым ключом (push.js), прочитать его в открытом репозитории нельзя.
- * Внутри: { ledger, people: [{ plates, since, debtFrom, opening, payouts }], cash: [{ ts, booking, plate, was, now }], loans: { номер: { monthly, from } }, sheet }
+ * Внутри: { ledger, people: [{ plates, since, debtFrom, inBalance, opening, payouts }], cash: [{ ts, booking, plate, was, now }], loans: { номер: { monthly, from } }, sheet }
  * Файл поменялся (владелец уточнил суммы) — расчёт ставится заново: прежний заменяется, выплаты не повторяются
  */
 export async function investorLedger716(file = new URL('./sealed/investors716.txt', import.meta.url)) {
@@ -2098,7 +2098,7 @@ export async function investorLedger716(file = new URL('./sealed/investors716.tx
   const add = db.raw.prepare('INSERT INTO investor_payouts (staff_id, amount, paid_on, method, note, by_name, created_at, found) VALUES (?, ?, ?, ?, ?, ?, ?, 0)');
   let paid = 0;
   for (const p of people) {
-    db.raw.prepare('UPDATE access_staff SET investor_since = ?, investor_debt_from = ?, investor_opening = ? WHERE id = ?').run(p.since, p.debtFrom || null, p.opening || null, p.id);
+    db.raw.prepare('UPDATE access_staff SET investor_since = ?, investor_debt_from = ?, investor_opening = ?, investor_in_balance = ? WHERE id = ?').run(p.since, p.debtFrom || null, p.opening || null, p.inBalance ? 1 : null, p.id);
     for (const x of p.payouts || []) {
       if (has.get(p.id, x.day, x.thb)) continue;
       add.run(p.id, x.thb, x.day, x.method || null, x.note || null, data.ledger.by || 'Портал', new Date().toISOString());

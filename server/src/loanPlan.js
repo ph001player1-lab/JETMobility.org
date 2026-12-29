@@ -6,6 +6,9 @@
  * месяца сразу, то владелец сам, мимо кассы. Поэтому считаем не по чекам, а по плану: платёж в месяц — с какого и по какой.
  * Запись кассы о том же кредите («pay Installment», «CAR LOAN PAYMENT») второй раз не вычитается — она только для сверки.
  *
+ * Банковские расходы (пени, комиссия) — в платежах по кредиту, за счёт инвестора: в чеке так и написано или заплатили
+ * чуть больше целого числа платежей (bankCosts).
+ *
  * План — настройка investors.loans: { '5257': [{ from: '2027-01', to: null, monthly: 12000 }] }. Вносит админ:
  * «Финансы» → «Машины» → «💳 Кредиты по машинам». Поменяли или убрали платёж — прошлые месяцы остаются как были.
  * ============================================================================
@@ -15,7 +18,7 @@ import * as db from './db.js';
 import { canonKey } from './plateAlias.js';
 
 // «Installment», «instalment», «instalmet», «pay instllment», «loan», «кредит», «кридит», «рассрочка»
-const LOAN_RE = /\b(?:car\s*)?loans?\b|\binst[ae]?l+[ae]?m[ea]?n?ts?\b|кр[еи]д[ие]т(?!н\w* карт)|рас+роч|leas+ing|лизинг|ผ่อน|ค่างวด|ไฟแนนซ์/i;
+const LOAN_RE = /\b(?:car\s*)?loans?\b|\binst[ae]?l+[ae]?m[ea]?n?ts?\b|кр[еи]д[ие]т(?!н\w* карт)|рас+роч|leas+ing|лизинг|(?<![а-яё])пен[яиюе]й?(?![а-яё])|ผ่อน|ค่างวด|ไฟแนนซ์/i;
 const NOT_LOAN = /credit card|personal loan|loan personal/i;
 
 /** Расход с номером машины — платёж по кредиту, какой бы статьёй его ни записали («Личные», «Fix office», «car wash») */
@@ -31,6 +34,23 @@ function plans() {
 
 /** Периоды платежа машины: [{ from, to, monthly }] */
 export const loanPlan = (plate) => (plans()[canonKey(plate)] || []).filter((p) => isMonth(p.from) && p.monthly > 0);
+
+// «Пени», «пеня за просрочку», «penalty», «penalti», «late payment fee», «overdue», «ค่าปรับ»
+const BANK_RE = /(?<![а-яё])пен[яиюе]й?(?![а-яё])|просроч|штраф|\bpenal?t|\blate\s+(?:payment|fee|charge)|\boverdue\b|\bbank\s+(?:fee|charge|cost)|комис+и|банковск|ค่าปรับ|ค่าธรรมเนียม/i;
+const BANK_SHARE = 0.1;
+
+/**
+ * Сколько в чеке о кредите — банковские расходы: 31 800 при платеже 10 000 — это три платежа и 1 800 сверху. Остаток больше
+ * 10 % без слов «пени», «комиссия» — не они (аванс, другой платёж): в расчёт не берём, чек виден на листе «Кредиты в кассе»
+ */
+export function bankCosts(plate, x) {
+  const month = String(x.day || '').slice(0, 7);
+  const plan = loanPlan(plate).find((p) => p.from <= month && (!p.to || p.to >= month));
+  if (!plan || !(x.thb > 0)) return 0;
+  const whole = Math.floor((x.thb + 1) / plan.monthly) * plan.monthly;
+  const rest = Math.max(0, Math.round(x.thb - whole));
+  return BANK_RE.test(x.text || '') || (whole && rest <= whole * BANK_SHARE) ? rest : 0;
+}
 
 /** Платежи по плану до дня upTo: [{ day, thb }] — первым числом месяца */
 export function planPayments(plate, upTo) {

@@ -27,7 +27,7 @@ import { canonKey } from './plateAlias.js';
 import { vehicleColours, colourName } from './vehicleNames.js';
 import { ledgerInfo, moneyEvents, reportStart } from './investorLedger.js';
 import { rentalOf, vehicleCalendars, dayOf } from './vehicleMoney.js';
-import { reportPeople, termsOf, carPart, monthsBetween, lastDay, needBoss, startDayOf, debtStartOf, payoutsOf } from './investor.js';
+import { investorAccount, reportPeople, termsOf, carPart, monthsBetween, lastDay, needBoss, startDayOf, payoutsOf } from './investor.js';
 
 const sum = (list, fn) => list.reduce((s, x) => s + (fn(x) || 0), 0);
 const cents = (n) => Math.round((Number(n) || 0) * 100) / 100;
@@ -37,7 +37,7 @@ const dm = (iso) => `${iso.slice(8, 10)}.${iso.slice(5, 7)}`;
 
 /* ------------------------------------------------------------------ Данные */
 
-const COST_KIND = { insurance: 'Страховка', tax: 'Налог', loan: 'Кредит за машину' };
+const COST_KIND = { insurance: 'Страховка', tax: 'Налог', loan: 'Кредит за машину', clean: 'Химчистка' };
 const kindOf = (cat) => COST_KIND[cat] || 'Ремонт и запчасти';
 const MARKS = { fix: 'Исправлено', split: 'Поделено', swap: 'Пересадка' };
 const SOURCES = { plan: 'Платёж по плану', ledger: 'Сверено', ws: 'Касса', group: 'Рабочая группа', portal: 'Портал' };
@@ -88,7 +88,7 @@ export async function bookData({ from, to, id = null }, now = Date.now()) {
       const thb = cents(c.thb - c.covered);
       if (!thb) continue;
       // Текст расхода после сверки пишут люди, в нём бывает имя клиента, — инвестору только статья
-      lines.push({ ...base, day: c.day, kind: kindOf(c.cat), rent: null, share: null, cost: thb, net: -thb, text: c.src === 'ledger' && c.text ? c.text : kindOf(c.cat), note: c.note || (c.src === 'ledger' ? '' : c.text || ''), mark: c.mark || '', src: c.src });
+      lines.push({ ...base, day: c.day, kind: kindOf(c.cat), rent: null, share: null, cost: thb, net: -thb, text: (c.src === 'ledger' || c.bank) && c.text ? c.text : kindOf(c.cat), note: c.note || (c.src === 'ledger' ? '' : c.text || ''), mark: c.mark || '', src: c.src });
     }
     for (const c of moneyEvents(term.plate).costs) if (c.payer === 'capital' && c.day >= a && c.day <= b) loans.push({ ...base, day: c.day, thb: c.thb, text: c.text || '', note: c.note || '', src: c.src });
   }
@@ -97,7 +97,7 @@ export async function bookData({ from, to, id = null }, now = Date.now()) {
   loans.sort((x, y) => x.day.localeCompare(y.day));
   return {
     from, to, now, people: people.map((p) => ({
-      id: p.id, name: p.name, percent: p.investorPercent, start: startDayOf(p, now), debtFrom: debtStartOf(p, now),
+      id: p.id, name: p.name, percent: p.investorPercent, start: startDayOf(p, now), debtFrom: investorAccount(p, now).debtFrom || startDayOf(p, now),
       // Остаток взаиморасчётов до начала — только в книге, которая начинается с первого дня расчёта
       opening: from <= startDayOf(p, now) ? Number(p.investorOpening) || 0 : 0,
       payouts: payoutsOf(p.id).filter((x) => x.paid_on >= from && x.paid_on <= to).sort((x, y) => x.paid_on.localeCompare(y.paid_on)),
@@ -171,7 +171,7 @@ function totalSheet(data, full, title) {
   }, 1, more.length);
   table('По годам', ['Инвестор', 'Год', ...MONEY_HEADS], personYears, ({ p, y }, n) => [p.name, S(Number(y), 'year'), ...picks(data, [['A', `$A${n}`], ['B', `$B${n}`]], (r) => r.person === p.name && r.month.startsWith(y))], 1);
   table('По машинам', ['Инвестор', 'Машина', ...MONEY_HEADS], cars, (c, n) => [c.person, c.car, ...picks(data, [['A', `$A${n}`], ['D', `$B${n}`]], (r) => r.person === c.person && r.car === c.car)], 1);
-  const notes = [`К выплате = доля от аренды минус страховка, налоги, ремонт и запчасти${data.rows.some((r) => r.loan) ? ', платежи по кредиту за машину' : ''}.`, 'Аренда стоит в том месяце, когда за неё заплатили, расход – в месяце оплаты.'];
+  const notes = [`К выплате = доля от аренды минус страховка, налоги, ремонт, запчасти и химчистка${data.rows.some((r) => r.loan) ? ', платежи по кредиту за машину и банковские расходы по нему' : ''}.`, 'Аренда стоит в том месяце, когда за неё заплатили, расход – в месяце оплаты.'];
   for (const p of data.people) if (p.opening) notes.push(`${full ? `${p.name}: о` : 'О'}статок на начало ${Math.abs(p.opening).toLocaleString('ru-RU')} ฿ – ${p.opening < 0 ? 'столько инвестор был должен компании' : 'столько компания была должна инвестору'} до ${dmy(p.start)}.`);
   if (full) {
     notes.push('Допы (доставка, шлемы, кресла) и залоги в расчёт не входят. Мойка, топливо, такси и переработки – расходы компании.');

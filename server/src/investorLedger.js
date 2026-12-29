@@ -17,7 +17,7 @@ import * as db from './db.js';
 import { canonKey } from './plateAlias.js';
 import { vehicleEvents, startOf, dayOf } from './vehicleMoney.js';
 import { swapMoves } from './swapShares.js';
-import { loanPlan, planPayments } from './loanPlan.js';
+import { bankCosts, loanPlan, planPayments } from './loanPlan.js';
 
 const NOON = 12 * 3600000;
 const TYPES = new Set(['rent', 'cost', 'loan']);
@@ -118,14 +118,18 @@ export function moneyEvents(plate) {
       ].sort((a, b) => a.at - b.at)
     };
   }
-  // Кредит по плану: платёж каждый месяц; записи кассы и группы о нём же — только для сверки (сверенные месяцы — в таблице)
+  // Кредит по плану: платёж каждый месяц; записи кассы и группы о нём же — только для сверки (сверенные месяцы — в таблице).
+  // Банковских расходов (пени, комиссия) в плане нет — вычитаем их отдельной строкой, в тех же платежах по кредиту
   const plan = key ? loanPlan(key) : [];
   if (plan.length) {
     const first = [...plan.map((p) => p.from), checked ? info.to.slice(0, 7) : null].filter(Boolean).sort()[0];
+    const receipt = (x) => x.cat === 'loan' && x.src !== 'ledger' && x.payer === 'investor' && x.day.slice(0, 7) >= first;
+    const bank = out.costs.filter((x) => receipt(x) && !inside(x)).map((x) => ({ ...x, thb: bankCosts(key, x), text: 'Банковские расходы', note: `В чеке ${x.thb} ฿`, bank: true })).filter((x) => x.thb > 0);
     out = {
       income: out.income,
       costs: [
-        ...out.costs.map((x) => (x.cat === 'loan' && x.src !== 'ledger' && x.payer === 'investor' && x.day.slice(0, 7) >= first ? { ...x, payer: 'capital' } : x)),
+        ...out.costs.map((x) => (receipt(x) ? { ...x, payer: 'capital' } : x)),
+        ...bank,
         ...planPayments(key, dayOf(Date.now())).filter((x) => !inside(x)).map((x) => ({ at: startOf(x.day) + NOON, day: x.day, cat: 'loan', payer: 'investor', thb: x.thb, covered: 0, text: 'Кредит за машину', note: '', mark: '', src: 'plan', ref: `plan:${x.day}` }))
       ].sort((a, b) => a.at - b.at)
     };

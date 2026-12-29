@@ -135,7 +135,7 @@
   // Статьи расходов машины: значок (он же — под днями календаря) и короткое название
   const COST = {
     wash: ['🧽', 'Мойка'], insurance: ['🛡', 'Страховка'], repair: ['🔧', 'Ремонт и запчасти'], tax: ['🧾', 'Налог'],
-    fuel: ['⛽', 'Топливо'], delivery: ['🚕', 'Такси'], loan: ['🏦', 'Кредит за машину'], overtime: ['👷', 'Переработка']
+    clean: ['✨', 'Химчистка'], fuel: ['⛽', 'Топливо'], delivery: ['🚕', 'Такси'], loan: ['🏦', 'Кредит за машину'], overtime: ['👷', 'Переработка']
   };
   const EXTRA_ICON = { delivery: '🚚', damage: '💥', wash: '🧽', fuel: '⛽' };
   const iconOf = (x) => (x.type === 'rent' ? '🔑' : x.type === 'cost' ? COST[x.cat]?.[0] || '📦' : EXTRA_ICON[x.cat] || '➕');
@@ -649,16 +649,17 @@
       if (!d) return `<section class="iv-fin" id="fin-investors">${head}<div class="empty">${esc(st.failed ? tr('Не удалось загрузить инвесторов.') : tr('Загружаем…'))}</div></section>`;
       if (!d.investors.length) return `<section class="iv-fin" id="fin-investors">${head}<p class="muted jr-small">${esc(tr('Инвесторов с машинами нет. Доля — в «Доступах», инвестор машины — в её карточке.'))}</p></section>`;
       // С какого месяца копится долг в балансе: у кого он пока только в отчёте — не считаем
-      const since = (d.investors.filter((p) => !p.debtFrom).map((p) => p.since).sort()[0]) || d.current;
+      const since = (d.investors.filter((p) => !p.debtFrom && p.debt > 0).map((p) => p.since).sort()[0]) || d.current;
       return `<section class="iv-fin${st.loading ? ' fin--loading' : ''}" id="fin-investors">${head}
         ${period.html(esc, d.period, d.first)}
         ${filesRow(d)}
-        <div class="iv-tiles iv-tiles--2">
+        <div class="iv-tiles iv-tiles--${d.totals.owes > 0 ? 3 : 2}">
           ${tile(esc, tr('Ожидается за {month}', { month: monthOf(d.current, false) }), money(d.totals.openAmount), d.totals.openAmount < 0 ? 'main-bad' : 'main')}
           ${tile(esc, tr('Задолженность с {month}', { month: monthFrom(since) }), money(d.totals.debt), d.totals.debt > 0 ? 'debt' : '', d.totals.pastDebt > 0 ? tr('и {sum} за прошлое, в баланс не входит', { sum: money(d.totals.pastDebt) }) : '')}
+          ${d.totals.owes > 0 ? tile(esc, tr('Инвесторы должны нам'), money(d.totals.owes), 'debt') : ''}
         </div>
         <div class="iv-list">${d.investors.map(card).join('')}</div>
-        <p class="muted jr-small">${esc(tr('Доля считается только от аренды. Ремонт, запчасти, страховка, техосмотр, годовой налог и кредит за машину — расходы инвестора. Допы, мойка, топливо и такси — наши, в расчёт не входят.'))}</p>
+        <p class="muted jr-small">${esc(tr('Доля считается только от аренды. Ремонт, запчасти, химчистка, страховка, техосмотр, годовой налог, кредит за машину и банковские расходы по нему — расходы инвестора. Допы, мойка, топливо и такси — наши, в расчёт не входят.'))}</p>
       </section>`;
     }
 

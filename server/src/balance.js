@@ -118,7 +118,11 @@ export async function computeBalance(day, now = Date.now(), { current = true } =
     debts: (d.list || []).map((x) => ({ plates: x.plates, amount: x.amount, due: x.due, late: x.late, overdue: x.overdue, note: x.note || '' })),
     agentList: agentRows
   };
-  recv.total = recv.running + recv.late30 + recv.old + recv.agents;
+  // Как долги клиентов и агенты: для прошлого дня без снимка — на сегодня
+  const inv = investorsDebt(now);
+  recv.investors = inv.owes;
+  recv.investorList = inv.list.filter((x) => x.owes).map((x) => ({ name: x.name, owes: x.owes }));
+  recv.total = recv.running + recv.late30 + recv.old + recv.agents + recv.investors;
 
   // ТЕХНИКА
   const fv = fleetValue(now, day.slice(0, 7));
@@ -126,8 +130,6 @@ export async function computeBalance(day, now = Date.now(), { current = true } =
 
   // ПАССИВЫ
   const dep = depositsHeldOn(day, rates);
-  // Как долги клиентов и агенты: для прошлого дня без снимка — на сегодня
-  const inv = investorsDebt(now);
   // Машин инвесторов в балансе нет — нет и их кредитов: платёж вычитается из доли инвестора
   const theirs = investorPlateKeys();
   const loans = loanDetails(day, now).filter((l) => (l.remaining > 0 || l.monthly > 0) && !theirs.has(canonKey(l.plate)));
@@ -135,7 +137,7 @@ export async function computeBalance(day, now = Date.now(), { current = true } =
     deposits: round(dep.held), depositCars: dep.cars, depositList: dep.list,
     prepaid: round(rep.prepaidFuture?.sum), prepaidCount: rep.prepaidFuture?.count || 0, prepaidList: rep.prepaidFuture?.list || [],
     agents: sum(agentRows, (a) => Math.max(0, -a.net)),
-    investors: inv.total, investorList: inv.list,
+    investors: inv.total, investorList: inv.list.filter((x) => !x.owes),
     loans: sum(loans, (l) => Math.max(0, l.remaining)),
     loanList: loans.map((l) => ({ plate: l.plate, monthly: l.monthly, remaining: l.remaining, paidMonth: l.paidMonth, sold: isSold(l.plate) }))
   };

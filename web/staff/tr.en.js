@@ -3596,7 +3596,7 @@ window.STAFF_TR.en = {
   "Этот период — только для сравнения, в задолженность не входит.": "This period is for comparison only and is not part of the debt.",
   "Ожидается за {month}": "Expected for {month}",
   "Задолженность с {month}": "Debt since {month}",
-  "Доля считается только от аренды. Ремонт, запчасти, страховка, техосмотр, годовой налог и кредит за машину — расходы инвестора. Допы, мойка, топливо и такси — наши, в расчёт не входят.": "The share is counted from the rent only. Repairs, parts, insurance, inspection, the annual tax and the vehicle loan are the investor's costs. Extras, washing, fuel and taxi are ours and are not in the calculation.",
+  "Доля считается только от аренды. Ремонт, запчасти, химчистка, страховка, техосмотр, годовой налог, кредит за машину и банковские расходы по нему — расходы инвестора. Допы, мойка, топливо и такси — наши, в расчёт не входят.": "The share is counted from the rent only. Repairs, parts, dry cleaning, insurance, inspection, the annual tax, the vehicle loan and its bank charges are the investor's costs. Extras, washing, fuel and taxi are ours and are not in the calculation.",
   "Отчёт по машине": "Vehicle report",
   "Инвестор: {name} · {n} % от аренды": "Investor: {name} · {n}% of the rent",
   "Не удалось загрузить отчёт. Проверьте связь и попробуйте ещё раз.": "Could not load the report. Check the connection and try again.",
@@ -4334,5 +4334,13 @@ window.STAFF_TR.en = {
   "Кредит за машину": "Vehicle loan",
   "Инвестор должен компании": "Investor owes the company",
   "Кредит за машину инвестора вычитается каждый месяц по плану, а не по чекам": "The loan for an investor's vehicle is deducted every month by plan, not by receipts",
-  "«Installment» и «loan» код узнаёт в любой статье и с опечатками; запись кассы о том же платеже второй раз не вычитается": "the code recognises “installment” and “loan” in any category and with typos; a cash record of the same payment is not deducted twice"
+  "«Installment» и «loan» код узнаёт в любой статье и с опечатками; запись кассы о том же платеже второй раз не вычитается": "the code recognises “installment” and “loan” in any category and with typos; a cash record of the same payment is not deducted twice",
+  "Инвесторы должны нам": "Investors owe us",
+  "Инвесторы нам не должны.": "Investors owe us nothing.",
+  "Кредиты за машину, ремонт и выплаты превысили долю инвестора. Доля следующих месяцев гасит этот долг.": "The vehicle loan, repairs and payouts exceeded the investor's share. The share of the coming months pays this debt off.",
+  "Инвестор остался должен компании — долг виден в «Балансе», в дебиторке": "An investor owes the company — the debt is shown in “Balance”, in receivables",
+  "раньше баланс видел только наш долг инвесторам; доля следующих месяцев сама гасит этот долг": "before, the balance only saw our debt to investors; the share of the coming months pays this debt off by itself",
+  "Химчистка": "Dry cleaning",
+  "Химчистка и банковские расходы по кредиту — за счёт инвестора": "Dry cleaning and loan bank charges are paid by the investor",
+  "узнаём по словам с опечатками и по сумме: переплата сверх целых платежей; мойка по-прежнему наша": "recognised by words, typos included, and by the amount: an overpayment above whole instalments; washing is still ours"
 };

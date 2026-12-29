@@ -13,6 +13,7 @@
  *
  * Кто платит (решение владельца 24.12 и 29.12):
  *   инвестор — ремонт, запчасти, страховка, техосмотр, годовой налог; запчасть, записанная мойкой или «Прочим», — тоже его;
+ *   химчистка (не мойка) и банковские расходы по кредиту — тоже инвестор, какой бы статьёй их ни записали;
  *   мойка, топливо, доставка, такси — мы, у инвестора не показываем нигде;
  *   деньги клиента за повреждение закрывают ремонт — с инвестора его не берём.
  * ============================================================================
@@ -55,15 +56,23 @@ const q = () => (stmts ||= {
 
 /** Топливо, доставка и такси: вычитаются из допов одной строкой; у инвестора не показываем */
 export const LOGISTIC = new Set(['fuel', 'delivery']);
-const INVESTOR_CATS = new Set(['repair', 'insurance', 'tax']);
+const INVESTOR_CATS = new Set(['repair', 'insurance', 'tax', 'clean']);
 // Не расход работы машины: покупка и взносы, кредит, личные владельца
 const CAPITAL = new Set(['vehicles', 'personal']);
 // Запчасти и техосмотр, записанные статьёй «Прочее» или «Мойка» (аккумулятор так и записали)
 const PARTS_RE = /\b(?:tyres?|tires?|battery|batteries|brakes?|engine oil|oil change|filters?|spare|parts?|inspection)\b|запчаст|шин[аыу]|масл[оа]\b|аккумулятор|колодк|фильтр|техосмотр|ตรวจสภาพ|อะไหล่|แบตเตอรี่|ยางรถ|น้ำมันเครื่อง/i;
+// Химчистка: «химчистка», «хим. чиска», «dry cleening», «deep clean», «interior cleaning», «ซักเบาะ»; «car wash» и «cleaning» — мойка
+const DEEP_CLEAN_RE = /хи?м[а-яё]{0,2}[\s.-]*чи[а-яё]*[скт][а-яё]*|чистк[а-яё]*\s+(?:салон|сид|кож|потол)|\b(?:dry|deep)[\s-]*cl[ea]+n|\b(?:interior|seats?|salon|cabin|upholstery)\s+(?:deep\s+)?cl[ea]+n|\bcl[ea]+n(?:ing)?\s+(?:of\s+)?(?:the\s+)?(?:car\s+)?(?:interior|seats?|salon|cabin|upholstery)|\bdetailing\b|ซักเบาะ|ซักแห้ง|ซักพรม|ทำความสะอาดภายใน/i;
 const DAMAGE_RE = /damage|scratch|поврежд|царап|ущерб/i;
 // Вернули не за аренду, а за доставку, шлем и т. п.
 const EXTRA_REFUND_RE = /deliver|достав|pick.?up|helmet|шлем|\bbox\b|seat|кресл/i;
 const DEBT_DAYS = 90; // дольше остаток не ждём — как «Долги клиентов» в «Финансах»
+
+/** Статья расхода машины: кредит и химчистку узнаём по тексту — их записывают «Мойкой», «Прочим» и «Личными» */
+export function costCat(category, text = '') {
+  if (isLoanPayment(category, text)) return 'loan';
+  return DEEP_CLEAN_RE.test(text) && !LOGISTIC.has(category) && !CAPITAL.has(category) && category !== 'owners' ? 'clean' : category;
+}
 
 /**
  * Кто платит расход: 'investor' | 'logistic' | 'capital' | 'owner' (выплата владельцу машины) | 'us'.
@@ -159,7 +168,7 @@ function readEvents(key) {
     push(income, at, { type: extra ? 'extras' : 'rent', cat: extra ? 'extras' : 'rent', thb: -round(thb), kind: 'refund', text: String(text || '').slice(0, 200), src, id: ref });
   };
   const spend = (at, as, thb, text, src, ref) => {
-    const cat = isLoanPayment(as, text) ? 'loan' : as;
+    const cat = costCat(as, text);
     push(costs, at, { cat, payer: payerOf(cat, text), thb: round(thb), covered: 0, text: String(text || '').slice(0, 200), src, ref });
   };
 

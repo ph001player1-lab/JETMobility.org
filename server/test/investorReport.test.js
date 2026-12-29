@@ -42,7 +42,7 @@ const db = await import('../src/db.js');
 const { saveStaff, staffById } = await import('../src/access.js');
 const { saveVehicle, listVehicles } = await import('../src/fleetStore.js');
 const { saveLedger, moneyEvents, reportStart, ledgerInfo } = await import('../src/investorLedger.js');
-const { payerOf, depositBack, rentFromDeposit, knownSince } = await import('../src/vehicleMoney.js');
+const { payerOf, costCat, depositBack, rentFromDeposit, knownSince } = await import('../src/vehicleMoney.js');
 const { swapMoves } = await import('../src/swapShares.js');
 const inv = await import('../src/investor.js');
 const book = await import('../src/investorBook.js');
@@ -135,6 +135,35 @@ test('Долг за время до даты «в балансе с…» вид�
   assert.equal(d.totals.debt, other.debt, 'в задолженность вошёл только тот, у кого расчёты уже в балансе');
   assert.equal(Math.round(d.totals.pastDebt), 6500, 'долг за закрытые месяцы; минус июля и плюс января перешли в декабрь');
   assert.equal(Math.round(p.expected + 6500), 14720, 'долг и ожидаемое вместе — весь расчёт');
+});
+
+test('Инвестор остался должен компании: долг — в дебиторке баланса, прибыль прошлых месяцев та же', async () => {
+  const { computeBalance } = await import('../src/balance.js');
+  const day = '2026-12-20';
+  const share = () => [...inv.investorShareByDay('2025-06-01', '2026-12-31', NOW)];
+  const before = await computeBalance(day, NOW);
+  const was = share();
+  // Расчёт за прошлое ещё не в балансе — и долг инвестора тоже
+  run('UPDATE access_staff SET investor_opening = -50000 WHERE id = ?', petr.id);
+  assert.equal((await computeBalance(day, NOW)).recv.investors, 0);
+  run('UPDATE access_staff SET investor_in_balance = 1 WHERE id = ?', petr.id);
+  assert.equal(account(staffById(petr.id)).debtFrom, null);
+  const b = await computeBalance(day, NOW);
+  // 50 000 − 14 720: что он заработал, включая текущий месяц, долг уже уменьшило
+  assert.equal(b.recv.investors, 35280);
+  assert.deepEqual(b.recv.investorList.map((x) => x.owes), [35280]);
+  assert.equal(b.recv.total - before.recv.total, 35280);
+  assert.equal(b.equity - before.equity, 35280);
+  assert.equal(b.free, before.free, 'долг инвестора — ещё не деньги');
+  assert.equal(b.liab.investors, before.liab.investors, 'наш долг другим инвесторам прежний');
+  assert.ok(b.liab.investorList.every((x) => x.id !== petr.id));
+  assert.deepEqual(share(), was, 'доля вычитается из прибыли с прежнего дня');
+  // Остались должны мы — это пассив, как у всех
+  run('UPDATE access_staff SET investor_opening = NULL WHERE id = ?', petr.id);
+  const c = await computeBalance(day, NOW);
+  assert.equal(c.recv.investors, 0);
+  assert.equal(c.liab.investors - before.liab.investors, 6500);
+  run('UPDATE access_staff SET investor_in_balance = NULL WHERE id = ?', petr.id);
 });
 
 test('Остаток до начала и прошлые выплаты: прежний долг инвестора гасится первыми месяцами, в файле видно, сколько осталось', async () => {
@@ -310,13 +339,33 @@ test('Дни без дат аренд: «нет данных», а не «сво
 
 /* ---------------------------------------------------------------- Кредит */
 
-const { isLoanPayment, loanPlan, planPayments, savePlans } = await import('../src/loanPlan.js');
+const { isLoanPayment, loanPlan, bankCosts, planPayments, savePlans } = await import('../src/loanPlan.js');
 const { saveLoans, loans } = await import('../src/finance.js');
 
 test('Платёж по кредиту узнаём в любой статье, с опечатками, по-русски и по-английски', () => {
   for (const x of ['pay Installment', 'CAR LOAN PAYMENT - TEST # 8101', 'loan payment[x2]', 'Instalment', 'instalmet', 'instllment', 'кредит за октябрь', 'кридит', 'рассрочка', 'ค่างวดรถ']) assert.ok(isLoanPayment('personal', x), x);
   for (const x of ['last payment', 'credit card fee', 'install box', 'New battery installed', 'instant noodles', 'Installation of camera', 'personal loan', '']) assert.ok(!isLoanPayment('personal', x), x);
   assert.ok(isLoanPayment('loan', ''));
+});
+
+test('Химчистка — инвестора, мойка — наша: любая статья, опечатки, по-русски, по-английски и по-тайски', () => {
+  for (const x of ['химчистка', 'Хим чистка салона', 'хим.чиска', 'химчитска', 'хмчистка', 'чистка салона', 'dry cleaning', 'Dry-cleening', 'deep clean', 'interior cleaning', 'cleaning of the seats', 'car detailing', 'ซักเบาะ']) {
+    for (const cat of ['wash', 'other', 'office']) assert.equal(payerOf(costCat(cat, x), x), 'investor', `${cat}: ${x}`);
+  }
+  for (const x of ['car wash', 'cleaning', 'wash and clean', 'мойка', 'чистка', 'car interior', 'helmet wash', 'chemical', '']) assert.equal(payerOf(costCat('wash', x), x), 'us', x);
+  assert.equal(costCat('fuel', 'dry cleaning trip'), 'fuel');
+  assert.equal(costCat('personal', 'химчистка'), 'personal', 'личные владельца — не расход машины');
+});
+
+test('Банковские расходы: чуть больше целых платежей или так и написано; аванс и ровный платёж — не они', () => {
+  savePlans({ 9905: 10000 }, '2026-01');
+  const of = (thb, text = 'pay Installment', day = '2026-05-10') => bankCosts('9905', { thb, text, day });
+  assert.deepEqual([of(10000), of(30000), of(31800), of(10300), of(15000), of(4000), of(9999.6)], [0, 0, 1800, 300, 0, 0, 0]);
+  assert.deepEqual([of(500, 'пеня по кредиту'), of(12500, 'loan + penalti'), of(700, 'late payment fee, loan'), of(300, 'комисия банка, кредит')], [500, 2500, 700, 300]);
+  assert.equal(of(10300, 'loan', '2025-12-10'), 0, 'раньше плана — чек вычитается целиком, отдельной строки нет');
+  assert.equal(bankCosts('9906', { thb: 10300, text: 'loan', day: '2026-05-10' }), 0);
+  assert.ok(isLoanPayment('other', 'Пени за просрочку'));
+  savePlans({}, '2026-01');
 });
 
 test('План: поменяли или убрали платёж — прошлые месяцы остаются как были', () => {
@@ -351,6 +400,14 @@ test('Кредит уменьшает долю инвестора один ра�
   const row = flat(sheets.find((s) => s.name === 'По месяцам')).slice(4).find((r) => /8103/.test(r[3]));
   assert.deepEqual([row[10], row[11]], [3000, 3000]);
   assert.match(text(sheets.find((s) => s.name === 'Кредиты в кассе')), /Installment/);
+  note('2026-12-08T05:00:00.000Z', 'Expense: 3200 THB personal — pay Installment #8103');
+  note('2026-12-09T05:00:00.000Z', 'Expense: 700 THB car wash — dry cleening #8103');
+  note('2026-12-09T06:00:00.000Z', 'Expense: 150 THB car wash — car wash #8103');
+  const more = await month('2026-12');
+  assert.equal(more.investor.net, plan.investor.net - 200 - 700, 'сверх платежа 200 и химчистка — его, мойка — наша');
+  const mine = flat((await book.bookSheets(FULL, NOW)).find((s) => s.name === 'Все операции')).filter((r) => /8103/.test(r.join(' '))).map((r) => r.join('|')).join('\n');
+  assert.match(mine, /Кредит за машину\|.*Банковские расходы/);
+  assert.match(mine, /Химчистка/);
   savePlans({}, '2026-12');
 });
 

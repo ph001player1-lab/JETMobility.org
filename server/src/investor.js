@@ -11,6 +11,7 @@
  *     техосмотр, годовой налог и платежи по кредиту за машину (loanPlan.js). Допы целиком наши и инвестору не видны; мойка, топливо,
  *     доставка и такси — тоже наши, в кабинете не показываются (vehicleMoney.js);
  *   - прошлые месяцы, сверенные с кассой и бухгалтером, — построчно из investorLedger.js;
+ *   - инвестор остался должен компании (кредит, ремонт и выплаты больше его доли) — это дебиторка баланса;
  *   - долг за время до investor_debt_from виден в отчёте, но в баланс и прибыль компании не входит:
  *     сначала вносят прошлые выплаты;
  *   - деньги клиента за повреждение закрывают ремонт — с инвестора его не берём;
@@ -105,8 +106,8 @@ const sinceOf = (person, now) => startDayOf(person, now).slice(0, 7);
 const isUpcoming = (person, now) => startDayOf(person, now) > today(now);
 /** С какого дня долг и доля инвестора идут в баланс и прибыль компании; раньше — только в отчёте инвесторов */
 const debtStartOf = (person, now) => { const d = startDayOf(person, now); const own = person.investorDebtFrom; return isIso(own) && own > d ? own : d; };
-/** Долг за прошлое виден, но в балансе его пока нет */
-const offBalance = (person, now) => debtStartOf(person, now) > startDayOf(person, now);
+/** Долг за прошлое виден, но в балансе его пока нет (владелец сказал «ставить в баланс» — investor_in_balance) */
+const offBalance = (person, now) => !person.investorInBalance && debtStartOf(person, now) > startDayOf(person, now);
 /** Инвестора завели раньше, чем начались расчёты, — до начала его машины были нашими */
 const oursBefore = (person, now) => Boolean(person.createdAt) && dayOf(Date.parse(person.createdAt)) < startDayOf(person, now);
 /** С какого дня месяца считать: первый месяц может быть неполным */
@@ -508,20 +509,24 @@ export async function investorsSummary(staff, req, res, url, now = Date.now()) {
     period, first, current: today(now).slice(0, 7), reportFrom: early, sheet: investorSheetInfo(), investors: list,
     totals: {
       amount: round(sum(list, (x) => x.totals.amount)), expected: round(sum(list, (x) => x.expected)), openAmount: round(sum(list, (x) => x.openAmount)),
-      debt: round(sum(list, (x) => (x.debtFrom ? 0 : x.debt))), pastDebt: round(sum(list, (x) => (x.debtFrom ? x.debt : 0))), advance: round(sum(list, (x) => x.advance))
+      debt: round(sum(list, (x) => (x.debtFrom ? 0 : x.debt))), pastDebt: round(sum(list, (x) => (x.debtFrom ? x.debt : 0))), advance: round(sum(list, (x) => x.advance)), owes: investorsDebt(now).owes
     }
   });
 }
 
-/** Долг перед инвесторами для баланса компании: закрытые месяцы, ещё не выплачено; open — текущий месяц, ещё не долг */
+/**
+ * Расчёты с инвесторами для баланса компании. debt — мы должны им: закрытые месяцы, ещё не выплачено; open — текущий месяц,
+ * ещё не долг. owes — инвестор должен нам: минус прошлых месяцев за вычетом того, что он уже заработал в текущем
+ */
 export function investorsDebt(now = Date.now()) {
   const list = activeInvestors().map((p) => {
     const acc = investorAccount(p, now);
     const from = (acc.debtFrom || acc.start).slice(0, 7);
     const months = acc.months.filter((m) => m.status === 'debt' && m.month >= from).map((m) => ({ month: m.month, left: m.left }));
-    return { id: p.id, name: p.name, debt: round(sum(months, (m) => m.left)), open: from <= acc.current ? acc.expected : 0, months };
+    const owes = acc.debtFrom || acc.advance <= 0 ? 0 : Math.max(0, round(-(acc.debt + acc.expected)));
+    return { id: p.id, name: p.name, debt: round(sum(months, (m) => m.left)), open: from <= acc.current ? acc.expected : 0, months, owes };
   }).filter((x) => x.debt || x.open);
-  return { total: round(sum(list, (x) => x.debt)), list };
+  return { total: round(sum(list, (x) => x.debt)), owes: round(sum(list, (x) => x.owes)), list };
 }
 
 /* ------------------------------------------------- «📊 Отчёт по машине» */
@@ -572,7 +577,7 @@ export async function vehicleReport(plate, from, to, now = Date.now(), lang = 'r
   for (const x of out) {
     const who = payer(x);
     const k = `${who}:${x.cat}`;
-    const c = byCat.get(k) || byCat.set(k, { cat: x.cat, label: CATEGORY_LABEL[x.cat] || x.cat, payer: who, thb: 0, covered: 0, items: [] }).get(k);
+    const c = byCat.get(k) || byCat.set(k, { cat: x.cat, label: CATEGORY_LABEL[x.cat] || (x.cat === 'clean' ? 'Химчистка' : x.cat), payer: who, thb: 0, covered: 0, items: [] }).get(k);
     c.thb += x.thb;
     c.covered += x.covered;
     c.items.push({ day: x.day, thb: x.thb, covered: x.covered, text: x.text });
