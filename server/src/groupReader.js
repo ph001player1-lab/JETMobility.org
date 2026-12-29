@@ -21,8 +21,8 @@ import { aiAllowed } from './itSettings.js';
 import { listVehicles } from './fleetStore.js';
 import { canonKey } from './plateAlias.js';
 import { twinText } from './plateTwins.js';
-import { statusHistories, contactOf, sameModel, modelKey } from './vehicleStatus.js';
-import { portalSnapshotNow, getPortalSnapshot } from './fleet.js';
+import { statusHistories, contactOf, sameModel, modelKey, invalidateStatuses } from './vehicleStatus.js';
+import { portalSnapshotNow, getPortalSnapshot, invalidateFleet } from './fleet.js';
 import { recordOf, numberInText, checkObserver, plateFixOf, recheckMessage } from './analystObserver.js';
 import { dateInText, isBack, onlyMissing } from './reportProof.js';
 import { saysVehicle } from './vehicleNames.js';
@@ -43,6 +43,7 @@ const q = () => Q || (Q = {
   msg: db.raw.prepare('SELECT id, ts, kind, status, text, data, author, repeat_of FROM wa_messages WHERE id = ?'),
   question: db.raw.prepare("SELECT question FROM analyst_questions WHERE msg_id = ? AND state IN ('asked', 'answered', 'unclear') ORDER BY id DESC LIMIT 1"),
   checked: db.raw.prepare('SELECT 1 FROM analyst_obs_checks WHERE message_id = ?'),
+  hypByKey: db.raw.prepare("SELECT id FROM analyst_hypotheses WHERE key = ? AND state = 'open'"),
   unread: db.raw.prepare(`SELECT 1 FROM wa_messages m WHERE m.source = 'live' AND m.ts > ? AND m.repeat_of IS NULL
     AND m.kind NOT IN ('media', 'question', 'shift_start', 'shift_end') AND instr(COALESCE(m.text, ''), '[portal ') = 0
     AND m.edited_by IS NULL AND m.id NOT IN (SELECT message_id FROM analyst_obs_checks) LIMIT 1`)
@@ -165,11 +166,16 @@ function modelFits(said, names, v, fleet) {
 
 /**
  * Какую модель отчёт называет у этого номера. У замены две машины и две модели: модель старой к новой не относится
- * («From: R.E Meteor350 #3652», «To: vulcan 650: 6907»). Не названа — null: сверять не с чем
+ * («From: R.E Meteor350 #3652», «To: vulcan 650: 6907»). Модель из шапки — только у первой машины отчёта: у машины,
+ * на которую клиент пересядет, она своя (решение 29.12). Не названа — null: сверять не с чем
  */
 function modelFor(row, fix, plate) {
-  const own = (parse(row.data, {}).plates || []).find((x) => x.model && canonKey(String(x.plate)) === canonKey(String(plate)))?.model;
-  if (own || !(fix.from || fix.to)) return own || fix.model;
+  const same = (x) => canonKey(String(x)) === canonKey(String(plate));
+  const own = (parse(row.data, {}).plates || []).find((x) => x.model && same(x.plate))?.model;
+  if (own) return own;
+  if (!(fix.from || fix.to) && same(fix.parts?.[0]?.plate || fix.main[0] || plate)) return fix.model;
+  const part = (fix.parts || []).find((p) => p.plate && p.model && same(p.plate));
+  if (part) return part.model;
   const line = textOf(row).split('\n').find((l) => new RegExp(`(?<![\\d.,/])${digits(plate)}(?!\\d|[.,/]\\d)`).test(l));
   const words = line && line.slice(0, line.search(new RegExp(`(?<![\\d.,/])${digits(plate)}(?!\\d|[.,/]\\d)`))).replace(/^\W*(from|to)\b/i, '').replace(/[^\p{L}\p{N} ]+/gu, ' ').trim();
   return words && /\p{L}{3}/u.test(words) ? words : null;
@@ -183,6 +189,8 @@ function modelFor(row, fix, plate) {
  */
 export function senseOf(row, fix, diff, { now = Date.now() } = {}) {
   const bad = new Set();
+  // Какая именно машина не сошлась — о ней и спросим (решение 29.12: спрашивали о первой, а сомневались во второй)
+  let odd = null;
   const text = textOf(row);
   const f = parse(row.data, {}).fields || {};
   const has = (...k) => k.some((x) => diff.includes(x));
@@ -192,16 +200,19 @@ export function senseOf(row, fix, diff, { now = Date.now() } = {}) {
     const fresh = [...(has('plate', 'parts') ? [...fix.main, fix.from, fix.to] : []), has('plateFrom') && fix.from, has('plateTo') && fix.to];
     for (const p of [...new Set(fresh.filter(Boolean))]) {
       const v = fleet.find((x) => canonKey(String(x.plate)) === canonKey(String(p)));
-      if (!v) { bad.add('plate'); continue; }
+      if (!v) { bad.add('plate'); odd ||= { plate: String(p) }; continue; }
       const model = modelFor(row, fix, p);
-      if (model && !modelFits(model, [nameOf(v), v.clientModel, v.model].filter(Boolean), v, listVehicles())) bad.add('plate');
+      if (model && !modelFits(model, [nameOf(v), v.clientModel, v.model].filter(Boolean), v, listVehicles())) {
+        bad.add('plate');
+        odd ||= { plate: String(p), said: clip(model, 40), ours: nameOf(v) };
+      }
       // Номера нет в тексте — ИИ догадался по машине: не тот клиент — не догадка, а ошибка
       const named = numberInText(digits(p), text);
       const mine = digits(contactOf(f.contact)?.phone).slice(-8);
       const h = statusHistories(now).get(canonKey(String(p)));
       const others = [h?.rent, ...(h?.bookings || [])].filter((x) => x && !(x.src === 'group' && x.ref === row.id))
         .map((x) => digits((x.client || x.contact)?.phone).slice(-8)).filter((x) => x.length === 8);
-      if (!named && !(mine.length === 8 && others.includes(mine))) bad.add('client');
+      if (!named && !(mine.length === 8 && others.includes(mine))) { bad.add('client'); odd ||= { plate: String(p) }; }
     }
   }
   const day = dayOf(Date.parse(row.ts));
@@ -219,7 +230,8 @@ export function senseOf(row, fix, diff, { now = Date.now() } = {}) {
     const want = f.perDay.amount * Number(f.days);
     if (Math.abs(want - fix.rent.amount) > want * 0.1) bad.add('sum');
   }
-  return [...bad];
+  // Какая машина не сошлась — рядом со списком, но не в нём: список сравнивают и хранят как есть
+  return Object.defineProperty([...bad], 'odd', { value: odd || null });
 }
 
 const addDays = (d, n) => new Date(Date.parse(`${d}T00:00:00Z`) + n * DAY_MS).toISOString().slice(0, 10);
@@ -308,7 +320,8 @@ export function obsOptions(d) {
 /** Что не сошлось — чтобы автор понял, почему спрашиваем */
 function senseWords(d) {
   const n = (k) => (d.sense || []).includes(k);
-  const car = d.fix?.to || d.fix?.main?.[0];
+  const car = d.odd?.plate || d.fix?.to || d.fix?.main?.[0];
+  if (n('plate') && d.odd) return d.odd.ours ? `#${car} is a ${d.odd.ours} in our fleet, the report says ${d.odd.said}.` : `There is no #${car} in our fleet.`;
   if (n('plate')) return `I can't match #${car || '?'} with this model in our fleet.`;
   if (n('client')) return `#${car || '?'} looks right, but another client is on it.`;
   if (n('order')) return 'The end date is before the start date.';
@@ -383,7 +396,33 @@ async function readNow() {
   try { out = await checkObserver({ propose, ids, ask: askWith }); } finally { reading = false; }
   // Идёт другая проверка — эти сообщения чуть позже
   if (out?.busy) for (const id of ids) readSoon(id, { wait: BUSY_RETRY_MS });
+  else for (const id of ids) {
+    try { await askClash(id, propose); } catch (err) { console.error(`Group reader: bookings of ${id} failed:`, err.message); }
+  }
   return out;
+}
+
+/**
+ * Новая бронь из группы легла на бронь другого клиента (решение 29.12): спросить автора сразу, пока он у телефона, —
+ * кому дать другую машину. Одно сообщение — один вопрос: о записи уже спросили или пересечений два — остальное в
+ * обычную очередь. true — вопрос задан
+ */
+export async function askClash(id, put = propose, ask = null) {
+  if (!put) return false;
+  const { clashOfMessage } = await import('./analystBookings.js');
+  const { askHypNow, askedAbout } = await import('./analystQuestions.js');
+  if (askedAbout(id)) return false;
+  invalidateStatuses();
+  invalidateFleet();
+  const list = clashOfMessage(id, (await getPortalSnapshot())?.cars);
+  let done = false;
+  for (const p of list) {
+    if (await put(p) !== 'asked' || done) continue;
+    const h = q().hypByKey.get(p.key);
+    if (h) { await (ask || askHypNow)(h.id); done = true; }
+  }
+  if (list.length) console.log(`Group reader: report ${id} overlaps bookings of other clients — ${list.length}`);
+  return done;
 }
 
 /** Каждые 5 минут: отчёты за сутки, которые ИИ не прочитал сразу (был недоступен, портал перезапускали) */

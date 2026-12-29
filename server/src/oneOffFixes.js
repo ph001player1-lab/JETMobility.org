@@ -2220,9 +2220,45 @@ export async function investorSheets747(file = new URL('./sealed/investors747.tx
   for (const who of added) await book.refreshInvestorSheet(Date.now(), who);
 }
 
+/**
+ * «We will change with Xmax300 #4596 on 01 Jan» (решение владельца 29.12, вопрос №609): бронь 7032 → 4596 — двумя частями, вопрос
+ * закрыть молча с ответом 1. Только если отчёт никто не поправил, на вопрос не ответили иначе и деньги отчёта не меняются
+ */
+export async function swapPlan752() {
+  const FLAG = 'fix:swap-plan-752';
+  if (db.getSetting(FLAG)) return;
+  const id = 'AC8DB5EB72E70F305C1CD68729AAB5B9';
+  const row = db.raw.prepare('SELECT * FROM wa_messages WHERE id = ?').get(id);
+  const hyps = db.raw.prepare("SELECT id, state FROM analyst_hypotheses WHERE target = ? AND kind = 'obs'").all(`msg:${id}`);
+  let result = 'nothing';
+  if (row && !row.edited_by && hyps.every((h) => ['open', 'gone'].includes(h.state))) {
+    const old = JSON.parse(row.data || '{}');
+    const p = parseMessage(row.text, new Date(row.ts));
+    const sums = (f) => JSON.stringify((f?.money || []).map((m) => m.amounts));
+    const [part] = p.fields?.blocks || [];
+    if (!old.fields?.blocks?.length && !old.analystAdd && p.kind === row.kind && sums(p.fields) === sums(old.fields)
+      && p.fields.to === '2027-01-01' && p.fields.blocks?.length === 1 && String(part.plate) === '4596' && part.from === '2027-01-01' && part.to === '2027-01-05') {
+      setRecord(id, { kind: row.kind, status: row.status, data: { ...old, plates: p.plates, fields: p.fields } });
+      for (const h of hyps) {
+        db.raw.prepare("UPDATE analyst_hypotheses SET state = 'gone', decided_at = ? WHERE id = ? AND state = 'open'").run(new Date().toISOString(), h.id);
+        db.raw.prepare("UPDATE analyst_questions SET state = 'gone' WHERE deal = ? AND state IN ('queued', 'asked')").run(`hyp:${h.id}`);
+      }
+      (await import('./analystObserver.js')).markRight(id);
+      const { invalidateFleet } = await import('./fleet.js');
+      invalidateFleet();
+      invalidateStatuses();
+      (await import('./deals.js')).invalidateDeals();
+      (await import('./dashboard.js')).resetProblemsCache();
+      result = '7032 → 4596 on 01.01, question closed';
+    }
+  }
+  db.setSetting(FLAG, `done ${new Date().toISOString()}: ${result}`);
+  console.log(`One-off: booking with a planned vehicle change — ${result}`);
+}
+
 const FIXES = [fixRequest47, mergeRequests48to50, presetAvatars, markRequest83Staff, glueRepeats, fixAnalystIssued, closeTestRequest82, fixPlate9534,
   fixBooking4039Parts, fixJolionPeak, rereadMultiBlockReports, adsAgentSource, agentCommission10, markRent198Agent, mergeAgentDuplicates75,
-  fixAgentAdvance5257, markPartners434, linkAgentMarks437, reapplyBookingAnswers440, fixBooking3961Moved, restoreContacts475, fixTwoOrders479, fixOldTwoOrders483, archiveMoneyRequests484, fixSwap486, rereadReports488, forgetBotQuestions489, provenReports494, delivery1367Euro499, rental3961ToRequest107, reportQuestions514, aiLimit100, booking1788Note519, rent744November525, splitRent276On527, returnFiveRents528, inventoryQuestion550, stockCheck554, swapBookings558, portalTagPlates568, linkMoney575, rent4198Zero581, dupExpense3954, fixMileageScore616, fixMileage3652, askDebt3782, askCost188, returnExpenseNotes735, withdrawCostAsk188, cancelBooking9546On636, rent4198Reread643, wsStatusesToPortal643, correctionQuestions647, swap3954To284On654, twoCarsOrder660, requestSources663, catalogSpecs670, deposit9321Reread715, twin1455712, investorLedger716, investorSheets747];
+  fixAgentAdvance5257, markPartners434, linkAgentMarks437, reapplyBookingAnswers440, fixBooking3961Moved, restoreContacts475, fixTwoOrders479, fixOldTwoOrders483, archiveMoneyRequests484, fixSwap486, rereadReports488, forgetBotQuestions489, provenReports494, delivery1367Euro499, rental3961ToRequest107, reportQuestions514, aiLimit100, booking1788Note519, rent744November525, splitRent276On527, returnFiveRents528, inventoryQuestion550, stockCheck554, swapBookings558, portalTagPlates568, linkMoney575, rent4198Zero581, dupExpense3954, fixMileageScore616, fixMileage3652, askDebt3782, askCost188, returnExpenseNotes735, withdrawCostAsk188, cancelBooking9546On636, rent4198Reread643, wsStatusesToPortal643, correctionQuestions647, swap3954To284On654, twoCarsOrder660, requestSources663, catalogSpecs670, deposit9321Reread715, twin1455712, investorLedger716, investorSheets747, swapPlan752];
 export const _oneOffFixes = FIXES;
 
 export function startOneOffFixes() {

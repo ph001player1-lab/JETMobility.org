@@ -265,7 +265,7 @@
         const [s1, s2] = o.segs || [];
         return `${ic} ${t('an.st.bCombo', { a: `#${s1?.plate || '?'} ${dates(bkDay(s1?.from), bkDay(s1?.to))}`, b: `#${s2?.plate || '?'} ${dates(bkDay(s2?.from), bkDay(s2?.to))}` })}`;
       }
-      if (o.status === 'b_pick') return `${ic} ${t('an.st.bPick')}`;
+      if (o.status === 'b_pick') return `${ic} ${o.clash ? t('an.st.bPickFor', { x: dates(bkDay(o.from), bkDay(o.to)) }) : t('an.st.bPick')}`;
       if (o.status === 'b_back') return `${ic} ${t('an.st.bBack', { to: `#${o.plate}`, d: day(bkDay(o.from)) })}`;
       if (o.status === 'b_cancel') return `${ic} ${t('an.st.bCancel', { x: dates(bkDay(o.from), bkDay(o.to)) })}`;
       const parts = [tOr(`an.st.${o.status}`, statusName(o.status))];
@@ -291,7 +291,9 @@
      * (у клиента — только 4 последние цифры телефона), сравнение клиентов, бронь на другой машине, договор на бронь
      */
     function overlapPair(x) {
-      if (x.mode !== 'book_overlap' || x.type !== 'rent' || x.v !== 2 || !x.a || !x.b) return '';
+      // Две брони разных клиентов (решение 29.12): обе — брони, вопрос — кому дать другую машину
+      const clash = x.case === 'clash';
+      if (x.mode !== 'book_overlap' || !(clash || (x.type === 'rent' && x.v === 2)) || !x.a || !x.b) return '';
       const who = (c) => {
         const dg = String(c?.phone || '').replace(/\D/g, '');
         return dg.length >= 4 ? `…${dg.slice(-4)}` : (c?.name || '—');
@@ -300,7 +302,7 @@
       const cmp = x.case === 'same' ? 'an.ov.same' : x.case === 'unknown' ? 'an.ov.unknown' : 'an.ov.diff';
       const moved = x.elsewhere ? `<li>➡️ ${esc(t('an.ov.elsewhere', { car: `#${x.elsewhere.plate}`, x: dates(bkDay(x.elsewhere.from), bkDay(x.elsewhere.to)) }))}</li>` : '';
       const doc = x.bookDoc ? `<li>📄 ${esc(t('an.ov.doc', { n: x.bookDoc.number || `#${x.bookDoc.id}` }))}</li>` : '';
-      return `<ul class="an-ovp">${line('🔑', 'an.ov.rent', x.a)}${line('📅', 'an.ov.book', x.b)}<li>👥 ${esc(t(cmp))}</li>${moved}${doc}</ul>`;
+      return `<ul class="an-ovp">${clash ? line('📅', 'an.ov.bookOld', x.a) + line('🆕', 'an.ov.bookNew', x.b) : line('🔑', 'an.ov.rent', x.a) + line('📅', 'an.ov.book', x.b)}<li>👥 ${esc(t(cmp))}</li>${moved}${doc}</ul>`;
     }
 
     /** Почему закрыл невыданную бронь: клиент взял другую, выдали другому, отметили свободной, вышел срок */
@@ -322,10 +324,10 @@
         return t('an.do.ovSwap', { car: car(d), keep: dates(bkDay(d.a?.from), bkDay(d.a?.to)), x: dates(bkDay(d.b?.from), bkDay(d.b?.to)), to: `#${d.moveTo?.to || d.swap?.plate || '—'}` });
       }
       // Аренда ↔ бронь: что сделал с бронью (аренду не трогает)
-      if (kind === 'status' && d.mode === 'book_overlap' && d.type === 'rent') {
+      if (kind === 'status' && d.mode === 'book_overlap' && (d.type === 'rent' || d.case === 'clash')) {
         const k = d.auto || d.best;
-        if (d.case === 'ahead' && d.moveTo) return t('an.do.ovTo', { car: car(d), x: dates(bkDay(d.b?.from), bkDay(d.b?.to)), to: `#${d.moveTo.to}`, by: d.by || '' });
-        if (d.case === 'ahead' && d.cancelId) return t('an.do.ovDropped', { car: car(d), x: dates(bkDay(d.b?.from), bkDay(d.b?.to)), by: d.by || '' });
+        if (['ahead', 'clash'].includes(d.case) && d.moveTo) return t('an.do.ovTo', { car: car(d), x: dates(bkDay(d.b?.from), bkDay(d.b?.to)), to: `#${d.moveTo.to}`, by: d.by || '' });
+        if (['ahead', 'clash'].includes(d.case) && d.cancelId) return t('an.do.ovDropped', { car: car(d), x: dates(bkDay(d.b?.from), bkDay(d.b?.to)), by: d.by || '' });
         const key = k === 'done' ? 'an.do.ovDone' : k === 'moved' ? 'an.do.ovMoved' : k === 'noshow' ? 'an.do.ovNoShow' : 'an.do.ovOther';
         return t(key, { car: car(d), x: dates(bkDay(d.b?.from), bkDay(d.b?.to)), rent: dates(bkDay(d.a?.from), bkDay(d.a?.to)), to: d.elsewhere?.plate ? `#${d.elsewhere.plate}` : '—' });
       }
@@ -1148,6 +1150,7 @@
               : sv.mode === 'book_overlap' && x.case === 'moved' && !x.a ? t('an.q.bookMovedRepeat', { car: car(x), x: dates(bkDay(x.b?.from), bkDay(x.b?.to)), to: x.elsewhere?.plate ? `#${x.elsewhere.plate}` : '—' })
               : sv.mode === 'book_overlap' && x.case === 'twin' ? t('an.q.bookTwin', { car: car(x), x: dates(bkDay(x.a?.from), bkDay(x.a?.to)) })
               : sv.mode === 'book_overlap' && x.case === 'swap' ? t('an.q.bookSwap', { car: car(x), x: dates(bkDay(x.b?.from), bkDay(x.b?.to)), to: `#${x.swap?.plate || '—'}` })
+              : sv.mode === 'book_overlap' && x.case === 'clash' ? t('an.q.bookClash', { car: car(x) })
               : sv.mode === 'book_overlap' ? t(x.type === 'rent' ? 'an.q.bookOverRent' : 'an.q.bookOver', { car: car(x) })
               : t('an.q.statusNow', { car: car(x) });
         opts = sv.options.map((o) => [o.key, statusWords(o), sv.best === o.key]);
@@ -1668,7 +1671,7 @@
         const body = { id, answer: dec.dataset.anAnswer };
         // «Другая машина»: номер машины, на которую переносим бронь (решение 22.12)
         const hh = (st.data?.hypotheses || []).find((x) => x.id === id);
-        if (body.answer === 'other' && hh?.data?.mode === 'book_overlap' && hh.data.case === 'ahead') {
+        if (body.answer === 'other' && hh?.data?.mode === 'book_overlap' && ['ahead', 'clash'].includes(hh.data.case)) {
           const plate = String(window.prompt(t('an.st.pickPlate')) || '').replace(/\D/g, '');
           if (!plate) return true;
           body.answer = `to:${plate}`;

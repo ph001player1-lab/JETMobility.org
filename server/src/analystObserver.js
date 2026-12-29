@@ -793,7 +793,7 @@ async function fixProposal(row, rec, fix, diff, a, conf, now) {
     ask: !byText && (sense.length > 0 || (old && diff.some((k) => !OLD_SELF.has(k)))),
     data: { messageId: row.id, ts: row.ts, author: clip(row.author_name, 40) || null, text: clip(textOf(row), 600),
       plate: plate || null, model: rec.model, record: rec, fix, diff, aiWhy: clip(a.why, 240) || null, aiConf: conf, sig: sigOf(rec), sig2: sig2Of(rec),
-      ...(sense.length ? { sense } : {}) }
+      ...(sense.length ? { sense: [...sense], ...(sense.odd ? { odd: sense.odd } : {}) } : {}) }
   };
 }
 

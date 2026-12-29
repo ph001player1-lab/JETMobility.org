@@ -57,11 +57,14 @@ export const BOOKING_RULES = {
   // Две брони поменялись машинами (решение 24.12): новая заняла машину старой, старая в Автопрокате уже на другой
   booking_swap: 93,
   // Одна бронь двумя записями: те же даты и тот же ник (решение 25.12)
-  booking_twin: 93
+  booking_twin: 93,
+  // Новая бронь попала на чужую (решение 29.12): сам не решает — спрашивает автора сразу, кому дать другую машину
+  booking_clash: 60
 };
 export const BOOKING_MODES = new Set(['booking_dates', 'book_overlap']);
 export const isBookingMode = (d) => BOOKING_MODES.has(d?.mode);
 const WAIT_MIN = 180;            // рабочих минут после изменения — вдруг поправят сами
+const CLASH_WAIT_MS = 15 * 60000; // отчёт на машину другого клиента: ждать нечего, выдача может быть уже завтра утром
 const BACK_MS = 90 * 86400000;   // сообщения группы — за 90 дней
 const TEXT_MAX = 200;
 
@@ -74,6 +77,7 @@ const q = {
   // Договоры без выдачи (event_id пуст) — договор, подготовленный на бронь, в карточке вопроса
   drafts: db.raw.prepare("SELECT id, number, data FROM documents WHERE kind = 'contract' AND event_id IS NULL ORDER BY id DESC LIMIT 300"),
   uncancel: db.raw.prepare('DELETE FROM booking_cancels WHERE id = ?'),
+  hyp: db.raw.prepare('SELECT 1 FROM analyst_hypotheses WHERE key = ?'),
   msgs: db.raw.prepare(`SELECT m.id, m.ts, m.kind, m.data, m.text, m.author_name FROM wa_messages m
     WHERE m.id IN (SELECT message_id FROM wa_message_plates WHERE (plate = ? OR plate = ?) AND role != 'mention')
       AND m.kind IN ('booking', 'reschedule') AND m.status != 'ignored' AND m.ts > ?
@@ -469,6 +473,50 @@ function twinOf(car, x) {
       a: first, b: second, nick: nickOf(first.client) || null, msgId: x.a.src === 'group' ? x.a.ref : x.b.src === 'group' ? x.b.ref : null, days: [first.from, first.to], best: 'twin', auto: 'twin' } };
 }
 
+/** Бронь ещё не дали другую машину: брони двух клиентов на одни дни. «Аренда впереди» и «две брони» отвечают одинаково */
+const MOVES = new Set(['ahead', 'clash']);
+export const movesBooking = (d) => d?.mode === 'book_overlap' && MOVES.has(d.case);
+
+/** Кому дать другую машину: свободные на дни новой брони (b) и прежней (a) — на сейчас */
+export function clashAlts(d, cars) {
+  const alts = aheadAlts(d, cars).alts.slice(0, 2);
+  const altsA = aheadAlts({ ...d, a: d.b, b: d.a }, cars).alts.slice(0, 1);
+  return { alts, altsA, best: alts[0] ? `to:${plateKey(alts[0].plate)}` : altsA[0] ? `a:${plateKey(altsA[0].plate)}` : 'other' };
+}
+
+/**
+ * Новая бронь попала на чужую (решение 29.12): клиенты точно разные (телефоны не совпали), дни пересекаются.
+ * Это не «дубль или два клиента?», а «кому дать другую машину?». a — кто записан раньше, b — новая бронь.
+ * Дни почти те же — может быть и правка той же брони: тогда прежний вопрос. По старому вопросу второй раз не спрашиваем
+ */
+function clashOf(car, x, cars) {
+  if (x.type !== 'book' || !personOf(x.a.client)?.phone || !personOf(x.b.client)?.phone || sameClientOf(x.a.client, x.b.client) !== false) return null;
+  const key = plateKey(car.plate);
+  if (sameDays(x.a, x.b) || q.hyp.get(`bover:${key}:${x.key}`)) return null;
+  const [a, b] = msOf(x.a.at) <= msOf(x.b.at) ? [x.a, x.b] : [x.b, x.a];
+  const data = { mode: 'book_overlap', case: 'clash', plate: car.plate, model: car.model || '', vehicleId: car.vehicleId || null, type: 'book', pair: x.key, a, b,
+    msgId: b.src === 'group' ? b.ref : a.src === 'group' ? a.ref : null, days: [minDay(a.from, b.from), maxDay(a.to, b.to)] };
+  return { key: `bclash:${key}:${[refOf(a), refOf(b)].sort().join('|')}`, rule: 'booking_clash', kind: 'status', target: `car:${key}`,
+    confidence: BOOKING_RULES.booking_clash, ask: true, data: { ...data, ...clashAlts(data, cars) } };
+}
+
+/**
+ * Бронь из этого сообщения группы легла на бронь другого клиента — вопрос по самой срочной из таких машин,
+ * сразу после чтения отчёта (groupReader.js). cars — свежий снимок
+ */
+export function clashOfMessage(id, cars) {
+  const out = [];
+  for (const car of cars || []) {
+    for (const x of overlapPairs(car)) {
+      if (![x.a, x.b].some((p) => p.src === 'group' && String(p.ref) === String(id))) continue;
+      const p = twinOf(car, x) ? null : clashOf(car, x, cars);
+      if (p && p.data.b.src === 'group' && String(p.data.b.ref) === String(id)) out.push(p);
+    }
+  }
+  const start = (p) => [p.data.a.from, p.data.b.from].sort().pop();
+  return out.sort((x, y) => start(x).localeCompare(start(y)));
+}
+
 function overlapProposal(car, x, now, cars, wsOn) {
   if (x.type === 'rent') return rentOverlap(car, x, now, cars);
   const key = plateKey(car.plate);
@@ -476,6 +524,8 @@ function overlapProposal(car, x, now, cars, wsOn) {
   if (twin) return twin;
   const swap = swapOf(car, x, cars, wsOn);
   if (swap) return swap;
+  const clash = clashOf(car, x, cars);
+  if (clash) return clash;
   // Две брони: новая — скорее исправление старой
   const best = msOf(x.b.at) >= msOf(x.a.at) ? 'keepB' : 'keepA';
   const groupRef = x.b.src === 'group' ? x.b.ref : x.a.src === 'group' ? x.a.ref : null;
@@ -498,9 +548,10 @@ export function bookingRuleProposals(car, now, out, hyps, cars = [], repeats = [
   }
   for (const x of overlapPairs(car)) {
     const last = Math.max(msOf(x.a.at), msOf(x.b.at));
-    if (last && workingMinutes(last, now) < WAIT_MIN) continue;
+    const early = last && workingMinutes(last, now) < WAIT_MIN;
+    if (early && now - last < CLASH_WAIT_MS) continue;
     const p = overlapProposal(car, x, now, cars, wsOn);
-    if (!p) continue;
+    if (!p || (early && !(p.data?.case === 'clash' && p.data.b.src === 'group'))) continue;
     // Снятие брони «перенесена»: повторы её предоплаты — в данные, чтобы «↩ Отменить» вернул им деньги
     if (p.data?.case === 'moved' && p.data.b?.src === 'group') {
       const ids = (repeats || []).filter((r) => String(r.of) === String(p.data.b.ref)).map((r) => r.id);
@@ -577,6 +628,7 @@ export function bookingOptions(d) {
       // Клиента не понять, а день выдачи брони прошёл — «не пришёл» тоже вариант
       return d.late ? [done, other, cancel('noshow', 'b_noshow')] : [done, other];
     }
+    if (d.case === 'clash') return clashOptions(d);
     if (d.case === 'twin') {
       return [
         { key: 'twin', status: 'b_twin', from: a.from, to: a.to, srcs: [srcOf(a), srcOf(b)], act: 'book_twin' },
@@ -628,19 +680,32 @@ function aheadOptions(d) {
   return [...back, ...opts];
 }
 
+/** «Кому дать другую машину?» — новой брони (b) или прежней (a, side: 'a'); кто-то отменил; другая машина — номером */
+function clashOptions(d) {
+  const { a, b } = d;
+  const to = (x, c, side) => ({ key: `${side ? 'a' : 'to'}:${plateKey(c.plate)}`, status: 'b_to', from: x.from, to: x.to, plate: c.plate, model: c.model,
+    vehicleId: c.vehicleId, srcs: [], act: 'book_plate', ...(side ? { side } : {}) });
+  const drop = (x, key, side) => ({ key, status: 'b_cancel', from: x.from, to: x.to, srcs: [], act: moneyOpOf(x) ? 'form' : 'book_dropped', op: moneyOpOf(x), ...(side ? { side } : {}) });
+  return [...(d.alts || []).map((c) => to(b, c)), ...(d.altsA || []).map((c) => to(a, c, 'a')), drop(a, 'dropA', 'a'), drop(b, 'cancel'),
+    { key: 'other', status: 'b_pick', from: b.from, to: b.to, clash: true, srcs: [], act: 'book_other' }];
+}
+
 /**
  * Вариант по ответу: из списка; «to:<госномер>» другой машины (ответ «#7051» на «напишите номер») —
  * тоже, если она есть в снимке (свободна ли — проверит перенос)
  */
 export function bookingOptionOf(d, options, answer) {
   const found = options.find((x) => x.key === answer);
-  if (found || d?.mode !== 'book_overlap' || d.case !== 'ahead' || !/^to:\S+$/.test(String(answer || ''))) return found || null;
-  const k = plateKey(answer.slice(3));
+  const m = /^(to|a):(\S+)$/.exec(String(answer || ''));
+  if (found || !movesBooking(d) || !m || (m[1] === 'a' && d.case !== 'clash')) return found || null;
+  const k = plateKey(m[2]);
+  const side = m[1] === 'a' ? 'a' : null;
+  const b = side ? d.a : d.b;
   const car = k ? (portalSnapshotNow()?.cars || []).find((c) => plateKey(c.plate) === k) : null;
   if (!car || plateKey(car.plate) === plateKey(d.plate)) return null;
-  const known = options.find((x) => x.key === `to:${k}`);
+  const known = options.find((x) => x.key === `${m[1]}:${k}`);
   if (known) return known;
-  return { key: `to:${k}`, status: 'b_to', from: d.b?.from, to: d.b?.to, plate: car.plate, model: car.model || '', vehicleId: car.vehicleId || null, srcs: [], act: 'book_plate' };
+  return { key: `${m[1]}:${k}`, ...(side ? { side } : {}), status: 'b_to', from: b?.from, to: b?.to, plate: car.plate, model: car.model || '', vehicleId: car.vehicleId || null, srcs: [], act: 'book_plate' };
 }
 
 const dmy = (x) => (isIso(x) ? `${x.slice(8, 10)}.${x.slice(5, 7)}` : '?');
@@ -665,6 +730,7 @@ export function bookingLabel(o) {
     return `combo: ${[x?.model, `#${x?.plate}`].filter(Boolean).join(' ')} ${dmy(x?.from)}–${dmy(x?.to)}, then #${y?.plate} ${dmy(y?.from)}–${dmy(y?.to)}`;
   }
   if (o.status === 'b_back') return `this client goes back to #${o.plate} before ${dmy(o.from)}`;
+  if (o.status === 'b_pick' && o.clash) return `another vehicle for the booking ${dmy(o.from)}–${dmy(o.to)} — write its plate number`;
   if (o.status === 'b_pick') return 'another vehicle — write its plate number';
   if (o.status === 'b_cancel') return `the client cancelled the booking ${dmy(o.from)}–${dmy(o.to)}`;
   return span;
@@ -700,7 +766,9 @@ function moveBooking(d, from, to, by) {
  * Сделать вариант: car — из снимка портала, d — данные вопроса. Возвращает, что нужно для отмены
  * (null — сделать нечего). act 'form' — окно портала (его делает человек)
  */
-export function applyBookingOption(o, { car, d, by }) {
+export function applyBookingOption(o, { car, d: d0, by }) {
+  // Две брони: вариант — про прежнюю бронь, а не про новую
+  const d = o.side === 'a' ? { ...d0, a: d0.b, b: d0.a } : d0;
   if (o.act === 'book_portal') {
     addBookingCheck(car, d.sig, by);
     return { checkSig: d.sig };

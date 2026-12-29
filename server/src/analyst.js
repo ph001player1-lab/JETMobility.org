@@ -58,7 +58,7 @@ import { tail9 } from './agentClients.js';
 import * as ws from './ws/api.js';
 import { STATUS_RULES, statusRuleProposals, statusOptions, statusView, optionOf, bestKey, applyStatusOption, undoEndService, undoRentUntil, statusRuleValid, doneMsgApplied, MONEY_MODES } from './analystStatus.js';
 import { unmarkWsMistake } from './wsMissing.js';
-import { isBookingMode, undoBooking } from './analystBookings.js';
+import { isBookingMode, undoBooking, movesBooking } from './analystBookings.js';
 import { oldMatter } from './analystQuiet.js';
 import { staleProposals, staleOpen, closeStale, issuedAfterClose } from './analystStale.js';
 import { issueStale, undoIssued, issuedUndone } from './analystIssued.js';
@@ -754,8 +754,8 @@ const HYP_ANSWERS = {
   link: (h, a) => a === 'none' || h.data.requests.some((r) => String(r.id) === a),
   merge: (h, a) => ['yes', 'no'].includes(a),
   // Бронь: «куда переносим?» — ещё 'to:<госномер>', 'combo', 'cancel' (решение 22.12)
-  status: (h, a) => (isBookingMode(h.data) ? ['portal', 'ws', 'group', 'two', 'none', 'done', 'other', 'keepA', 'keepB', 'noshow', 'moved', 'combo', 'cancel', 'back'].includes(a)
-    || /^to:\S+$/.test(a) : ['portal', 'ws', 'none', 'free', 'rent', 'reserve', 'service'].includes(a)
+  status: (h, a) => (isBookingMode(h.data) ? ['portal', 'ws', 'group', 'two', 'none', 'done', 'other', 'keepA', 'keepB', 'noshow', 'moved', 'combo', 'cancel', 'back', 'dropA'].includes(a)
+    || /^(?:to|a):\S+$/.test(a) : ['portal', 'ws', 'none', 'free', 'rent', 'reserve', 'service'].includes(a)
     // Варианты самого вопроса («до 06.01», «срок портала») и дата, названная в ответе («until:2027-01-10»)
     || Boolean(optionOf(h.data, statusOptions(h.data, null), a))),
   field: (h, a) => a === 'none' || h.data.values.some((v) => v.value === a),
@@ -807,9 +807,9 @@ export async function decideHypothesis(id, answer, staff, reason = '', { formDon
     const done = applyStatusOption(o, { car, d: h.data, by, note: '🔎 Аналитик спросил, ответ — в его вкладке' });
     if (done) h.data.applied = { ...done, by: by.name, at: nowIso() };
     // «Куда переносим?»: перенос или отмена брони — в «Сделал сам» с «↩ Отменить» (решение 22.12)
-    if (h.data.case === 'ahead' && (done?.moveTo || done?.cancelId)) {
+    if (movesBooking(h.data) && (done?.moveTo || done?.cancelId)) {
       saveAction({ key: `bahead-done:${h.id}`, rule: h.rule, kind: 'status', target: h.target,
-        data: { ...h.data, ...done, auto: a, by: by.name, hypId: h.id } }, h.confidence, 'applied');
+        data: { ...h.data, ...(o.side === 'a' ? { a: h.data.b, b: h.data.a } : {}), ...done, auto: a, by: by.name, hypId: h.id } }, h.confidence, 'applied');
     }
     invalidateFleet();
     // Ответ во вкладке поменял статус — в группе этого никто не писал: «Status update» с причиной

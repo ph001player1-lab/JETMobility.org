@@ -20,6 +20,7 @@ import { unmix, fixWords, fixLabel, fixHead, addColon, nearest } from './words.j
 import { cancelIn, takenInstead } from './cancelText.js';
 import { termOf, endBy, splitDates, noTime, swapLine, pickHead, timeOf } from './term.js';
 import { ownMoneyIn } from './ownMoney.js';
+import { saysSwap, swapPlanIn } from './swapPlan.js';
 
 /** Виды операций в порядке проверки первой строки */
 const KINDS = [
@@ -259,6 +260,8 @@ const modelOf = (line) => line.replace(/#\s?\d{2,5}\b.*$/, '').replace(/^\s*\d+\
 
 // Предложение, а не строка «Модель #1234»: «…and then you can pick up the Hypermotard #1788»
 const SENTENCE = /\b(you|we|he|she|they|i|customers?|clients?|needs?|can|will|has|have|was|were|is|are|pls|please|then|pick|deliver|collect|transferred|used|changed?|booked|wants?|give)\b/i;
+// То же по-русски: «клиент захочет — поменяем на #4596», «поменяли на #4596» (решение 29.12: вторую машину бронировали по рассказу)
+const SENTENCE_RU = /(?<!\p{L})(?:мы|вы|он|она|они|клиент\p{L}*|если|может|можно|нужно|надо|потом|пожалуйста|хо(?:чет|тят|тел\p{L}*)|захо[чт]\p{L}*|буд[еу]т|п[оа]м[еи]н[яюи]?\p{L}*|см[еи]н[яюи]\p{L}*|з[ао]м[еи]н[яюи]\p{L}*|пер[еи]с[аея]\p{L}*|заб[еи]?р\p{L}*|отв[её]з\p{L}*|прив[её]з\p{L}*|отда\p{L}*|в[еи]рн\p{L}*)(?!\p{L})/iu;
 const wordsOf = (s) => String(s || '').toLowerCase().match(/[a-z]+|\d+/g) || [];
 // «Залог» с опечатками, по-русски, по-английски и по-тайски; «перенесли»: transferred, tranfered, moved, перенесён, переведён
 const DEPOSIT_WORD = /(?<!\p{L})(?:d[eiya]{0,2}p[oa]?[sz]{1,2}[iea]{0,2}t\p{L}*|зал[оа]г\p{L}*|д[еи]п[оа]з[ие]т\p{L}*|มัดจำ)/iu;
@@ -287,12 +290,12 @@ export function depositOnlyPlates(text) {
  * известна — это не ещё одна машина отчёта (решение 25.12). model — модель из шапки, когда госномера в ней нет:
  * «Customer wants the ADV350 #284» под «Honda ADV350» — та самая машина
  */
-function onlyMentioned(line, plates, model) {
+function onlyMentioned(line, plates, model, kind) {
   // Залог «перенесли на», «с», «тот же, что за» другую машину: в этой строке машина только названа (решение 29.12).
   // «Honda Forza #3303, deposit 5,000» — машина отчёта: номер стоит раньше слова «залог» и без «перенесли»
   if (plates.length && depositNote(line, plates)) return true;
   const said = modelOf(line);
-  if (!said || !SENTENCE.test(said)) return false;
+  if (!said || !(SENTENCE.test(said) || (['booking', 'issue'].includes(kind) && SENTENCE_RU.test(said)))) return false;
   if (plates.length) return true;
   if (!model) return false;
   const mine = new Set(wordsOf(model).filter((w) => w.length > 2));
@@ -701,11 +704,17 @@ export function parsePlain(text, ref = new Date(), knownKind = null) {
   if (kind === 'pickup_task') fields.time = timeOf(pickHead(unmix(lines[0]).toLowerCase())) || undefined;
   // Строка только с датами перед машиной («Jan 10 - 24», ниже «ADV350 #284») — дни следующей машины
   let ahead = null;
+  // «We will change with Xmax300 #4596 on 01 Jan»: план пересадки в примечании — две части одной аренды (swapPlan.js)
+  let plan = null;
 
   for (let i = 1; i < lines.length; i++) {
     const line = lines[i];
     if (!line) { lastLabel = null; continue; }
     if (/^note\s*!?:?$/i.test(line)) { noteMode = true; continue; }
+    if (!plan && ['booking', 'issue'].includes(kind)) {
+      plan = planAt(lines, i, fields, plates, ref);
+      if (plan && !noteMode && !/^@/.test(line)) { fields.notes.push(line); continue; }
+    }
     if (/^_{3,}$|^-{3,}$/.test(line)) { noteMode ||= 'line'; continue; }
     // «×××××-×××××» между машинами — просто черта
     if (order && SEPARATOR.test(line)) continue;
@@ -770,7 +779,7 @@ export function parsePlain(text, ref = new Date(), knownKind = null) {
     }
 
     const was = plate && !lv && SWAP_KINDS.has(kind) ? swappedFrom(line) : null;
-    if (plate && !lv && !was && onlyMentioned(line, plates, fields.model)) { fields.notes.push(line); continue; }
+    if (plate && !lv && !was && onlyMentioned(line, plates, fields.model, kind)) { fields.notes.push(line); continue; }
     // Машины: строки «Модель #1234» до полей, «From: X #1» / «To: Y #2» при замене, «1. 🏍️ ADV 350 #1124»
     if (plate && (!lv || /^(from|to|fron)$/.test(lv.label))) {
       // «… (changed from Rebel300 #4407)» — замена: прежняя машина ('from') уже у нас. Может стоять и отдельной строкой
@@ -942,6 +951,7 @@ export function parsePlain(text, ref = new Date(), knownKind = null) {
     if (k >= 0) fields.contact = fields.notes.splice(k, 1)[0].match(PHONE_LINE)[1].replace(/\s+/g, ' ').trim();
   }
 
+  if (plan) addPlan(kind, fields, plates, plan);
   if (fields.blocks) {
     fields.blocks = fields.blocks.map((b) => Object.fromEntries(Object.entries(b).filter(([, v]) => v !== null)));
     markBlocks(kind, fields, plates, ref);
@@ -1015,6 +1025,33 @@ function addPart(fields, plates, part, n) {
   if (part.plate && !at) plates.push({ plate: part.plate, model: part.model, role: 'main' });
   const again = Boolean(part.plate) && (plates[0]?.plate === part.plate || (fields.blocks || []).some((b) => b.plate === part.plate));
   (fields.blocks ||= []).push({ plate: part.plate, model: part.plate ? null : part.model, from: part.from, to: part.to, part: true, again: again || null });
+}
+
+/** План пересадки в строке i; фразу перенесли на следующие строки («We will change with / Xmax #4596 / on 01 Jan») — вместе с ними */
+function planAt(lines, i, fields, plates, ref) {
+  if (!saysSwap(lines[i])) return null;
+  const about = { own: plates[0]?.plate, from: fields.from, to: fields.to, ref, readDate: reportDate };
+  const below = lines.slice(i + 1).filter((l) => l).slice(0, 2);
+  for (let n = 0; n <= below.length; n += 1) {
+    // Дальше — телефон, упоминание или своё поле: это уже не та фраза
+    if (n && (/^@/.test(below[n - 1]) || labelOf(below[n - 1]) || PHONE_LINE.test(below[n - 1]))) break;
+    const hit = swapPlanIn([lines[i], ...below.slice(0, n)].join(' '), about);
+    if (hit) return hit;
+  }
+  return null;
+}
+
+/** План из примечания → вторая часть аренды. Части уже написаны по датам или машин в отчёте больше — отчёт не меняем */
+function addPlan(kind, fields, plates, plan) {
+  const mains = plates.filter((p) => p.role === 'main');
+  if (fields.blocks?.length || !mains.length || mains.slice(1).some((p) => p.plate !== plan.plate) || plates.some((p) => ['from', 'to'].includes(p.role))) return;
+  if (!(plan.day > fields.from && plan.day < fields.to)) return;
+  // В отчёте о выдаче вторую машину ещё не выдали: на неё бронь
+  const role = kind === 'issue' ? 'later' : 'main';
+  const at = plates.find((p) => p.plate === plan.plate);
+  if (at) Object.assign(at, { role, model: at.model || plan.model }); else plates.push({ plate: plan.plate, model: plan.model, role });
+  fields.blocks = [{ plate: plan.plate, model: null, from: plan.day, to: fields.to, part: true }];
+  fields.to = plan.day;
 }
 
 /** Строка i под чертой — новая машина, а ниже (до следующей черты) её даты или деньги */

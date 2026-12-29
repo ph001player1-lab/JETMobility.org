@@ -4387,5 +4387,12 @@ window.STAFF_TR.en = {
   "У каждого инвестора своя гугл-таблица: в неё не попадут данные других": "Each investor has a separate Google sheet: data of others cannot get into it",
   "один файл нельзя подключить двум инвесторам или вместо общего; если в файле есть чужие листы, портал в него не пишет": "one file cannot be connected to two investors or instead of the common one; if the file has tabs of others, the portal does not write to it",
   "Пояснение в «＋ Операция» не теряется, какую бы кнопку ни нажали сразу после ввода": "The note in «＋ Operation» is not lost whatever button is pressed right after typing",
-  "раньше при нажатии «Вручную» в первую секунду текст стирался, и правила его не видели; теперь каждая буква запоминается сразу и сохраняется перед любым действием": "before, pressing «Manual» within the first second erased the text and the rules did not see it; now every letter is remembered at once and saved before any action"
+  "раньше при нажатии «Вручную» в первую секунду текст стирался, и правила его не видели; теперь каждая буква запоминается сразу и сохраняется перед любым действием": "before, pressing «Manual» within the first second erased the text and the rules did not see it; now every letter is remembered at once and saved before any action",
+  "«We will change with Xmax #7702 on 01 Jan»: одна бронь на двух машинах, дни каждой считает код": "«We will change with Xmax #7702 on 01 Jan»: one booking on two vehicles, the code counts the days of each",
+  "по-русски и по-английски, с опечатками; «возможно» и «если» — ещё не план; рассказ о замене второй бронью не становится": "in Russian and English, with typos; “maybe” and “if” are not a plan yet; a story about a swap does not become a second booking",
+  "будущая замена машины из примечания": "a future vehicle change from the note",
+  "Каждый номер в отчёте сверяется со своей моделью": "Every plate in a report is checked with its own model",
+  "раньше номер второй машины сравнивали с моделью из заголовка и зря спрашивали; теперь в вопросе названа именно та машина, что не сошлась": "before, the plate of the second vehicle was compared with the model from the heading and asked for nothing; now the question names the vehicle that does not match",
+  "Новая бронь из группы попала на бронь другого клиента: бот сразу спрашивает, какой брони дать другую машину": "A new booking from the group overlaps another client's booking: the bot asks at once which booking gets another vehicle",
+  "в вопросе даты обеих броней и свободные машины; ответ номером бот выполняет сам; тот же клиент — вопроса нет": "the question has the dates of both bookings and free vehicles; an answer with a plate is done by the bot; the same client — no question"
 };

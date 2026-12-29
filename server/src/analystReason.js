@@ -345,6 +345,11 @@ export async function factsOf(h, { deep = false, notes = [] } = {}) {
       if (d.elsewhere) push({ src: 'portal', at: null, k: 'moved', kind: d.elsewhere.kind, plate: d.elsewhere.plate, model: d.elsewhere.model || null, from: d.elsewhere.from, to: d.elsewhere.to });
     }
   }
+  // Две брони разных клиентов на одни дни (решение 29.12): обе — брони, под вопросом, кому дать другую машину
+  if (h.kind === 'status' && d.mode === 'book_overlap' && d.case === 'clash') {
+    for (const x of [d.a, d.b]) push({ src: x.src === 'group' ? 'group' : 'portal', at: x.at || null, k: 'overlap', role: 'book', from: x.from || null, to: x.to || null, via: x.src === 'group' ? 'work group report' : 'portal' });
+    push({ src: 'portal', at: null, k: 'clients', cmp: 'different' });
+  }
   if (h.kind === 'obs') {
     // Две записи одного сообщения: как записал Наблюдатель и как прочитал ИИ (с его «почему»)
     push({ src: 'portal', at: d.ts || null, k: 'rec', side: 'observer', rec: d.record || null, diff: d.diff || [] });

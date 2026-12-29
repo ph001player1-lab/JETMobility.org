@@ -476,7 +476,7 @@ function overlaps(cards, today) {
     };
     if (c.kind === 'rent' && c.open) add(p, [dayOf(p.start), c.until || '9999-12-31']);
     // Бронь на две машины подряд: у каждой — свои дни
-    if (c.kind === 'booking' && ['planned', 'waiting'].includes(c.state)) for (const x of c.parts) if (!x.issued && !x.noDates) add(x, [x.from, x.to]);
+    if (c.kind === 'booking' && ['planned', 'waiting'].includes(c.state)) for (const x of c.parts) if (!x.issued && !x.noDates && !x.cancelled) add(x, [x.from, x.to]);
   }
   for (const list of byVeh.values()) {
     for (let i = 0; i < list.length; i++) {
@@ -649,8 +649,10 @@ function brief(c, { vehicleId = null, contacts = false } = {}) {
   const parts = vehicleId ? c.parts.filter((p) => p.v.id === vehicleId) : c.parts;
   const span = { from: Math.min(...parts.map((p) => p.span.from)), to: Math.max(...parts.map((p) => p.span.to)) };
   const last = c.parts[c.parts.length - 1];
+  // Бронь на двух машинах, часть на этой перенесли или отменили: здесь она отменена, на второй машине — действует
+  const gone = vehicleId && c.kind === 'booking' && parts.length < c.parts.length && parts.length > 0 && parts.every((p) => p.cancelled);
   return {
-    id: c.id, kind: c.kind, num: c.num, state: c.state,
+    id: c.id, kind: c.kind, num: c.num, state: gone ? 'cancelled' : c.state,
     vehicleId: last.v.id, plate: last.v.plate, model: last.v.clientModel || `${last.v.brand} ${last.v.model}`.trim(),
     // Аренда на нескольких машинах (замена той же арендой): здесь — часть на этой технике
     vehicles: segmentsOf(c.parts),
@@ -853,7 +855,8 @@ export function vehicleSpans(vehicleId, now = Date.now()) {
   const out = [];
   for (const c of build(now).byVehicle.get(v.id) || []) {
     if (c.kind === 'booking' && !['planned', 'waiting'].includes(c.state)) continue;
-    const segments = segmentsOf(c.parts);
+    // Часть брони перенесли на другую технику — эту машину она больше не занимает
+    const segments = segmentsOf(c.kind === 'booking' ? c.parts.filter((p) => !p.cancelled) : c.parts);
     for (const [i, x] of segments.entries()) {
       if (x.vehicleId !== v.id) continue;
       // Идёт сейчас: открытая аренда или ремонт, и техника в ней — последняя (не заменили)

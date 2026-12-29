@@ -59,6 +59,7 @@ import { albumOf } from './quotedReport.js';
 import { cancelIn } from './journal/cancelText.js';
 import { TAX_PER_DAY } from './analystDocs.js';
 import { getPortalSnapshot, portalSnapshotNow, invalidateFleet, plateKey, freePlatesLike, freeUnitsLike } from './fleet.js';
+import { movesBooking } from './analystBookings.js';
 import { addStatusEvent, addCheck, confirmAfterEvent, setEventWa, invalidateStatuses, StatusError, cancelledBookings, freeOnDates, repairStarts, statusHistories, sameModel } from './vehicleStatus.js';
 import { closedRepairJob } from './analystStatus.js';
 import { isWsRent, askNow, wsRentQuestion, wsRentTag, managerTag, readWsRent, enterByAnswer } from './analystWsRent.js';
@@ -1535,7 +1536,8 @@ async function hypAnswer(row, d, replies, now) {
     save('asked');
   };
   if (ahead && ans?.key === 'other' && ans.pct >= APPLY_PCT && (d.reasks || 0) < REASKS) {
-    await pickAgain('🚗 Which vehicle do we move the booking to? Reply with its plate number, e.g. #7051.');
+    await pickAgain(isClash(h) ? `🚗 Which vehicle for the booking ${dm(h.data.b.from)}–${dm(h.data.b.to)}? Reply with its plate number, e.g. #7051.`
+      : '🚗 Which vehicle do we move the booking to? Reply with its plate number, e.g. #7051.');
     console.log(`Analyst question ${row.key}: «another vehicle» without a plate, asked for the plate`);
     return;
   }
@@ -1554,7 +1556,7 @@ async function hypAnswer(row, d, replies, now) {
   if (ans && ans.pct >= APPLY_PCT && ans.key !== OTHER_DATES) {
     const res = await applyAnswer(h, ans.key, by, text);
     d.result = res;
-    const label = opts.find((o) => o.key === ans.key)?.label || (String(ans.key).startsWith('to:') ? `the booking moved to #${ans.key.slice(3)}`
+    const label = opts.find((o) => o.key === ans.key)?.label || (/^(?:to|a):/.test(ans.key) ? `the booking${isClash(h) ? ` ${dm(ans.key[0] === 'a' ? h.data.a.from : h.data.b.from)}–${dm(ans.key[0] === 'a' ? h.data.a.to : h.data.b.to)}` : ''} moved to #${ans.key.split(':')[1]}`
       : String(ans.key).startsWith('until:') ? `rented until ${dm(ans.key.slice(6))}` : ans.key);
     if (res === 'applied') {
       await answerSame(d, label, by, text);
@@ -1569,7 +1571,7 @@ async function hypAnswer(row, d, replies, now) {
         : `✅ Thanks: ${label}. This needs the portal form — please enter it in the portal.\n${MARK(row.id)}`, quoted);
     }
     if (res === 'busy' && (d.reasks || 0) < REASKS) {
-      const what = String(ans.key).startsWith('to:') ? `#${ans.key.slice(3)}` : 'That option';
+      const what = /^(?:to|a):/.test(ans.key) ? `#${ans.key.split(':')[1]}` : 'That option';
       await pickAgain(`⚠️ ${what} is not free on these dates. Which vehicle then? Reply with the number or a plate.\n${optList(opts)}`);
       console.log(`Analyst question ${row.key}: answer → ${ans.key} is busy, asked again`);
       return;
@@ -1740,7 +1742,16 @@ function untilAnswer(h, text, now) {
   return { key: list[0] === h.data.wsUntil ? 'rent_ws' : `until:${list[0]}`, pct: 95, how: 'date' };
 }
 
-const isAhead = (h) => h?.kind === 'status' && h.data?.mode === 'book_overlap' && h.data?.case === 'ahead';
+const isAhead = (h) => h?.kind === 'status' && movesBooking(h.data);
+const isClash = (h) => isAhead(h) && h.data.case === 'clash';
+
+// «The other booking», «первая бронь» — про ту, что была раньше
+const OLD_WORDS = /\b(?:other|old|older|first|previous|earlier)\s+(?:booking|client|customer|one)\b|(?<!\p{L})(?:друг|стар|перв|прежн|прошл|ранн)\p{L}{0,4}\s+(?:бро|клиент)/iu;
+/** Две брони: ответ с номером машины — про прежнюю бронь? Её назвали датой или словами */
+function aboutOld(d, text) {
+  const has = (x) => [x?.from, x?.to].some((day) => day && new RegExp(`(?<![\\d.,/])0?${Number(day.slice(8, 10))}[./]0?${Number(day.slice(5, 7))}(?!\\d)`).test(text));
+  return (has(d.a) && !has(d.b)) || (!has(d.b) && OLD_WORDS.test(text));
+}
 
 // «Клиент отменил, на 1891 не нужно» — это не «перенести на 1891»: такой ответ читает общий разбор
 const CANCEL_WORDS = /cancel|refus|no need|not need|don'?t need|отмен|отказ|не нужн|не надо|ยกเลิก/i;
@@ -1771,6 +1782,7 @@ export async function plateAnswer(h, text) {
   if (hit.length !== 1) return null;
   // Назвали машину, с которой клиента пересадили: он вернётся на неё, а бронь остаётся здесь
   if (hit[0] === plateKey(h.data?.a?.swapFrom)) return { key: 'back', pct: 95, how: 'plate' };
+  if (isClash(h) && aboutOld(h.data, src)) return { key: `a:${hit[0]}`, pct: 95, how: 'plate' };
   return { key: `to:${hit[0]}`, pct: 95, how: 'plate' };
 }
 
@@ -1917,12 +1929,12 @@ async function freshHypData(d, now) {
   const row = d.hypId ? q.hypRow.get(d.hypId) : null;
   if (!row || row.state !== 'open') return null;
   const h = { ...row, data: parse(row.data, {}) };
-  if (h.data.mode === 'book_overlap' && h.data.case === 'ahead') {
+  if (movesBooking(h.data)) {
     const snap = await getPortalSnapshot().catch(() => null);
     if (snap?.cars) {
-      const { aheadAlts } = await import('./analystBookings.js');
-      const alt = aheadAlts(h.data, snap.cars);
-      h.data = { ...h.data, alts: alt.alts, combo: alt.combo, best: alt.alts[0] ? `to:${plateKey(alt.alts[0].plate)}` : alt.combo ? 'combo' : 'other' };
+      const { aheadAlts, clashAlts } = await import('./analystBookings.js');
+      const alt = h.data.case === 'clash' ? null : aheadAlts(h.data, snap.cars);
+      h.data = !alt ? { ...h.data, ...clashAlts(h.data, snap.cars) } : { ...h.data, alts: alt.alts, combo: alt.combo, best: alt.alts[0] ? `to:${plateKey(alt.alts[0].plate)}` : alt.combo ? 'combo' : 'other' };
       q.setHypData.run(JSON.stringify(h.data), h.id);
     }
   }
@@ -2121,6 +2133,9 @@ function msgBusy(msgId, d = null) {
   }
   return busy;
 }
+
+/** Вопрос об этом сообщении уже ждёт ответа */
+export const askedAbout = (msgId) => q.msgAsked.all(String(msgId), 0).length > 0;
 
 // Вопрос про номер машины или «что исправить?»: поправка номера на него ответила
 const PLATE_Q_RE = /\bplate\b|\bwhich\s+(?:vehicle|car|bike|scooter|motorbike)\b|\bcorrect|\bfix/i;
@@ -2512,6 +2527,10 @@ export function hypQuestionText(h) {
   }
   if (h.kind === 'status' && d.mode === 'book_overlap' && d.type === 'rent') {
     return `${carEn(d)}: booking ${dm(d.b?.from)}–${dm(d.b?.to)} overlaps the current rental ${dm(d.a?.from)}–${dm(d.a?.to)}. Did the same client take it earlier (booking done), or is it another client who needs a different vehicle?`;
+  }
+  // Новая бронь попала на чужую (решение 29.12): один прямой вопрос; брони различаем датами, без телефонов
+  if (h.kind === 'status' && d.mode === 'book_overlap' && d.case === 'clash') {
+    return `${carEn(d)} is booked for two clients on the same days: ${dm(d.b?.from)}–${dm(d.b?.to)} (new) and ${dm(d.a?.from)}–${dm(d.a?.to)} (booked earlier). Which booking gets another vehicle?`;
   }
   if (h.kind === 'status' && d.mode === 'book_overlap' && d.case === 'swap') {
     return `${carEn(d)} has bookings of two clients: ${dm(d.a?.from)}–${dm(d.a?.to)} and ${dm(d.b?.from)}–${dm(d.b?.to)}. Was the booking ${dm(d.b?.from)}–${dm(d.b?.to)} moved to #${d.swap?.plate || '?'}?`;

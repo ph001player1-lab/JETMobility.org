@@ -109,7 +109,8 @@ test('Автопрокат обмен не подтверждает — сам �
   fresh();
   await an.scanAnalyst();
   assert.equal(get("SELECT COUNT(*) AS n FROM analyst_actions WHERE rule = 'booking_swap'").n, 0);
-  const h = get("SELECT * FROM analyst_hypotheses WHERE target = 'car:8522' AND rule = 'booking_overlap'");
-  assert.ok(h, 'вопрос о двух бронях');
-  assert.match(hypQuestionText({ ...h, data: JSON.parse(h.data) }), /two bookings overlap/);
+  const h = get("SELECT * FROM analyst_hypotheses WHERE target = 'car:8522' AND state = 'open'");
+  // Телефоны разные — это точно два клиента: спрашиваем не «дубль?», а какой брони дать другую машину (решение 29.12)
+  assert.equal(h?.rule, 'booking_clash', 'вопрос о двух бронях');
+  assert.match(hypQuestionText({ ...h, data: JSON.parse(h.data) }), /Which booking gets another vehicle\?/);
 });

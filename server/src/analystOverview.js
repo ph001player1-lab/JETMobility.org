@@ -389,12 +389,12 @@ function actionWhat(kind, d, tx) {
     return tx.t('w.ovSwap', { car: carOf(d), x: `${tx.at(d.b?.from)}–${tx.at(d.b?.to)}`, to: `#${d.moveTo.to}` });
   }
   // Аренда ↔ бронь: что сделал с бронью (аренда — факт, её не трогает)
-  if (kind === 'status' && d.mode === 'book_overlap' && d.type === 'rent') {
+  if (kind === 'status' && d.mode === 'book_overlap' && (d.type === 'rent' || d.case === 'clash')) {
     const x = `${tx.at(d.b?.from)}–${tx.at(d.b?.to)}`;
     const k = d.auto || d.best;
     // «Куда переносим?» по ответу: перенесена на другую машину или отменена
-    if (d.case === 'ahead' && d.moveTo) return tx.t('w.ovTo', { car: carOf(d), x, to: `#${d.moveTo.to}` });
-    if (d.case === 'ahead' && d.cancelId) return tx.t('w.ovDropped', { car: carOf(d), x });
+    if (['ahead', 'clash'].includes(d.case) && d.moveTo) return tx.t('w.ovTo', { car: carOf(d), x, to: `#${d.moveTo.to}` });
+    if (['ahead', 'clash'].includes(d.case) && d.cancelId) return tx.t('w.ovDropped', { car: carOf(d), x });
     const key = k === 'done' ? 'w.ovDone' : k === 'moved' ? 'w.ovMoved' : k === 'noshow' ? 'w.ovNoShow' : 'w.ovOther';
     return tx.t(key, { car: carOf(d), x, to: d.elsewhere?.plate ? `#${d.elsewhere.plate}` : '—' });
   }
