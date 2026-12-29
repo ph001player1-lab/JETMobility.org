@@ -264,7 +264,7 @@
       return `<div class="dc-grid">
           ${fld(t('op.amount'), inp('amount', cur.amount ?? '', 'inputmode="decimal"'))}${fld(`${t('op.method')}${x ? ' *' : ''}`, paySel('method', cur.method || ''))}
           ${expRows}
-          ${fld(t('ops.note'), inp('note', cur.note || ''), 'dc-wide')}
+          ${fld(cat === 'personal' && x ? `${t('op.what')} *` : t('ops.note'), inp('note', cur.note || '', cat === 'personal' && x ? `placeholder="${esc(t('op.whatHint'))}"` : ''), 'dc-wide')}
         </div>`;
     }
 

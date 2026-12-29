@@ -1246,6 +1246,19 @@
       return hit.length === 1 ? hit[0].id : null;
     }
 
+    /** «Что произошло» с первого шага — сразу, как на экране (в черновик он уходит с задержкой) */
+    const stepNote = () => String(dlg?.querySelector('[data-op-note]')?.value ?? st.draft?.note ?? '').trim();
+
+    /** «За что»: у личных расходов обязательно. Уже написали на первом шаге — это и есть пояснение, второй раз не просим */
+    function whatField(e, cat) {
+      const said = stepNote();
+      const must = cat === 'personal';
+      const hint = said && !String(e.note || '').trim() ? said.slice(0, 120) : must ? t('op.whatHint') : '';
+      const miss = must && st.whatTried && !said && !String(e.note || '').trim() ? ' op-missing' : '';
+      return `${fld(`${t('op.what')}${must ? ' *' : ''}`, inp('expense.note', e.note, `maxlength="300" data-op-what placeholder="${esc(hint)}"`, miss), 'dc-wide')}
+          ${said ? `<p class="muted jr-small dc-wide">ℹ️ ${esc(t('op.whatFrom'))}</p>` : ''}`;
+    }
+
     function expenseFields(f, defCat = '') {
       const e = f.expense || {};
       const cat = e.category || defCat;
@@ -1263,7 +1276,7 @@
           ${fld(`${t('op.method')} *`, `<select class="search" data-op-f="expense.method" data-op-method required><option value="">—</option>${METHODS.map((m) => `<option value="${m}"${e.method === m ? ' selected' : ''}>${esc(t(`op.pay.${m}`))}</option>`).join('')}</select>`)}
           ${staffPay ? '' : fld(t('op.vendor'), inp('expense.vendor', e.vendor))}
           ${staffSel}${noVehicle}
-          ${fld(t('op.what'), inp('expense.note', e.note), 'dc-wide')}
+          ${whatField(e, cat)}
           ${cat === 'other' ? `<p class="muted jr-small dc-wide">ℹ️ ${esc(t('op.otherDepositTip'))}</p>` : ''}
           ${receiptSel(f)}
         </div>`;
@@ -1829,7 +1842,8 @@
       if (staffSel?.value) setPath(st.draft.form, 'expense.staffId', Number(staffSel.value));
       // Обязательное в расходе: способ оплаты, а у зарплаты — сотрудник
       const missing = (form.querySelector('[data-op-method]') && !form.querySelector('[data-op-method]').value && 'method_required')
-        || (staffSel && !staffSel.value && 'payee_required');
+        || (staffSel && !staffSel.value && 'payee_required')
+        || (form.querySelector('[data-op-what]') && st.draft.form?.expense?.category === 'personal' && !stepNote() && !form.querySelector('[data-op-what]').value.trim() && 'note_required');
       // В ремонт — без даты «до» не сохраняем
       if (st.draft.form?.kind === 'service' && st.draft.form?.action === 'to_repair' && !st.draft.form?.repairUntil) {
         st.repairTried = true;
@@ -1878,13 +1892,15 @@
       // Ремонт без стоимости — расхода нет, способ оплаты не нужен
       const hasCost = Number(String(st.draft.form?.expense?.amount || '').replace(/[\s,]/g, '')) > 0;
       if (missing && (st.draft.form?.kind !== 'service' || hasCost)) {
+        if (missing === 'note_required') st.whatTried = true;
         st.msg = { kind: 'error', text: t(`op.err.${missing}`) };
         render();
-        dlg.querySelector(missing === 'method_required' ? '[data-op-method]' : '[data-op-staff]')?.focus();
+        dlg.querySelector({ method_required: '[data-op-method]', payee_required: '[data-op-staff]', note_required: '[data-op-what]' }[missing])?.focus();
         return;
       }
       act('apply', async () => {
-        const body = { id: st.draft.id, form: st.draft.form };
+        clearTimeout(noteTimer);
+        const body = { id: st.draft.id, form: st.draft.form, note: stepNote() };
         let r;
         try {
           r = await api('/op/draft/apply', { body });
@@ -1937,6 +1953,7 @@
       st.done = null;
       st.bookQuote = null; st.bookFree = null; st.bookOthers = null; st.agFree = null; st.prepay = null; st.ppKey = null;
       st.bookTried = false;
+      st.whatTried = false;
       if (!dlg.open) dlg.showModal();
       st.view = 'draft';
       st.draft = null;

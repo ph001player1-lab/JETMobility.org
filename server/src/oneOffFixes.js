@@ -25,6 +25,7 @@ import { setRequestSender } from './staffSender.js';
 import { forgetBotQuestions, glueOldRepeats, parseReport, reparseBlocks, restoreContacts, setContactData, setRecord } from './journal/journal.js';
 import { parseMessage, PORTAL_TAG, fixExtraZero } from './journal/parse.js';
 import { digits } from './util.js';
+import { joinNote } from './expenseNote.js';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import zlib from 'node:zlib';
@@ -1747,6 +1748,62 @@ export async function askCost188() {
 }
 
 /**
+ * Пояснение из «Что произошло» — в расход, где его нет (решение владельца 29.12): раньше оно оставалось в черновике
+ * операции. Заполняем только пустое; суммы, статьи и чужие пояснения не трогаем
+ */
+export function returnExpenseNotes735() {
+  const FLAG = 'fix:expense-notes-735';
+  if (db.getSetting(FLAG)) return;
+  const list = db.raw.prepare(`SELECT e.id, o.note FROM expenses e JOIN op_drafts o ON o.id = e.op_id
+    WHERE e.deleted_at IS NULL AND TRIM(COALESCE(e.note, '')) = '' AND TRIM(COALESCE(o.note, '')) <> ''`).all();
+  const set = db.raw.prepare("UPDATE expenses SET note = ? WHERE id = ? AND TRIM(COALESCE(note, '')) = ''");
+  for (const x of list) set.run(joinNote(x.note, ''), x.id);
+  db.setSetting(FLAG, `done ${new Date().toISOString()}: ${list.map((x) => x.id).join(', ') || 'nothing'}`);
+  console.log(`One-off: explanations returned to expenses — ${list.length}`);
+}
+
+/**
+ * Вопрос бухгалтеру о расходе №188 больше не нужен (решение владельца 29.12): закрываем его, чтобы не было
+ * напоминаний, и удаляем сообщение бота из финансовой группы. Бухгалтер уже ответила — ничего не трогаем.
+ * WhatsApp после запуска подключается не сразу: удаление повторяем раз в 2 минуты, до получаса
+ */
+export async function withdrawCostAsk188({ wait = 2 * 60 * 1000, tries = 15 } = {}) {
+  const FLAG = 'fix:withdraw-cost-188-736';
+  if (String(db.getSetting(FLAG) || '').startsWith('done')) return;
+  const finish = (what) => {
+    db.setSetting(FLAG, `done ${new Date().toISOString()}: ${what}`);
+    console.log(`One-off: question about expense 188 — ${what}`);
+  };
+  const row = db.raw.prepare("SELECT * FROM analyst_questions WHERE key = 'cost:188'").get();
+  let d = {};
+  try { d = JSON.parse(row?.data || '{}'); } catch { /* пустые данные */ }
+  if (!row || (!['queued', 'asked'].includes(row.state) && !d.withdraw)) return finish('left as is');
+  if (!d.withdraw) {
+    if (row.answer || (d.answers || []).length) return finish('already answered, left as is');
+    d.withdraw = [row.sent_id, ...(d.pingIds || [])].filter(Boolean);
+    db.raw.prepare("UPDATE analyst_questions SET state = 'gone', data = ? WHERE id = ?").run(JSON.stringify(d), row.id);
+    db.setSetting(FLAG, `closed ${new Date().toISOString()}`);
+  }
+  const { wabotDelete, wabotSettings } = await import('./wabot.js');
+  const group = wabotSettings().financeGroup;
+  const left = [...d.withdraw];
+  const attempt = async (n) => {
+    try {
+      while (left.length) {
+        await wabotDelete(group, left[0]);
+        left.shift();
+      }
+      return finish('closed, message deleted from the group');
+    } catch (err) {
+      if (n >= tries) return finish(`closed, message not deleted: ${err.code || err.message}`);
+      setTimeout(() => { attempt(n + 1).catch(() => {}); }, wait).unref?.();
+    }
+  };
+  if (!group || !left.length) return finish('closed');
+  await attempt(1);
+}
+
+/**
  * 9546 (решение владельца 27.12): отчёт «Booking cancelled» стал второй бронью, а настоящая (22.12–03.01) осталась занимать
  * мотоцикл. Перечитываем отчёт как отмену, снимаем настоящую бронь (клиент отказался, предоплата осталась у компании) и
  * молча закрываем вопросы: менеджеру — о самом отчёте и «выдали?», бухгалтеру — о предоплате, она есть в кассе Автопроката.
@@ -2139,7 +2196,7 @@ export async function investorLedger716(file = new URL('./sealed/investors716.tx
 
 const FIXES = [fixRequest47, mergeRequests48to50, presetAvatars, markRequest83Staff, glueRepeats, fixAnalystIssued, closeTestRequest82, fixPlate9534,
   fixBooking4039Parts, fixJolionPeak, rereadMultiBlockReports, adsAgentSource, agentCommission10, markRent198Agent, mergeAgentDuplicates75,
-  fixAgentAdvance5257, markPartners434, linkAgentMarks437, reapplyBookingAnswers440, fixBooking3961Moved, restoreContacts475, fixTwoOrders479, fixOldTwoOrders483, archiveMoneyRequests484, fixSwap486, rereadReports488, forgetBotQuestions489, provenReports494, delivery1367Euro499, rental3961ToRequest107, reportQuestions514, aiLimit100, booking1788Note519, rent744November525, splitRent276On527, returnFiveRents528, inventoryQuestion550, stockCheck554, swapBookings558, portalTagPlates568, linkMoney575, rent4198Zero581, dupExpense3954, fixMileageScore616, fixMileage3652, askDebt3782, askCost188, cancelBooking9546On636, rent4198Reread643, wsStatusesToPortal643, correctionQuestions647, swap3954To284On654, twoCarsOrder660, requestSources663, catalogSpecs670, deposit9321Reread715, twin1455712, investorLedger716];
+  fixAgentAdvance5257, markPartners434, linkAgentMarks437, reapplyBookingAnswers440, fixBooking3961Moved, restoreContacts475, fixTwoOrders479, fixOldTwoOrders483, archiveMoneyRequests484, fixSwap486, rereadReports488, forgetBotQuestions489, provenReports494, delivery1367Euro499, rental3961ToRequest107, reportQuestions514, aiLimit100, booking1788Note519, rent744November525, splitRent276On527, returnFiveRents528, inventoryQuestion550, stockCheck554, swapBookings558, portalTagPlates568, linkMoney575, rent4198Zero581, dupExpense3954, fixMileageScore616, fixMileage3652, askDebt3782, askCost188, returnExpenseNotes735, withdrawCostAsk188, cancelBooking9546On636, rent4198Reread643, wsStatusesToPortal643, correctionQuestions647, swap3954To284On654, twoCarsOrder660, requestSources663, catalogSpecs670, deposit9321Reread715, twin1455712, investorLedger716];
 export const _oneOffFixes = FIXES;
 
 export function startOneOffFixes() {

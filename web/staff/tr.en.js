@@ -4361,6 +4361,10 @@ window.STAFF_TR.en = {
   "Франшиза страховой — за счёт клиента: инвестору не вычитается": "The insurance deductible is paid by the client, not taken from the investor",
   "узнаём по словам с опечатками, по-русски, по-английски и по-тайски, в любой статье; когда клиент заплатил, эти деньги закрывают франшизу": "recognised by words with typos, in Russian, English and Thai, in any category; once the client pays, that money covers the deductible",
   "Отчёт инвесторов открывается в Google Таблицах без ошибок, а таблица дописывается сама после обрыва связи": "The investor report opens in Google Sheets without errors, and the Google table is written again by itself after a lost connection",
+  "Пояснение к расходу не теряется, а личный расход без «За что» не сохраняется": "The explanation of an expense is not lost, and a personal expense is not saved without “What for”",
+  "текст «Что произошло» с первого шага «＋ Операции» попадает в расход; «личные» или «-» пояснением не считается": "the “What happened” text from step 1 of “＋ Operation” goes into the expense; “personal” or “-” does not count as an explanation",
+  "Платёж по кредиту, у которого известен только месяц, стоит в отчётах месяцем, а не 1-м числом": "A loan payment with only a known month is shown by month, not as the 1st day",
+  "точную дату показываем, только если она есть в записи; в портале, Excel и гугл-таблице — «11.2025»": "the exact date is shown only if the record has it; the portal, Excel and the Google sheet show “11.2025”",
   "проверка перед выкаткой смотрит каждую сумму со ссылкой; повтор через 1, 5, 15 и 60 минут": "the check before an update looks at every linked amount; it tries again after 1, 5, 15 and 60 minutes",
   "Химчистка и банковские расходы по кредиту — за счёт инвестора": "Dry cleaning and loan bank charges are paid by the investor",
   "узнаём по словам с опечатками и по сумме: переплата сверх целых платежей; мойка по-прежнему наша": "recognised by words, typos included, and by the amount: an overpayment above whole instalments; washing is still ours"

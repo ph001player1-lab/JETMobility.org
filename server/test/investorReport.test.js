@@ -551,6 +551,24 @@ test('Сверенный месяц: платёж по кредиту из та�
   saveLedger({ from: '2025-06-10', to: '2026-12-15', rows: ROWS, by: 'тест' });
 });
 
+test('Кредит, у которого известен только месяц: в отчётах месяц и год, а не 1-е число', async () => {
+  saveLedger({ from: '2025-06-10', to: '2026-12-15', by: 'тест', rows: [...ROWS,
+    { plate: '8101', day: '2026-11-01', type: 'cost', cat: 'loan', thb: 2500, text: 'Кредит за машину', note: 'Платёж за 11.2026, день в списке не указан · Оплатил владелец' },
+    { plate: '8101', day: '2026-12-01', type: 'cost', cat: 'loan', thb: 2600, text: 'Кредит за машину', note: 'Чек от 01.12.2026' }] });
+  const x = await inv.vehicleReport('8101', '2026-11-01', '2026-12-31', NOW);
+  assert.deepEqual(x.costs.find((c) => c.cat === 'loan').items.map((i) => [i.thb, Boolean(i.monthly)]), [[2500, true], [2600, false]]);
+  const ops = (await book.bookSheets(FULL, NOW)).find((s) => s.name === 'Все операции').grid.filter((r) => [2500, 2600].includes(r[8]?.v));
+  assert.deepEqual(ops.map((r) => [r[0].s, r[8].v]), [['month', 2500], ['day', 2600]]);
+  const notes = (await book.bookSheets(FULL, NOW)).flatMap((s) => s.grid.flat()).map((c) => c?.note || '').join('\n');
+  assert.match(notes, /^11\.2026 – 2.500 ฿/m);
+  assert.match(notes, /^01\.12\.2026 – 2.600 ฿/m);
+  // Платёж по плану (вносит админ) — тоже без выдуманного дня
+  saveLedger({ from: '2025-06-10', to: '2026-12-15', rows: ROWS, by: 'тест' });
+  savePlans({ 8103: 3000 }, '2026-12');
+  assert.equal((await inv.vehicleReport('8103', '2026-12-01', '2026-12-31', NOW)).costs.find((c) => c.cat === 'loan').items[0].monthly, true);
+  savePlans({}, '2026-12');
+});
+
 test('Список «Кредиты по машинам» и план — одно и то же', () => {
   saveLoans('8103 — 3 000', 'test', NOW);
   assert.deepEqual([loans()['8103'], loanPlan('8103')], [3000, [{ from: '2026-12', to: null, monthly: 3000 }]]);

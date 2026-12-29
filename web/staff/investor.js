@@ -17,6 +17,8 @@
   const todayIso = () => new Date(Date.now() + BKK).toISOString().slice(0, 10);
   const shift = (m, n) => new Date(Date.UTC(Number(m.slice(0, 4)), Number(m.slice(5, 7)) - 1 + n, 1)).toISOString().slice(0, 7);
   const lastDay = (m) => new Date(Date.UTC(Number(m.slice(0, 4)), Number(m.slice(5, 7)), 0)).toISOString().slice(0, 10);
+  // Известен только месяц платежа (кредит по плану) — «11.2025», а не 1-е число
+  const dayOf = (x) => (x.monthly ? `${x.day.slice(5, 7)}.${x.day.slice(0, 4)}` : dm(x.day));
   const dm = (iso) => (iso ? `${iso.slice(8, 10)}.${iso.slice(5, 7)}` : '…');
   const locale = () => window.STAFF_LOCALE || 'ru-RU';
   const cap = (s) => s.charAt(0).toUpperCase() + s.slice(1);
@@ -234,7 +236,7 @@
   }
 
   const fullDate = (iso) => `${dm(iso)}.${iso.slice(0, 4)}`;
-  const itemText = (x) => (x.type === 'rent' ? `${x.from ? dates(x.from, x.to) : dm(x.day)} · ${money(x.gross)}` : fullDate(x.day));
+  const itemText = (x) => (x.type === 'rent' ? `${x.from ? dates(x.from, x.to) : dm(x.day)} · ${money(x.gross)}` : x.monthly ? dayOf(x) : fullDate(x.day));
 
   /** Движения инвестора: одна колонка — его деньги */
   function ownMoves(esc, r, rows) {
@@ -244,7 +246,7 @@
       return `${byCat(r.lines).map((g) => `<details class="iv-cat"${g.items.length <= 4 ? ' open' : ''}><summary><span>${g.icon} ${esc(g.rent ? tr('Аренда, ваши {n} %', { n: r.percent }) : g.name)}</span>${cell(esc, g.investor)}</summary>
         <ul>${g.items.map((x) => `<li><span>${esc([itemText(x), coveredText(x)].filter(Boolean).join(' · '))}</span>${cell(esc, x.investor)}</li>`).join('')}</ul></details>`).join('')}${total}`;
     }
-    return `${r.lines.map((x) => `<div class="iv-line"><span><i>${esc(dm(x.day))}</i> ${whatOf(esc, x)}${noteOf(x, true) ? `<small>${esc(noteOf(x, true))}</small>` : ''}</span>${cell(esc, x.investor)}</div>`).join('')}${total}`;
+    return `${r.lines.map((x) => `<div class="iv-line"><span><i>${esc(dayOf(x))}</i> ${whatOf(esc, x)}${noteOf(x, true) ? `<small>${esc(noteOf(x, true))}</small>` : ''}</span>${cell(esc, x.investor)}</div>`).join('')}${total}`;
   }
 
   /** Движения для владельца и админа: две колонки «Инвестору» и «Нам» */
@@ -254,8 +256,8 @@
     const row = (x, first, what, note, cls = '') => `<tr${cls ? ` class="${cls}"` : ''}><td>${esc(first)}</td><td>${what}${note ? `<small>${esc(note)}</small>` : ''}</td><td>${cell(esc, x.investor)}</td><td>${cell(esc, x.ours)}</td></tr>`;
     const body = view === 'cats'
       ? byCat(r.lines).map((g) => row(g, '', `<strong>${g.icon} ${esc(g.rent ? tr('Аренда') : g.name)}</strong>`, '', 'iv-table__cat')
-        + g.items.map((x) => row(x, dm(x.day), x.type === 'rent' ? rentHtml(esc, x, '') : '', noteOf(x, false), 'iv-table__item')).join('')).join('')
-      : byDay(r.lines).map((x) => row(x, dm(x.day), whatOf(esc, x), noteOf(x, false))).join('');
+        + g.items.map((x) => row(x, dayOf(x), x.type === 'rent' ? rentHtml(esc, x, '') : '', noteOf(x, false), 'iv-table__item')).join('')).join('')
+      : byDay(r.lines).map((x) => row(x, dayOf(x), whatOf(esc, x), noteOf(x, false))).join('');
     if (!body) return `<p class="muted jr-small">${esc(tr('Оплат и расходов в этом периоде нет.'))}</p>`;
     return `<table class="iv-table"><thead><tr><th>${esc(tr('Дата'))}</th><th>${esc(tr('Что'))}</th><th>${esc(tr('Инвестору'))}</th><th>${esc(tr('Нам'))}</th></tr></thead><tbody>${body}</tbody><tfoot>${foot}</tfoot></table>`;
   }
@@ -335,7 +337,7 @@
     }).join('')}</div>`;
   }
 
-  const markOf = (x, ours) => ({ day: x.day, icon: iconOf({ type: 'cost', cat: x.cat }), ours, title: `${dm(x.day)} ${nameOf({ type: 'cost', cat: x.cat, label: x.label })} ${money(x.sum)}` });
+  const markOf = (x, ours) => ({ day: x.day, icon: iconOf({ type: 'cost', cat: x.cat }), ours, title: `${dayOf(x)} ${nameOf({ type: 'cost', cat: x.cat, label: x.label })} ${money(x.sum)}` });
   const marksOf = (r) => r.lines.filter((x) => x.type === 'cost').map((x) => markOf({ ...x, sum: x.covered - x.investor || -x.ours }, !(x.investor || x.covered)));
 
   /** Что значат цвета и значки: только те расходы, что есть на экране */
@@ -863,7 +865,7 @@
       const who = c.payer === 'logistic' ? tr('из допов') : inv && c.payer === 'investor' ? tr('платит инвестор') : inv && c.payer === 'us' ? tr('платим мы') : '';
       const items = c.items.slice().sort((a, b) => b.day.localeCompare(a.day));
       return `<details class="iv-cat"${items.length <= 4 ? ' open' : ''}><summary><span>${esc(tr(c.label))}${who ? ` <small>${esc(who)}</small>` : ''}</span><b>${esc(money(c.thb))}</b></summary>
-        <ul>${items.map((x) => `<li><span>${esc(`${dm(x.day)}.${x.day.slice(0, 4)}`)}${x.text ? ` · ${esc(x.text)}` : ''}${x.covered ? ` · ${esc(tr('{sum} оплатил клиент', { sum: money(x.covered) }))}` : ''}</span><b>${esc(money(x.thb))}</b></li>`).join('')}</ul></details>`;
+        <ul>${items.map((x) => `<li><span>${esc(x.monthly ? dayOf(x) : `${dm(x.day)}.${x.day.slice(0, 4)}`)}${x.text ? ` · ${esc(x.text)}` : ''}${x.covered ? ` · ${esc(tr('{sum} оплатил клиент', { sum: money(x.covered) }))}` : ''}</span><b>${esc(money(x.thb))}</b></li>`).join('')}</ul></details>`;
     }
 
     return { open };

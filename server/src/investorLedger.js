@@ -26,6 +26,8 @@ const NOON = 12 * 3600000;
 const TYPES = new Set(['rent', 'cost', 'loan']);
 // Строка вида loan — запись кассы для сверки, в расчёт не входит; платёж по кредиту, который вычитаем, — расход cost/loan
 const CATS = new Set(['repair', 'insurance', 'tax', 'loan']);
+// Известен только месяц платежа («день в списке не указан»): в отчётах — «11.2025», а не выдуманное 1-е число (вопрос владельца 29.12)
+const NO_DAY = /день[^·.]* не указан/i;
 const ORIGINS = new Set(['acc', 'own', 'group']);
 const isIso = (v) => /^\d{4}-\d{2}-\d{2}$/.test(String(v || ''));
 
@@ -119,7 +121,7 @@ export function moneyEvents(plate) {
       ].sort((a, b) => a.at - b.at),
       costs: [
         ...live.costs.filter((x) => !inside(x) || !['investor', 'capital'].includes(x.payer)),
-        ...rows.filter((r) => r.type !== 'rent').map((r) => ({ ...base(r), cat: r.type === 'loan' ? 'loan' : r.cat, payer: r.type === 'loan' ? 'capital' : 'investor', covered: 0, ref: `ledger:${r.id}` }))
+        ...rows.filter((r) => r.type !== 'rent').map((r) => ({ ...base(r), cat: r.type === 'loan' ? 'loan' : r.cat, payer: r.type === 'loan' ? 'capital' : 'investor', covered: 0, ref: `ledger:${r.id}`, ...(NO_DAY.test(r.note || '') ? { monthly: true } : {}) }))
       ].sort((a, b) => a.at - b.at)
     };
   }
@@ -135,7 +137,7 @@ export function moneyEvents(plate) {
       costs: [
         ...out.costs.map((x) => (receipt(x) ? { ...x, payer: 'capital' } : x)),
         ...bank,
-        ...planPayments(key, dayOf(Date.now())).filter((x) => !inside(x)).map((x) => ({ at: startOf(x.day) + NOON, day: x.day, cat: 'loan', payer: 'investor', thb: x.thb, covered: 0, text: 'Кредит за машину', note: '', mark: '', src: 'plan', ref: `plan:${x.day}` }))
+        ...planPayments(key, dayOf(Date.now())).filter((x) => !inside(x)).map((x) => ({ at: startOf(x.day) + NOON, day: x.day, cat: 'loan', payer: 'investor', thb: x.thb, covered: 0, text: 'Кредит за машину', note: '', mark: '', src: 'plan', ref: `plan:${x.day}`, monthly: true }))
       ].sort((a, b) => a.at - b.at)
     };
   }

@@ -203,7 +203,7 @@ function linesOf(term, part, from, to, spans, full, lang) {
     if (!inside(x) || (x.payer !== 'investor' && !(full && ['us', 'logistic'].includes(x.payer)))) continue;
     const mine = x.payer === 'investor';
     out.push({
-      day: x.day, type: 'cost', cat: x.cat, label: CATEGORY_LABEL[x.cat] || x.cat, investor: mine ? x.covered - x.thb : 0, covered: x.covered,
+      day: x.day, type: 'cost', cat: x.cat, label: CATEGORY_LABEL[x.cat] || x.cat, investor: mine ? x.covered - x.thb : 0, covered: x.covered, ...(x.monthly ? { monthly: true } : {}),
       // Ремонт, который оплатил клиент, прошёл через нас: его деньги — отдельной строкой «Повреждения»
       ...(full ? { ours: mine ? -x.covered : -x.thb, text: x.text } : {})
     });
@@ -605,7 +605,7 @@ export async function vehicleReport(plate, from, to, now = Date.now(), lang = 'r
     const c = byCat.get(k) || byCat.set(k, { cat: x.cat, label: CATEGORY_LABEL[x.cat] || (x.cat === 'clean' ? 'Химчистка' : x.cat), payer: who, thb: 0, covered: 0, items: [] }).get(k);
     c.thb += x.thb;
     c.covered += x.covered;
-    c.items.push({ day: x.day, thb: x.thb, covered: x.covered, text: x.text });
+    c.items.push({ day: x.day, thb: x.thb, covered: x.covered, text: x.text, ...(x.monthly ? { monthly: true } : {}) });
   }
   const cats = [...byCat.values()].sort((a, b) => b.thb - a.thb);
   const of = (who) => cats.filter((c) => c.payer === who);

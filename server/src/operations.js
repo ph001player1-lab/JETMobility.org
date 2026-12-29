@@ -65,6 +65,7 @@ import { opScope, currentOpId } from './opContext.js';
 import { presetSwapMode } from './deals.js';
 import { recognizeOperation, OP_KINDS, SERVICE_ACTIONS } from './ai/operation.js';
 import { EXPENSE_CATEGORIES, PAY_METHODS } from './expenseCategories.js';
+import { joinNote, noteSays, needsNote } from './expenseNote.js';
 import { payCategories, payCategoryKeys, payCategoryName } from './payCategories.js';
 import { AiError } from './ai/claude.js';
 import { AI_WAIT_CODES } from './ai/codes.js';
@@ -919,6 +920,8 @@ export async function addExpense(e, staff, receipt = null) {
   if (!method) throw new HttpError(400, 'method_required');
   const payee = STAFF_PAY.has(category) ? payeeOf(e.staffId) : null;
   if (STAFF_PAY.has(category) && !payee) throw new HttpError(400, 'payee_required');
+  // Личный расход — только с пояснением, за что: иначе через неделю никто не вспомнит (решение владельца 29.12)
+  if (needsNote(category) && !noteSays(e.note)) throw new HttpError(400, 'note_required');
   const date = /^\d{4}-\d{2}-\d{2}$/.test(String(e.date || '')) && e.date <= todayIso() ? e.date : todayIso();
   const vehicle = !payee && e.vehicleId ? getVehicle(e.vehicleId) : null;
   const thb = Math.round(amount * rate);
@@ -1669,6 +1672,11 @@ export async function opDraftApply(staff, req, res) {
   // Техника и клиент из шага «С кем» — они же у расхода и прихода
   // (уже указанные в форме техника и договор — например, из «Помощника» — не затираем)
   if (['expense', 'service'].includes(kind)) form.expense = { ...(form.expense || {}), vehicleId: form.vehicleId || form.expense?.vehicleId || null };
+  // «Что произошло» с первого шага — в пояснение расхода. Текст приходит и вместе с сохранением: его могли дописать в последнюю секунду
+  const said = body.note === undefined ? row.note : text(body.note, 1000);
+  if (['expense', 'payout'].includes(kind) || (kind === 'service' && num(form.expense?.amount) > 0)) {
+    form.expense = { ...(form.expense || {}), note: joinNote(form.expense?.note || (kind === 'service' ? form.note : ''), said) };
+  }
   if (kind === 'income') {
     const inc = form.income || {};
     form.income = { ...inc, vehicleId: form.vehicleId || inc.vehicleId || null, contractId: form.contractId || inc.contractId || null };
@@ -1709,7 +1717,7 @@ export async function opDraftApply(staff, req, res) {
   if (kind === 'booking' && form.prepay?.under) prepayAfter(row.id, form, staff, done);
   q.markDone.run(new Date().toISOString(), staff.name || staff.email, row.id);
   removeDraftFiles(row.id);
-  const saved = saveDraft(row, { status: 'done', form: JSON.stringify(form), result: JSON.stringify(done), photos: '[]' });
+  const saved = saveDraft(row, { status: 'done', form: JSON.stringify(form), result: JSON.stringify(done), photos: '[]', ...(said !== row.note ? { note: said } : {}) });
   console.log(`Operation «${kind}» #${row.id} by ${staff.email}: ${done.map((d) => d.type).join(', ')}`);
   sendJson(res, 200, { ok: true, kind, done, draft: draftView(saved) });
 }

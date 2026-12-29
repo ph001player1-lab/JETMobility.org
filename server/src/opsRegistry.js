@@ -33,6 +33,7 @@ import { STAFF_PAY, MONEY_KINDS, payees, payeeOf } from './payees.js';
 import { currentRates } from './finance.js';
 import { isOwnerOrAdmin, allowedOps, anyKind } from './opPerms.js';
 import { PAY_METHODS, EXPENSE_CATEGORIES } from './expenseCategories.js';
+import { noteSays, needsNote } from './expenseNote.js';
 import { todayIso } from './dates.js';
 import { payCategoryName, CAT_LANGS } from './payCategories.js';
 import { bookingExtras, bookingReport, bookingCalc, extrasDiff, isDelivery, isThbDeposit } from './bookingExtras.js';
@@ -506,6 +507,9 @@ function updateExpense(x, ch) {
   const method = ch.method === undefined ? x.method : (PAY_METHODS.includes(ch.method) ? ch.method : null);
   if (!method) throw new HttpError(400, 'method_required');
   const category = EXPENSE_CATEGORIES.includes(ch.category) ? ch.category : x.category;
+  // Личный расход — с пояснением. Старые записи без него править можно, пока не меняют статью и само пояснение
+  const note = ch.note === undefined ? x.note : (text(ch.note, 300) || null);
+  if (needsNote(category) && (category !== x.category || (note || '') !== (x.note || '')) && !noteSays(note)) throw new HttpError(400, 'note_required');
   let staffId = null;
   let vendor = x.vendor;
   let plate = x.plate;
@@ -518,7 +522,7 @@ function updateExpense(x, ch) {
     plate = null;
     vehicleId = null;
   } else if (x.staff_id) vendor = null;    // была зарплата, стала другая статья — сотрудник больше не получатель
-  qq().expUpd.run(amount, currency, Math.round(amount * rate), method, ch.note === undefined ? x.note : (text(ch.note, 300) || null), category,
+  qq().expUpd.run(amount, currency, Math.round(amount * rate), method, note, category,
     staffId, vendor, plate, vehicleId, x.id);
   return { thb: Math.round(amount * rate), category, method, payee: staffId ? vendor : null, unlinked: Boolean(x.plate) && !plate };
 }
