@@ -33,7 +33,7 @@ import { STAFF_PAY, MONEY_KINDS, payees, payeeOf } from './payees.js';
 import { currentRates } from './finance.js';
 import { isOwnerOrAdmin, allowedOps, anyKind } from './opPerms.js';
 import { PAY_METHODS, EXPENSE_CATEGORIES } from './expenseCategories.js';
-import { noteSays, needsNote } from './expenseNote.js';
+import { joinNote, noteSays, needsNote } from './expenseNote.js';
 import { todayIso } from './dates.js';
 import { payCategoryName, CAT_LANGS } from './payCategories.js';
 import { bookingExtras, bookingReport, bookingCalc, extrasDiff, isDelivery, isThbDeposit } from './bookingExtras.js';
@@ -147,7 +147,8 @@ function opItem(r, staff, full = false) {
     from: ev?.date_from || form.bookFrom || null, to: ev?.date_to || form.bookTo || form.newTo || null,
     moneyIn: inn, moneyOut: out,
     docs: result.filter((d) => d.type === 'doc').map((d) => ({ id: d.id, contractId: d.contractId || null, number: d.number, kind: d.kind })),
-    note: text(form.note || r.note || '', 200), edited: Boolean(r.edited_at),
+    // Приход: «За что» и «Что произошло» — вместе
+    note: kind === 'income' ? joinNote((moves.find(live) || moves[0])?.note, r.note) : text(form.note || r.note || '', 200), edited: Boolean(r.edited_at),
     canCancel: mayChange, canEdit: mayChange && EDITABLE.includes(kind)
   };
   if (kind === 'booking') {

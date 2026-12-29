@@ -14,6 +14,7 @@ import { incomeNature } from './incomeNature.js';
 import { moneyOf, currentRates, shareOf } from './finance.js';
 import { plateKey } from './fleet.js';
 import { refundParts, twinMap } from './moneyTwins.js';
+import { joinNote } from './expenseNote.js';
 
 let groupRows = null;
 const groupStmt = () => groupRows || (groupRows = db.raw.prepare(`SELECT m.id, m.ts, m.kind, m.author, m.author_name, m.text, m.data, p.plate, p.role FROM wa_message_plates p JOIN wa_messages m ON m.id = p.message_id
@@ -46,7 +47,7 @@ export function vehiclePayments(v) {
     // …а её запись относится к той же сделке: предоплата — к брони, а не к аренде, которая идёт на машине сейчас
     const via = issueByDesk.get(m.id);
     const own = via && moves.find((x) => `pm${x.id}` === via.groupId);
-    items.push({ at: m.at, src: 'portal', kind: own && own.kind !== 'issue' ? own.kind : m.kind, category: own?.kind === 'booking' ? 'rent' : m.category, thb: m.dir === 'in' ? m.thb : -m.thb, method: m.method, who: m.by_name || m.by_email, note: m.note || '',
+    items.push({ at: m.at, src: 'portal', kind: own && own.kind !== 'issue' ? own.kind : m.kind, category: own?.kind === 'booking' ? 'rent' : m.category, thb: m.dir === 'in' ? m.thb : -m.thb, method: m.method, who: m.by_name || m.by_email, note: joinNote(m.note, m.said),
       moveId: m.id, opId: own?.op_id || m.op_id || null, eventId: own?.event_id || m.event_id || null, contractId: own?.contract_id || m.contract_id || null,
       ...(t ? { twin: { groupId: t.groupId, part: t.part, src: t.src, counted: Boolean(t.cover.moneyIn) } } : {}),
       ...(paid ? { twin: { portalId: paid[0].portalId, part: 'issue', src: paid[0].src, counted: true } } : {}), ...(via ? { viaIssue: true, dealAt: own?.at || null } : {}) });

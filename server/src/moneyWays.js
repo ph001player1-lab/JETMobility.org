@@ -19,6 +19,7 @@ import { lidPhones } from './journal/journal.js';
 import { allStaff } from './access.js';
 import { bangkokDay, digits } from './util.js';
 import { markWays } from './accountMarks.js';
+import { joinNote } from './expenseNote.js';
 
 const OWNER = /alex|алекс|boss|босс|kokon/i;
 const COMPANY = /company|jet ?mobility|счёт компании|счет компании/i;
@@ -52,6 +53,29 @@ export function accountOf(line, currency, people) {
   if (OWNER.test(line) || (who && OWNER.test(who))) return { account: 'alexey', currency: cur };
   if (cur === 'RUB') return who && /\bto\s*@/i.test(line) ? { account: 'other', currency: cur, who } : { account: 'alexey', currency: cur };
   return { account: 'unknown', currency: cur, ...(who ? { who } : {}) };
+}
+
+// Куда ушли деньги: «transferred to …», «на счёт …», «Алексею». «from …», «от …» — это откуда, не наш счёт
+const MOVE_WORD = /\btr\w{1,4}f\w*|\b(?:sent|send|paid|acc\w*|card|bank|wallet)\b|перев[еёо]?[дл]|перечис|отправ|скинул|карт[уаые]|сч[её]т|โอน|บัญชี/i;
+const FROM_PART = /(?:\b(?:from|by)\b|(?<![а-яё])(?:от|со?|из)(?![а-яё])|จาก).*?(?=\b(?:to|into)\b|(?<![а-яё])на(?![а-яё])|เข้า|ให้|[,;()\n]|$)/gi;
+const TO_PART = /(?:\b(?:to|into|on)\b|→|->|(?<![а-яё])на(?![а-яё])|เข้า|ให้|ไปที่)\s*([^,;()\n]{1,80})/gi;
+const OUR_COMPANY = /\bcomp\w*|\bcopmany|\bjet|\boffice\s+acc|компани|фирм|เจ็?[ทต]|บริษัท|(?:^|\s)บ\./i;
+const OUR_OWNER = /\bal[eiy]?[kx]+s?\w*|\bboss\b|\b[kc]o[kc]on|ал[её]?кс|л[её]ш[еуа]|босс|шеф|อเล็?ก/i;
+const TO_OWNER = /(?<![а-яё])(?:ал[её]?кс[её]ю|л[её]ше|боссу|шефу)(?![а-яё])/i;
+
+/**
+ * На чей счёт перевели — по пояснению прихода, как его пишут люди: «Transferred to Alexey», «trasfered to compny account»,
+ * «на карту Алексея», «โอนเข้าบัญชี…บ.เจ็ทโมบิลิตี้». Клиент с тем же именем («transfer from Alexey») — не наш счёт.
+ * Возвращает 'alexey' | 'company' | null (в пояснении не сказано — остаётся как было)
+ */
+export function accountSaid(text, people = []) {
+  const s = String(text || '').replace(/@\D{0,3}(\d{8,})/g, (m, n) => nameOf(n, people) || m).replace(FROM_PART, ' ');
+  if (!MOVE_WORD.test(s)) return null;
+  for (const m of s.matchAll(TO_PART)) {
+    if (OUR_COMPANY.test(m[1])) return 'company';
+    if (OUR_OWNER.test(m[1])) return 'alexey';
+  }
+  return TO_OWNER.test(s) ? 'alexey' : null;
 }
 
 /** Строки отчёта о полученных переводах: [{ account, currency, amount, thb, booking }] */
@@ -126,8 +150,9 @@ export function waysOf(row, m, { prepaid = 0, twins = [], rates, people }) {
     // Предоплата вошла в выручку при выдаче или осталась после отмены: денег в этот день не было
     if (m.prepaidUsed) spread('early', m.prepaidUsed);
     const c = m.inCur?.[0];
-    // Бухгалтер видит только счёт компании: её «перевод» — туда (владелец поправит, если нет). Рубли — всегда Алексею
-    spread(way, Infinity, way === 'transfer' ? { account: c?.currency === 'RUB' ? 'alexey' : 'company', currency: c?.currency || 'THB', amount: c?.amount || null } : {});
+    // Бухгалтер видит только счёт компании: её «перевод» — туда, если в пояснении не сказано «Алексею». Рубли — всегда Алексею
+    const note = joinNote(row.note, row.said);
+    spread(way, Infinity, way === 'transfer' ? { account: c?.currency === 'RUB' ? 'alexey' : accountSaid(note, people) || 'company', currency: c?.currency || 'THB', amount: c?.amount || null, ...(note ? { note } : {}) } : {});
     return markWays(out, row.id);
   }
 
@@ -158,7 +183,10 @@ export function waysOf(row, m, { prepaid = 0, twins = [], rates, people }) {
       const cur = t.money?.currency && t.money.currency !== 'THB' && t.money.amount ? t.money : null;
       const line = (cur && lines.find((x) => !x.booking && x.paid === cur.currency && x.amount)) || lines[0];
       const rest = cur && line?.paid === cur.currency ? line.amount - cur.amount : 0;
-      put('transfer', key, t.thb, { ...at, account: line?.account || 'unknown', currency: line?.currency || 'THB', ...(line?.who ? { who: line.who } : {}), ...(cur ? { paid: cur.currency, amount: cur.amount } : {}) });
+      // В отчёте не сказано, кому перевели, а бухгалтер написала — верим ей, автора отчёта не спрашиваем
+      const note = t.note || '';
+      const named = !line || line.account === 'unknown' ? accountSaid(note, people) : null;
+      put('transfer', key, t.thb, { ...at, account: named || line?.account || 'unknown', currency: line?.currency || 'THB', ...(note ? { note } : {}), ...(line?.who && !named ? { who: line.who } : {}), ...(cur ? { paid: cur.currency, amount: cur.amount } : {}) });
       if (rest > line?.amount * 0.02) took.set(line, { amount: rest, lineThb: line.thb * (rest / line.amount) });
     }
   }

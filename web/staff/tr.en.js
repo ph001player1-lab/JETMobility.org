@@ -4367,5 +4367,14 @@ window.STAFF_TR.en = {
   "точную дату показываем, только если она есть в записи; в портале, Excel и гугл-таблице — «11.2025»": "the exact date is shown only if the record has it; the portal, Excel and the Google sheet show “11.2025”",
   "проверка перед выкаткой смотрит каждую сумму со ссылкой; повтор через 1, 5, 15 и 60 минут": "the check before an update looks at every linked amount; it tries again after 1, 5, 15 and 60 minutes",
   "Химчистка и банковские расходы по кредиту — за счёт инвестора": "Dry cleaning and loan bank charges are paid by the investor",
-  "узнаём по словам с опечатками и по сумме: переплата сверх целых платежей; мойка по-прежнему наша": "recognised by words, typos included, and by the amount: an overpayment above whole instalments; washing is still ours"
+  "узнаём по словам с опечатками и по сумме: переплата сверх целых платежей; мойка по-прежнему наша": "recognised by words, typos included, and by the amount: an overpayment above whole instalments; washing is still ours",
+  "Пояснение к приходу не теряется: «Что произошло» видно в «Финансах», «Счетах» и карточке операции": "An income explanation is no longer lost: “What happened” is shown in Finance, Accounts and the operation card",
+  "хранится отдельно от «За что», чтобы свободный рассказ не превратил предоплату в выручку; возврат залога — так же": "kept apart from “What for”, so a free text cannot turn a prepayment into revenue; deposit refunds work the same way",
+  "Перевод ложится на счёт, который назван в пояснении: Алексей или компания": "A transfer goes to the account named in the explanation: Alexey or the company",
+  "понимает опечатки, русский, английский и тайский; «перевод от Алексея» — это клиент, а не счёт": "understands typos, Russian, English and Thai; “transfer from Alexey” is a client, not an account",
+  "«Booki», «Boking», «Prepiad» — это предоплата брони, а не выручка": "“Booki”, “Boking”, “Prepiad” mean a booking prepayment, not revenue",
+  "слово узнаём с опечатками и недописанное, по-русски и по-английски; «box» и «boots» бронью не считаем": "the word is recognised with typos or unfinished, in Russian and English; “box” and “boots” are not a booking",
+  "Предоплата в рублях, долларах или евро считается один раз: узнаём по той же сумме валюты": "A prepayment in roubles, dollars or euros is counted once: matched by the same amount of currency",
+  "курс у бухгалтера и в отчёте группы разный; ночная проверка ищет такие повторы и по аренде": "the accountant and the group report use different rates; the nightly check looks for such repeats in rentals too",
+  "Одна сумма в валюте записана дважды: бухгалтером и в группе": "One foreign-currency sum recorded twice: by the accountant and in the group"
 };

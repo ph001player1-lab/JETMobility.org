@@ -1292,7 +1292,7 @@ async function applyOp(kind, f, buffers, kinds, staff, meta = []) {
       dir: refund ? 'out' : 'in', kind, category: refund ? 'deposit' : incCat,
       amount: refund ? f.refundAmount : inc.amount, currency: refund ? refundCur : inc.currency, method: refund ? f.refundPay : inc.method,
       vehicleId: vehicle?.id, contractId: contract?.id, party: refund ? contract?.data.renter?.name : inc.payer,
-      note: refund ? ([kept.length ? `удержано: ${keptNote(kept)}` : '', text(f.note, 200)].filter(Boolean).join(' · ')) : inc.note
+      note: refund ? ([kept.length ? `удержано: ${keptNote(kept)}` : '', text(f.note, 200)].filter(Boolean).join(' · ')) : inc.note, said: f.said
     }, staff);
     const moneyItem = { type: 'money', dir: refund ? 'out' : 'in', kind, thb: m.thb };
     done.push(moneyItem);
@@ -1305,7 +1305,7 @@ async function applyOp(kind, f, buffers, kinds, staff, meta = []) {
     const what = [`${head}: ${moneyText(m.amount, m.currency)}`, !refund ? payCategoryName(incCat, 'en') : null, contract?.number || null, vehicle ? `#${vehicle.plate}` : null,
       date === today ? null : `for ${date.slice(8, 10)}.${date.slice(5, 7)}`].filter(Boolean).join(' — ')
       + ((refund ? f.refundPay : inc.method) ? ` (${PAY_EN[refund ? f.refundPay : inc.method]})` : '');
-    const wa = await postMoneyEvent([what, ...chargeBlock('Kept from deposit', kept), text(refund ? f.note : inc.note, 200) || null, `[portal money #${m.id} · ${staff.name || staff.email}]`].filter(Boolean).join('\n'), all);
+    const wa = await postMoneyEvent([what, ...chargeBlock('Kept from deposit', kept), joinNote(refund ? f.note : inc.note, f.said) || null, `[portal money #${m.id} · ${staff.name || staff.email}]`].filter(Boolean).join('\n'), all);
     moneyItem.wa = wa.status;
     if (vehicle) archivePhotos(vehicle, buffers.filter(Boolean).map((buffer) => ({ buffer, caption: 'receipt' })).slice(0, 3), { kind: 'expense', ref: what.slice(0, 60), staff });
   }
@@ -1681,6 +1681,10 @@ export async function opDraftApply(staff, req, res) {
     const inc = form.income || {};
     form.income = { ...inc, vehicleId: form.vehicleId || inc.vehicleId || null, contractId: form.contractId || inc.contractId || null };
     if (!form.income.payer && form.clientName) form.income.payer = form.clientName;
+  }
+  // …а у прихода и возврата залога — отдельно от «За что»: по словам пояснения правила решают, выручка это или предоплата
+  if (['income', 'deposit_refund'].includes(kind)) {
+    form.said = said;
   }
   // Похожая операция уже проведена за сутки (та же техника и сумма), продление на чужую бронь, лишний залог —
   // сначала спросить; с force: true проводим

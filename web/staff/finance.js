@@ -1623,7 +1623,6 @@
         if (o.nature) parts.push(o.nature === 'sale' ? `${trRu('продажа техники')}${o.salePlate ? ` #${o.salePlate}` : ''} — ${trRu('не выручка')}` : `${trRu('свои деньги со счёта')} — ${trRu('не выручка')}`);
         // Предоплата стала выручкой: деньги пришли раньше
         if (o.early) parts.push(trRu(o.early === 'kept' ? 'предоплата отменённой брони осталась у нас, деньги пришли раньше' : 'предоплата брони вошла в аренду, деньги пришли раньше'));
-        if (o.nature && o.note) parts.push(`«${o.note}»`);
         if (o.deposit) parts.push(`${trRu('залог')} ${baht(o.deposit)}`);
         if (o.moneyOut) parts.push(`${trRu('возвращено')} ${baht(o.moneyOut)}`);
         // Отчёт о возврате, а залог записала бухгалтер: сумма — в её записи
@@ -1633,9 +1632,11 @@
         // Запись портала, которая подтверждает отчёт группы: деньги посчитаны по отчёту
         else if (o.twin && !parts.length) parts.push(`${baht(o.twin.thb)} — ${trRu('подтверждает отчёт группы')} (${twinPart(o.twin.part)})`);
         else if (o.twin) parts.push(trRu('подтверждает отчёт группы'));
+        // «За что» и «Что произошло» из «＋ Операции»
+        if (o.note) parts.push(`«${o.note}»`);
         const ok = o.confirmed?.length ? o.confirmed : null;
         const okSum = ok ? ok.reduce((x, c) => x + (Number(c.thb) || 0), 0) : 0;
-        const okLine = ok ? `<div class="fin-op__ok">✓ ${trRu('подтверждено:')} ${ok.map((c) => `${esc(c.by || '—')} ${esc(baht(c.thb))} ${c.method === 'cash' ? trRu('наличными') : trRu('переводом')}`).join(', ')}${
+        const okLine = ok ? `<div class="fin-op__ok">✓ ${trRu('подтверждено:')} ${ok.map((c) => `${esc(c.by || '—')} ${esc(baht(c.thb))} ${c.method === 'cash' ? trRu('наличными') : trRu('переводом')}${c.note ? ` «${esc(c.note)}»` : ''}`).join(', ')}${
           o.moneyIn > 0 && okSum < o.moneyIn - 1 ? ` · <b>${trRu('подтверждено')} ${esc(baht(okSum))} ${trRu('из')} ${esc(baht(o.moneyIn))}</b>` : ''}</div>` : '';
         return `<li>
           <div><span class="jr-kind jr-kind--task">${esc(KIND[o.kind] || o.kind)}</span>${String(o.id).startsWith('pm') ? (' <span class="pill">＋ ' + trRu('Операция') + '</span>') : ''} <span class="muted">${esc(when(o.ts))} · ${esc(o.author)}</span> ${plates(o.plates)}</div>
@@ -1685,7 +1686,7 @@
           ${trRu('одни и те же деньги в записи бухгалтера и в отчёте группы, посчитаны один раз')}</summary>
           <ul>${glued.map((x) => `<li><span class="plate">#${esc(x.plate)}</span> ${esc(baht(x.thb))} (${esc(x.op ? trRu(TWIN_OP[x.op] || TWIN_OP.issue) : twinPart(x.part))}${x.partThb && Math.abs(x.partThb - x.thb) > 1 ? ` ${esc(baht(x.partThb))}` : ''})
             · ${trRu('в портале:')} ${esc(x.portalBy || '—')}, ${esc(when(x.portalAt))} · ${x.viaPortal ? trRu(TWIN_BY[x.op] || 'возврат оформил(а):') : trRu('в группе:')} ${esc(x.author || '—')}, ${esc(when(x.at))}
-            <span class="pill">${esc(trRu(TWIN_SRC[x.src] || x.src))}</span>${x.approx ? ` <span class="pill">${trRu('≈ сумма отличается')}</span>` : ''}
+            <span class="pill">${esc(trRu(TWIN_SRC[x.src] || x.src))}</span>${x.approx ? ` <span class="pill">${trRu('≈ сумма отличается')}</span>` : ''}${x.note ? ` · «${esc(x.note)}»` : ''}
             ${can ? ` ${twinBtn('apart', x, 'Это разные деньги', true)}` : ''}</li>`).join('')}</ul>${more}${list.length ? '' : msg}</details>`;
       } else if (!list.length && msg) html += msg;
       return html + renderReplaced(d.replaced || [], can);

@@ -17,6 +17,7 @@
 import { listVehicles } from './fleetStore.js';
 import { soldList } from './sold.js';
 import { digits } from './util.js';
+import { nearest, typos, unmix } from './journal/words.js';
 
 // Деньги клиента — всегда выручка: «cash from customer», «โอนจากบัญชีลูกค้า»
 const CLIENT_RE = /client|customer|guest|renter|клиент|арендатор|гост[ья]|ลูกค้า/i;
@@ -35,6 +36,14 @@ const VEHICLE_RE = /\b(?:motor)?bikes?\b|\bmotorcycles?\b|\bscooters?\b|\bcars?\
 
 // Предоплата брони её словами: «Booking», «Booking received», «จองรถ» (จอง — забронировать)
 const BOOKING_RE = /\bbook(?:ing|ed)?\b|\bpre-?pa(?:id|y)|จอง|брон[ьи]|предоплат/i;
+// С опечаткой и недописанные: «Booki», «Boking», «Bokin», «Вooking», «Prepiad», «борнь». «Boxing», «boots», «prepare» — нет
+const BOOKING_REAL = new Set(['boxing', 'backing', 'boating', 'brook', 'brooks']);
+const BOOKING_WORDS = ['prepaid', 'prepay', 'prepayment', 'бронь', 'брони', 'броня', 'бронирование', 'предоплата', 'предоплаты', 'предоплату'];
+const bookingWord = (w) => w.length >= 4 && !BOOKING_REAL.has(w) && (w.length >= 5 && w[0] === 'b'
+  ? [4, 5, 6, 7].some((n) => typos(w, 'booking'.slice(0, n)) <= (n === 7 && w.length >= 7 ? 1 : n === 4 ? 0 : 1)) : Boolean(nearest(w, BOOKING_WORDS, 1)));
+
+/** Пометка говорит о предоплате брони — с опечатками, по-русски, по-английски и по-тайски */
+export const saysBooking = (text) => BOOKING_RE.test(String(text || '')) || (unmix(text).toLowerCase().match(/[a-zа-яё]+/g) || []).some(bookingWord);
 
 /** Госномер проданной техники в пометке: «Sale CB650(7836) (2/3)» → 7836 (из парка или архива) */
 export function salePlate(text) {
@@ -53,7 +62,7 @@ export function salePlate(text) {
 export function incomeNature(text, plate = null) {
   const s = String(text || '');
   if (!s.trim()) return null;
-  if (BOOKING_RE.test(s)) return { nature: 'booking', plate: digits(plate) || null };
+  if (saysBooking(s)) return { nature: 'booking', plate: digits(plate) || null };
   if (CLIENT_RE.test(s)) return null;
   if (SALE_RE.test(s) && !THING_RE.test(s)) {
     const p = digits(plate) || salePlate(s);

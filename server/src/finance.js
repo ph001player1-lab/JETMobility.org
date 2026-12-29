@@ -40,6 +40,7 @@ import { savePlans } from './loanPlan.js';
 import { separateIds, separateStamp } from './prepaySeparate.js';
 import { replacedRows } from './moneyReplaced.js';
 import { findDebts, debtAnswers, DEBT_DAYS } from './debts.js';
+import { joinNote } from './expenseNote.js';
 
 const DAY_MS = 86400000;
 const BANGKOK_MS = 7 * 3600000;
@@ -1631,11 +1632,13 @@ export async function financeReport({ from, to }, now = Date.now(), { clientsVis
       id: row.id, ts: row.ts, kind: row.kind, author: who(row), plates: m.plates.map((p) => p.plate),
       revenue: m.revenue, moneyIn: m.moneyIn, moneyOut: m.moneyOut, deposit: m.deposit, receiver: receiverName(m.receiver),
       cash: m.cashLike, transfer: m.transferLike, keys: m.keys,
-      ...(m.sale || m.own ? { nature: m.sale ? 'sale' : 'own', salePlate: m.salePlate, note: row.note || '' } : {}),
+      ...(m.sale || m.own ? { nature: m.sale ? 'sale' : 'own', salePlate: m.salePlate } : {}),
+      // Пояснение прихода и возврата залога из «＋ Операции»: «За что» и «Что произошло»
+      ...(row.portal && ['income', 'deposit_refund'].includes(row.op) && (row.note || row.said) ? { note: joinNote(row.note, row.said) } : {}),
       ...(row.early ? { early: row.early } : {}),
       // «✓ подтверждено»: записи портала (бухгалтер по чекам) с теми же деньгами
       // или отчёт группы о возврате залога, который записала бухгалтер
-      confirmed: confirmed ? confirmed.map((t) => ({ portalId: t.portalId, by: t.by, thb: t.thb, method: t.method, part: t.part, at: t.at, src: t.src }))
+      confirmed: confirmed ? confirmed.map((t) => ({ portalId: t.portalId, by: t.by, thb: t.thb, method: t.method, part: t.part, at: t.at, src: t.src, ...(t.note ? { note: t.note } : {}) }))
         : paidRefund ? [{ groupId: paidRefund.groupId, by: who(paidRefund.groupBy), thb: paidRefund.groupThb, method: paidRefund.method, part: 'returned', at: paidRefund.groupAt, src: paidRefund.src }]
           : byIssue ? [{ groupId: byIssue.groupId, by: who(byIssue.groupBy), thb: byIssue.groupThb, method: byIssue.method, part: 'issue', at: byIssue.groupAt, src: byIssue.src }] : undefined,
       ...twinOut
@@ -1705,7 +1708,7 @@ export async function financeReport({ from, to }, now = Date.now(), { clientsVis
     const pAt = Date.parse(t.at);
     const gAt = Date.parse(t.groupAt);
     if (!((pAt >= start && pAt < end) || (gAt >= start && gAt < end))) continue;
-    glued.push({ portalId: t.portalId, groupId: t.groupId, plate: t.plate, thb: t.thb, part: t.part, src: t.src, approx: Boolean(t.approx), method: t.method,
+    glued.push({ portalId: t.portalId, groupId: t.groupId, plate: t.plate, thb: t.thb, part: t.part, src: t.src, approx: Boolean(t.approx), method: t.method, note: t.note || '',
       portalAt: t.at, portalBy: t.by, at: t.groupAt, groupKind: t.groupKind, author: g ? who(g) : null, partThb: g ? round(partThb(g.m, t.part)) : null });
   }
   // Возвраты залога и выдачи в портале: посчитана запись бухгалтера, отчёт или выдача — подтверждение

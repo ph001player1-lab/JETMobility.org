@@ -32,7 +32,8 @@
     two_rents: 'Одна машина в двух арендах сразу', same_client: 'Похоже, одна аренда записана на две машины', dates: 'Дата возврата раньше начала',
     days: 'Дней в отчёте не столько, сколько по датам', one_day: 'Один день, а сумма как за несколько', price_day: 'Цена за день в разы не такая, как обычно: лишний или пропущенный ноль', total: 'Итог не сходится с суммами отчёта',
     deposit: 'Вернули больше залога, чем взяли', km: 'Пробег сильно отличается', unknown: 'Номера нет в «Парке»', double: 'Одна и та же аренда записана дважды',
-    money_day: 'Деньги за день: группа и бухгалтер расходятся', money_twice: 'Деньги за день: в группе вдвое больше, чем у бухгалтера'
+    money_day: 'Деньги за день: группа и бухгалтер расходятся', money_twice: 'Деньги за день: в группе вдвое больше, чем у бухгалтера',
+    money_cur: 'Одна сумма в валюте записана дважды: бухгалтером и в группе'
   };
   const MONEY = { revenue: 'доход', prepaid: 'предоплата', deposit: 'залог взяли', returned: 'залог вернули' };
   const PARTS = [['feed', 'Графики и лента'], ['topics', 'По темам'], ['dict', 'Словарь'], ['odd', 'Ночная проверка'], ['log', 'Журнал ошибок'], ['deploy', 'Проверка версии']];
@@ -154,6 +155,7 @@
       if (o.type === 'dates') return `${esc(full(v.from))} → ${esc(full(v.to))}`;
       if (o.type === 'days') return `${esc(full(v.from))} → ${esc(full(v.to))} · ${esc(tr('в отчёте {d} дн., по датам {n}', { d: v.days, n: v.n }))}`;
       if (o.type === 'one_day') return `${esc(ddmm(v.from))} · ${esc(m(v.sum))}`;
+      if (o.type === 'money_cur') return `${esc(num(v.amount))} ${esc(v.currency)} ≈ ${esc(m(v.thb))}`;
       if (o.type === 'price_day') return `${esc(m(v.sum))} · ${esc(tr('{a} в день, обычно {b}', { a: m(v.per), b: m(v.usual) }))}`;
       if (o.type === 'total') return esc(tr('аренда {rent}, итог {total}', { rent: m(v.rent), total: m(v.total) }));
       if (o.type === 'deposit') return `${v.id ? `${deal(v.id, v.num)} · ` : ''}${esc(tr('взяли {a}, вернули {b}', { a: `${num(v.taken)} ${v.currency === 'THB' ? '฿' : v.currency}`, b: `${num(v.given)} ${v.currency === 'THB' ? '฿' : v.currency}` }))}`;

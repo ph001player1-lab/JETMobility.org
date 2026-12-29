@@ -95,7 +95,7 @@ function incomesOf(op, rates) {
     return {
       id: x.src, kind: 'in', account: key, other: x.account === 'other', who: x.who || null, marked: x.marked || null, auto: Boolean(x.auto),
       cur, amount: round2(amount), thb: round(less && !partly ? x.lineThb : x.thb), at, day: dayIso(at), plates: (x.plates || []).map(digits).filter(Boolean),
-      what: op.kind, parts: x.parts, opId: String(op.id), portal: Boolean(op.portal), author: op.author || null
+      note: x.note || null, what: op.kind, parts: x.parts, opId: String(op.id), portal: Boolean(op.portal), author: op.author || null
     };
   });
 }

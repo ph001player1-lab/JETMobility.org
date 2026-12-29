@@ -20,8 +20,8 @@ import { RENT_CATEGORIES } from './payCategories.js';
 import { incomeNature } from './incomeNature.js';
 
 const q = {
-  add: db.raw.prepare(`INSERT INTO cash_moves (at, dir, kind, category, amount, currency, thb, method, plate, vehicle_id, contract_id, party, note, by_email, by_name, op_id, event_id)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`),
+  add: db.raw.prepare(`INSERT INTO cash_moves (at, dir, kind, category, amount, currency, thb, method, plate, vehicle_id, contract_id, party, note, by_email, by_name, op_id, event_id, said)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`),
   all: db.raw.prepare('SELECT * FROM cash_moves WHERE deleted_at IS NULL ORDER BY at'),
   one: db.raw.prepare('SELECT * FROM cash_moves WHERE id = ?'),
   ofOp: db.raw.prepare('SELECT * FROM cash_moves WHERE op_id = ? ORDER BY id'),
@@ -53,6 +53,8 @@ export function methodFromText(s) {
  * Деньги в кассу портала: dir in|out; бат — по курсу; m.at — время (ISO), если не сейчас.
  * Возвращает { id, thb, amount, currency }.
  * Операцию берёт из выполняемой «＋ Операция» (или m.opId), событие выдачи — m.eventId.
+ * m.note — за что деньги: по его словам правила решают, выручка это или предоплата. m.said — рассказ с первого шага
+ * («Что произошло»): хранится отдельно, чтобы свободный текст не сбивал эти правила; по нему видно, на чей счёт перевели.
  */
 export function addCashMove(m, staff) {
   const amount = num(m.amount);
@@ -66,7 +68,7 @@ export function addCashMove(m, staff) {
   const id = Number(q.add.run(at, m.dir, m.kind, m.category, amount, currency, thb,
     method, vehicle?.plate || m.plate || null, vehicle?.id || null, Number(m.contractId) || null,
     text(m.party, 80) || null, text(m.note, 300) || null, staff.email, staff.name || staff.email,
-    Number(m.opId) || currentOpId(), Number(m.eventId) || null).lastInsertRowid);
+    Number(m.opId) || currentOpId(), Number(m.eventId) || null, text(m.said, 300) || null).lastInsertRowid);
   console.log(`Cash move #${id}: ${m.dir} ${amount} ${currency} ${m.kind}/${m.category} by ${staff.email}`);
   // Способ оплаты и статья — для копии бухгалтеру («… (cash)»)
   return { id, thb, amount, currency, method, category: m.category };
@@ -126,7 +128,7 @@ export function portalMoneyRows() {
       // Откуда запись: выдача по договору ('issue'), приход бухгалтера ('income')… — см. issueTwins в moneyTwins.js
       op: r.kind, contractId: r.contract_id || null, eventId: r.event_id || null,
       // Статья и сумма записи (как внесли) — для денег одной машины (vehicleMoney.js)
-      category: r.category, note: r.note || '', gross: inn ? r.thb : -r.thb,
+      category: r.category, note: r.note || '', said: r.said || '', gross: inn ? r.thb : -r.thb,
       m: {
         revenue: rent + extras, rent, extras, own: other?.nature === 'own' ? r.thb : 0, sale: other?.nature === 'sale' ? r.thb : 0, salePlate: other?.plate || null, moneyIn, inCash: moneyIn && cash ? [{ currency: r.currency, amount: inn ? r.amount : -r.amount }] : [],
         cashLike: cash, transferLike: !cash, cashIn: moneyIn && cash ? moneyIn : 0, inCur: inn ? [{ currency: r.currency || 'THB', amount: r.amount }] : [],

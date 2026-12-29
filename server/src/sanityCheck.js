@@ -15,6 +15,7 @@
  *  - unknown     в отчёте машина, которой нет в парке;
  *  - money_day   у бухгалтера и в группе по одной машине за день разные суммы;
  *  - money_twice в сверке одни и те же деньги посчитаны дважды (сумма портала ровно вдвое больше, чем у бухгалтера);
+ *  - money_cur   бухгалтер и отчёт группы называют одну и ту же сумму в рублях, долларах или евро, а записи не склеены;
  *  - double      два одинаковых отчёта стали двумя карточками: та же машина, те же даты и сумма.
  * Находки — в журнале ошибок (area 'sanity'): каждая один раз, исчезла причина — закрывается сама. В группу и людям
  * ничего не отправляется (владелец 25.12: «такие простыни не выкатывают»).
@@ -28,6 +29,7 @@ import { rentCardsBetween, unissuedBookings } from './deals.js';
 import { listVehicles, keyOf } from './fleetStore.js';
 import { canonKey } from './plateAlias.js';
 import { reconcile } from './finbot.js';
+import { currencyRepeats } from './moneyTwins.js';
 
 const DAYS_BACK = 60;
 const MONEY_DAYS = 14;
@@ -199,6 +201,9 @@ function depositFindings(cards, rows, add) {
 
 /** Деньги за день по машине: у бухгалтера одна сумма, в группе другая. Сегодня и вчера ещё могут дописать */
 function moneyFindings(now, add) {
+  for (const x of currencyRepeats(now - DAYS_BACK * DAY_MS)) {
+    add({ key: `money_cur:${x.portalId}`, type: 'money_cur', ts: new Date(x.at).toISOString(), plate: x.plate, messageId: x.groupId, vars: { amount: x.amount, currency: x.currency, thb: x.thb } });
+  }
   const to = addDaysIso(bangkokDay(now), -2);
   for (const d of reconcile({ from: addDaysIso(to, -MONEY_DAYS), to }, now).days) {
     for (const v of d.vehicles || []) {

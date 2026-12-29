@@ -1926,6 +1926,7 @@ export const MIGRATIONS = [
   { version: 93, name: 'Инвесторы: сверенный расчёт за прошлые месяцы и день, с которого долг идёт в баланс', up: investorLedger },
   { version: 94, name: 'Инвесторы: расчёт за прошлое — тоже в балансе компании', up: (db) => addColumns(db, 'access_staff', [['investor_in_balance', 'INTEGER']]) },
   { version: 95, name: 'Инвесторы: откуда строка сверенного расчёта и сколько было у бухгалтера', up: (db) => addColumns(db, 'investor_ledger', [['origin', 'TEXT'], ['was', 'REAL']]) },
+  { version: 96, name: 'Приход и возврат залога: «Что произошло» с первого шага операции', up: moneySaid },
 ];
 
 /**
@@ -3031,6 +3032,20 @@ function motivationErrorsTable(db) {
     CREATE INDEX IF NOT EXISTS motivation_errors_open ON motivation_errors (open, key);
     CREATE INDEX IF NOT EXISTS motivation_errors_time ON motivation_errors (last_at);
   `);
+}
+
+/**
+ * cash_moves.said — рассказ с первого шага «＋ Операции» («Что произошло»). Раньше он оставался в черновике, и в «Финансах»
+ * его не было; внесённым раньше приходам и возвратам залога он возвращается. Суммы, статьи и «За что» не меняются
+ */
+function moneySaid(db) {
+  addColumns(db, 'cash_moves', [['said', 'TEXT']]);
+  const clean = (v) => String(v ?? '').replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 300);
+  const set = db.prepare('UPDATE cash_moves SET said = ? WHERE id = ?');
+  const list = db.prepare(`SELECT m.id, o.note FROM cash_moves m JOIN op_drafts o ON o.id = m.op_id
+    WHERE m.kind IN ('income', 'deposit_refund') AND m.said IS NULL AND TRIM(COALESCE(o.note, '')) <> ''`).all();
+  for (const x of list) set.run(clean(x.note), x.id);
+  if (list.length) console.log(`Explanations returned to money entries — ${list.length}`);
 }
 
 /** Применить недостающие миграции (list — для тестов); номер — в PRAGMA user_version */

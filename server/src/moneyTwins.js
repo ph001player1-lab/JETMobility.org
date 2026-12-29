@@ -39,6 +39,8 @@
  * сверяем в той валюте, в которой его взяли (namedChoice).
  * Аренда в двух валютах — «Rent: 17,820 thb / 48,830 rub», заплатили рублями: у бухгалтера те же рубли, а баты по
  * её курсу другие. Узнаём по рублям, выручка — из отчёта (namedRent, решение 27.12).
+ * Предоплата брони в валюте — «Booking received: 13,440 rub (~4,800 thb)», а у бухгалтера 13 440 ₽ по её курсу это 5 574 ฿:
+ * узнаём по той же сумме валюты, бухгалтер вносит её и на несколько дней раньше или позже (namedBooking, решение 29.12).
  * Бухгалтер внёс сумму заново, а старую строку убрал из Daily Report — старая запись «заменена» (moneyReplaced.js).
  * ============================================================================
  */
@@ -50,6 +52,8 @@ import { keptPrepaidRows } from './keptPrepay.js';
 import { amountsIn } from './journal/parse.js';
 // Взаимный импорт с finance.js: функции друг друга вызываются только внутри функций
 import { MONEY_KINDS, COUNTED, withoutRepeats, moneyOf, currentRates } from './finance.js';
+import { saysBooking } from './incomeNature.js';
+import { joinNote } from './expenseNote.js';
 
 const DAY_MS = 86400000;
 const BANGKOK_MS = 7 * 3600000;
@@ -224,7 +228,7 @@ function daysApart(p, g) {
 
 /**
  * Склейка сейчас: { byPortal: Map(id → twin), byGroup: Map(groupId → [twin]), groups: Map(groupId → row) }.
- * twin: { portalId, groupId, part, thb, src: 'rule'|'analyst'|'human', by, at, groupAt, cash, cover: { moneyIn, revenue, deposit, prepaid }, approx }
+ * twin: { portalId, groupId, part, thb, src: 'rule'|'analyst'|'human', by, at, groupAt, cash, cover: { moneyIn, revenue, deposit, prepaid }, approx, note }
  * Возвраты залога — отдельно: outByPortal, outByGroup, outLeft (см. refundTwins).
  */
 export function twinMap() {
@@ -260,7 +264,7 @@ function buildMap() {
     const u = usedOf(String(g.id));
     const t = {
       portalId: Number(String(p.id).slice(2)), groupId: String(g.id), part, thb: round(p.m.moneyIn), src, by: p.author || null,
-      at: p.ts, groupAt: g.ts, groupKind: g.kind, plate: p.m.plates[0]?.plate || g.m.plates[0]?.plate || null, cash: p.m.cashIn > 0, method: p.m.cashLike ? 'cash' : 'transfer', money: p.m.inCur?.[0] || null, cover, ...extra
+      at: p.ts, groupAt: g.ts, groupKind: g.kind, plate: p.m.plates[0]?.plate || g.m.plates[0]?.plate || null, cash: p.m.cashIn > 0, method: p.m.cashLike ? 'cash' : 'transfer', money: p.m.inCur?.[0] || null, cover, note: joinNote(p.note, p.said), ...extra
     };
     u.parts.add(part);
     if (cover.moneyIn) u.moneyIn += p.m.moneyIn;
@@ -290,6 +294,10 @@ function buildMap() {
     const order = ORDER[typeOf(p.m)];
     for (const g of rows) {
       if (!g.plates.includes(plate) || apart.has(`${pid}|${g.id}`)) continue;
+      if (!(p.m.deposit > 0) && namedBooking(g, p.m.inCur?.[0]) && Math.abs(dayNum(g.at) - dayNum(p.at)) <= LATE_DAYS) {
+        cands.push({ p, pid, g, part: g.m.keys?.booking_received > 0 ? 'booking_received' : 'prepaid', dd: Math.min(Math.abs(dayNum(g.at) - dayNum(p.at)), LATE_NEAR), rank: 0, dt: Math.abs(g.at - p.at), named: true });
+        continue;
+      }
       const dd = daysApart(p, g);
       if (dd > LATE_NEAR) continue;
       const parts = partsOf(g.m);
@@ -306,6 +314,11 @@ function buildMap() {
     const u = usedOf(String(c.g.id));
     // Часть уже подтверждена другой записью; после «весь отчёт» — больше ничего; не больше, чем в отчёте
     if (u.parts.has(c.part) || [...u.parts].some((x) => WHOLE.has(x)) || (WHOLE.has(c.part) && u.parts.size)) continue;
+    // Валюта совпала до единицы — это те же деньги, а баты у бухгалтера по другому курсу: приход считаем по отчёту
+    if (c.named) {
+      add(c.p, c.g, c.part, 'rule', { cover: { moneyIn: true, revenue: c.p.m.revenue > 0, deposit: false, prepaid: c.p.m.prepaid > 0 } });
+      continue;
+    }
     if (u.sum + c.p.m.moneyIn > capOf(c.g.m) + 1) continue;
     add(c.p, c.g, c.part, 'rule');
   }
@@ -463,6 +476,39 @@ const namedRent = (g, c) => Boolean(c) && c.currency !== 'THB' && g.m.rent > 0 &
   return all.some((a) => a.currency === 'THB' && near(a.amount, g.m.rent)) && all.some((a) => a.currency === c.currency && Math.abs(a.amount - c.amount) <= 1);
 });
 
+// Деньги только обещаны: «will transfer», «to receive», «not received», «to collect», «не получили», «должен перевести»
+const NOT_YET = /not (?:yet )?rec[ei]{1,2}ved|to (?:receive|collect|pay)|will (?:pay|transfer|send)|не получ|переведёт|переведет|должен|должна/i;
+
+/** Отчёт о брони называет ровно эту полученную сумму валюты: «Booking received: 13,440 rub (transferred to …) (~4,800 thb)» */
+const namedBooking = (g, c) => Boolean(c) && c.currency !== 'THB' && g.kind === 'booking' && g.m.prepaid > 0 && String(g.text || '').split('\n').some((l) =>
+  /rec[ei]{1,2}ved|prepa|получ|предоплат/i.test(l) && !NOT_YET.test(l) && amountsIn(l).some((a) => a.currency === c.currency && Math.abs(a.amount - c.amount) <= 1));
+
+/**
+ * Ночная проверка: приход бухгалтера в валюте, который ни с чем не склеился, а отчёт группы о той же машине рядом
+ * называет ту же сумму той же валюты, — похоже на одни деньги дважды: [{ portalId, groupId, plate, at, currency, amount, thb }].
+ * Залог не смотрим: 300 $ и 500 $ берут с каждого клиента.
+ */
+export function currencyRepeats(sinceMs) {
+  const map = twinMap();
+  const out = [];
+  const rows = portalMoneyRows().filter((r) => !r.m.sale && !r.m.own && r.m.moneyIn > 0 && !(r.m.deposit > 0) && r.at >= sinceMs && r.m.inCur?.[0] && r.m.inCur[0].currency !== 'THB' && r.m.plates.length);
+  if (!rows.length) return out;
+  const apart = new Set(q().decisions.all().filter((d) => d.state === 'apart').map((d) => `${d.portal_id}|${d.group_id}`));
+  for (const r of rows) {
+    const portalId = Number(String(r.id).slice(2));
+    if (map.byPortal.has(portalId)) continue;
+    const { currency, amount } = r.m.inCur[0];
+    const plate = digits(r.m.plates[0].plate);
+    for (const g of map.groups.values()) {
+      if (!g.plates.includes(plate) || Math.abs(dayNum(g.at) - dayNum(r.at)) > LATE_DAYS || apart.has(`${portalId}|${g.id}`)) continue;
+      if (!String(g.text || '').split('\n').some((l) => !NOT_YET.test(l) && amountsIn(l).some((a) => a.currency === currency && Math.abs(a.amount - amount) <= 1))) continue;
+      out.push({ portalId, groupId: g.id, plate, at: r.at, currency, amount, thb: round(r.m.moneyIn) });
+      break;
+    }
+  }
+  return out;
+}
+
 /**
  * Взятый залог, который бухгалтер записала частями: отчёт о выдаче двух машин (залог за каждую)
  * или залог в двух валютах (запись на каждую). Та же машина, ±1 день, та же валюта, не больше, чем
@@ -530,8 +576,8 @@ const ISSUE_TOL = 0.15;
 // Сколько записей бухгалтера перебираем для одной выдачи (аренда, доставка, шлемы…)
 const ISSUE_ROWS = 6;
 // Предоплату бухгалтер пишет в «Прочее» с пометкой Booking; «Прочее» без пояснения тоже подходит, а «Helmet» — нет
-const BOOKING_NOTE = /book|pre-?pa|จอง|มัดจำ|брон|предоплат/i;
-const fitsBooking = (e) => e.m.rent > 0 || e.m.prepaid > 0 || (e.category === 'other' && (!String(e.note || '').trim() || BOOKING_NOTE.test(e.note)));
+const BOOKING_NOTE = /book|pre-?pa|จอง|มัดจำ|брон|предоплат/i; // и с опечатками — saysBooking
+const fitsBooking = (e) => e.m.rent > 0 || e.m.prepaid > 0 || (e.category === 'other' && (!String(e.note || '').trim() || BOOKING_NOTE.test(e.note) || saysBooking(e.note)));
 
 /** Почта бухгалтеров: их записи — касса */
 const deskEmails = () => new Set(q().finance.all().map((x) => x.email));

@@ -157,7 +157,7 @@
       const now = r.other ? 'other' : r.account || '';
       const pick = boss ? `<select class="search fin-acc__pick" data-acc-mark="${esc(r.id)}" data-cur="${esc(r.cur)}" aria-label="${tr('Кому перевели')}">${now ? '' : `<option value="">${tr('Кому перевели?')}</option>`}${options([...accounts(), ['other', tr('Другой человек')]], now)}${r.marked ? `<option value="reset">${tr('Как в отчёте')}</option>` : ''}</select>`
         : `<span class="muted jr-small">${esc(now && now !== 'other' ? NAMES[now] : now ? tr('Другой человек') : tr('не указано'))}</span>`;
-      return `<li><span>${esc(ddmm(r.day))} · ${r.plates?.length ? plates(r.plates) : tr('без машины')} <span class="muted jr-small">${esc(parts)}${r.who ? ` · ${esc(r.who)}` : ''}${r.auto ? ` · ${tr('счёт определён по прошлым ответам')}` : ''}</span></span><span class="fin-acc__right"><b>${sum}</b>${pick}</span></li>`;
+      return `<li><span>${esc(ddmm(r.day))} · ${r.plates?.length ? plates(r.plates) : tr('без машины')} <span class="muted jr-small">${esc(parts)}${r.who ? ` · ${esc(r.who)}` : ''}${r.note ? ` · «${esc(r.note)}»` : ''}${r.auto ? ` · ${tr('счёт определён по прошлым ответам')}` : ''}</span></span><span class="fin-acc__right"><b>${sum}</b>${pick}</span></li>`;
     }
 
     function moveRow(r) {
