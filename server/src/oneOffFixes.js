@@ -34,7 +34,7 @@ import { fixCashIncome } from './cashbook.js';
 import { invalidateStatuses, statusHistories, closeHiddenRent, clearStatusFix, setStatusFix, setEventWa, addCheck, addStatusEvent, addPastRent, storeOldCheck, storeWsRepair } from './vehicleStatus.js';
 import { getWsSnapshot } from './ws/sync.js';
 import { checkoutTime } from './rentRules.js';
-import { catalogEntry, getVehicle, listVehicles, saveVehicle, setCatalogFields, setVehicleField } from './fleetStore.js';
+import { catalogEntry, getVehicle, listVehicles, saveVehicle, setCatalogFields, setVehicleDocs, setVehicleField } from './fleetStore.js';
 import { changePlate } from './plateAlias.js';
 import { archivePhotos } from './vehicleMedia.js';
 
@@ -2256,9 +2256,28 @@ export async function swapPlan752() {
   console.log(`One-off: booking with a planned vehicle change — ${result}`);
 }
 
+/**
+ * Налог 3782, 4329, 5738 и 5145 оплачен в ноябре и декабре (старая касса бухгалтера), а в карточках остался старый срок
+ * (решение владельца 29.12). Новый срок — ровно год от старого. Если срок в карточке уже поменяли, её не трогаем.
+ */
+export async function taxDates753() {
+  const FLAG = 'fix:tax-dates-753';
+  if (db.getSetting(FLAG)) return;
+  const DATES = { 3782: ['2026-12-02', '2027-12-02'], 4329: ['2026-12-20', '2027-12-20'],
+    5738: ['2026-12-24', '2027-12-24'], 5145: ['2027-01-09', '2028-01-09'] };
+  const done = [];
+  for (const [plate, [old, next]] of Object.entries(DATES)) {
+    const cars = listVehicles().filter((x) => x.plate === plate);
+    if (cars.length === 1 && cars[0].taxUntil === old && setVehicleDocs(cars[0].id, { taxUntil: next }, 'ai:analyst')) done.push(plate);
+  }
+  if (done.length) (await import('./dashboard.js')).resetProblemsCache();
+  db.setSetting(FLAG, `done ${new Date().toISOString()}: ${done.join(', ') || 'nothing'}`);
+  console.log(`One-off: road tax dates — ${done.join(', ') || 'nothing to do'}`);
+}
+
 const FIXES = [fixRequest47, mergeRequests48to50, presetAvatars, markRequest83Staff, glueRepeats, fixAnalystIssued, closeTestRequest82, fixPlate9534,
   fixBooking4039Parts, fixJolionPeak, rereadMultiBlockReports, adsAgentSource, agentCommission10, markRent198Agent, mergeAgentDuplicates75,
-  fixAgentAdvance5257, markPartners434, linkAgentMarks437, reapplyBookingAnswers440, fixBooking3961Moved, restoreContacts475, fixTwoOrders479, fixOldTwoOrders483, archiveMoneyRequests484, fixSwap486, rereadReports488, forgetBotQuestions489, provenReports494, delivery1367Euro499, rental3961ToRequest107, reportQuestions514, aiLimit100, booking1788Note519, rent744November525, splitRent276On527, returnFiveRents528, inventoryQuestion550, stockCheck554, swapBookings558, portalTagPlates568, linkMoney575, rent4198Zero581, dupExpense3954, fixMileageScore616, fixMileage3652, askDebt3782, askCost188, returnExpenseNotes735, withdrawCostAsk188, cancelBooking9546On636, rent4198Reread643, wsStatusesToPortal643, correctionQuestions647, swap3954To284On654, twoCarsOrder660, requestSources663, catalogSpecs670, deposit9321Reread715, twin1455712, investorLedger716, investorSheets747, swapPlan752];
+  fixAgentAdvance5257, markPartners434, linkAgentMarks437, reapplyBookingAnswers440, fixBooking3961Moved, restoreContacts475, fixTwoOrders479, fixOldTwoOrders483, archiveMoneyRequests484, fixSwap486, rereadReports488, forgetBotQuestions489, provenReports494, delivery1367Euro499, rental3961ToRequest107, reportQuestions514, aiLimit100, booking1788Note519, rent744November525, splitRent276On527, returnFiveRents528, inventoryQuestion550, stockCheck554, swapBookings558, portalTagPlates568, linkMoney575, rent4198Zero581, dupExpense3954, fixMileageScore616, fixMileage3652, askDebt3782, askCost188, returnExpenseNotes735, withdrawCostAsk188, cancelBooking9546On636, rent4198Reread643, wsStatusesToPortal643, correctionQuestions647, swap3954To284On654, twoCarsOrder660, requestSources663, catalogSpecs670, deposit9321Reread715, twin1455712, investorLedger716, investorSheets747, swapPlan752, taxDates753];
 export const _oneOffFixes = FIXES;
 
 export function startOneOffFixes() {

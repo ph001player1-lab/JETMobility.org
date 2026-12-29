@@ -80,3 +80,26 @@ test('#509: аренда Haval 3961 — с заявки #108 на #107, «Не �
   await rental3961ToRequest107();
   assert.equal(notes(107).length, n);
 });
+
+test('сроки налога (#753): год вперёд, только если в карточке старый срок, и один раз', async () => {
+  const { saveVehicle, getVehicle, setVehicleDocs } = await import('../src/fleetStore.js');
+  const { taxDates753 } = await import('../src/oneOffFixes.js');
+  const car = (plate, taxUntil) => saveVehicle({ plate, type: 'car', brand: 'Test', model: `Tax ${plate}`, clientModel: `Test Tax ${plate}`, taxUntil }, 'admin@test').id;
+  const a = car('3782', '2026-12-02');
+  const b = car('5145', '2027-01-09');
+  const c = car('4329', '2027-06-01');   // срок уже поменяли
+  const d = car('5738', '');             // срока нет
+  const other = car('7701', '2026-12-02');
+  const until = (id) => getVehicle(id).taxUntil;
+  db.setSetting('fix:tax-dates-753', '');
+  await taxDates753();
+  assert.deepEqual([a, b, c, d, other].map(until), ['2027-12-02', '2028-01-09', '2027-06-01', '', '2026-12-02']);
+  assert.match(db.getSetting('fix:tax-dates-753'), /: 3782, 5145$/);
+  // В журнале парка видно, что было и что стало
+  const log = db.raw.prepare("SELECT details FROM fleet_log WHERE plate = '3782' AND action = 'docs' ORDER BY id DESC").get();
+  assert.match(log.details, /2026-12-02 → 2027-12-02/);
+  // Вернули руками — второй раз не правит
+  setVehicleDocs(a, { taxUntil: '2026-12-02' }, 'admin@test');
+  await taxDates753();
+  assert.equal(until(a), '2026-12-02');
+});
