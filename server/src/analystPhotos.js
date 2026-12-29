@@ -55,6 +55,8 @@ const DASH_DAYS = 60;          // панели старше — для пред�
 const KM_GAP = 100;            // пробег в тексте и на фото расходится больше — вопрос
 const JUMP_ASK_DAYS = 14;      // странный рост с фото — вопрос, только по свежим фото
 const WRITE_KM = new Set(['near', 'ok']);   // kmWriteCheck: можно записать самому
+const SHOOT_MS = 24 * 60 * 60000;   // фото панелей одного дня: выдачу и соседние машины снимают подряд
+const SAME_KM = 2;             // одна и та же цифра на панели (скутер переставили — ещё километр-два)
 const SURE_OK = 80;            // уверенность чтения от 80 — как у правила; ниже — вопрос
 const PHOTO_MAX_BYTES = 5 * 1024 * 1024;
 const SHEET_TIMEOUT_MS = 40000;
@@ -580,18 +582,34 @@ function resolved(now) {
  * Собираем один раз в минуту и только когда нужно
  */
 let saidCache = null;
-function otherCar(vehicleId, km, at) {
+function kmSeen() {
   const now = Date.now();
   if (!saidCache || now - saidCache.at > 60000) {
     const list = kmSaid(now);
+    const dashes = [];
     for (const it of resolved(now)) {
       if (it.row.kind !== 'dashboard' || !it.vehicle) continue;
       const own = textKmOf(it.rep.messageId, it.vehicle.plate);
       if (own && Math.abs(own.km - it.read.km) <= KM_GAP) list.push({ id: it.vehicle.id, km: it.read.km, at: it.row.ts });
+      dashes.push({ media: it.row.media_id, id: it.vehicle.id, km: it.read.km, at: Date.parse(it.row.ts) });
     }
-    saidCache = { at: now, list };
+    saidCache = { at: now, list, dashes };
   }
-  return kmOfOther(saidCache.list, vehicleId, km, at);
+  return saidCache;
+}
+const otherCar = (vehicleId, km, at) => kmOfOther(kmSeen().list, vehicleId, km, at);
+
+/**
+ * Чужая панель в альбоме, хотя такого пробега никто не называл (решение владельца 29.12: панель скутера попала к двум машинам):
+ *  - 'own' — пробег из отчёта уже подтвердило другое фото этой же машины за тот же день;
+ *  - 'twin' — та же цифра в тот же день на фото у другой машины: двум машинам сразу она принадлежать не может.
+ * textKm — пробег из текста отчёта (нет — первое правило не действует: с чем сошлось, неизвестно). null — не чужая
+ */
+export function strayDash(vehicleId, km, at, { mediaId = null, textKm = null } = {}) {
+  const t = Date.parse(at);
+  const near = kmSeen().dashes.filter((x) => x.media !== mediaId && Math.abs(x.at - t) <= SHOOT_MS);
+  if (textKm && Math.abs(textKm - km) > KM_GAP && near.some((x) => x.id === vehicleId && Math.abs(x.km - textKm) <= KM_GAP)) return 'own';
+  return near.some((x) => x.id !== vehicleId && Math.abs(x.km - km) <= SAME_KM) ? 'twin' : null;
 }
 /** Для тестов: забыть собранное */
 export const _forgetKmSaid = () => { saidCache = null; };
@@ -661,7 +679,8 @@ export function photoProposals(now, out, hyps) {
     const km = read.km;
     const text = textKmOf(it.rep.messageId, v.plate);
     if (text) {
-      if (Math.abs(text.km - km) <= KM_GAP || it.sure < SURE_OK || otherCar(v.id, km, at)) continue;
+      if (Math.abs(text.km - km) <= KM_GAP || it.sure < SURE_OK || otherCar(v.id, km, at)
+        || strayDash(v.id, km, at, { mediaId: row.media_id, textKm: text.km })) continue;
       hyps.push({ key: `photo:km:${row.media_id}`, rule: 'photo_check', kind: 'field', target: `veh:${v.id}`, confidence: PHOTO_RULES.photo_check,
         data: { ...base, field: 'mileage', old: v.mileage ?? null, value: km, overwrite: true, textKm: text.km,
           values: [{ value: String(text.km), from: `group:${text.messageId}`, note: clip(text.text) }, { value: String(km), from }], best: String(km) } });
@@ -669,13 +688,15 @@ export function photoProposals(now, out, hyps) {
     }
     const check = kmWriteCheck(v, km, at);
     if (WRITE_KM.has(check)) {
-      if (otherCar(v.id, km, at)) continue;
+      // Чуть больше карточки — своя панель, даже если она попала и к соседней машине
+      if (otherCar(v.id, km, at) || (check !== 'near' && strayDash(v.id, km, at, { mediaId: row.media_id }))) continue;
       // Немного больше карточки — пишет сам, даже если цифру видно неидеально: ошибиться можно только на немного
       out.push({ key: `photo:km:${v.id}:${km}`, rule: 'photo_km', kind: 'field', target: `veh:${v.id}`,
         confidence: check === 'near' ? PHOTO_RULES.photo_km : confOf('photo_km', it.sure),
         data: { ...base, field: 'mileage', old: v.mileage ?? null, value: km } });
     } else if ((check === 'jump' || (check === 'lower' && v.mileage - km > KM_GAP)) && it.sure >= SURE_OK
-      && now - Date.parse(at) <= JUMP_ASK_DAYS * DAY_MS && !otherCar(v.id, km, at)) {
+      && now - Date.parse(at) <= JUMP_ASK_DAYS * DAY_MS && !otherCar(v.id, km, at)
+      && !strayDash(v.id, km, at, { mediaId: row.media_id })) {
       hyps.push({ key: `photo:km:${row.media_id}`, rule: 'photo_check', kind: 'field', target: `veh:${v.id}`, confidence: PHOTO_RULES.photo_check,
         data: { ...base, field: 'mileage', old: v.mileage ?? null, value: km, overwrite: true, [check]: true,
           values: [{ value: String(v.mileage ?? ''), from: 'card' }, { value: String(km), from }], best: null } });
@@ -707,7 +728,9 @@ export function photoStillValid(d) {
   if (d.field === 'mileage') {
     if (String(v.mileage ?? '') !== String(d.old ?? '')) return false;
     if (d.at && otherCar(v.id, Number(d.value), d.at)) return false;
-    return d.overwrite ? true : WRITE_KM.has(kmWriteCheck(v, Number(d.value), d.at));
+    const check = d.overwrite ? null : kmWriteCheck(v, Number(d.value), d.at);
+    if (check && !WRITE_KM.has(check)) return false;
+    return check === 'near' || !d.at || !strayDash(v.id, Number(d.value), d.at, { mediaId: d.photo?.mediaId, textKm: d.textKm });
   }
   if (d.overwrite) return norm(d.field, v[d.field]) === norm(d.field, d.old);
   return !String(v[d.field] ?? '').trim();

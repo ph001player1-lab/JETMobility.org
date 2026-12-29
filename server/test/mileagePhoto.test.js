@@ -107,6 +107,57 @@ test('в отчёт попала панель соседней машины — 
   assert.equal(propose(real).ask.data.textKm, 24300);
 });
 
+test('панель скутера попала в альбомы двух машин (29.12): у каждой есть своё фото с пробегом из отчёта — не спрашивает', async () => {
+  // Скутер в отчётах не назван: такого пробега никто не говорил
+  const suv = car('8114', 64000, 5);
+  dash('8114', 65172, { text: 65172 });
+  dash('8114', 27806, { text: 65172, ago: 3500e3 });
+  const pickup = car('8115', 73000, 5);
+  dash('8115', 27806, { text: 73857, ago: 3400e3 });
+  dash('8115', 73857, { text: 73857, ago: 3300e3 });
+  for (const v of [suv, pickup]) assert.deepEqual(propose(v), { self: null, ask: null });
+  assert.equal(ph.strayDash(suv.id, 27806, iso(now - 3500e3), { textKm: 65172 }), 'own');
+  // Чужое фото одно, у второй машины его нет: пробег из отчёта всё равно подтверждён своим фото
+  const alone = car('8116', 12000, 5);
+  dash('8116', 12500, { text: 12500 });
+  dash('8116', 41000, { text: 12500, ago: 3500e3 });
+  assert.equal(propose(alone).ask, null);
+  // Вопрос, заданный по старым правилам, закрывается сам
+  const d = { vehicleId: suv.id, plate: '8114', field: 'mileage', old: getVehicle(suv.id).mileage, value: 27806, overwrite: true, textKm: 65172, at: iso(now - 3500e3), photo: { mediaId: 0 } };
+  assert.equal(ph.photoStillValid(d), false);
+});
+
+test('одна цифра на фото у двух машин — чужая для обеих; своя, чуть больше карточки, записывается', () => {
+  const a = car('8117', 9000, 5);
+  dash('8117', 52000, { text: 9100 });
+  const b = car('8118', 30000, 5);
+  dash('8118', 52001, { ago: 3500e3 });
+  const empty = car('8119', null);
+  dash('8119', 52000, { ago: 3400e3 });
+  for (const v of [a, b, empty]) assert.deepEqual(propose(v), { self: null, ask: null });
+  // У соседа та же цифра, но карточка этой машины почти такая же — это её панель
+  const own = car('8121', 61000, 5);
+  dash('8121', 61200);
+  const other = car('8122', 15000, 5);
+  dash('8122', 61200, { ago: 3500e3 });
+  assert.equal(propose(own).self?.data.value, 61200);
+  assert.equal(propose(other).ask, null);
+});
+
+test('ошибка в тексте отчёта — вопрос остаётся: своё фото подтверждает другую цифру или снято в другой день', () => {
+  // Утром выдали с 14 000, вечером вернули: в тексте 41 250, на панели 14 250
+  const v = car('8123', 14000, 5);
+  dash('8123', 14000, { text: 14000, ago: 8 * 3600e3 });
+  dash('8123', 14250, { text: 41250 });
+  assert.equal(propose(v).ask?.data.textKm, 41250);
+  // Та же цифра у другой машины неделю назад — не повод молчать
+  const w = car('8124', 20000, 5);
+  dash('8124', 33333, { text: 20400 });
+  car('8125', 5000, 5);
+  dash('8125', 33333, { ago: 8 * DAY });
+  assert.equal(propose(w).ask?.data.textKm, 20400);
+});
+
 test('человек уменьшил пробег ответом в группе — роботы не возвращают старое число', () => {
   const v = car('8120', 9000, 5);
   assert.ok(setVehicleField(v.id, 'mileage', 7000, 'ai:analyst'));

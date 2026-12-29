@@ -4394,5 +4394,7 @@ window.STAFF_TR.en = {
   "Каждый номер в отчёте сверяется со своей моделью": "Every plate in a report is checked with its own model",
   "раньше номер второй машины сравнивали с моделью из заголовка и зря спрашивали; теперь в вопросе названа именно та машина, что не сошлась": "before, the plate of the second vehicle was compared with the model from the heading and asked for nothing; now the question names the vehicle that does not match",
   "Новая бронь из группы попала на бронь другого клиента: бот сразу спрашивает, какой брони дать другую машину": "A new booking from the group overlaps another client's booking: the bot asks at once which booking gets another vehicle",
-  "в вопросе даты обеих броней и свободные машины; ответ номером бот выполняет сам; тот же клиент — вопроса нет": "the question has the dates of both bookings and free vehicles; an answer with a plate is done by the bot; the same client — no question"
+  "в вопросе даты обеих броней и свободные машины; ответ номером бот выполняет сам; тот же клиент — вопроса нет": "the question has the dates of both bookings and free vehicles; an answer with a plate is done by the bot; the same client — no question",
+  "Панель чужой машины в альбоме: бот не спрашивает про пробег, который уже подтвердило своё фото": "Another vehicle's dashboard in the album: the bot does not ask about a mileage that the vehicle's own photo already confirms",
+  "одна и та же цифра на фото у двух машин за день — чужая для обеих; если в самом отчёте ошибка, вопрос остаётся": "the same number in photos of two vehicles on one day belongs to neither; if the report itself has a mistake, the question stays"
 };
