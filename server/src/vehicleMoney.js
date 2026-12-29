@@ -15,7 +15,8 @@
  *   инвестор — ремонт, запчасти, страховка, техосмотр, годовой налог; запчасть, записанная мойкой или «Прочим», — тоже его;
  *   химчистка (не мойка) и банковские расходы по кредиту — тоже инвестор, какой бы статьёй их ни записали;
  *   мойка, топливо, доставка, такси — мы, у инвестора не показываем нигде;
- *   деньги клиента за повреждение закрывают ремонт — с инвестора его не берём.
+ *   деньги клиента за повреждение закрывают ремонт — с инвестора его не берём;
+ *   франшиза страховой — за счёт клиента, какой бы статьёй её ни записали: инвестору не вычитаем.
  * ============================================================================
  */
 
@@ -63,6 +64,8 @@ const CAPITAL = new Set(['vehicles', 'personal']);
 const PARTS_RE = /\b(?:tyres?|tires?|battery|batteries|brakes?|engine oil|oil change|filters?|spare|parts?|inspection)\b|запчаст|шин[аыу]|масл[оа]\b|аккумулятор|колодк|фильтр|техосмотр|ตรวจสภาพ|อะไหล่|แบตเตอรี่|ยางรถ|น้ำมันเครื่อง/i;
 // Химчистка: «химчистка», «хим. чиска», «dry cleening», «deep clean», «interior cleaning», «ซักเบาะ»; «car wash» и «cleaning» — мойка
 const DEEP_CLEAN_RE = /хи?м[а-яё]{0,2}[\s.-]*чи[а-яё]*[скт][а-яё]*|чистк[а-яё]*\s+(?:салон|сид|кож|потол)|\b(?:dry|deep)[\s-]*cl[ea]+n|\b(?:interior|seats?|salon|cabin|upholstery)\s+(?:deep\s+)?cl[ea]+n|\bcl[ea]+n(?:ing)?\s+(?:of\s+)?(?:the\s+)?(?:car\s+)?(?:interior|seats?|salon|cabin|upholstery)|\bdetailing\b|ซักเบาะ|ซักแห้ง|ซักพรม|ทำความสะอาดภายใน/i;
+// Франшиза страховой: «Insurance deductible», «deductable», «Deduct mittare insurance», «франшыза»; «deducted from deposit» — удержание из залога
+const EXCESS_RE = /фр[ао]н[шщч][иы][зс]|\bfr[ae]nch[iy][sz]e|\bd[ei]d[aeu]c?t\w{0,2}b\w{0,3}\b|\bded[aeu]c?t(?:ion)?\s+(?:(?:for|of)\s+)?(?:\w+\s+){0,2}insur|\binsur\w*\s+(?:ded[aeu]c?t(?:ion)?\b(?!\s+from)|ex[cs]{1,2}es{1,2}\b)|\bex[cs]{1,2}es{1,2}\s+(?:\w+\s+)?(?:insur|claim)|^\s*ex[cs]{1,2}es{1,2}\s*$|ส่วนแรก/i;
 const DAMAGE_RE = /damage|scratch|поврежд|царап|ущерб/i;
 // Вернули не за аренду, а за доставку, шлем и т. п.
 const EXTRA_REFUND_RE = /deliver|достав|pick.?up|helmet|шлем|\bbox\b|seat|кресл/i;
@@ -83,6 +86,7 @@ export function payerOf(category, text = '') {
   if (LOGISTIC.has(category)) return 'logistic';
   if (CAPITAL.has(category)) return 'capital';
   if (category === 'owners') return 'owner';
+  if (EXCESS_RE.test(text)) return 'us';
   if (INVESTOR_CATS.has(category) || (['other', 'wash'].includes(category) && PARTS_RE.test(text))) return 'investor';
   return 'us';
 }
@@ -296,9 +300,12 @@ function readEvents(key) {
   income.sort((a, b) => a.at - b.at);
   costs.sort((a, b) => a.at - b.at);
   // Клиент заплатил за повреждение — эти деньги закрывают ремонт машины: сначала сделанный после оплаты
-  // (до 4 месяцев), затем — за две недели до неё
+  // (до 4 месяцев), затем — за две недели до неё. Той же суммой закрыли франшизу — ремонт инвестора эти деньги уже не закрывают
+  const excess = new Set(costs.filter((r) => r.payer === 'us' && EXCESS_RE.test(r.text)));
   for (const c of covers.sort((a, b) => a.at - b.at)) {
     const day = startOf(dayOf(c.at));
+    const own = [...excess].find((r) => r.thb === round(c.left) && r.at >= c.at - 60 * DAY_MS && r.at <= c.at + 30 * DAY_MS);
+    if (own) { excess.delete(own); continue; }
     const after = costs.filter((r) => r.at >= day && r.at <= c.at + 120 * DAY_MS);
     const before = costs.filter((r) => r.at < day && r.at >= c.at - 14 * DAY_MS).reverse();
     for (const r of [...after, ...before]) {

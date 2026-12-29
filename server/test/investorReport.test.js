@@ -332,6 +332,19 @@ test('Excel открывается: листы, числа и формулы н�
     assert.equal((xml(`xl/drawings/vmlDrawing${i + 1}.vml`).match(/<v:shape /g) || []).length, notes, s.name);
     assert.match(xml(`xl/worksheets/_rels/sheet${i + 1}.xml.rels`), new RegExp(`vmlDrawing${i + 1}\\.vml.*comments${i + 1}\\.xml`));
   });
+  // Google при открытии затирает ячейку со ссылкой: число переживает это только формулой, текст – только с display (случай 29.12)
+  const strings = [...xml('xl/sharedStrings.xml').matchAll(/<t [^>]*>([^<]*)<\/t>/g)].map((m) => m[1]);
+  const seen = { number: 0, text: 0 };
+  sheets.forEach((s, i) => {
+    const page = xml(`xl/worksheets/sheet${i + 1}.xml`);
+    for (const [, ref, display] of page.matchAll(/<hyperlink ref="([A-Z]+\d+)" location="[^"]+"(?: display="([^"]*)")?\/>/g)) {
+      const [, attrs, body] = new RegExp(`<c r="${ref}"([^>]*)>(.*?)</c>`).exec(page);
+      const v = /<v>([^<]*)<\/v>/.exec(body)[1];
+      if (/t="s"/.test(attrs)) { seen.text++; assert.equal(display, strings[Number(v)], `${s.name} ${ref}: название пропадёт`); }
+      else { seen.number++; assert.ok(/^<f>[^<]+<\/f>/.test(body) && display === undefined, `${s.name} ${ref}: сумма пропадёт`); }
+    }
+  });
+  assert.ok(seen.number > 20 && seen.text > 2, JSON.stringify(seen));
   const ids = [...parts.keys()].filter((k) => k.endsWith('.vml')).flatMap((k) => xml(k).match(/_x0000_s\d+/g));
   assert.equal(new Set(ids).size, ids.length, 'номера рамок не повторяются');
   assert.match(xml('xl/worksheets/sheet1.xml'), /location="'Все операции'!A\d+:N\d+"/);
@@ -369,7 +382,7 @@ test('Формула — под язык таблицы: «;» вместо «,�
   assert.equal(book.localFormula('ROUND(A1,2)', null), '=ROUND(A1,2)');
 });
 
-test('Google-таблица: свои вкладки пишем и убираем, чужие не трогаем; ошибки — понятным словом', async () => {
+test('Google-таблица: свои вкладки пишем и убираем, чужие не трогаем; ошибки — понятным словом', async (t) => {
   const LINK = 'https://docs.google.com/spreadsheets/d/TEST_sheet_id_0123456789abc/edit#gid=0';
   assert.deepEqual(await sheet(OWNER).then((r) => [r.ok, r.error]), [false, 'no_sheet']);
   await assert.rejects(sheet(OWNER, { link: 'https://example.com/x' }), { status: 400 });
@@ -400,6 +413,19 @@ test('Google-таблица: свои вкладки пишем и убирае�
   }
   google.fail = 0;
   assert.equal((await sheet(OWNER)).sheet.error, null, 'починили доступ — ошибка ушла');
+  // Обрыв связи: таблица дописывается сама, кнопку нажимать не надо; нет доступа – повтор не поможет, ждём владельца
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const real = globalThis.fetch;
+  const calls = google.calls.length;
+  globalThis.fetch = async () => { throw Object.assign(new TypeError('fetch failed'), { cause: { code: 'ECONNRESET' } }); };
+  assert.equal((await book.refreshInvestorSheet()).error, 'failed');
+  t.mock.timers.tick(book.SHEET_RETRY[0] * 60000);
+  assert.equal((await book.refreshInvestorSheet()).error, 'failed', 'связи всё ещё нет');
+  globalThis.fetch = real;
+  t.mock.timers.tick(book.SHEET_RETRY[1] * 60000);
+  t.mock.timers.reset();
+  for (let i = 0; i < 100 && google.calls.length === calls; i++) await new Promise((ok) => { setTimeout(ok, 20); });
+  assert.equal(google.calls.length, calls + 1, 'записалась сама после обрыва');
 });
 
 test('Дни без дат аренд: «нет данных», а не «свободна», и в загрузку не идут', async () => {
@@ -432,6 +458,14 @@ test('Химчистка — инвестора, мойка — наша: люб
   for (const x of ['car wash', 'cleaning', 'wash and clean', 'мойка', 'чистка', 'car interior', 'helmet wash', 'chemical', '']) assert.equal(payerOf(costCat('wash', x), x), 'us', x);
   assert.equal(costCat('fuel', 'dry cleaning trip'), 'fuel');
   assert.equal(costCat('personal', 'химчистка'), 'personal', 'личные владельца — не расход машины');
+});
+
+test('Франшиза страховой — за счёт клиента: инвестору не вычитаем, какой бы статьёй и с какими опечатками её ни записали', () => {
+  for (const x of ['Insurance deductible', 'Deductible', 'insurance deductables', 'Deductble', 'dedactible', 'Deduct mittare insurance', 'insurance deduct', 'Insurance excess', 'excess', 'Франшиза', 'франшыза страховой', 'franchise', 'ค่าเสียหายส่วนแรก']) {
+    for (const cat of ['repair', 'insurance', 'other', 'office']) assert.equal(payerOf(costCat(cat, x), x), 'us', `${cat}: ${x}`);
+  }
+  for (const x of ['Insurance 1 year', 'Insurance, deducted from deposit', 'Deduction of repair', 'excess km', 'brake pads', '']) assert.equal(payerOf(costCat('repair', x), x), 'investor', x);
+  assert.equal(payerOf('personal', 'Deductible'), 'capital');
 });
 
 test('Банковские расходы: чуть больше целых платежей или так и написано; аванс и ровный платёж — не они', () => {

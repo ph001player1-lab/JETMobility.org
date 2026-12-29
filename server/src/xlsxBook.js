@@ -100,8 +100,10 @@ export function writeBook(sheets, now = Date.now()) {
     if (raw === null || raw === undefined || raw === '') return '';
     const c = typeof raw === 'object' ? raw : { v: raw };
     const s = Math.max(0, NAMES.indexOf(c.s || 'text'));
-    const f = c.f ? `<f>${esc(c.f)}</f>` : '';
     const v = cellValue(c);
+    // Google при открытии файла заменяет число со ссылкой на текст ссылки, и суммы пропадают. Число, записанное формулой, он сохраняет
+    const formula = c.f || (c.to && typeof v === 'number' && Number.isFinite(v) ? String(v) : '');
+    const f = formula ? `<f>${esc(formula)}</f>` : '';
     if (typeof v === 'number' && Number.isFinite(v)) return `<c r="${ref}" s="${s}">${f}<v>${v}</v></c>`;
     if (v === null || v === undefined || v === '') return `<c r="${ref}" s="${s}">${f}</c>`;
     return `<c r="${ref}" s="${s}" t="s"><v>${str(v)}</v></c>`;
@@ -113,8 +115,9 @@ export function writeBook(sheets, now = Date.now()) {
   const pages = sheets.map((sheet, n) => {
     const rows = sheet.grid.map((r, i) => `<row r="${i + 1}">${(r || []).map((c, k) => cell(`${col(k)}${i + 1}`, c)).join('')}</row>`).join('');
     const freeze = sheet.freeze ? `<pane ySplit="${sheet.freeze}" topLeftCell="A${sheet.freeze + 1}" activePane="bottomLeft" state="frozen"/>` : '';
-    const at = (key) => sheet.grid.flatMap((r, row) => (r || []).flatMap((c, k) => (c && typeof c === 'object' && c[key] ? [{ ref: `${col(k)}${row + 1}`, row, col: k, [key]: c[key] }] : [])));
-    const links = at('to').map((x) => `<hyperlink ref="${x.ref}" location="${esc(`'${tabTitle(x.to.sheet).replace(/'/g, "''")}'!${x.to.ref}`)}"/>`).join('');
+    const at = (key) => sheet.grid.flatMap((r, row) => (r || []).flatMap((c, k) => (c && typeof c === 'object' && c[key] ? [{ ref: `${col(k)}${row + 1}`, row, col: k, [key]: c[key], v: cellValue(c) }] : [])));
+    // display – что показать в ячейке с текстом: без него Google покажет вместо названия адрес ссылки
+    const links = at('to').map((x) => `<hyperlink ref="${x.ref}" location="${esc(`'${tabTitle(x.to.sheet).replace(/'/g, "''")}'!${x.to.ref}`)}"${typeof x.v === 'string' ? ` display="${esc(x.v.slice(0, 255))}"` : ''}/>`).join('');
     const notes = at('note');
     if (notes.length) {
       extra.push(

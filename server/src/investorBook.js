@@ -601,12 +601,20 @@ export async function writeInvestorSheet(now = Date.now()) {
 
 const codeOf = (err) => (err instanceof SheetsError ? { 0: 'no_robot', 403: 'no_access', 404: 'not_found' }[err.status] || 'failed' : 'failed');
 let running = null;
-/** Обновить таблицу; два нажатия подряд — одна запись. Ошибка — в состоянии и в ответе, без падения */
+/** Через сколько минут повторить, если связь с Google оборвалась: иначе таблица до суток показывала бы старые суммы */
+export const SHEET_RETRY = [1, 5, 15, 60];
+let failed = 0;
+let retry = null;
+/** Обновить таблицу; два нажатия подряд — одна запись. Ошибка — в состоянии и в ответе, без падения; обрыв связи — повтор сам */
 export function refreshInvestorSheet(now = Date.now()) {
-  running ||= writeInvestorSheet(now).catch((err) => {
-    saveState({ error: codeOf(err) });
-    console.error(`Investors → Google failed: ${err.message}`);
-    return { status: 'error', error: codeOf(err) };
+  clearTimeout(retry);
+  running ||= writeInvestorSheet(now).then((r) => { failed = 0; return r; }, (err) => {
+    const error = codeOf(err);
+    saveState({ error });
+    const minutes = error === 'failed' ? SHEET_RETRY[failed++] : null;
+    if (minutes) retry = setTimeout(() => refreshInvestorSheet(), minutes * 60000).unref();
+    console.error(`Investors → Google failed: ${err.message}${err.cause?.code ? ` (${err.cause.code})` : ''}${minutes ? `, retry in ${minutes} min` : ''}`);
+    return { status: 'error', error };
   }).finally(() => { running = null; });
   return running;
 }
@@ -621,7 +629,7 @@ export async function investorSheetRoute(staff, req, res) {
 
 /** Раз в сутки (и сразу после подключения) таблица обновляется сама; не получилось — следующая попытка через 3 часа */
 export function startInvestorSheet() {
-  const run = () => { const s = sheetState(); if (s.id && robotEmail() && (!s.at || Date.now() - Date.parse(s.at) > 23 * 3600000)) refreshInvestorSheet(); };
+  const run = () => { const s = sheetState(); if (s.id && robotEmail() && (!s.at || s.error || Date.now() - Date.parse(s.at) > 23 * 3600000)) refreshInvestorSheet(); };
   setTimeout(run, 4 * 60 * 1000).unref();
   setInterval(run, 3 * 3600000).unref();
 }

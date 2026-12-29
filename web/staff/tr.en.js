@@ -4341,6 +4341,10 @@ window.STAFF_TR.en = {
   "Инвестор остался должен компании — долг виден в «Балансе», в дебиторке": "An investor owes the company — the debt is shown in “Balance”, in receivables",
   "раньше баланс видел только наш долг инвесторам; доля следующих месяцев сама гасит этот долг": "before, the balance only saw our debt to investors; the share of the coming months pays this debt off by itself",
   "Химчистка": "Dry cleaning",
+  "Франшиза страховой — за счёт клиента: инвестору не вычитается": "The insurance deductible is paid by the client, not taken from the investor",
+  "узнаём по словам с опечатками, по-русски, по-английски и по-тайски, в любой статье; когда клиент заплатил, эти деньги закрывают франшизу": "recognised by words with typos, in Russian, English and Thai, in any category; once the client pays, that money covers the deductible",
+  "Отчёт инвесторов открывается в Google Таблицах без ошибок, а таблица дописывается сама после обрыва связи": "The investor report opens in Google Sheets without errors, and the Google table is written again by itself after a lost connection",
+  "проверка перед выкаткой смотрит каждую сумму со ссылкой; повтор через 1, 5, 15 и 60 минут": "the check before an update looks at every linked amount; it tries again after 1, 5, 15 and 60 minutes",
   "Химчистка и банковские расходы по кредиту — за счёт инвестора": "Dry cleaning and loan bank charges are paid by the investor",
   "узнаём по словам с опечатками и по сумме: переплата сверх целых платежей; мойка по-прежнему наша": "recognised by words, typos included, and by the amount: an overpayment above whole instalments; washing is still ours"
 };

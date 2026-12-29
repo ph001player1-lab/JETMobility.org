@@ -153,6 +153,24 @@ test('Клиент оплатил повреждение — ремонт не �
   assert.equal(account(olga).openAmount, 6500 - 500);
 });
 
+test('Франшиза страховой: инвестору не вычитается, а деньги клиента за неё не закрывают чужой ремонт', async () => {
+  const v = listVehicles().find((x) => x.plate === '7003');
+  const report = () => inv.vehicleReport('7003', '2026-12-01', '2026-12-31', NOW);
+  const nums = (r) => [r.investor.net, r.investor.covered, r.profit];
+  const before = nums(await report());
+  const ex = expense('2026-12-08', 2000, 'repair', '7003', null, 'Insurance deductable');
+  const [net, covered, profit] = nums(await report());
+  assert.deepEqual([net, covered, profit], [before[0], before[1], before[2] - 2000], 'клиент ещё не заплатил — расход наш');
+  // Копия готовой операции «Возврат»: клиент заплатил ровно франшизу
+  const base = db.raw.prepare(`SELECT * FROM op_drafts WHERE form LIKE '%"damage"%' ORDER BY rowid DESC LIMIT 1`).get();
+  const row = { ...base, form: JSON.stringify({ vehicleId: v.id, deductions: [{ cat: 'damage', thb: '2 000' }] }) };
+  if (typeof row.id === 'number') delete row.id; else row.id = 'inv-return-2';
+  const id = run(`INSERT INTO op_drafts (${Object.keys(row).join(', ')}) VALUES (${Object.keys(row).map(() => '?').join(', ')})`, ...Object.values(row)).lastInsertRowid;
+  assert.deepEqual(nums(await report()), before, 'деньги клиента закрыли франшизу: ни мы, ни инвестор не платим');
+  run('DELETE FROM op_drafts WHERE rowid = ?', id);
+  run('DELETE FROM expenses WHERE id = ?', ex);
+});
+
 test('Загрузка: день выдачи и день возврата считаются, пересечения — один раз, брони и ремонты — не аренда', () => {
   const rent = (from, to) => ({ kind: 'rent', from, to });
   const list = [rent('2026-12-01', '2026-12-10'), rent('2026-12-08', '2026-12-12'), rent('2026-11-25', '2026-11-30'), { kind: 'booking', from: '2026-12-14', to: '2026-12-20' }, { kind: 'service', from: '2026-12-21', to: '2026-12-22' }];
