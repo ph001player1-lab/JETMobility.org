@@ -30,6 +30,7 @@
  */
 
 import * as db from './db.js';
+import { twinText } from './plateTwins.js';
 import { canCheck, isDayKey } from './finChecks.js';
 import { getClose } from './finClose.js';
 import { putPortalReport, hasGroupReport, reportOfDay } from './finbot.js';
@@ -189,10 +190,10 @@ const returnedItem = (text, title) => {
 
 /** Номер машины: цифры в скобках в конце или после «#»: «MG3 (2474)» → 2474 */
 export function plateOf(text) {
-  const m = [...String(text || '').matchAll(/\(\s*(\d{2,5})\s*\)|#(\d{2,5})\b/g)].pop();
+  const m = [...twinText(text).matchAll(/\(\s*(\d{2,5})\s*\)|#(\d{2,5})\b/g)].pop();
   return m ? m[1] || m[2] : '';
 }
-const vehicleOf = (text) => String(text || '').replace(/\s*(\(\s*\d{2,5}\s*\)|#\d{2,5}\b).*$/, '').trim();
+const vehicleOf = (text) => twinText(text).replace(/\s*(\(\s*\d{2,5}\s*\)|#\d{2,5}\b).*$/, '').trim();
 
 /**
  * Отчёт → данные в форме разбора ИИ (finbot SCHEMA): «Закрытие дня», сверка и касса читают их

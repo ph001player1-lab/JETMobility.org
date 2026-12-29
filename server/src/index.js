@@ -53,6 +53,7 @@ import { startAnalystQuestions } from './analystQuestions.js';
 import { startInventory } from './inventory.js';
 import { startGroupContracts } from './groupContracts.js';
 import { startInvestors } from './investor.js';
+import { startInvestorSheet } from './investorBook.js';
 import { startItSettings } from './itSettings.js';
 import { startBackups } from './backup.js';
 import { startNightCopies } from './backupNight.js';
@@ -276,6 +277,7 @@ server.listen(config.port, () => {
   startInventory();
   startGroupContracts();
   startInvestors();
+  startInvestorSheet();
   startItSettings();
   startBackups();
   startNightCopies();

@@ -14,6 +14,7 @@
  * ============================================================================
  */
 import * as db from './db.js';
+import { twinText } from './plateTwins.js';
 import { DAY_MS } from './util.js';
 import { plateKey, freePlatesLike, getPortalSnapshot } from './fleet.js';
 import { listVehicles } from './fleetStore.js';
@@ -128,7 +129,7 @@ function proposal(row, rec, v, { confidence, why, was = null, colour = null }) {
 }
 
 /** Есть ли в самом тексте госномер парка — тогда его убрали из записи не случайно, не наше дело */
-const plateInText = (row, keys) => [...`${row.text || ''}`.matchAll(/#\s?(\d{2,5})(?!\d)/g)].some((m) => keys.has(canonKey(m[1])));
+const plateInText = (row, keys) => [...twinText(row.text).matchAll(/#\s?(\d{2,5})(?!\d)/g)].some((m) => keys.has(canonKey(m[1])));
 
 /** Отчёт без госномера → предложение или null. ctx — { vehicles, hist, snap, keys } */
 export function pickProposal(row, ctx, now = Date.now()) {

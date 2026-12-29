@@ -62,6 +62,21 @@ test('отметка «ждём Автопрокат» (машина подтв�
   db.setSetting('analyst.fleet_marks', '{}');
 });
 
+test('«наша, но где она — неизвестно»: прячем до первого отчёта группы о ней', async () => {
+  db.setSetting('analyst.fleet_marks', JSON.stringify({ 'p:8303': { kind: 'keep', rented: true, at: '2026-12-20T00:00:00.000Z' } }));
+  assert.ok((await clientHiddenPlates()).has('8303'));
+  const add = (id, ts, status) => {
+    db.raw.prepare("INSERT INTO wa_messages (id, source, ts, author, text, kind, status) VALUES (?, 'live', ?, 'a', 'Returned', 'return', ?)").run(id, ts, status);
+    db.raw.prepare("INSERT INTO wa_message_plates (message_id, plate, role) VALUES (?, '8303', 'main')").run(id);
+  };
+  add('old', '2026-12-10T05:00:00.000Z', 'ok');
+  add('void', '2026-12-21T05:00:00.000Z', 'ignored');
+  assert.ok((await clientHiddenPlates()).has('8303'), 'старый и отменённый отчёты не в счёт');
+  add('new', '2026-12-22T05:00:00.000Z', 'ok');
+  assert.equal((await clientHiddenPlates()).has('8303'), false);
+  db.setSetting('analyst.fleet_marks', '{}');
+});
+
 test('сверка выключена или снимка нет — правило не действует', async () => {
   db.setSetting(WS_COMPARE_KEY, 'off');
   assert.equal((await clientHiddenPlates()).size, 0);

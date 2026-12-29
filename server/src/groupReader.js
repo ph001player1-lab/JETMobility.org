@@ -20,6 +20,7 @@ import { DAY_MS } from './util.js';
 import { aiAllowed } from './itSettings.js';
 import { listVehicles } from './fleetStore.js';
 import { canonKey } from './plateAlias.js';
+import { twinText } from './plateTwins.js';
 import { statusHistories, contactOf, sameModel, modelKey } from './vehicleStatus.js';
 import { portalSnapshotNow, getPortalSnapshot } from './fleet.js';
 import { recordOf, numberInText, checkObserver, plateFixOf, recheckMessage } from './analystObserver.js';
@@ -75,7 +76,7 @@ const who = (x) => {
 };
 /** Госномера из записи и из текста (#1234), нынешние номера машин */
 function platesOf(row, rec) {
-  const list = [...rec.main, rec.from, rec.to, ...[...String(row.text || '').matchAll(/#\s?(\d{2,5})\b/g)].map((m) => m[1])];
+  const list = [...rec.main, rec.from, rec.to, ...[...twinText(row.text).matchAll(/#\s?(\d{2,5})\b/g)].map((m) => m[1])];
   return [...new Set(list.filter(Boolean).map((p) => canonKey(String(p))))].slice(0, 4);
 }
 

@@ -1,0 +1,121 @@
+/**
+ * ============================================================================
+ * Сверенный расчёт машин инвесторов за прошлые месяцы
+ * ============================================================================
+ * До рабочей группы и портала деньги писали в кассу, часто без номера, с опечатками, а при пересадке клиента вся
+ * аренда оставалась на первой машине. Эти месяцы сверены вручную и лежат в таблице investor_ledger построчно.
+ *
+ * Настройка investors.ledger = { from, to, plates, questions, by }: за эти дни у машин из plates аренда, расходы
+ * инвестора и кредиты — только из таблицы; допы и наши расходы (мойка, топливо, такси) — как обычно. После to —
+ * сами, по записям портала и группы (vehicleMoney.js), а пересадки — по дням (swapShares.js). Поэтому поправка старого отчёта сверенный месяц не меняет.
+ *
+ * Строк и условий в коде нет: репозиторий открытый. Их передаёт разовая правка, зашифрованными ключом сервера.
+ * ============================================================================
+ */
+
+import * as db from './db.js';
+import { canonKey } from './plateAlias.js';
+import { vehicleEvents, startOf, dayOf } from './vehicleMoney.js';
+import { swapMoves } from './swapShares.js';
+
+const NOON = 12 * 3600000;
+const TYPES = new Set(['rent', 'cost', 'loan']);
+const CATS = new Set(['repair', 'insurance', 'tax']);
+const isIso = (v) => /^\d{4}-\d{2}-\d{2}$/.test(String(v || ''));
+
+const q = {
+  rows: db.raw.prepare('SELECT * FROM investor_ledger WHERE plate_key = ? ORDER BY day, id'),
+  all: db.raw.prepare('SELECT * FROM investor_ledger ORDER BY day, id'),
+  clear: db.raw.prepare('DELETE FROM investor_ledger'),
+  add: db.raw.prepare('INSERT INTO investor_ledger (plate_key, day, type, cat, thb, date_from, date_to, text, note, mark) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+};
+
+/** Какие дни и машины сверены: { from, to, plates: Set, questions } или null */
+export function ledgerInfo() {
+  try {
+    const x = JSON.parse(db.getSetting('investors.ledger') || 'null');
+    return x && isIso(x.from) && isIso(x.to) ? { ...x, plates: new Set(x.plates || []), questions: x.questions || [] } : null;
+  } catch { return null; }
+}
+
+/** С какого дня показываем расчёт владельцу и админу: сверенные месяцы бывают раньше начала договора */
+export const reportStart = () => ledgerInfo()?.from || null;
+
+/**
+ * Записать сверенный расчёт целиком (прежний заменяется). Строка с неизвестным видом, датой вне периода или без
+ * суммы — ошибка: лучше не записать ничего, чем записать часть. rows: [{ plate, day, type, cat, thb, from, to, text, note, mark }]
+ */
+export function saveLedger({ from, to, rows, questions = [], by = '' }) {
+  if (!isIso(from) || !isIso(to) || from > to || !rows?.length) throw new Error('bad ledger period');
+  for (const r of rows) {
+    const ok = canonKey(r.plate) && isIso(r.day) && r.day >= from && r.day <= to && TYPES.has(r.type) && Number.isFinite(r.thb) && r.thb !== 0 && (r.type !== 'cost' || CATS.has(r.cat));
+    if (!ok) throw new Error(`bad ledger row: ${r.day} ${r.type} ${r.cat || ''}`);
+  }
+  const plates = [...new Set(rows.map((r) => canonKey(r.plate)))];
+  db.raw.exec('BEGIN');
+  try {
+    q.clear.run();
+    for (const r of rows) q.add.run(canonKey(r.plate), r.day, r.type, r.type === 'cost' ? r.cat : null, r.thb, r.from || null, r.to || null, r.text || null, r.note || null, r.mark || null);
+    db.setSetting('investors.ledger', JSON.stringify({ from, to, plates, questions, by, at: new Date().toISOString() }));
+    db.raw.exec('COMMIT');
+  } catch (err) { db.raw.exec('ROLLBACK'); throw err; }
+  return { rows: rows.length, plates: plates.length };
+}
+
+const merged = new WeakMap();
+
+// Карточки аренд (deals.js: rentCardsBetween) подключает staffPortal.js: прямой импорт замкнул бы модули в круг
+let rentCards = null;
+export const setRentCards = (fn) => { rentCards = fn; };
+
+/** Аренды машины отрезками по дням: [{ id, segments: [{ key, from, to }] }] */
+function cardsOf(key) {
+  if (!rentCards) return [];
+  try {
+    return rentCards(0, Date.now() + 400 * 86400000).map((c) => {
+      const segments = [];
+      for (const p of c.parts) {
+        const k = canonKey(p.v.plate);
+        const [from, to] = [dayOf(p.span.from), dayOf(Math.max(p.span.from, p.span.to - 1))];
+        const prev = segments[segments.length - 1];
+        if (prev?.key === k) { if (to > prev.to) prev.to = to; } else segments.push({ key: k, from, to });
+      }
+      return { id: c.id, segments };
+    }).filter((c) => c.segments.some((s) => s.key === key));
+  } catch (err) { console.error('Swap shares failed:', err.message); return []; }
+}
+
+/** Деньги машины: сверенные дни — из таблицы, остальные — по записям портала и группы. Вид — как у vehicleEvents() */
+export function moneyEvents(plate) {
+  const live = vehicleEvents(plate);
+  // vehicleEvents() отдаёт тот же объект, пока в базу ничего не записали, — и наш расчёт до тех пор тот же
+  if (merged.has(live)) return merged.get(live);
+  const key = canonKey(plate);
+  const info = ledgerInfo();
+  let out = live;
+  const checked = Boolean(key && info?.plates.has(key));
+  const inside = (x) => checked && x.day >= info.from && x.day <= info.to;
+  // Клиент пересел: часть аренды — другой машине. В сверенных месяцах пересадки уже учтены
+  const swaps = key ? swapMoves(key, cardsOf(key), vehicleEvents).filter((x) => !inside(x)) : [];
+  if (swaps.length) {
+    const rows = swaps.map((x) => ({ at: startOf(x.day) + NOON, day: x.day, type: 'rent', cat: 'rent', thb: x.thb, from: x.from, to: x.to, kind: 'swap', text: '', mark: 'swap',
+      note: `Пересадка: ${x.days} из ${x.all} дн. оплаты ${x.sum} ฿`, swap: { other: x.other, days: x.days, all: x.all }, src: 'swap', id: x.id }));
+    out = { income: [...live.income, ...rows].sort((a, b) => a.at - b.at), costs: live.costs };
+  }
+  if (checked) {
+    const rows = q.rows.all(key);
+    const base = (r) => ({ at: startOf(r.day) + NOON, day: r.day, thb: r.thb, text: r.text || '', note: r.note || '', mark: r.mark || '', src: 'ledger' });
+    out = {
+      income: [
+        ...out.income.filter((x) => x.type !== 'rent' || !inside(x)),
+        ...rows.filter((r) => r.type === 'rent').map((r) => ({ ...base(r), type: 'rent', cat: 'rent', from: r.date_from, to: r.date_to, kind: r.thb < 0 ? 'refund' : 'issue', id: `ledger:${r.id}` }))
+      ].sort((a, b) => a.at - b.at),
+      costs: [
+        ...live.costs.filter((x) => !inside(x) || !['investor', 'capital'].includes(x.payer)),
+        ...rows.filter((r) => r.type !== 'rent').map((r) => ({ ...base(r), cat: r.type === 'loan' ? 'loan' : r.cat, payer: r.type === 'loan' ? 'capital' : 'investor', covered: 0, ref: `ledger:${r.id}` }))
+      ].sort((a, b) => a.at - b.at)
+    };
+  }
+  merged.set(live, out);
+  return out;
+}

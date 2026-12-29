@@ -1956,6 +1956,7 @@
   /* ------------------------------------------------------ Вкладка «Финансы» */
 
   const finance = window.STAFF_FINANCE.create({
+    openFile: (path) => openFile(path),
     api, t, esc, can,
     unc,
     seesUnc,

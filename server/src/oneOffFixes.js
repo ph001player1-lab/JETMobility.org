@@ -22,14 +22,17 @@ import { activeStaff, setStaffAvatar, ADMIN_ROLE } from './access.js';
 import { gameRole } from './game.js';
 import { cleanAvatar } from './avatars.js';
 import { setRequestSender } from './staffSender.js';
-import { forgetBotQuestions, glueOldRepeats, reparseBlocks, restoreContacts, setContactData, setRecord } from './journal/journal.js';
+import { forgetBotQuestions, glueOldRepeats, parseReport, reparseBlocks, restoreContacts, setContactData, setRecord } from './journal/journal.js';
 import { parseMessage, PORTAL_TAG, fixExtraZero } from './journal/parse.js';
 import { digits } from './util.js';
 import fs from 'node:fs';
+import zlib from 'node:zlib';
+import { openSealed } from './push.js';
+import { fixCashIncome } from './cashbook.js';
 import { invalidateStatuses, statusHistories, closeHiddenRent, clearStatusFix, setStatusFix, setEventWa, addCheck, addStatusEvent, addPastRent, storeOldCheck, storeWsRepair } from './vehicleStatus.js';
 import { getWsSnapshot } from './ws/sync.js';
 import { checkoutTime } from './rentRules.js';
-import { catalogEntry, getVehicle, listVehicles, setCatalogFields, setVehicleField } from './fleetStore.js';
+import { catalogEntry, getVehicle, listVehicles, saveVehicle, setCatalogFields, setVehicleField } from './fleetStore.js';
 import { changePlate } from './plateAlias.js';
 import { archivePhotos } from './vehicleMedia.js';
 
@@ -2005,9 +2008,112 @@ export async function catalogSpecs670() {
   console.log(`One-off: catalogue specs — ${done.length} fixed${left.length ? `, left as is: ${left.join(', ')}` : ''}`);
 }
 
+/**
+ * «Deposit 15,000 rub was transferred for BYD #9321» в отчёте о выдаче XMAX 4596 (19.12): половина аренды легла на BYD, на
+ * которой никто не ездил. Новые отчёты код читает верно (parse.js); этот — разобран раньше. Дата, сумма, клиент — прежние
+ */
+export async function deposit9321Reread715() {
+  const FLAG = 'fix:deposit-9321-715';
+  if (db.getSetting(FLAG)) return;
+  const get = db.raw.prepare('SELECT * FROM wa_messages WHERE id = ?');
+  let done = 0;
+  for (const id of ['AC44A99B71E0C2F036573CA465C2A4D5', 'AC35805D9035479D2198B776933468A1']) {
+    const row = get.get(id);
+    const data = row ? JSON.parse(row.data || '{}') : null;
+    if (!row || !data?.plates?.some((p) => p.plate === '9321')) continue;
+    // Меняем, только если код и правда читает этот отчёт как аренду одной машины
+    const plates = parseMessage(row.text, new Date(row.ts)).plates || [];
+    if (plates.filter((p) => p.role !== 'mention').map((p) => p.plate).join() !== '4596') continue;
+    data.plates = plates;
+    if (data.fields?.blocks) data.fields.blocks = data.fields.blocks.filter((b) => b.plate !== '9321');
+    if (data.fields?.blocks && !data.fields.blocks.length) delete data.fields.blocks;
+    setRecord(id, { kind: row.kind, status: row.status, data, editedBy: row.edited_by, editedAt: row.edited_at });
+    done += 1;
+  }
+  if (done) await resetAll();
+  db.setSetting(FLAG, `done ${new Date().toISOString()}: ${done} report(s)`);
+  console.log(`One-off: a transferred deposit is not a rent — ${done} report(s) re-read`);
+}
+
+/**
+ * Два номера 1455 (Ник, 29.12): у Ducati Monster — «1กย 1455», у Yamaha Grand Filano — «2กง 1455». Скутер не был заведён: его
+ * номер считался занятым. Заводим карточкой с полным номером, в обеих пишем, чем номера отличаются; дальше различает plateTwins.js.
+ * «Grand Filano #1455 is available for rent» (10.10) переходит к скутеру
+ */
+export async function twin1455712() {
+  const FLAG = 'fix:twin-1455-712';
+  if (db.getSetting(FLAG)) return;
+  const byKey = (k) => listVehicles().find((v) => digits(v.plate) === k);
+  const duc = byKey('1455');
+  if (!duc || !/monster/i.test(`${duc.model} ${duc.clientModel}`)) { db.setSetting(FLAG, `skipped ${new Date().toISOString()}`); return; }
+  if (!byKey('21455')) {
+    const v = saveVehicle({ plate: '2กง 1455', type: 'scooter', brand: 'YAMAHA', model: 'GRAND FILANO 2 Red', clientModel: 'Yamaha Grand Filano', color: 'Red',
+      comment: 'Номер 2กง 1455. Такие же цифры у Ducati Monster (1กย 1455): смотрите на буквы и модель.' }, FIXER.name);
+    db.raw.prepare('UPDATE fleet_vehicles SET comment = ?, updated_at = ?, updated_by = ? WHERE id = ?').run(
+      [duc.comment, 'Номер 1กย 1455. Такие же цифры у Yamaha Grand Filano (2กง 1455): смотрите на буквы и модель.'].filter(Boolean).join('\n'),
+      new Date().toISOString(), FIXER.name, duc.id);
+    // В Автопрокате скутера нет: машина подтверждена человеком — вопроса «нет в Автопрокате» не нужно. Где она сейчас, неизвестно
+    // (в группе о ней давно не писали) — клиентам не предлагаем до первого отчёта
+    const marks = JSON.parse(db.getSetting('analyst.fleet_marks') || '{}');
+    db.setSetting('analyst.fleet_marks', JSON.stringify({ ...marks, 'p:21455': { kind: 'keep', rented: true, at: new Date().toISOString(), by: FIXER.name } }));
+    console.log(`One-off: ${v.plate} added next to ${duc.plate}`);
+  }
+  let moved = 0;
+  for (const row of db.raw.prepare("SELECT * FROM wa_messages WHERE text LIKE '%1455%' AND text LIKE '%ilano%' AND edited_by IS NULL").all()) {
+    const data = JSON.parse(row.data || '{}');
+    const plates = parseReport(row.text, new Date(row.ts)).plates || [];
+    if (JSON.stringify(plates) === JSON.stringify(data.plates || [])) continue;
+    setRecord(row.id, { kind: row.kind, status: row.status, data: { ...data, plates } });
+    moved += 1;
+  }
+  await resetAll();
+  db.setSetting(FLAG, `done ${new Date().toISOString()}: ${moved} message(s)`);
+}
+
+/**
+ * Сверенный с бухгалтером расчёт машин инвесторов (решение владельца 29.12). Имена, доли, суммы и даты — только у сервера:
+ * файл зашифрован его открытым ключом (push.js), прочитать его в открытом репозитории нельзя.
+ * Внутри: { ledger, people: [{ plates, since, debtFrom, opening, payouts }], cash: [{ ts, booking, plate, was, now }], sheet }
+ */
+export async function investorLedger716(file = new URL('./sealed/investors716.txt', import.meta.url)) {
+  const FLAG = 'fix:investor-ledger-716';
+  if (db.getSetting(FLAG)) return;
+  let data;
+  try { data = JSON.parse(zlib.gunzipSync(Buffer.from(openSealed(fs.readFileSync(file, 'utf8').trim()), 'base64')).toString('utf8')); } catch (err) {
+    // Другой сервер (стенд, новая машина) этот файл не откроет — там он и не нужен
+    console.log(`One-off: investor data is not for this server (${err.message})`);
+    return;
+  }
+  // Опечатки в кассе Автопроката, подтверждённые владельцем: помним и при новой загрузке файла
+  const cash = (data.cash || []).reduce((n, x) => n + fixCashIncome(x), 0);
+  const { saveLedger } = await import('./investorLedger.js');
+  const people = data.people.map((p) => ({ ...p, id: listVehicles().find((v) => v.investorId && p.plates.includes(digits(v.plate)))?.investorId }));
+  if (people.some((p) => !p.id)) throw new Error('investor not found');
+  const saved = saveLedger(data.ledger);
+  const has = db.raw.prepare('SELECT 1 FROM investor_payouts WHERE staff_id = ? AND paid_on = ? AND ABS(amount - ?) < 1');
+  const add = db.raw.prepare('INSERT INTO investor_payouts (staff_id, amount, paid_on, method, note, by_name, created_at, found) VALUES (?, ?, ?, ?, ?, ?, ?, 0)');
+  let paid = 0;
+  for (const p of people) {
+    db.raw.prepare('UPDATE access_staff SET investor_since = ?, investor_debt_from = ?, investor_opening = ? WHERE id = ?').run(p.since, p.debtFrom || null, p.opening || null, p.id);
+    for (const x of p.payouts || []) {
+      if (has.get(p.id, x.day, x.thb)) continue;
+      add.run(p.id, x.thb, x.day, x.method || null, x.note || null, data.ledger.by || 'Портал', new Date().toISOString());
+      paid += 1;
+    }
+  }
+  db.setSetting(FLAG, `done ${new Date().toISOString()}: ${saved.rows} rows, ${paid} payouts, ${cash} cash row(s)`);
+  console.log(`One-off: checked investor ledger — ${saved.rows} rows, ${saved.plates} vehicles, ${paid} payouts`);
+  await resetAll();
+  if (data.sheet) {
+    const book = await import('./investorBook.js');
+    book.setInvestorSheet(data.sheet);
+    await book.refreshInvestorSheet().catch((err) => console.error('Investor sheet failed:', err.message));
+  }
+}
+
 const FIXES = [fixRequest47, mergeRequests48to50, presetAvatars, markRequest83Staff, glueRepeats, fixAnalystIssued, closeTestRequest82, fixPlate9534,
   fixBooking4039Parts, fixJolionPeak, rereadMultiBlockReports, adsAgentSource, agentCommission10, markRent198Agent, mergeAgentDuplicates75,
-  fixAgentAdvance5257, markPartners434, linkAgentMarks437, reapplyBookingAnswers440, fixBooking3961Moved, restoreContacts475, fixTwoOrders479, fixOldTwoOrders483, archiveMoneyRequests484, fixSwap486, rereadReports488, forgetBotQuestions489, provenReports494, delivery1367Euro499, rental3961ToRequest107, reportQuestions514, aiLimit100, booking1788Note519, rent744November525, splitRent276On527, returnFiveRents528, inventoryQuestion550, stockCheck554, swapBookings558, portalTagPlates568, linkMoney575, rent4198Zero581, dupExpense3954, fixMileageScore616, fixMileage3652, askDebt3782, cancelBooking9546On636, rent4198Reread643, wsStatusesToPortal643, correctionQuestions647, swap3954To284On654, twoCarsOrder660, requestSources663, catalogSpecs670];
+  fixAgentAdvance5257, markPartners434, linkAgentMarks437, reapplyBookingAnswers440, fixBooking3961Moved, restoreContacts475, fixTwoOrders479, fixOldTwoOrders483, archiveMoneyRequests484, fixSwap486, rereadReports488, forgetBotQuestions489, provenReports494, delivery1367Euro499, rental3961ToRequest107, reportQuestions514, aiLimit100, booking1788Note519, rent744November525, splitRent276On527, returnFiveRents528, inventoryQuestion550, stockCheck554, swapBookings558, portalTagPlates568, linkMoney575, rent4198Zero581, dupExpense3954, fixMileageScore616, fixMileage3652, askDebt3782, cancelBooking9546On636, rent4198Reread643, wsStatusesToPortal643, correctionQuestions647, swap3954To284On654, twoCarsOrder660, requestSources663, catalogSpecs670, deposit9321Reread715, twin1455712, investorLedger716];
 export const _oneOffFixes = FIXES;
 
 export function startOneOffFixes() {

@@ -156,8 +156,10 @@ export function invPayProposals(now, props, push) {
   if (!cars.size) return;
   const ids = new Set([...cars.values()].map((c) => c.id));
   const people = investors().filter((p) => ids.has(p.id));
-  const since = people.map((p) => p.investorSince?.slice(0, 7)).filter(Boolean).sort()[0] || bangkokDay(now).slice(0, 7);
-  const sinceFor = (who) => (who.size === 1 && people.find((p) => who.has(p.id))?.investorSince?.slice(0, 7)) || since;
+  // Старые «выплаты владельцу» за сверенные месяцы — взносы за машину, а не доля: ищем с дня, когда долг пошёл в баланс
+  const sinceMonth = (p) => (p?.investorDebtFrom || p?.investorSince)?.slice(0, 7);
+  const since = people.map(sinceMonth).filter(Boolean).sort()[0] || bangkokDay(now).slice(0, 7);
+  const sinceFor = (who) => (who.size === 1 && sinceMonth(people.find((p) => who.has(p.id)))) || since;
   const rows = payRows(`${since.slice(0, 7)}-01`);
   const present = new Set(rows.map((r) => r.src));
   const no = (src) => db.getSetting(`inv_pay_no:${src}`);

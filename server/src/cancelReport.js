@@ -22,6 +22,7 @@ import { listVehicles } from './fleetStore.js';
 import { canonKey } from './plateAlias.js';
 import { contactKeys, phoneKey } from './crm.js';
 import { modelsNamed, fleetNames, vehicleModel, typoDistance } from './vehicleNames.js';
+import { twinText } from './plateTwins.js';
 import { cancelReasonOf, closeBooking, answerStaff } from './analystBookingAnswer.js';
 import { textKey } from './journal/journal.js';
 import { todayIso } from './dates.js';
@@ -333,7 +334,7 @@ const ALL = /(^|[^\p{L}])(all|both|все|всё|обе|оба|ทั้งห�
 
 /** Ответ на «какая бронь отменена?»: { pick: [ref] } · { no: true } · {} — не поняли. Чистая функция */
 export function readCancelAnswer(options, text) {
-  const s = String(text || '').trim();
+  const s = twinText(text).trim();
   const plates = [...s.matchAll(/#?\s?(\d{2,5})(?!\d)/g)].map((m) => plateOf(m[1]));
   const phones = phonesIn(s);
   const byWord = options.filter((o) => o.plates.some((p) => plates.includes(p)) || o.phones.some((p) => phones.includes(p)));
@@ -362,7 +363,7 @@ export async function answerCancel(msgId, cancel, text, by, now = Date.now()) {
   let f = { ...factsOf(row, cancelOf(row) || { text: '' }), plates: [] };
   if (!said.pick) {
     // Назвали машину или телефон, которых нет среди вариантов
-    const plates = [...String(text).matchAll(/#?\s?(\d{2,5})(?!\d)/g)].map((m) => plateOf(m[1]));
+    const plates = [...twinText(text).matchAll(/#?\s?(\d{2,5})(?!\d)/g)].map((m) => plateOf(m[1]));
     const own = { ...f, note: false, not: null, refs: [], plates, phones: phonesIn(text), nick: contactKeys(text).telegram, name: '', models: namedModels(text) || [], said: '', from: null, to: null };
     const r = plates.length || own.phones.length || own.nick || own.models.length ? matchBooking(own, open) : {};
     if (r.hit) { picks = r.hit; f = own; }

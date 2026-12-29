@@ -35,6 +35,7 @@ import { isSold } from './sold.js';
 import { getWsSnapshot } from './ws/sync.js';
 import { sameModel, statusHistories, contactOf } from './vehicleStatus.js';
 import { canonKey, aliasOf } from './plateAlias.js';
+import { plateParts, twinDoubt, twinPick } from './plateTwins.js';
 import { tail9 } from './agentClients.js';
 import { nearPlate } from './analystFleet.js';
 import { plateFixOf, recordOf, sigOf, sig2Of } from './analystObserver.js';
@@ -213,8 +214,26 @@ function plateCase(row, ctx) {
   const { now, vehicles, known, wsKeys, carOf } = ctx;
   const rec = recordOf(row);
   const roles = rolesOf(rec);
-  const bad = roles.filter(([, p]) => unknownPlate(p, known, wsKeys));
   const answer = parse(row.data, {}).analystAdd || '';
+  // Цифры одни на две машины, а модели в отчёте нет — спросить автора (plateTwins.js)
+  const twins = now - Date.parse(row.ts) <= FRESH_MS ? twinDoubt(row.text, answer) : null;
+  if (twins && roles.some(([, p]) => twins.some((x) => x.key === canonKey(p)))) {
+    // Продление, возврат и забор — о той, что в аренде
+    const rented = RENT_KINDS.has(row.kind) ? twins.filter((x) => carOf(x.v)?.portalStatus === 'rent') : [];
+    const now1 = rented.length === 1 ? rented[0].key : null;
+    if (!now1) return { ask: `We have ${twins.length} vehicles with the number ${plateParts(twins[0].v.plate).tail}: ${twins.map((x) => x.name).join(' and ')}. Which one is it?` };
+    const wrong = roles.find(([, p]) => canonKey(p) !== now1 && twins.some((x) => x.key === canonKey(p)));
+    if (wrong) return { p: plateFix(row, rec, { role: wrong[0], plate: wrong[1], v: vehicles.find((v) => plateKey(v.plate) === now1), why: ['rented'], conf: 92 }) };
+  }
+  // Автор ответил словом («Filano») — это другая из двух машин
+  if (answer && !twins) {
+    for (const [role, p] of roles) {
+      const right = twinPick(p, '', `${row.text}\n${answer}`);
+      const v = right && right !== canonKey(p) ? vehicles.find((x) => plateKey(x.plate) === right) : null;
+      if (v) return { p: plateFix(row, rec, { role, plate: p, v, why: ['mention'], conf: 97, flags: { said: true } }) };
+    }
+  }
+  const bad = roles.filter(([, p]) => unknownPlate(p, known, wsKeys));
   if (answer) {
     const p = answeredFix(row, rec, ctx);
     if (p) return { p };

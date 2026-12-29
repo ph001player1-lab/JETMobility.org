@@ -5,6 +5,7 @@
  * «исправление», «опечатка», «не тот номер». Номер с «не», «not», «instead of», «вместо» и слева от стрелки — прежний.
  */
 import { typoDistance, coloursIn } from './vehicleNames.js';
+import { twinText } from './plateTwins.js';
 
 const EN = ['correction', 'corrections', 'corrected', 'correcting', 'mistype', 'typo', 'incorrect'];
 // Сами по себе они бывают и не про отчёт («something wrong with #5951», «correct, #5951 is back»): верим, когда больше в сообщении ничего нет
@@ -55,7 +56,7 @@ export function saysCorrection(text) {
  * с «#» или число, которое есть в парке: «350» в «ADV350» — не номер)
  */
 export function platesIn(text, isKnown) {
-  const body = phoneless(text);
+  const body = twinText(phoneless(text));
   const said = [];
   for (const m of body.matchAll(/(#\s?)?(?<![\d.,/:\p{L}])(\d{2,5})(?![\d/:]|[.,]\d|\s*(?:thb|baht|usdt?|rub|eur|days?|km|cc|дн|бат|км|฿|\$|€|₽|%))/giu)) {
     if ((m[1] || (m[2].length >= 3 && isKnown(m[2]))) && !said.includes(m[2])) said.push(m[2]);
@@ -70,7 +71,7 @@ export function platesIn(text, isKnown) {
  * остальное прочитает ИИ. isCarWord(слово) — часть названия машины
  */
 export function onlyPlate(text, plates, isCarWord) {
-  const body = phoneless(text).replace(new RegExp(`#?\\s?(?<!\\d)(?:${plates.join('|') || '-'})(?!\\d)`, 'g'), ' ');
+  const body = twinText(phoneless(text)).replace(new RegExp(`#?\\s?(?<!\\d)(?:${plates.join('|') || '-'})(?!\\d)`, 'g'), ' ');
   if (/\d{1,2}\s*[./]\s*\d{1,2}|\d[.,]\d{3}|[฿$€₽%]|@/.test(body) || body.length > 160) return false;
   return (body.toLowerCase().match(/[\p{L}\p{M}\p{N}]+/gu) || []).every((w) => FILLER.has(w) || isStrong(w) || isWeak(w) || TH.test(w) || coloursIn(w).length > 0 || isCarWord(w));
 }

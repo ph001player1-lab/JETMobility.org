@@ -8,6 +8,7 @@
  *  - dates       в отчёте дата «по» раньше даты «с», срок больше года или выдача за месяц до самого отчёта;
  *  - days        в отчёте «7 days», а между датами другое число дней;
  *  - one_day     бронь или выдача на один день за сумму больше обычной суточной;
+ *  - price_day   цена за день в разы больше или меньше обычной у этой машины: лишний или пропущенный ноль;
  *  - total       аренда и доставка не складываются в «Total» отчёта;
  *  - deposit     вернули залога больше, чем взяли;
  *  - km          пробег меньше, чем был раньше, или вырос больше, чем на 1 500 км в день;
@@ -31,6 +32,8 @@ import { reconcile } from './finbot.js';
 const DAYS_BACK = 60;
 const MONEY_DAYS = 14;
 const KM_PER_DAY = 1500;
+// Высокий сезон и сутки вместо месяца меняют цену раза в три-четыре; в шесть — это уже лишний ноль
+const PRICE_TIMES = 6;
 
 let Q = null;
 const q = () => Q || (Q = {
@@ -58,6 +61,7 @@ function reportFindings(rows, add, cardOf) {
   const fleet = new Set(listVehicles().map((v) => keyOf(v.plate)));
   const twins = new Map();
   const km = new Map();
+  const prices = new Map();
   for (const row of rows) {
     const data = parse(row.data, {});
     const f = data.fields || {};
@@ -74,6 +78,12 @@ function reportFindings(rows, add, cardOf) {
       if (n < 0 || n > 400 || (row.kind === 'issue' && daysBetween(r.dFrom, isoDay(Date.parse(row.ts))) > 30)) put('dates', { vars: { from: r.dFrom, to: r.dTo } });
       else if (!(f.blocks || []).length && Number(f.days) > 0 && (Number(f.days) < n - 1 || Number(f.days) > n + 2)) put('days', { vars: { from: r.dFrom, to: r.dTo, days: Number(f.days), n } });
       else if (n === 0 && r.rent && r.rent.currency === 'THB' && r.rent.amount > 6000) put('one_day', { vars: { from: r.dFrom, sum: r.rent.amount } });
+      // Бесплатную и символическую аренду («100 thb») не сравниваем: это не ошибка в нуле
+      if (n > 0 && plate && r.main.length === 1 && !r.parts && r.rent?.currency === 'THB' && r.rent.amount > 100) {
+        const k = canonKey(plate);
+        if (!prices.has(k)) prices.set(k, []);
+        prices.get(k).push({ per: r.rent.amount / n, n, sum: r.rent.amount, put });
+      }
     }
     const total = (f.money || []).filter((m) => m.key === 'total' || /^total\b/i.test(m.label || ''));
     const t = total.length === 1 && total[0].amounts?.[0];
@@ -105,6 +115,15 @@ function reportFindings(rows, add, cardOf) {
       const k = canonKey(p);
       if (!km.has(k)) km.set(k, []);
       km.get(k).push({ km: m.km, ts: row.ts, id: row.id, plate: p });
+    }
+  }
+  // Обычная цена — середина остальных аренд этой машины; сравнивать не с чем, если их меньше трёх
+  for (const list of prices.values()) {
+    for (const x of list) {
+      const rest = list.filter((y) => y !== x).map((y) => y.per).sort((a, b) => a - b);
+      if (rest.length < 3) continue;
+      const usual = rest[Math.floor(rest.length / 2)];
+      if (x.per >= usual * PRICE_TIMES || x.per * PRICE_TIMES <= usual) x.put('price_day', { vars: { sum: x.sum, days: x.n, per: Math.round(x.per), usual: Math.round(usual) } });
     }
   }
   // Пробег сравниваем с соседями: выбивается одно число — ошибка в нём, а не во всех следующих

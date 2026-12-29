@@ -5,6 +5,7 @@
  */
 
 import * as db from '../db.js';
+import { twinPick } from '../plateTwins.js';
 import { HttpError } from '../http.js';
 import { plateKey, getPortalSnapshot } from '../fleet.js';
 import { listVehicles } from '../fleetStore.js';
@@ -69,7 +70,10 @@ export function vehicleByPhoto(v) {
   const full = canonKey(v.plate);
   const exact = canonKey(digitsOnly);
   const all = listVehicles().filter((x) => !isSold(x.plate));
-  let found = all.filter((x) => { const k = plateKey(x.plate); return k === exact || k === full || k.endsWith(digitsOnly); });
+  // Цифры одни на две машины — решают буквы таблички или модель (plateTwins.js)
+  const twin = twinPick(v.plate || digitsOnly, `${v.brand || ''} ${v.model || ''}`) || twinPick(digitsOnly, `${v.brand || ''} ${v.model || ''}`);
+  const sure = twin && all.find((x) => plateKey(x.plate) === twin);
+  let found = sure ? [sure] : all.filter((x) => { const k = plateKey(x.plate); return k === exact || k === full || k.endsWith(digitsOnly); });
   if (found.length > 1 && v.model) {
     const byModel = found.filter((x) => sameName(vehicleName(x), v.model));
     if (byModel.length) found = byModel;

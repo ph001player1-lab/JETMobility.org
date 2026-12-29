@@ -19,6 +19,7 @@
  * ============================================================================
  */
 import fs from 'node:fs';
+import { twinText } from './plateTwins.js';
 import * as db from './db.js';
 import { DAY_MS, nowIso } from './util.js';
 import { listVehicles, getVehicle, setVehicleDocs } from './fleetStore.js';
@@ -111,7 +112,7 @@ export function datesIn(text) {
 
 /** Госномера в тексте: «#3652», «3652» (без дат и сумм) */
 export function platesIn(text) {
-  const s = String(text || '')
+  const s = twinText(text)
     .replace(/\b\d{1,4}[./-]\d{1,2}[./-]\d{2,4}\b/g, ' ')
     .replace(/\b\d[\d,.]*\s*(฿|thb|baht|бат|\$|usd|₽|руб|€|eur)/gi, ' ')
     .replace(/(฿|\$|₽|€)\s*\d[\d,.]*/g, ' ');

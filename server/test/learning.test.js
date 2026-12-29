@@ -204,6 +204,20 @@ test('ночная проверка: чего не бывает — в спис�
   assert.equal(openOddities().some((x) => x.messageId === bad), false);
 });
 
+test('цена за день: лишний и пропущенный ноль — в списке, сезон и одна дорогая аренда — нет', () => {
+  const rent = (from, days, sum) => report(`Rented\nTest Bike Two #2222\nFrom: ${dot(from)}\nTo: ${dot(from + days)}\n${days} days\nRent: ${sum} thb`, { ago: DAY });
+  rent(100, 10, '9,800');
+  rent(120, 5, '6,000');
+  rent(140, 20, '16,000');
+  const season = rent(170, 4, '12,000');
+  const extra = rent(200, 10, '98,000');
+  const lost = rent(230, 10, '980');
+  const list = findOddities(now).filter((x) => x.type === 'price_day');
+  assert.deepEqual(list.map((x) => x.messageId).sort(), [extra, lost].sort());
+  assert.equal(list.find((x) => x.messageId === extra).vars.per, 9800);
+  assert.equal(list.some((x) => x.messageId === season), false);
+});
+
 test('самопроверка: единицы — замечание, десятки — стоп', () => {
   assert.deepEqual([lostLevel(0, 383), lostLevel(3, 383), lostLevel(149, 383)], [OK, WARN, BLOCK]);
   assert.deepEqual([statesLevel(4, 100), statesLevel(20, 100), statesLevel(60, 100)], [OK, WARN, BLOCK]);

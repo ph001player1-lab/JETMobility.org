@@ -1,0 +1,309 @@
+// Отчёт инвесторов (решение владельца 29.12): сверенные месяцы — из таблицы, дальше — сами; Excel для владельца и
+// отдельный файл инвестору без лишнего; долг за прошлое виден, но в баланс не входит; Google-таблица. Данные выдуманные.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import http from 'node:http';
+import path from 'node:path';
+import { Readable } from 'node:stream';
+import { tempDataDir } from './helpers.js';
+
+const dir = tempDataDir();
+
+/* Свой «Google» на этой машине: запоминает вкладки и запросы, отвечает как Sheets API */
+const google = { tabs: [{ properties: { sheetId: 7, title: 'Моя вкладка', index: 0 } }], locale: 'ru_RU', calls: [], fail: 0 };
+const server = http.createServer(async (req, res) => {
+  let raw = '';
+  for await (const c of req) raw += c;
+  const send = (status, data) => { res.writeHead(status, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(data)); };
+  if (req.url === '/token') return send(200, { access_token: 't', expires_in: 3600 });
+  if (google.fail) return send(google.fail, { error: { message: 'no' } });
+  if (req.method === 'GET') return send(200, { properties: { locale: google.locale }, sheets: google.tabs });
+  const { requests } = JSON.parse(raw);
+  google.calls.push(requests);
+  const replies = requests.map((r) => {
+    if (r.addSheet) { const p = { sheetId: 100 + google.tabs.length, title: r.addSheet.properties.title }; google.tabs.push({ properties: p }); return { addSheet: { properties: p } }; }
+    if (r.deleteSheet) google.tabs = google.tabs.filter((t) => t.properties.sheetId !== r.deleteSheet.sheetId);
+    return {};
+  });
+  return send(200, { replies });
+});
+await new Promise((ok) => { server.listen(0, '127.0.0.1', ok); });
+server.unref();
+const base = `http://127.0.0.1:${server.address().port}`;
+const saFile = path.join(dir || process.env.DATA_DIR, 'sa.json');
+const { privateKey } = crypto.generateKeyPairSync('rsa', { modulusLength: 2048, privateKeyEncoding: { type: 'pkcs8', format: 'pem' }, publicKeyEncoding: { type: 'spki', format: 'pem' } });
+fs.writeFileSync(saFile, JSON.stringify({ client_email: 'robot@test.dev', private_key: privateKey }));
+Object.assign(process.env, { GOOGLE_SA_FILE: saFile, GOOGLE_TOKEN_URL: `${base}/token`, GOOGLE_SHEETS_BASE: `${base}/sheets` });
+
+await import('../src/staffPortal.js');
+const db = await import('../src/db.js');
+const { saveStaff, staffById } = await import('../src/access.js');
+const { saveVehicle, listVehicles } = await import('../src/fleetStore.js');
+const { saveLedger, moneyEvents, reportStart, ledgerInfo } = await import('../src/investorLedger.js');
+const { payerOf, depositBack, rentFromDeposit, knownSince } = await import('../src/vehicleMoney.js');
+const { swapMoves } = await import('../src/swapShares.js');
+const inv = await import('../src/investor.js');
+const book = await import('../src/investorBook.js');
+const { readSheets } = await import('../src/xlsx.js');
+const { writeBook } = await import('../src/xlsxBook.js');
+const { PURPOSE_GROUP } = await import('../src/cashbook.js');
+
+const NOW = Date.parse('2026-12-20T05:00:00.000Z');
+const run = (sql, ...a) => db.raw.prepare(sql).run(...a);
+const OWNER = { email: 'owner@test.dev', name: 'Владелец', role: 'owner' };
+const person = (name, percent, since, debtFrom = null) => {
+  const p = saveStaff({ name, roleId: 'investor', investorPercent: String(percent) }, 'test', { isAdminEmail: () => false });
+  run('UPDATE access_staff SET investor_since = ?, investor_debt_from = ? WHERE id = ?', since, debtFrom, p.id);
+  return staffById(p.id);
+};
+const car = (plate, model, color, investorId) => {
+  saveVehicle({ plate, type: 'car', brand: 'Test', model, year: '2022', color }, 'admin@test');
+  run('UPDATE fleet_vehicles SET investor_id = ? WHERE id = ?', investorId, listVehicles().find((x) => x.plate === plate).id);
+};
+const petr = person('Test Petr', 65, '2025-06-10', '2027-01-01');
+const inna = person('Test Inna', 60, '2026-11');
+car('8101', 'Cross', 'белый', petr.id); car('8102', 'Cross', 'синий', petr.id); car('8103', 'Sedan', 'красный', inna.id);
+
+let n = 0;
+const note = (ts, text) => { const id = `IR_${++n}`; run("INSERT INTO wa_messages (id, source, ts, author, author_name, text, kind, status) VALUES (?, 'test', ?, 'Anna', 'Anna', ?, 'note', 'new')", id, ts, text); };
+const issue = (plate, ts, thb, from, to) => {
+  const id = `IR_${++n}`;
+  const data = { plates: [{ plate, role: 'main' }], fields: { from, to, money: Object.entries({ rent: thb }).map(([key, thb]) => ({ key, label: key, amounts: [{ amount: thb, currency: 'THB' }], text: `${key}: ${thb} thb` })) } };
+  run("INSERT INTO wa_messages (id, source, ts, author, author_name, text, kind, status, data) VALUES (?, 'test', ?, 'm@c.us', 'Tester', ?, 'issue', 'parsed', ?)", id, ts, `Issued #${plate}`, JSON.stringify(data));
+  run("INSERT INTO wa_message_plates (message_id, plate, role) VALUES (?, ?, 'main')", id, plate);
+};
+// Отчёт с опечаткой в сверенном месяце: в расчёте — только сверенная строка
+issue('8101', '2026-12-02T05:00:00.000Z', 98000, '2026-12-02', '2026-12-11');
+note('2026-12-03T05:00:00.000Z', 'Expense: 700 THB fuel #8101');
+// После последнего сверенного дня — как обычно
+issue('8101', '2026-12-16T05:00:00.000Z', 5000, '2026-12-16', '2026-12-18');
+issue('8103', '2026-12-05T05:00:00.000Z', 10000, '2026-12-05', '2026-12-08');
+
+const ROWS = [
+  { plate: '8101', day: '2025-06-12', type: 'rent', thb: 10000, from: '2025-06-12', to: '2025-06-20', note: 'клиент Test Client' },
+  { plate: '8101', day: '2025-07-01', type: 'cost', cat: 'repair', thb: 3000, text: 'Замена шин' },
+  { plate: '8101', day: '2025-07-02', type: 'loan', thb: 20000, text: 'Взнос за машину' },
+  { plate: '8101', day: '2026-12-02', type: 'rent', thb: 9800, from: '2026-12-02', to: '2026-12-11', note: 'в отчёте 98 000 — лишний ноль', mark: 'fix' },
+  { plate: '8102', day: '2026-01-10', type: 'rent', thb: 4000, from: '2026-01-10', to: '2026-01-12' },
+  { plate: '8102', day: '2026-01-11', type: 'cost', cat: 'insurance', thb: 1000, text: 'Страховка', mark: 'split', note: 'поделено на две машины' }
+];
+saveLedger({ from: '2025-06-10', to: '2026-12-15', rows: ROWS, questions: ['Проверить страховку'], by: 'тест' });
+
+const FULL = { from: '2025-06-10', to: '2026-12-31' };
+const text = (sheets) => JSON.stringify(sheets);
+const flat = (sheet) => sheet.grid.map((r) => (r || []).map((c) => (c && typeof c === 'object' ? c.v : c)));
+const account = (p) => inv.investorAccount(staffById(p.id), NOW);
+
+test('Сверенные месяцы — из таблицы: опечатка отчёта в расчёт не попадает, наши расходы остаются, после — как обычно', () => {
+  assert.equal(reportStart(), '2025-06-10');
+  const e = moneyEvents('8101');
+  assert.deepEqual(e.income.filter((r) => r.type === 'rent' && r.day >= '2026-12-01').map((r) => [r.day, r.thb, r.src === 'ledger']).sort(), [['2026-12-02', 9800, true], ['2026-12-16', 5000, false]]);
+  assert.ok(e.costs.some((c) => c.cat === 'fuel' && c.payer === 'logistic'), 'топливо — наше и на месте');
+  assert.ok(e.costs.some((c) => c.payer === 'capital' && c.thb === 20000), 'взнос — отдельно, не расход инвестора');
+});
+
+test('Плохая строка — не записываем ничего: прежний расчёт цел', () => {
+  const before = text(ledgerInfo().questions);
+  for (const bad of [{ type: 'other' }, { day: '2024-01-01' }, { thb: 0 }, { thb: NaN }, { plate: '' }, { type: 'cost', cat: 'wash' }]) {
+    assert.throws(() => saveLedger({ from: '2025-06-10', to: '2026-12-15', rows: [...ROWS, { ...ROWS[0], ...bad }] }), /bad ledger/, text(bad));
+  }
+  assert.throws(() => saveLedger({ from: '2026-12-15', to: '2025-06-10', rows: ROWS }), /bad ledger/);
+  assert.equal(db.raw.prepare('SELECT COUNT(*) AS n FROM investor_ledger').get().n, ROWS.length);
+  assert.equal(text(ledgerInfo().questions), before);
+});
+
+test('Мойка — наша; запчасть или ремонт, записанные «Мойкой», — инвестора', () => {
+  assert.equal(payerOf('wash', 'car wash'), 'us');
+  assert.equal(payerOf('wash', 'New battery'), 'investor');
+});
+
+test('Долг за время до даты «в балансе с…» виден, но в баланс компании не входит', async () => {
+  const acc = account(petr);
+  assert.equal(acc.debtFrom, '2027-01-01');
+  // 6 500 − 3 000 + 2 600 − 1 000 + 6 370 + 3 250
+  assert.equal(Math.round(acc.months.filter((m) => m.status !== 'compare').reduce((s, m) => s + m.amount, 0)), 14720);
+  const res = { body: '', writeHead() {}, setHeader() {}, end(x) { this.body = String(x || ''); } };
+  await inv.investorsSummary(OWNER, {}, res, new URL('http://x/?from=2000-01-01&to=2026-12-31'), NOW);
+  const d = JSON.parse(res.body);
+  assert.deepEqual([d.period.from, d.period.to, d.first], ['2025-06-10', '2026-12-31', '2025-06'], '«Всё время» — с первого сверенного дня');
+  const p = d.investors.find((x) => x.id === petr.id);
+  assert.equal(p.debtFrom, '2027-01-01');
+  assert.equal(p.totals.amount, 14720);
+  const other = d.investors.find((x) => x.id === inna.id);
+  assert.equal(d.totals.debt, other.debt, 'в задолженность вошёл только тот, у кого расчёты уже в балансе');
+  assert.equal(Math.round(d.totals.pastDebt), 6500, 'долг за закрытые месяцы; минус июля и плюс января перешли в декабрь');
+  assert.equal(Math.round(p.expected + 6500), 14720, 'долг и ожидаемое вместе — весь расчёт');
+});
+
+test('Остаток до начала и прошлые выплаты: прежний долг инвестора гасится первыми месяцами, в файле видно, сколько осталось', async () => {
+  const before = account(petr);
+  run('UPDATE access_staff SET investor_opening = -2000 WHERE id = ?', petr.id);
+  run("INSERT INTO investor_payouts (staff_id, amount, paid_on, method, created_at, found) VALUES (?, 1500, '2025-07-15', 'Наличными', '2025-07-15T00:00:00Z', 0)", petr.id);
+  const acc = account(petr);
+  assert.equal(acc.opening, -2000);
+  assert.equal(Math.round(before.debt + before.expected - acc.debt - acc.expected), 3500, 'к выплате меньше на прежний долг и на выплату');
+  const row = flat((await book.bookSheets(FULL, NOW)).find((s) => s.name === 'Итог')).find((r) => r[0] === 'Test Petr');
+  assert.deepEqual(row.slice(-4), [14720, -2000, 1500, 11220]);
+  const own = await book.bookSheets({ ...FULL, id: petr.id }, NOW);
+  assert.match(text(own.find((s) => s.name === 'Выплаты')), /Наличными/);
+  // Файл за один месяц: остатка на начало и «осталось» в нём нет — выплата бывает за прошлые месяцы
+  const month = await book.bookSheets({ from: '2026-12-01', to: '2026-12-31', id: petr.id }, NOW);
+  assert.doesNotMatch(text(month), /Остаток на начало|Осталось/);
+  // Мы были должны инвестору — долг больше на эту сумму
+  run('UPDATE access_staff SET investor_opening = 700 WHERE id = ?', petr.id);
+  const plus = account(petr);
+  assert.equal(Math.round(plus.debt + plus.expected - before.debt - before.expected), 700 - 1500);
+  run('UPDATE access_staff SET investor_opening = NULL WHERE id = ?', petr.id);
+  run('DELETE FROM investor_payouts WHERE staff_id = ?', petr.id);
+});
+
+test('Пересадка: аренда делится по дням, обратная возвращает дни, в последний день — ничего', () => {
+  const pay = (thb, from, to) => ({ income: [{ type: 'rent', thb, from, to, day: from, id: 'p1' }], costs: [] });
+  const none = { income: [], costs: [] };
+  const go = (segments, key, events) => swapMoves(key, [{ id: 'c1', segments: segments.map(([k, from, to]) => ({ key: k, from, to })) }], (k) => events[k] || none).map((x) => [x.day, x.thb, x.days, x.all, x.other]);
+  const ev = { a: pay(10000, '2026-12-01', '2026-12-10') };
+  // Пересел 5-го: дни 5–10 — шесть из десяти — заработала вторая машина
+  const two = [['a', '2026-12-01', '2026-12-04'], ['b', '2026-12-05', '2026-12-10']];
+  assert.deepEqual(go(two, 'a', ev), [['2026-12-05', -6000, 6, 10, 'b']]);
+  assert.deepEqual(go(two, 'b', ev), [['2026-12-05', 6000, 6, 10, 'a']]);
+  // Вернулся 8-го: дни 8–10 снова у первой, в сумме ничего не потерялось
+  const back = [['a', '2026-12-01', '2026-12-04'], ['b', '2026-12-05', '2026-12-07'], ['a', '2026-12-08', '2026-12-10']];
+  assert.equal(go(back, 'a', ev).reduce((s, x) => s + x[1], 0), -3000);
+  assert.equal(go(back, 'b', ev).reduce((s, x) => s + x[1], 0), 3000);
+  assert.deepEqual(go([['a', '2026-12-01', '2026-12-09'], ['b', '2026-12-10', '2026-12-10']], 'b', ev), []);
+  assert.deepEqual(go([['a', '2026-12-01', '2026-12-10']], 'a', ev), [], 'не пересаживался');
+  // «Комбо»: у каждой машины свои даты и своя оплата — делить нечего
+  assert.deepEqual(go(two, 'b', { a: pay(4000, '2026-12-01', '2026-12-04'), b: pay(6000, '2026-12-05', '2026-12-10') }), []);
+});
+
+test('«Vehicle buy/deposit» по номеру, за который брали залог, — возврат залога; покупка и взнос — отдельно', () => {
+  const took = { ts: '2026-10-01T05:00:00.000Z', plate: '8101', purpose: 'Deposit received', income: 5000, expense: 0 };
+  const row = (x) => ({ ts: '2026-10-20T05:00:00.000Z', plate: '8101', purpose: 'Vehicle buy/deposit', income: 0, expense: 5000, description: '', ...x });
+  const rows = (r, list = [took]) => depositBack(r, [...list, r]);
+  const kind = Object.keys(PURPOSE_GROUP).find((k) => PURPOSE_GROUP[k] === 'depositIn');
+  took.purpose = kind;
+  for (const description of ['', ' ', 'deposit', 'Return deposit', 'deposite refund', 'возврат залога', 'залог']) assert.equal(rows(row({ description })), true, description);
+  for (const x of [{ description: 'loan payment' }, { description: 'last payment' }, { plate: '' }, { purpose: 'Repair' }, { ts: '2026-09-01T05:00:00.000Z' }, { ts: '2027-08-01T05:00:00.000Z' }]) assert.equal(rows(row(x)), false, text(x));
+  assert.equal(rows(row({}), []), false, 'залога не брали — это покупка');
+});
+
+test('Аренда, оплаченная залогом: понимаем по-русски и по-английски, с опечатками; ремонт и мойка — не аренда', () => {
+  for (const [line, thb] of [
+    ['2 days: 1,680 thb (deducted from deposit)', 1680], ['Extra 1 day 840 baht dedacted from deposit', 840], ['Rent 2.500 thb from the depposit', 2500],
+    ['Deposit 5,000 thb - 2 days 1,680 thb deducted, returned 3,320 thb', 1680], ['800 thb x 2 days = 1,600 thb withheld from deposit', 1600],
+    ['Аренда 2 дня 1 600 бат удержали из залога', 1600], ['зачет аренды 3 дн 2400 бат из депозита', 2400],
+    ['Scratch 500 thb deducted from deposit', 0], ['Washing 100 thb deducted from deposit', 0], ['Deposit returned 5,000 thb', 0], ['Rent 5,000 thb', 0], ['', 0]
+  ]) assert.equal(rentFromDeposit(line), thb, line);
+});
+
+test('Книга владельца: все инвесторы, фильтр, взносы и сверка; суммы сходятся', async () => {
+  const sheets = await book.bookSheets(FULL, NOW);
+  const names = sheets.map((s) => s.name);
+  for (const x of ['Итог', '2025', '2026', 'По месяцам', 'Все операции', 'Test Petr', 'Test Inna', 'Кредиты и взносы', 'Сверка']) assert.ok(names.includes(x), x);
+  assert.equal(new Set(names.map((x) => x.toLowerCase())).size, names.length);
+  const months = sheets.find((s) => s.name === 'По месяцам');
+  assert.ok(months.filter.last >= months.filter.row && /SUBTOTAL\(109/.test(text(months.grid[2])));
+  const rows = flat(months).slice(4);
+  assert.ok(rows.every((r) => /^Test (Cross|Sedan)/.test(r[3]) && /810\d$/.test(r[3])), 'в каждой строке — марка, модель и номер');
+  assert.ok(rows.some((r) => /белый 8101/.test(r[3])) && rows.some((r) => /синий 8102/.test(r[3])), 'две одинаковые модели — ещё и цвет');
+  assert.equal(rows.filter((r) => r[0] === 'Test Petr').reduce((s, r) => s + r[11], 0), 14720);
+  assert.match(text(sheets), /лишний ноль/);
+  assert.match(text(sheets), /Взнос за машину/);
+});
+
+test('Файл инвестора: только его машины — ни других инвесторов, ни допов, ни взносов, ни клиентов, ни пометок', async () => {
+  const sheets = await book.bookSheets({ ...FULL, id: petr.id }, NOW);
+  const all = text(sheets);
+  assert.match(all, /Отчёт инвестора: Test Petr/);
+  assert.doesNotMatch(all, /Inna|8103|Test Client|лишний ноль|поделено|Сверка|Исправлено|Касса|Рабочая группа|Взнос|топлив|fuel|\+66|Проверить страховку/i);
+  assert.match(all, /Замена шин/, 'за что заплатили — видно');
+  const one = await book.bookSheets({ from: '2026-12-01', to: '2026-12-31', id: petr.id }, NOW);
+  assert.ok(!one.some((s) => s.name === '2025'), 'за месяц — только этот месяц');
+  assert.equal(flat(one.find((s) => s.name === 'По месяцам')).slice(4).reduce((s, r) => s + r[11], 0), 9620);
+  const empty = await book.bookSheets({ from: '2025-09-01', to: '2025-09-30', id: petr.id }, NOW);
+  assert.match(text(empty), /не было/);
+});
+
+test('Excel открывается: листы, числа и формулы на месте', async () => {
+  const sheets = await book.bookSheets(FULL, NOW);
+  const file = await writeBook(sheets, NOW);
+  assert.equal(file.subarray(0, 2).toString(), 'PK');
+  const back = readSheets(file);
+  const list = Array.isArray(back) ? back : Object.values(back);
+  assert.equal(list.length, sheets.length);
+  assert.match(JSON.stringify(back), /белый 8101/);
+});
+
+const call = async (staff, id) => {
+  const res = { status: 0, head: {}, writeHead(s, h) { this.status = s; this.head = h; }, setHeader() {}, end(b) { this.body = b; } };
+  await book.investorExcel(staff, {}, res, new URL(`http://x/?id=${encodeURIComponent(id)}`));
+  return res;
+};
+const post = (body) => Object.assign(Readable.from([Buffer.from(JSON.stringify(body))]), { headers: { 'content-type': 'application/json' }, method: 'POST' });
+const sheet = async (staff, body = {}) => {
+  const res = { writeHead() {}, setHeader() {}, end(b) { this.body = String(b); } };
+  await book.investorSheetRoute(staff, post(body), res);
+  return JSON.parse(res.body);
+};
+
+test('Скачать и обновить таблицу может только владелец и админ', async () => {
+  for (const role of ['manager', 'finance', 'investor', 'agent', 'guest', 'service', 'courier']) {
+    const s = { staffId: petr.id, role, email: 'x@test.dev', investorPercent: role === 'investor' ? 65 : null };
+    await assert.rejects(call(s, 'all.2025-06-10.2026-12-31'), { status: 403 }, role);
+    await assert.rejects(call(s, `${petr.id}.2025-06-10.2026-12-31`), { status: 403 }, role);
+    await assert.rejects(sheet(s), { status: 403 }, role);
+  }
+  const res = await call(OWNER, `${petr.id}.2025-01-01.2026-12-31`);
+  assert.equal(res.status, 200);
+  assert.match(decodeURIComponent(res.head['Content-Disposition']), /Test Petr – 06\.2025–12\.2026\.xlsx/);
+  for (const bad of ['', 'all', 'all.2026-13-01.2026-12-31', 'all.2026-12-31.2026-01-01', '0.2026-01-01.2026-12-31', '../x.2026-01-01.2026-12-31']) await assert.rejects(call(OWNER, bad), { status: 400 }, bad);
+  await assert.rejects(call(OWNER, '99999.2026-01-01.2026-12-31'), { status: 404 });
+});
+
+test('Формула — под язык таблицы: «;» вместо «,», имя листа и текст не трогаем', () => {
+  assert.equal(book.localFormula("SUMIFS('Лист, 1'!A:A,B1,\"а,б\")", 'ru_RU'), "=SUMIFS('Лист, 1'!A:A;B1;\"а,б\")");
+  assert.equal(book.localFormula('SUBTOTAL(109,F5:F9)', 'en_US'), '=SUBTOTAL(109,F5:F9)');
+  assert.equal(book.localFormula('ROUND(A1,2)', null), '=ROUND(A1,2)');
+});
+
+test('Google-таблица: свои вкладки пишем и убираем, чужие не трогаем; ошибки — понятным словом', async () => {
+  const LINK = 'https://docs.google.com/spreadsheets/d/TEST_sheet_id_0123456789abc/edit#gid=0';
+  assert.deepEqual(await sheet(OWNER).then((r) => [r.ok, r.error]), [false, 'no_sheet']);
+  await assert.rejects(sheet(OWNER, { link: 'https://example.com/x' }), { status: 400 });
+  const r = await sheet(OWNER, { link: LINK });
+  assert.equal(r.ok, true);
+  assert.match(r.sheet.link, /TEST_sheet_id_0123456789abc/);
+  assert.equal(r.sheet.robot, 'robot@test.dev');
+  const titles = () => google.tabs.map((t) => t.properties.title);
+  assert.ok(titles().includes('Моя вкладка') && titles().includes('По месяцам') && titles().includes('Test Inna'));
+  const sent = JSON.stringify(google.calls);
+  assert.match(sent, /SUBTOTAL\(109;/, 'таблица на русском — формулы с «;»');
+  assert.ok(!google.calls.flat().some((x) => x.updateCells && (x.updateCells.range || x.updateCells.start).sheetId === 7), 'чужая вкладка не изменена');
+  // Инвестора убрали — его вкладка исчезает, чужая остаётся; второй раз лишних вкладок не появляется
+  run('UPDATE fleet_vehicles SET investor_id = NULL WHERE plate = ?', '8103');
+  run('UPDATE access_staff SET active = 0 WHERE id = ?', inna.id);
+  const count = titles().length;
+  assert.equal((await sheet(OWNER)).ok, true);
+  assert.deepEqual([titles().includes('Test Inna'), titles().includes('Моя вкладка'), titles().length], [false, true, count - 1]);
+  for (const [status, code] of [[403, 'no_access'], [404, 'not_found'], [500, 'failed']]) {
+    google.fail = status;
+    const x = await sheet(OWNER);
+    assert.deepEqual([x.ok, x.error, x.sheet.error], [false, code, code]);
+  }
+  google.fail = 0;
+  assert.equal((await sheet(OWNER)).sheet.error, null, 'починили доступ — ошибка ушла');
+});
+
+test('Дни без дат аренд: «нет данных», а не «свободна», и в загрузку не идут', async () => {
+  run("INSERT INTO fin_cashbook (ts, purpose, income) VALUES ('2025-01-10T05:00:00.000Z', 'Оплата за аренду', 0)");
+  assert.equal(knownSince([]), '2025-01-10');
+  assert.equal(knownSince([{ from: '2025-01-04' }]), '2025-01-04', 'аренда раньше кассы — знаем с неё');
+  const plate = listVehicles()[0].plate;
+  const part = await inv.vehicleReport(plate, '2025-01-01', '2025-01-31', NOW);
+  assert.deepEqual([part.noData, part.days], ['2025-01-09', 22]);
+  const none = await inv.vehicleReport(plate, '2024-12-01', '2024-12-31', NOW);
+  assert.deepEqual([none.noData, none.days, none.utilization], ['2024-12-31', 0, 0]);
+  assert.equal((await inv.vehicleReport(plate, '2026-10-01', '2026-10-31', NOW)).noData, null);
+});

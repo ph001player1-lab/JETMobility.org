@@ -20,6 +20,7 @@
  */
 import { amountsIn, productOf, placeChange } from './journal/parse.js';
 import { canonKey } from './plateAlias.js';
+import { twinText } from './plateTwins.js';
 import { DAY_MS } from './util.js';
 
 /** Отчёты, где машину возвращают: свои строки денег («Returned», «Pick up»), а срок аренды они не меняют */
@@ -167,7 +168,7 @@ const PROOF = {
 };
 
 /** Всё, что меняем (diff), доказано текстом отчёта? facts — { days, habit }: сколько дней в отчёте и как их считает автор */
-export const provenByText = (rec, fix, diff, text, facts = {}) => diff.length > 0 && diff.every((k) => Boolean(PROOF[k]?.(fix, text, rec, facts)));
+export const provenByText = (rec, fix, diff, text, facts = {}) => diff.length > 0 && diff.every((k) => Boolean(PROOF[k]?.(fix, k.startsWith('plate') ? twinText(text) : text, rec, facts)));
 
 // Чего в записи нет: пусто то, что прочитал ИИ
 const EMPTY = { kind: (r) => r.kind === 'note', parts: (r) => !r.parts, plate: (r) => !r.main.length, plateFrom: (r) => !r.from, plateTo: (r) => !r.to, dFrom: (r) => !r.dFrom, dTo: (r) => !r.dTo,

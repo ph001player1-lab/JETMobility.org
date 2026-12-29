@@ -13,7 +13,7 @@ import { getRows, getValues, sheetsEnabled as googleEnabled } from './google/she
 import { fleetMoved, importFromSheet, markMovedWithoutSheet, vehicleUnits, catalogMap, setRepair } from './fleetStore.js';
 import { parsePrice, buildPricing, priceSheetNames, SEASONS_SHEET, quotePlate } from './pricing.js';
 import { priceActive, importFromSheets, buildPortalPricing, priceFromByModel } from './price.js';
-import { getSetting } from './db.js';
+import { getSetting, raw } from './db.js';
 import { portalSnapshot, freeOnDates } from './vehicleStatus.js';
 import { isSold, rememberSoldModels } from './sold.js';
 import { coloursIn, fleetNames, modelsNamed, vehicleColours } from './vehicleNames.js';
@@ -216,6 +216,10 @@ export function plateKey(plate) {
   return String(plate || '').replace(/\D/g, '');
 }
 
+/** Был ли после отметки отчёт группы об этой машине (выдача, возврат, продление, «свободна») */
+const reportedSince = (key, at) => Boolean(raw.prepare(`SELECT 1 FROM wa_message_plates p JOIN wa_messages m ON m.id = p.message_id
+  WHERE p.plate = ? AND m.ts > ? AND p.role != 'from' AND m.status = 'ok' LIMIT 1`).get(key, at || ''));
+
 /**
  * Карточки, которых нет в Автопрокате (в «Обзоре» — «Нет в Автопрокате»): клиентам (бот, сайт) их не предлагаем,
  * пока карточку не внесут в Автопрокат или Аналитику не ответят, что машина у нас (решение 22.12: 7920 ушла
@@ -231,8 +235,9 @@ export async function clientHiddenPlates(units = loadedUnits()) {
   let marks = {};
   try { marks = JSON.parse(getSetting('analyst.fleet_marks') || '{}') || {}; } catch { marks = {}; }
   const hidden = new Set(units.map((u) => plateKey(u.plate))
-    // «Наша, в аренде» (ответ Аналитику) — прятать и дальше: портал считает её свободной, а она у клиента
-    .filter((k) => k && !inWs.has(k) && (!['keep', 'same'].includes(marks[`p:${k}`]?.kind) || marks[`p:${k}`]?.rented)));
+    // «Наша, в аренде» (ответ Аналитику) — прятать и дальше: портал считает её свободной, а она у клиента.
+    // Появился новый отчёт о ней — статус уже верный, больше не прячем
+    .filter((k) => k && !inWs.has(k) && (!['keep', 'same'].includes(marks[`p:${k}`]?.kind) || (marks[`p:${k}`].rented && !reportedSince(k, marks[`p:${k}`].at)))));
   // Снимок Автопроката неполный (сбой загрузки) — не прячем полпарка
   return hidden.size > Math.max(3, units.length * 0.2) ? new Set() : hidden;
 }

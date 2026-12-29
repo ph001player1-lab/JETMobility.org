@@ -34,10 +34,12 @@ import { nowIso, DAY_MS } from './util.js';
 import { HttpError } from './http.js';
 import { aiAllowed } from './itSettings.js';
 import { OPERATION_KINDS, setRecord, setRepeat, unsetRepeat } from './journal/journal.js';
+import { depositOnlyPlates } from './journal/parse.js';
 import { invalidateFleet } from './fleet.js';
 import { invalidateStatuses } from './vehicleStatus.js';
 import { fromMessage, cashExists } from './analystActs.js';
 import { canonKey } from './plateAlias.js';
+import { twinKey, twinTail } from './plateTwins.js';
 import { listVehicles, keyOf } from './fleetStore.js';
 import { contextOf, previousOf, senseOf, selfDoubt, maskPhones, textOf } from './groupReader.js';
 import { provenByText, moneyInText, dateInText, dateStands, endByDays, isBack } from './reportProof.js';
@@ -211,7 +213,9 @@ export const sig2Of = (r) => JSON.stringify([...MONEY.map(([k]) => (r[k] ? `${r[
 /** Число есть в тексте (с разделителями тысяч: «61 000», «5,000»)? — ИИ не выдумывает суммы */
 export function numberInText(n, text) {
   const norm = String(text || '').replace(/(\d)[\s,.](?=\d{3}(?!\d))/g, '$1');
-  return new RegExp(`(^|[^\\d])${Number(n)}([^\\d]|$)`).test(norm);
+  const has = (x) => new RegExp(`(^|[^\\d])${Number(x)}([^\\d]|$)`).test(norm);
+  // Вторую машину с теми же цифрами люди пишут без букв: 21455 — это «#1455»
+  return has(n) || (Number(n) > 9999 && Boolean(twinTail(n)) && has(twinTail(n)));
 }
 
 /**
@@ -221,7 +225,9 @@ export function numberInText(n, text) {
  * facts (reportFacts) — строки денег отчёта, число дней, день отчёта
  */
 export function aiFix(rec, said, text = '', facts = {}) {
-  const a = withoutOrders(said, facts);
+  const twin = (plate, model) => twinKey(plate, model, text);
+  const a = withoutOrders({ ...said, plate: twin(said.plate, said.model), plateFrom: twin(said.plateFrom), plateTo: twin(said.plateTo),
+    ...(Array.isArray(said.parts) ? { parts: said.parts.map((p) => ({ ...p, plate: twin(p.plate, p.model) })) } : {}) }, facts);
   const kind = AI_KINDS.includes(a.kind) ? a.kind : rec.kind;
   const fix = { ...rec, main: [...rec.main], kind };
   const diff = [];
@@ -294,6 +300,19 @@ function keepPlate(row, rec, { fix, diff }) {
   const back = { plate: rec.main.includes(now) && fix.main.includes(was), plateFrom: rec.from === now && fix.from === was, plateTo: rec.to === now && fix.to === was };
   const kept = { ...fix, ...(back.plate ? { main: [...rec.main] } : {}), ...(back.plateFrom ? { from: rec.from } : {}), ...(back.plateTo ? { to: rec.to } : {}) };
   return { fix: kept, diff: diff.filter((k) => !back[k]) };
+}
+
+/** Машина из строки «залог перенесли на BYD #9321» — не машина отчёта, что бы ни прочитал ИИ (решение 29.12) */
+export function keepDeposit(row, rec, { fix, diff }) {
+  const moved = depositOnlyPlates(row.text);
+  const own = (list) => list.filter((p) => !moved.has(p));
+  const main = own(fix.main).length ? own(fix.main) : own(rec.main);
+  if (!moved.size || !main.length) return { fix, diff };
+  const drop = new Set();
+  if (JSON.stringify([...main].sort()) === JSON.stringify([...rec.main].sort())) drop.add('plate');
+  const parts = (fix.parts || []).some((p) => moved.has(p.plate)) ? rec.parts : fix.parts;
+  if (parts !== fix.parts) drop.add('parts');
+  return { fix: { ...fix, main, parts }, diff: diff.filter((k) => !drop.has(k)) };
 }
 
 /**
@@ -663,7 +682,7 @@ async function handle(row, a, now, propose, ctx) {
   // Возврат раньше выдачи: верный срок ищем в заявке и переписке клиента, а не верим догадке ИИ (решение 26.12)
   const dates = impossibleProposal(row, now, { said: { from: a.from, to: a.to } });
   if (dates) return mark(await handleDates(row, rec, dates, a, { old, now, ctx, run }));
-  const { fix, diff } = keepBooking(row, rec, keepPlate(row, rec, aiFix(rec, a, textOf(row), reportFacts(row))));
+  const { fix, diff } = keepBooking(row, rec, keepDeposit(row, rec, keepPlate(row, rec, aiFix(rec, a, textOf(row), reportFacts(row)))));
   if (a.verdict === 'fix' && diff.length) {
     if (old && ctx.oldAsked >= OLD_ASK_CAP) return null;   // подождёт: вопросов по старым и так много
     const p = await fixProposal(row, rec, fix, diff, a, conf, now);
@@ -719,7 +738,7 @@ async function handleDates(row, rec, p, a, { old, now, ctx, run }) {
   if (r !== 'applied') return r === 'skipped' ? 'unclear' : 'asked';
   const fresh = { ...q().msg.get(row.id), quoted_text: row.quoted_text };
   const now2 = recordOf(fresh);
-  const { fix, diff } = keepPlate(fresh, now2, aiFix(now2, { ...a, from: now2.dFrom, to: now2.dTo, parts: [] }, textOf(fresh), reportFacts(fresh)));
+  const { fix, diff } = keepDeposit(fresh, now2, keepPlate(fresh, now2, aiFix(now2, { ...a, from: now2.dFrom, to: now2.dTo, parts: [] }, textOf(fresh), reportFacts(fresh))));
   if (a.verdict !== 'fix' || !diff.length) return 'fixed';
   const next = await run(await fixProposal(fresh, now2, fix, diff, a, Math.max(0, Math.min(99, Math.round(Number(a.confidence) || 0))), now));
   return next === 'asked' || next === 'exists' ? 'asked' : 'fixed';

@@ -2166,7 +2166,7 @@ window.STAFF_I18N.en = {
   "vh.err.plate": "Enter the plate.",
   "vh.err.type": "Choose the type.",
   "vh.err.model": "Enter the model.",
-  "vh.err.taken": "A card with this plate already exists.",
+  "vh.err.taken": "A card with this plate already exists. If this vehicle has other letters, enter the full plate: 2กง 1455.",
   "vh.plateChange": "Change plate",
   "vh.plateTitle": "Change the plate",
   "vh.plateTip": "The plate was replaced, the vehicle is the same. {old} becomes the old plate: the whole history (bookings, rentals, repairs, money, photos, group reports) stays with the vehicle. Group reports with the old plate also go to this vehicle.",

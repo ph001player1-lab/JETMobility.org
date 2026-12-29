@@ -260,12 +260,37 @@ const modelOf = (line) => line.replace(/#\s?\d{2,5}\b.*$/, '').replace(/^\s*\d+\
 // Предложение, а не строка «Модель #1234»: «…and then you can pick up the Hypermotard #1788»
 const SENTENCE = /\b(you|we|he|she|they|i|customers?|clients?|needs?|can|will|has|have|was|were|is|are|pls|please|then|pick|deliver|collect|transferred|used|changed?|booked|wants?|give)\b/i;
 const wordsOf = (s) => String(s || '').toLowerCase().match(/[a-z]+|\d+/g) || [];
+// «Залог» с опечатками, по-русски, по-английски и по-тайски; «перенесли»: transferred, tranfered, moved, перенесён, переведён
+const DEPOSIT_WORD = /(?<!\p{L})(?:d[eiya]{0,2}p[oa]?[sz]{1,2}[iea]{0,2}t\p{L}*|зал[оа]г\p{L}*|д[еи]п[оа]з[ие]т\p{L}*|มัดจำ)/iu;
+const MOVED_WORD = /(?<!\p{L})(?:tr[ae]?n?s?f[eai]?r+\p{L}*|moved?|shift(?:ed)?|carried|пер[еи]н[её]?[сo]\p{L}*|п[еи]р[еи]в[её]?[дл]\p{L}*|остал\p{L}*|โอน)/iu;
+/** Строка о залоге, где чужая машина только названа: «Deposit 15,000 rub was transferred for BYD #9321» */
+function depositNote(line, plates) {
+  const at = line.search(DEPOSIT_WORD);
+  const plate = plateOf(line);
+  if (at < 0 || !plate || plates.some((p) => p.plate === plate)) return false;
+  return at < line.indexOf('#') || MOVED_WORD.test(line);
+}
+/** Номера, которые в отчёте стоят только в строке о переносе залога: чужие машины, ни аренды, ни денег у них нет */
+export function depositOnlyPlates(text) {
+  const lines = String(text || '').split('\n');
+  const first = lines.map(plateOf).find(Boolean);
+  const moved = new Set();
+  const own = new Set();
+  for (const line of lines) {
+    const plate = plateOf(line);
+    if (plate) (plate !== first && depositNote(line, [{ plate: first }]) ? moved : own).add(plate);
+  }
+  return new Set([...moved].filter((x) => !own.has(x)));
+}
 /**
  * Машина названа в записке («потом забери Hypermotard #1788», «залог перенесли на MG #744»), а машина отчёта уже
  * известна — это не ещё одна машина отчёта (решение 25.12). model — модель из шапки, когда госномера в ней нет:
  * «Customer wants the ADV350 #284» под «Honda ADV350» — та самая машина
  */
 function onlyMentioned(line, plates, model) {
+  // Залог «перенесли на», «с», «тот же, что за» другую машину: в этой строке машина только названа (решение 29.12).
+  // «Honda Forza #3303, deposit 5,000» — машина отчёта: номер стоит раньше слова «залог» и без «перенесли»
+  if (plates.length && depositNote(line, plates)) return true;
   const said = modelOf(line);
   if (!said || !SENTENCE.test(said)) return false;
   if (plates.length) return true;
@@ -886,6 +911,8 @@ export function parsePlain(text, ref = new Date(), knownKind = null) {
     // «Price: 1.780 * 2 = 3.560» — без валюты: аренда в батах
     if (!amounts.length && key === 'rent') amounts = [productOf(value)].filter(Boolean);
     if (amounts.length) {
+      // «Deposit: 15,000 rub was transferred for BYD #9321» под «Deposit: 15,000 rub» — тот же залог, а не второй
+      if (key === 'deposit' && depositNote(line, plates) && fields.money.some((m) => m.key === 'deposit')) { fields.notes.push(line); continue; }
       if (order && forAll(line, key, amounts, fields.money)) order = 'common';
       fields.money.push({
         key, label: label.slice(0, 40), amounts, text: line,

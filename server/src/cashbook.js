@@ -47,6 +47,23 @@ const amount = (v) => {
 };
 
 /** Загрузить файл кассы: { rows, from, to, replaced } */
+const cashFixes = () => { try { return JSON.parse(db.getSetting('cashbook_fixes') || '[]'); } catch { return []; } };
+/** Поправки к кассе — поверх загруженных строк: в самом Автопрокате опечатка осталась, и новый файл принёс бы её снова */
+function applyCashFixes() {
+  const set = db.raw.prepare('UPDATE fin_cashbook SET income = ? WHERE ts = ? AND booking = ? AND plate = ? AND income = ?');
+  return cashFixes().reduce((n, x) => n + Number(set.run(x.now, x.ts, x.booking, x.plate, x.was).changes), 0);
+}
+
+/**
+ * Исправить приход в кассе и запомнить это: { ts, booking, plate, was, now }. Строку узнаём целиком — время, бронь,
+ * машина и прежняя сумма; поправили в самом Автопрокате — наша поправка уже ничего не меняет
+ */
+export function fixCashIncome(x) {
+  const same = (y) => y.ts === x.ts && y.booking === x.booking && y.plate === x.plate && y.was === x.was;
+  db.setSetting('cashbook_fixes', JSON.stringify([...cashFixes().filter((y) => !same(y)), x]));
+  return applyCashFixes();
+}
+
 export function importCashbook(buffer, by) {
   let table;
   try {
@@ -91,6 +108,7 @@ export function importCashbook(buffer, by) {
     // Тот же период из нового файла заменяет старый — повторная загрузка не задваивает
     replaced = Number(db.raw.prepare('DELETE FROM fin_cashbook WHERE ts BETWEEN ? AND ?').run(from, to).changes);
     for (const r of rows) insert.run(r.ts, r.booking, r.client, r.purpose, r.account, r.vehicle, r.plate, r.income, r.expense, r.description, r.status);
+    applyCashFixes();
     db.raw.exec('COMMIT');
   } catch (err) {
     db.raw.exec('ROLLBACK');

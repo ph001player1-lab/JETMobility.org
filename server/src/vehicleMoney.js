@@ -11,13 +11,14 @@
  * доплатил — не считаем. Предоплата, уже посчитанная в кассе Автопроката, из отчёта о выдаче вычитается.
  * Возврат клиенту за аренду (статья «Возвраты за аренду») уменьшает аренду.
  *
- * Кто платит (решение владельца 24.12):
- *   инвестор — ремонт, запчасти, мойка, страховка, техосмотр, годовой налог;
- *   топливо, доставка, такси — у инвестора не показываем нигде (платит клиент через допы);
+ * Кто платит (решение владельца 24.12 и 29.12):
+ *   инвестор — ремонт, запчасти, страховка, техосмотр, годовой налог; запчасть, записанная мойкой или «Прочим», — тоже его;
+ *   мойка, топливо, доставка, такси — мы, у инвестора не показываем нигде;
  *   деньги клиента за повреждение закрывают ремонт — с инвестора его не берём.
  * ============================================================================
  */
 
+import { RENT_CATEGORIES } from './payCategories.js';
 import * as db from './db.js';
 import { MONEY_KINDS, moneyOf, shareOf, moneyPlates, withoutRepeats, currentRates, expenseNotes, PURPOSE_CATEGORY } from './finance.js';
 import { cashbookMeta, PURPOSE_GROUP } from './cashbook.js';
@@ -40,9 +41,11 @@ const q = () => (stmts ||= {
   group: db.raw.prepare(`SELECT id, ts, kind, author, author_name, text, data FROM wa_messages
     WHERE id IN (SELECT message_id FROM wa_message_plates WHERE plate = ?) AND kind IN (${MONEY_KINDS.map(() => '?').join(',')})
       AND status != 'ignored' AND instr(COALESCE(text, ''), '[portal ') = 0 ORDER BY ts`),
+  swapsFrom: db.raw.prepare(`SELECT m.id, m.ts, m.kind, m.author, m.author_name, m.text, m.data FROM wa_messages m JOIN wa_message_plates p ON p.message_id = m.id AND p.role = 'from'
+    WHERE p.plate = ? AND m.kind = 'changed' AND m.status != 'ignored' AND instr(COALESCE(m.text, ''), '[portal ') = 0 ORDER BY m.ts`),
   cash: db.raw.prepare('SELECT * FROM fin_cashbook WHERE plate = ? ORDER BY ts'),
-  // Удержано из залога при возврате («＋ Операция»): статья «Повреждения»
-  returns: db.raw.prepare("SELECT id, form, done_at, updated_at FROM op_drafts WHERE status = 'done' AND COALESCE(state, '') != 'cancelled' AND form LIKE '%\"deductions\"%\"damage\"%'"),
+  // Удержано из залога при возврате («＋ Операция»): статьи «Повреждения», «Аренда» и «Продление»
+  returns: db.raw.prepare("SELECT id, form, done_at, updated_at FROM op_drafts WHERE status = 'done' AND COALESCE(state, '') != 'cancelled' AND form LIKE '%\"deductions\"%\"cat\"%'"),
   vehiclePlate: db.raw.prepare('SELECT plate FROM fleet_vehicles WHERE id = ?'),
   wsHistory: db.raw.prepare('SELECT plate_key, seg_from, seg_to FROM ws_rent_history WHERE seg_from < ? ORDER BY seg_from')
 });
@@ -51,10 +54,10 @@ const q = () => (stmts ||= {
 
 /** Топливо, доставка и такси: вычитаются из допов одной строкой; у инвестора не показываем */
 export const LOGISTIC = new Set(['fuel', 'delivery']);
-const INVESTOR_CATS = new Set(['repair', 'wash', 'insurance', 'tax']);
+const INVESTOR_CATS = new Set(['repair', 'insurance', 'tax']);
 // Не расход работы машины: покупка и взносы, кредит, личные владельца
 const CAPITAL = new Set(['vehicles', 'loan', 'personal']);
-// Запчасти и техосмотр, записанные статьёй «Прочее»
+// Запчасти и техосмотр, записанные статьёй «Прочее» или «Мойка» (аккумулятор так и записали)
 const PARTS_RE = /\b(?:tyres?|tires?|battery|batteries|brakes?|engine oil|oil change|filters?|spare|parts?|inspection)\b|запчаст|шин[аыу]|масл[оа]\b|аккумулятор|колодк|фильтр|техосмотр|ตรวจสภาพ|อะไหล่|แบตเตอรี่|ยางรถ|น้ำมันเครื่อง/i;
 const DAMAGE_RE = /damage|scratch|поврежд|царап|ущерб/i;
 // Вернули не за аренду, а за доставку, шлем и т. п.
@@ -66,8 +69,43 @@ export function payerOf(category, text = '') {
   if (LOGISTIC.has(category)) return 'logistic';
   if (CAPITAL.has(category)) return 'capital';
   if (category === 'owners') return 'owner';
-  if (INVESTOR_CATS.has(category) || (category === 'other' && PARTS_RE.test(text))) return 'investor';
+  if (INVESTOR_CATS.has(category) || (['other', 'wash'].includes(category) && PARTS_RE.test(text))) return 'investor';
   return 'us';
+}
+
+/**
+ * Бухгалтер вернул клиенту залог статьёй «Vehicle buy/deposit»: это не покупка и не взнос за машину. Узнаём так: номер
+ * указан, пояснения нет (у взносов оно есть всегда: «loan payment», «last payment») и залог за эту машину раньше брали
+ */
+export function depositBack(r, rows) {
+  if (!/^\s*vehicle\s+buy/i.test(r.purpose || '') || !(r.expense > 0) || !r.plate) return false;
+  const note = String(r.description || '').trim();
+  if (note && !/^(?:(?:return|refund|back|возврат)\s*)?(?:of\s+)?(?:deposite?|залог[аи]?|депозит[аи]?|มัดจำ)(?:\s*(?:return|refund|back|возврат))?$/i.test(note)) return false;
+  const at = Date.parse(r.ts);
+  return rows.some((x) => x.income > 0 && PURPOSE_GROUP[x.purpose] === 'depositIn' && Date.parse(x.ts) < at && at - Date.parse(x.ts) < 200 * DAY_MS);
+}
+
+const FROM_DEPOSIT = /ded[aeu]ct|dedact|with?h[eo]ld|\bkept\b|(?:from|out of|off)\s+(?:the\s+|his\s+|her\s+)?dep+os|удерж|вычл|вычет|вычит|зач[её]?[лт]|из\s+(?:депозит|дипозит|залог)|หัก/i;
+const RENT_WORD = /\brents?\b|\brental\b|\d\s*(?:days?|months?|weeks?)\b|аренд|прокат|\d\s*(?:дн|ден|сут|мес)|ค่าเช่า|\d\s*วัน/i;
+const NOT_RENT = /damage|scratch|repair|wash|clean|fuel|\bgas\b|fine\b|helmet|deliver|поврежд|царап|ремонт|мойк|бензин|топлив|штраф|шлем|достав/i;
+const BAHT = /(\d[\d\s,.]*\d|\d)\s*(?:thb|thai|baht|bath|฿|бат|บาท)/i;
+
+// Сам залог и то, что вернули, — не аренда: «Deposit 5,000 thb − 2 days 1,680 thb», «returned 3,320 thb»
+const NOT_KEPT = /(?:dep+os\w*|депозит\S*|залог\S*|มัดจำ|return\w*|refund\w*|верну\S*|возврат\S*|คืน)\s*[:=–—-]*\s*(?:\d[\d\s,.]*\d|\d)\s*(?:thb|thai|baht|bath|฿|бат|บาท)/gi;
+
+/** «2 days: 1,680 thb (deducted from deposit)» в отчёте о возврате: аренда оплачена залогом — это доход, хотя новых денег нет */
+export function rentFromDeposit(text) {
+  let sum = 0;
+  for (const line of String(text || '').split('\n')) {
+    if (!FROM_DEPOSIT.test(line) || !RENT_WORD.test(line) || NOT_RENT.test(line)) continue;
+    // «800 thb × 2 days = 1,600 thb» — итог после «=»
+    const own = line.replace(NOT_KEPT, ' ');
+    const m = BAHT.exec(/=.*\d/.test(own) ? own.slice(own.lastIndexOf('=')) : own);
+    // «1,680», «1.680», «1 680» — тысячи; копеек в отчётах не бывает
+    const thb = m ? Number(m[1].replace(/[\s,]/g, '').replace(/\.(?=\d{3}\b)/g, '')) : 0;
+    if (Number.isFinite(thb) && thb >= 50) sum += Math.round(thb);
+  }
+  return sum;
 }
 
 // Допы отчёта группы → статья платежей (payCategories.js)
@@ -128,6 +166,7 @@ function readEvents(key) {
     const at = Date.parse(r.ts);
     const group = PURPOSE_GROUP[r.purpose];
     const text = r.description || r.purpose || '';
+    if (depositBack(r, wsRows)) continue;
     if (['transfer', 'depositIn', 'depositOut'].includes(group)) continue;
     if (group === 'rent' || group === 'prepaid') { if (r.income) push(income, at, { type: 'rent', cat: 'rent', thb: round(r.income), kind: group, src: 'ws', booking: r.booking }); continue; }
     if (group === 'refund') { push(income, at, { type: 'rent', cat: 'rent', thb: round(r.income - r.expense), kind: 'refund', src: 'ws', booking: r.booking }); continue; }
@@ -156,16 +195,23 @@ function readEvents(key) {
   }).filter(Boolean);
   const nearSum = (a, b) => Math.abs(a - b) <= Math.max(50, b * 0.05);
   const usedPay = new Set();
+  // Клиент пересел и доплатил остаток в отчёте о пересадке: деньги там записаны на новую машину, а аренда — этой
+  const swapPays = q().swapsFrom.all(key).filter((row) => !inWs(Date.parse(row.ts))).map((row) => ({ at: Date.parse(row.ts), id: row.id, moneyIn: moneyOf(row, closedRates(dayOf(Date.parse(row.ts))) || cur).moneyIn }));
   /** Когда клиент доплатил остаток: { at, id } — отчёт группы с деньгами; { counted } — доплата уже посчитана сама; null — ещё не доплатил */
   const debtPaid = (i, debt) => {
     const at = reports[i].row.at;
     const own = portalRows.find((r) => r.at > at && r.at - at < DEBT_DAYS * DAY_MS && r.m.rent > 0 && !usedPay.has(r.id) && nearSum(r.m.rent, debt));
     if (own) { usedPay.add(own.id); return { counted: true }; }
     const later = reports.slice(i + 1).find((x) => x.row.at - at < DEBT_DAYS * DAY_MS && x.row.kind !== 'booking' && x.share.moneyIn > 0);
+    const swap = swapPays.find((x) => x.at > at && x.at - at < DEBT_DAYS * DAY_MS && x.moneyIn >= debt * 0.5);
+    if (swap && (!later || swap.at <= later.row.at)) return { at: swap.at, id: swap.id };
     if (!later) return null;
     return later.row.kind === 'payment' && nearSum(later.share.rent, debt) ? { counted: true } : { at: later.row.at, id: later.row.id };
   };
   for (const [i, { row, m, share }] of reports.entries()) {
+    // Лишние дни закрыли залогом: прихода в отчёте нет, а аренда есть
+    const kept = row.kind === 'return' && !m.rent ? rentFromDeposit(row.text) : 0;
+    if (kept) push(income, row.at, { type: 'rent', cat: 'rent', thb: round(kept / moneyPlates(m).length), kind: 'deposit', src: 'group', id: row.id });
     if (!share.revenue) continue;
     // «Rent: 5,950 thb», а ниже «Rent + delivery: 200 usd» — в аренду идёт только своя строка, остальное — допы
     const both = m.keys.rent_delivery > 0 ? (m.keys.rent > 0 ? Math.min(m.keys.rent, m.rent) : Math.max(0, m.rent - (m.keys.delivery || 0))) : m.rent;
@@ -203,15 +249,19 @@ function readEvents(key) {
     if (r.m.rent) push(income, r.at, { type: 'rent', cat: 'rent', thb: round(r.m.rent), kind: r.m.rent < 0 ? 'refund' : r.kind, src: 'portal', id: r.id });
     if (r.m.extras) push(income, r.at, { type: r.category === 'damage' ? 'damage' : 'extras', cat: r.category || 'extras', thb: round(r.m.extras), text: r.note, src: 'portal', id: r.id });
   }
-  // Удержали из залога за повреждение при возврате
+  // Удержали из залога при возврате: за повреждение или за лишние дни
   for (const op of q().returns.all()) {
     let f = null;
     try { f = JSON.parse(op.form || '{}'); } catch { continue; }
     const p = f?.vehicleId ? q().vehiclePlate.get(Number(f.vehicleId))?.plate : null;
     if (!p || canonKey(p) !== key) continue;
-    const thb = (f.deductions || []).filter((x) => x?.cat === 'damage').reduce((s, x) => s + (Number(String(x.thb ?? '').replace(/[\s,]/g, '')) || 0), 0);
+    const kept = (fits) => (f.deductions || []).filter((x) => fits(x?.cat)).reduce((s, x) => s + (Number(String(x.thb ?? '').replace(/[\s,]/g, '')) || 0), 0);
+    const thb = kept((cat) => cat === 'damage');
+    const rent = kept((cat) => RENT_CATEGORIES.has(cat));
     const at = Date.parse(op.done_at || op.updated_at);
-    if (!(thb > 0) || !Number.isFinite(at) || inWs(at)) continue;
+    if (!Number.isFinite(at) || inWs(at)) continue;
+    if (rent > 0) push(income, at, { type: 'rent', cat: 'rent', thb: round(rent), kind: 'deposit', src: 'portal', id: `op${op.id}` });
+    if (!(thb > 0)) continue;
     push(income, at, { type: 'damage', cat: 'damage', thb: round(thb), kind: 'kept', src: 'portal', id: `op${op.id}` });
     covers.push({ at, left: round(thb) });
   }
@@ -309,6 +359,15 @@ export async function vehicleCalendars(now = Date.now()) {
     cache.set(key, list);
     return list;
   };
+}
+
+/**
+ * С какого дня портал знает даты аренд машины: раньше кассы Автопроката и отчётов группы их нет. Деньги за это время
+ * могут быть (сверенный расчёт), а «свободна» писать нельзя — мы этого не знаем
+ */
+export function knownSince(spans) {
+  const first = db.raw.prepare('SELECT MIN(d) d FROM (SELECT MIN(ts) d FROM fin_cashbook UNION ALL SELECT MIN(ts) FROM wa_messages)').get().d;
+  return [first && dayOf(Date.parse(first)), ...(spans || []).map((x) => x.from)].filter(Boolean).sort()[0] || '';
 }
 
 /** Сколько дней машина была в аренде за период (день выдачи и день возврата считаются) */

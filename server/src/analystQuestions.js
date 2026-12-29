@@ -47,6 +47,7 @@
  * ============================================================================
  */
 import * as db from './db.js';
+import { twinText } from './plateTwins.js';
 import { nowIso, DAY_MS, workingMinutes, WORK_FROM_H, WORK_TO_H, BANGKOK_MS, escapeHtml } from './util.js';
 import { analystOn, analystTasks, isDry, BY } from './analyst.js';
 import { amendReport } from './journal/journal.js';
@@ -1722,7 +1723,7 @@ const CANCEL_WORDS = /cancel|refus|no need|not need|don'?t need|отмен|от�
  * («ADV 350», «Forza 300») — модель, не номер машины. В ответе есть слова отмены — номер не толкуем
  */
 export async function plateAnswer(h, text) {
-  const src = String(text || '');
+  const src = twinText(text);
   if (CANCEL_WORDS.test(src)) return null;
   const found = [...src.matchAll(/(?:^|[^\d.:/-])(#?)(\d{3,5})(?![\d.:/-])/g)];
   if (!found.length) return null;

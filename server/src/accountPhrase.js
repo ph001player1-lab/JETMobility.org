@@ -5,6 +5,7 @@
  */
 
 import { ACCOUNTS, alexeyKey } from './accountMarks.js';
+import { twinText } from './plateTwins.js';
 
 const ru = (list) => `(?<![а-яё])(?:${list})(?![а-яё])`;
 const rx = (russian, english) => new RegExp(`${ru(russian)}${english ? `|\\b(?:${english})\\b` : ''}`, 'i');
@@ -54,7 +55,8 @@ const TO_COMPANY = rx('на сч[её]т компании|на компани[ю
 const FROM_COMPANY = rx('со сч[её]та компании|с компании|со сч[её]та фирмы|от компании', 'from (?:the )?company(?: account)?');
 
 /** Госномер: «#5813» или «на 5813», если такая техника есть в парке */
-function plateIn(text, plates) {
+function plateIn(said, plates) {
+  const text = twinText(said);
   const m = /[#№]\s?(\d{2,5})(?!\d)/.exec(text);
   if (m) return m[1];
   for (const x of String(text).matchAll(/(?<!\d)(\d{2,5})(?![\d.,]*\d|\s*(?:к|k|тыс|бат|руб|usd|thb|฿|₽|\$))/gi)) {

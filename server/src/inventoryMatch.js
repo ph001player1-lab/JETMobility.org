@@ -11,6 +11,7 @@
  * Фото, чтение, кнопки — inventory.js; вопросы в рабочую группу — analystInventory.js
  * ============================================================================
  */
+import { plateParts } from './plateTwins.js';
 
 const norm = (s) => String(s || '').toLowerCase().replace(/[^a-z0-9а-яё]/gi, '');
 const digitsOf = (s) => String(s || '').replace(/\D/g, '');
@@ -67,7 +68,15 @@ export function matchRead(read, fleet, { missing = new Set(), rented = new Set()
     return unsure('unread', [...same.filter((v) => missing.has(v.vehicleId)), ...same.filter((v) => !missing.has(v.vehicleId))]);
   }
   const clear = read.legible === 'clear';
-  const exact = fleet.find((v) => (v.keys || [v.key]).includes(num)) || null;
+  // Цифры одни на две машины («1กย 1455» и «2กง 1455»): решают буквы таблички, потом модель на фото
+  const same = fleet.filter((v) => (v.keys || [v.key]).includes(num) || plateParts(v.plate).tail === num);
+  const lettered = plateParts(read.plate).letters;
+  const byLetters = lettered ? same.filter((v) => plateParts(v.plate).letters === lettered) : [];
+  const fits = same.filter((v) => modelFit(read, v) === 'yes');
+  const could = same.filter((v) => modelFit(read, v) !== 'no');
+  const twins = [byLetters, fits, could, same].find((l) => l.length) || [];
+  if (same.length > 1 && twins.length > 1) return unsure('model', twins);
+  const exact = twins[0] || null;
   const near = fleet.filter((v) => v !== exact && nearPlate(v.key, num) && (v.key.length === num.length || !clear));
   const nearYes = near.filter((v) => modelFit(read, v) === 'yes');
   if (exact) {

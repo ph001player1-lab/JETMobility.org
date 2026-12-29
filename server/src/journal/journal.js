@@ -23,12 +23,15 @@ import { config } from '../config.js';
 import * as db from '../db.js';
 import { parseMessage as parseRaw, parseAmended as parseAmendedRaw, contactIn, fillParts } from './parse.js';
 import { canonParsed, canonKey } from '../plateAlias.js';
+import { withTwins } from '../plateTwins.js';
 import { parseExport } from './exportImport.js';
 import { smallPath } from '../smallPhoto.js';
 
 // Разбор отчёта: сменённый госномер (plateAlias.js) сразу ведёт к нынешнему номеру машины
-const parseMessage = (text, ref) => canonParsed(parseRaw(text, ref));
-const parseAmended = (text, add, ref) => canonParsed(parseAmendedRaw(text, add, ref));
+// Две машины с одними цифрами номера («Filano #1455» и «Ducati #1455») различаем до разбора (plateTwins.js)
+export const parseReport = withTwins((text, ref) => canonParsed(parseRaw(text, ref)));
+const parseMessage = parseReport;
+const parseAmended = withTwins((text, add, ref) => canonParsed(parseAmendedRaw(text, add, ref)));
 
 // Увеличивайте при изменении parse.js — при старте сервер переразберёт старые сообщения
 // 2 — «250 euro» — сумма в EUR; топливо и пробег второй машины на следующей строке

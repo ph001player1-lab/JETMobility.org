@@ -44,6 +44,7 @@
  */
 
 import * as db from './db.js';
+import { twinText } from './plateTwins.js';
 import { portalMoneyRows, earnedPrepaidRows } from './cashMoves.js';
 import { keptPrepaidRows } from './keptPrepay.js';
 import { amountsIn } from './journal/parse.js';
@@ -662,7 +663,7 @@ function refundTwins(refunds, outs, decisions, apart, { from, to }) {
   const otherPlates = (g) => {
     const set = new Set();
     for (const p of g.plates) for (const x of cameFrom.get(p) || []) if (x.at <= g.at && g.at - x.at <= SWAP_DAYS * DAY_MS) set.add(x.plate);
-    for (const t of g.m.outText || []) for (const x of String(t).matchAll(/#\s*(\d{2,5})\b/g)) set.add(x[1]);
+    for (const t of g.m.outText || []) for (const x of twinText(t).matchAll(/#\s*(\d{2,5})\b/g)) set.add(x[1]);
     for (const p of g.plates) set.delete(p);
     return set;
   };

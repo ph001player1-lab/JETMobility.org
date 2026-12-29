@@ -73,7 +73,8 @@ import { photoMarks } from './analystPhotos.js';
 import { listParkings, parkingMap, saveParking, archiveParking, ParkingError } from './parkings.js';
 import { addStatusEvent, statusChangeText, statusNeedsReason, setEventWa, recentEvents, invalidateStatuses, sameModel, addCheck, addBookingCheck, StatusError, editEvent, getEvent, setStatusFix, markEventCorrection, confirmAfterEvent, actualIssueAt } from './vehicleStatus.js';
 import { vehiclePayments } from './vehiclePay.js';
-import { dealsRoute, dealRoute, dealsFindRoute, dealSwapRoute, dealAgentRoute, dealsOfClient, invalidateDeals } from './deals.js';
+import { dealsRoute, dealRoute, dealsFindRoute, dealSwapRoute, dealAgentRoute, dealsOfClient, invalidateDeals, rentCardsBetween } from './deals.js';
+import { setRentCards } from './investorLedger.js';
 import { dealDeleteRoute } from './dealDelete.js';
 import { dealCancelRoute } from './bookingCancel.js';
 import { rentReconRoute, rentFreeRoute, rentFreeApproveRoute, rentFreeRemoveRoute, rentLinkRoute } from './rentRecon.js';
@@ -131,6 +132,7 @@ import { pushKey, pushSubscribe, pushUnsubscribe, pushDevices, attention, attent
 import { noteLogin, loginTroubleRoute, loginTroubles, clearTrouble } from './loginTrouble.js';
 import { avatarsGet, avatarSave } from './avatars.js';
 import { agentCabinet, agentRequest, agentPayoutDelete, ownClientTails, agentCashHandover, agentCashDelete, agentsCash, canAcceptAgentCash, pricesForAgent } from './agent.js';
+import { investorExcel, investorSheetRoute } from './investorBook.js';
 import { investorCabinet, investorBriefRoute, investorPayout, investorPayoutDelete, investorList, investorsSummary, vehicleReportRoute } from './investor.js';
 import { gReport as g } from './groupTexts.js';
 import { escapeHtml } from './format.js';
@@ -934,6 +936,8 @@ async function fleetStatusApply(staff, body, opts = {}) {
 
 // Заявки механику: «в работе» → «в ремонте», «готово» → «свободна» — той же сменой статуса, что в «Парке»
 setStatusApplier(fleetStatusApply);
+// Пересадки в расчёте инвестора: какая машина у клиента в какие дни (investorLedger.js)
+setRentCards(rentCardsBetween);
 // «＋ Задача» из списка Инспектора ⑤: пункт закрыт — задача поставлена
 setJobCreatedHook((staff, body, row) => {
   try { markInspectorItem(body.inspectorKey, 'task', staff, row.id); } catch (err) { console.error('Inspector mark failed:', err.message); }
@@ -2387,6 +2391,8 @@ const ROUTES = {
   'GET /api/staff/investor': signedIn(investorCabinet),
   'GET /api/staff/investor/brief': signedIn(investorBriefRoute),
   'GET /api/staff/finance/investors': signedIn(investorsSummary),
+  'GET /api/staff/finance/investors/excel': signedIn(investorExcel),
+  'POST /api/staff/finance/investors/sheet': signedIn(investorSheetRoute),
   'GET /api/staff/fleet/money': signedIn(vehicleReportRoute),
   'POST /api/staff/investor/payout': signedIn(investorPayout),
   'POST /api/staff/investor/payout/delete': signedIn(investorPayoutDelete),

@@ -16,6 +16,7 @@
  */
 
 import * as db from './db.js';
+import { twinText } from './plateTwins.js';
 import { amountsIn, parseNumber, blockOf, moneyParts, parseMessage } from './journal/parse.js';
 import { nearest } from './journal/words.js';
 import { bookedAsRent } from './rentTwins.js';
@@ -892,7 +893,7 @@ function groupCashNotes(rates, from = null, to = null) {
       // Текст расхода — для кабинета инвестора («что сделали»)
       text: body.replace(/\s+/g, ' ').slice(0, 200),
       inCash: type === 'handover' || /\bcash\b|наличн/i.test(body),
-      plate: /#\s?(\d{2,5})\b/.exec(body)?.[1] || null,
+      plate: /#\s?(\d{2,5})\b/.exec(twinText(body))?.[1] || null,
       category: type === 'expense' ? categoryOfText(`${first.replace(EXPENSE_RE, '')} ${body}`) : null,
       to: /\bto\s+@?[⁨]?~?([^\n,()⁩@]{2,40}?)(?=\s*(?:$|\n|,|\(|\.|\s+(?:in|by|for)\b))/i.exec(first)?.[1]?.trim() || null
     });

@@ -55,7 +55,9 @@ issue('7001', '2026-10-10T05:00:00.000Z', { rent: 10000 }, '2026-10-10', '2026-1
 issue('7001', '2026-11-05T05:00:00.000Z', { rent: 20000, delivery: 1500 }, '2026-11-05', '2026-11-14');
 note('2026-11-06T05:00:00.000Z', 'Expense: 2000 THB repair #7001');
 note('2026-11-07T05:00:00.000Z', 'Expense: 500 THB fuel #7001');
-note('2026-11-08T05:00:00.000Z', 'Expense: 300 THB car wash #7001');
+note('2026-11-08T05:00:00.000Z', 'Expense: 300 THB insurance #7001');
+// Мойка — наша (решение владельца 29.12): в расчёт инвестора не входит
+note('2026-12-09T05:00:00.000Z', 'Expense: 250 THB car wash #7002');
 // 30.11 23:30 UTC — это уже 1 декабря по Пхукету
 issue('7001', '2026-11-30T18:30:00.000Z', { rent: 30000 }, '2026-12-01', '2026-12-10');
 expense('2026-12-03', 20000, 'insurance', '7002');
@@ -68,8 +70,9 @@ note('2026-12-06T07:00:00.000Z', 'Expense: 700 THB repair #7009');
 const account = (p) => inv.investorAccount(staffById(p.id), NOW);
 const month = (acc, m) => { const x = acc.months.find((y) => y.month === m); return [x.rent, x.share, x.costs, x.amount, x.left, x.status]; };
 
-test('Кто платит расход: ремонт, запчасти, мойка, страховка, техосмотр, налог — инвестор; топливо и такси — нигде', () => {
-  for (const [cat, text] of [['repair', ''], ['wash', ''], ['insurance', ''], ['tax', ''], ['other', 'new battery'], ['other', 'техосмотр']]) assert.equal(payerOf(cat, text), 'investor', `${cat} ${text}`);
+test('Кто платит расход: ремонт, запчасти, страховка, техосмотр, налог — инвестор; мойка — мы; топливо и такси — нигде', () => {
+  for (const [cat, text] of [['repair', ''], ['insurance', ''], ['tax', ''], ['other', 'new battery'], ['other', 'техосмотр'], ['wash', 'New battery']]) assert.equal(payerOf(cat, text), 'investor', `${cat} ${text}`);
+  assert.equal(payerOf('wash', 'car wash'), 'us');
   assert.equal(payerOf('fuel'), 'logistic');
   assert.equal(payerOf('delivery'), 'logistic');
   assert.equal(payerOf('other', 'office paper'), 'us');
@@ -103,7 +106,7 @@ test('Кабинет: инвестор видит только себя, без 
   const d = await inv.investorCabinetData({ staffId: igor.id, role: 'investor', investorPercent: 60 }, new URL('http://x/?month=2026-11'), NOW);
   assert.deepEqual([d.totals.rent, d.totals.share, d.totals.costs, d.totals.net], [20000, 12000, 2300, 9700]);
   const r = d.rows.find((x) => x.plate === '7001');
-  assert.deepEqual(r.lines.map((x) => [x.day, x.type, x.cat || '', x.investor]), [['2026-11-05', 'rent', '', 12000], ['2026-11-06', 'cost', 'repair', -2000], ['2026-11-08', 'cost', 'wash', -300]]);
+  assert.deepEqual(r.lines.map((x) => [x.day, x.type, x.cat || '', x.investor]), [['2026-11-05', 'rent', '', 12000], ['2026-11-06', 'cost', 'repair', -2000], ['2026-11-08', 'cost', 'insurance', -300]]);
   assert.ok(r.lines.every((x) => !('ours' in x) && !('text' in x) && !('cardId' in x)), 'наших денег, комментариев и карточек в ответе нет');
   assert.ok(r.spans.every((x) => !('id' in x)));
   assert.doesNotMatch(JSON.stringify(d), /fuel|delivery|Топливо|1500|contact|"ours"/);
@@ -126,7 +129,7 @@ test('Отчёт по машине: все статьи видны, топлив
   assert.deepEqual([r.rent, r.extras, r.logistic, r.extrasNet, r.ours], [20000, 1500, 500, 1000, 0]);
   assert.deepEqual([r.investor.share, r.investor.costs, r.investor.net], [12000, 2300, 9700]);
   assert.equal(r.profit, 8000 + 1000, 'наши 40 % аренды и допы без топлива');
-  assert.deepEqual(r.costs.map((c) => [c.cat, c.payer, c.thb]).sort(), [['fuel', 'logistic', 500], ['repair', 'investor', 2000], ['wash', 'investor', 300]]);
+  assert.deepEqual(r.costs.map((c) => [c.cat, c.payer, c.thb]).sort(), [['fuel', 'logistic', 500], ['insurance', 'investor', 300], ['repair', 'investor', 2000]]);
   assert.equal(r.costsTotal, 2800);
   // Своя машина: ремонт платим мы, инвестора нет
   const own = await inv.vehicleReport('7009', '2026-12-01', '2026-12-31', NOW);
@@ -208,7 +211,7 @@ test('Минус обнуляем (условие) — он наш: «нам» �
   const z = investor('Test Zero', 50);
   run("UPDATE access_staff SET investor_negative = 'zero' WHERE id = ?", z.id);
   car('7401', z.id);
-  expense('2026-12-04', 700, 'wash', '7401');
+  expense('2026-12-04', 700, 'repair', '7401');
   let d = null;
   await inv.investorsSummary(OWNER, {}, { writeHead() {}, setHeader() {}, end(b) { d = JSON.parse(b); } }, new URL('http://x/?month=2026-12'), NOW);
   const r = d.investors.find((p) => p.id === z.id).rows[0];
@@ -220,8 +223,10 @@ test('Минус обнуляем (условие) — он наш: «нам» �
 test('Прибыль компании: доля инвестора вычтена, расходы инвестора — не наши; остальным — без этой строки', () => {
   const [d] = profitByDay({ from: '2026-11-05', to: '2026-11-05' }, NOW);
   assert.deepEqual([d.revenue, d.expenses, d.investors, d.profit], [21500, 0, 12000, 9500]);
-  const [wash] = profitByDay({ from: '2026-11-08', to: '2026-11-08' }, NOW);
-  assert.deepEqual([wash.expenses, wash.investors, wash.profit], [300, -300, 0], 'мойку оплатил инвестор');
+  const [ins] = profitByDay({ from: '2026-11-08', to: '2026-11-08' }, NOW);
+  assert.deepEqual([ins.expenses, ins.investors, ins.profit], [300, -300, 0], 'страховку оплатил инвестор');
+  const [wash] = profitByDay({ from: '2026-12-09', to: '2026-12-09' }, NOW);
+  assert.deepEqual([wash.expenses, wash.investors, wash.profit], [250, 0, -250], 'мойка — наш расход');
   const plain = plainProfit(d);
   assert.deepEqual([plain.revenue, plain.expenses, plain.profit, 'investors' in plain], [21500, 0, 21500, false]);
   assert.equal(profitByDay({ from: '2026-10-10', to: '2026-10-10' }, NOW)[0].investors, 0, 'октябрь — до начала расчётов');
@@ -489,7 +494,7 @@ test('Счёт с середины месяца: деньги и расходы 
   issue('7050', '2026-11-10T05:00:00.000Z', { rent: 9000 }, '2026-11-10', '2026-11-14');
   note('2026-11-14T05:00:00.000Z', 'Expense: 700 THB repair #7050');
   issue('7050', '2026-11-15T05:00:00.000Z', { rent: 10000 }, '2026-11-15', '2026-11-20');
-  note('2026-11-20T05:00:00.000Z', 'Expense: 500 THB car wash #7050');
+  note('2026-11-20T05:00:00.000Z', 'Expense: 500 THB insurance #7050');
   issue('7050', '2026-12-01T05:00:00.000Z', { rent: 2000 }, '2026-12-01', '2026-12-02');
   const acc = account(mid);
   assert.deepEqual([acc.since, acc.start, acc.compare], ['2026-11', '2026-11-15', '2026-10']);
@@ -531,7 +536,7 @@ test('Начало впереди: до него машина наша — до�
   invalidateDeals(); invalidateStatuses();
   const p = staffById(pavel.id);
   assert.equal(p.createdAt, '2026-12-18T05:00:00.000Z');
-  assert.deepEqual(inv.investorBrief(p.id, NOW), { id: p.id, name: 'Test Pavel', percent: 65, start: '2027-01-01', upcoming: true, month: '2026-12', rent: 10000, expected: 0, debt: 0, advance: 0 });
+  assert.deepEqual(inv.investorBrief(p.id, NOW), { id: p.id, name: 'Test Pavel', percent: 65, start: '2027-01-01', upcoming: true, month: '2026-12', rent: 10000, expected: 0, debt: 0, debtFrom: null, advance: 0 });
   const d = await inv.investorCabinetData({ staffId: p.id, role: 'investor', investorPercent: 65 }, new URL('http://x/'), NOW);
   assert.deepEqual([d.upcoming, d.rows.length, d.fleet.map((x) => x.plate), d.totals.rent], [true, 0, ['7020'], 0]);
   const shares = inv.investorShareByDay('2026-12-10', '2026-12-10', NOW);

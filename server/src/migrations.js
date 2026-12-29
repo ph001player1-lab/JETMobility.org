@@ -1922,7 +1922,8 @@ export const MIGRATIONS = [
   { version: 89, name: 'Обучение: что показала каждая версия на проверенных отчётах', up: learningRunsTable },
   { version: 90, name: 'Отмены броней из рабочей группы; события, для которых у портала ещё нет правила', up: cancelReportsTable },
   { version: 91, name: 'Отменённая бронь помнит, что стало с предоплатой', up: cancelRefunds },
-  { version: 92, name: 'Ответ «Верно: Автопрокат» записан в самом портале', up: checkDone }
+  { version: 92, name: 'Ответ «Верно: Автопрокат» записан в самом портале', up: checkDone },
+  { version: 93, name: 'Инвесторы: сверенный расчёт за прошлые месяцы и день, с которого долг идёт в баланс', up: investorLedger }
 ];
 
 /**
@@ -3416,4 +3417,30 @@ function cancelRefunds(db) {
 /** Что ответ о статусе записал в портал (ремонт, возврат): { eventId, vehicleId, repair, oldRepair, oldUntil, logId, by } — для «Отменить» */
 function checkDone(db) {
   if (!db.prepare('PRAGMA table_info(vehicle_checks)').all().some((c) => c.name === 'done')) db.exec('ALTER TABLE vehicle_checks ADD COLUMN done TEXT');
+}
+
+/**
+ * Сверенный с бухгалтером расчёт машин инвесторов за прошлые месяцы (investorLedger.js): type — rent | cost | loan,
+ * note — основание (видят владелец и админ), mark — fix | split | swap: строка, которой нет в кассе в таком виде.
+ * investor_opening — остаток взаиморасчётов до начала: минус — инвестор остался должен нам, плюс — мы ему.
+ * investor_debt_from — с какого дня долг инвестору идёт в баланс и прибыль компании (пусто — с начала расчётов)
+ */
+function investorLedger(db) {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS investor_ledger (
+      id        INTEGER PRIMARY KEY AUTOINCREMENT,
+      plate_key TEXT NOT NULL,
+      day       TEXT NOT NULL,
+      type      TEXT NOT NULL,
+      cat       TEXT,
+      thb       REAL NOT NULL,
+      date_from TEXT,
+      date_to   TEXT,
+      text      TEXT,
+      note      TEXT,
+      mark      TEXT
+    );
+    CREATE INDEX IF NOT EXISTS investor_ledger_plate ON investor_ledger (plate_key, day);
+  `);
+  addColumns(db, 'access_staff', [['investor_debt_from', 'TEXT'], ['investor_opening', 'INTEGER']]);
 }
