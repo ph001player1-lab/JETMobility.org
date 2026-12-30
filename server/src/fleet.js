@@ -11,7 +11,7 @@
 
 import { getRows, getValues, sheetsEnabled as googleEnabled } from './google/sheets.js';
 import { fleetMoved, importFromSheet, markMovedWithoutSheet, vehicleUnits, catalogMap, setRepair } from './fleetStore.js';
-import { parsePrice, buildPricing, priceSheetNames, SEASONS_SHEET, quotePlate } from './pricing.js';
+import { parsePrice, buildPricing, priceSheetNames, SEASONS_SHEET, quotePlate, quoteDetail } from './pricing.js';
 import { priceActive, importFromSheets, buildPortalPricing, priceFromByModel } from './price.js';
 import { getSetting, raw } from './db.js';
 import { portalSnapshot, freeOnDates } from './vehicleStatus.js';
@@ -392,20 +392,18 @@ export async function budgetModels(from, to, { type = null } = {}) {
 /**
  * «🔎 Что свободно на даты» в портале (freeBoard.js): все модели сразу, свободные и занятые, — по тем же
  * правилам, что подбор на сайте (findAvailableModels и busyModels), поэтому списки совпадают.
- * staff: true — ещё и карточки, которых нет в Автопрокате (сотрудник видит весь парк).
- *   [{ model, type, price, count, units: [свободные единицы, дешёвая первой], freeFrom }]
+ * grid — comboGrid() на эти же даты: для сотрудника в нём и карточки, которых нет в Автопрокате.
+ *   [{ model, type, price, count, units: [свободные единицы, дешёвая первой], freeFrom, cars }]
+ * price — как в калькуляторе (quoteDetail): каждый день по своему сезону, отрезки сезонов — в parts.
+ * cars — [{ unit, car, free }] по всем единицам модели, свободные первыми: для календаря (freeBoard.js)
  */
-export async function dateBoard(from, to, { staff = false } = {}) {
-  const { catalog, pricing } = await loadFleet();
-  const units = staff ? loadedUnits() : await clientUnits(loadedUnits());
+export function dateBoard({ units, carByPlate, pricing, catalog }, from, to) {
   const days = Math.round((Date.parse(to) - Date.parse(from)) / 86400000) + 1;
-  const snapshot = portalSnapshot(units);
-  const carByPlate = new Map(snapshot.cars.map((c) => [plateKey(c.plate), c]));
   const byModel = new Map();
   for (const u of units) {
     if (!u.model || !u.plate || !u.type || isSold(u.plate)) continue;
     if (!byModel.has(u.model)) byModel.set(u.model, { type: u.type, all: [] });
-    byModel.get(u.model).all.push({ unit: u, car: carByPlate.get(plateKey(u.plate)) || null, price: quotePlate(pricing, plateKey(u.plate), from, to) });
+    byModel.get(u.model).all.push({ unit: u, car: carByPlate.get(plateKey(u.plate)) || null, price: quoteDetail(pricing, plateKey(u.plate), from, to) });
   }
   const out = [];
   for (const [model, { type, all }] of byModel) {
@@ -415,7 +413,8 @@ export async function dateBoard(from, to, { staff = false } = {}) {
     out.push({
       model, type, count: all.length, units: free.map((x) => x.unit),
       price: cheapest || (free.length ? priceFor(catalog.get(model), days) : null),
-      freeFrom: free.length ? null : firstFreeDay(all.map((x) => x.car).filter(Boolean), from, to)
+      freeFrom: free.length ? null : firstFreeDay(all.map((x) => x.car).filter(Boolean), from, to),
+      cars: [...free.map((x) => ({ ...x, free: true })), ...all.filter((x) => x.car && !free.includes(x)).map((x) => ({ ...x, free: false }))]
     });
   }
   return out;

@@ -17,7 +17,7 @@
  */
 
 import { comboGrid, plateKey, priceFor } from './fleet.js';
-import { freeOnDates } from './vehicleStatus.js';
+import { freeChecker } from './vehicleStatus.js';
 import { quoteDetail } from './pricing.js';
 
 export const COMBO_MIN_DAYS = 3;
@@ -118,7 +118,8 @@ export function planFrom(grid, model, from, to, { vehicleType = null } = {}) {
   for (const u of [...mine, ...others]) {
     const car = carByPlate.get(plateKey(u.plate));
     const pre = [0];
-    dayList.forEach((d, i) => { pre[i + 1] = pre[i] + (freeOnDates(car, d, d) ? 1 : 0); });
+    const isFree = freeChecker(car);
+    dayList.forEach((d, i) => { pre[i + 1] = pre[i] + (isFree(d) ? 1 : 0); });
     usable.set(u.plate, pre);
   }
   const freeOn = (plate, l, r) => { const pre = usable.get(plate); return pre[r + 1] - pre[l] === r - l + 1; };

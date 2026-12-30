@@ -136,7 +136,8 @@ test('Цены: таблица по сезонам, калькулятор и «
   assert.equal(free.status, 200);
   assert.equal(free.json().link, null);
   assert.ok(free.json().models.some((m) => m.model === 'Test Free 160' && m.total === 1650));
-  assert.ok(free.json().models.every((m) => !('plates' in m) && !('vehicleId' in m)), 'гость не видит номеров и не бронирует');
+  assert.ok(free.json().models.every((m) => !('vehicleId' in m)), 'гость не бронирует');
+  assert.ok(free.json().models.every((m) => m.units.every((u) => !('plate' in u) && !('id' in u) && u.spans.every(([k]) => k === 'busy'))), 'в календаре гостя — только «занята», без номеров');
   assert.equal((await call('GET', '/api/staff/price')).status, 403);
 });
 

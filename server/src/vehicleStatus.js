@@ -633,12 +633,12 @@ export function portalSnapshot(units, now = Date.now(), win = null, { ws: wsOver
     // Занятость дальше окна календаря (аренда до даты позже окна, брони через месяц и больше) —
     // для проверки «свободна ли на даты» (бот, заявки): календарь её не рисует, а занятость есть
     const ahead = [];
-    if (rentNow && planEnd !== null && planEnd > windowTo && !overdue) ahead.push({ from: windowTo, to: planEnd });
-    if (repairEnd !== null && repairEnd > windowTo && wsRightAt === null) ahead.push({ from: windowTo, to: repairEnd });
+    if (rentNow && planEnd !== null && planEnd > windowTo && !overdue) ahead.push({ kind: 'rent', from: windowTo, to: planEnd });
+    if (repairEnd !== null && repairEnd > windowTo && wsRightAt === null) ahead.push({ kind: 'service', from: windowTo, to: repairEnd });
     for (const b of h.bookings) {
       const from = dayStart(b.from);
       const to = dayStart(b.to) + DAY_MS;
-      if (to > windowTo && to > now && !stale(from, to)) ahead.push({ from: Math.max(from, windowTo), to });
+      if (to > windowTo && to > now && !stale(from, to)) ahead.push({ kind: 'reserve', from: Math.max(from, windowTo), to });
     }
     // Аренда без даты возврата, а в Автопрокате у неё срок (решение владельца 18.12): Аналитик предлагает внести
     // дату из Автопроката. open — аренда в Автопрокате идёт дальше окна: настоящего срока не видно
@@ -689,7 +689,7 @@ export function portalSnapshot(units, now = Date.now(), win = null, { ws: wsOver
       nextBooking: live.find((b) => dayStart(b.from) > now) || null,
       last: h.last, history: [...h.log].reverse(), deposit: null, tariffs: [], holder,
       segments: effective.map((x) => ({ kind: x.kind, from: new Date(x.from).toISOString(), to: new Date(x.to).toISOString(), ...(x.client ? { client: x.client } : {}), ...(x.ws ? { ws: true } : {}), ...(x.ok ? { ok: true } : {}), ...(x.late ? { late: true } : {}), ...(x.opId ? { opId: x.opId } : {}) })),
-      ahead: ahead.map((x) => ({ from: new Date(x.from).toISOString(), to: new Date(x.to).toISOString() })),
+      ahead: ahead.map((x) => ({ kind: x.kind, from: new Date(x.from).toISOString(), to: new Date(x.to).toISOString() })),
       plan, conflicts, bookingChecks, wsOnly,
       // Все будущие брони этой машины в Автопрокате (и совпавшие с портальными) — Аналитику для обмена броней
       wsBook: wsBook.map((x) => ({ from: x.from, to: x.open ? null : x.to })),
@@ -1052,12 +1052,43 @@ export function confirmAfterEvent(before, after, input, staff, note) {
  * нет аренды (день возврата тоже занят — так надёжнее), брони и ремонта в эти дни.
  */
 export function freeOnDates(car, from, to, exceptOpId = null) {
-  if (car.needsRepair) return false;
-  const a = dayStart(from);
-  const b = dayStart(to) + DAY_MS;
+  return freeChecker(car, exceptOpId)(from, to);
+}
+
+/** То же для многих дат подряд (подбор, календарь): отрезки машины разбираются один раз */
+export function freeChecker(car, exceptOpId = null) {
+  if (car.needsRepair) return () => false;
   // exceptOpId — бронь, которую сейчас правят: её собственные дни не мешают
-  const segs = car.segments.filter((s) => !(exceptOpId && s.opId === exceptOpId));
-  return isFreeBetween([...segs, ...(car.ahead || [])].map((s) => ({ from: Date.parse(s.from), to: Date.parse(s.to) })), a, b);
+  const segs = busySegments(car).filter((s) => !(exceptOpId && s.opId === exceptOpId));
+  return (from, to = from) => isFreeBetween(segs, dayStart(from), dayStart(to) + DAY_MS);
+}
+
+/** Чем занята: аренды, брони и ремонт, в том числе дальше окна календаря (ahead) — время в мс */
+const busySegments = (car) => [...car.segments, ...(car.ahead || [])].map((s) => ({ ...s, from: Date.parse(s.from), to: Date.parse(s.to) }));
+
+/**
+ * Дни машины с from по to для мини-календаря («Что свободно на даты»): [[вид, первый день, последний день]],
+ * дни — номера от from (0 — сам from). День занят по тому же правилу, что freeOnDates: календарь и «свободна» не
+ * разойдутся. Вид: rent — аренда, reserve — бронь, service — ремонт (и «нужен ремонт» с сегодняшнего дня).
+ * Соседние аренды разных клиентов — отдельными отрезками; клиентов в ответе нет.
+ */
+export function busySpans(car, from, to, today = dayOf(Date.now())) {
+  const segs = busySegments(car).sort((a, b) => a.from - b.from || a.to - b.to);
+  const start = dayStart(from);
+  const days = Math.round((dayStart(to) - start) / DAY_MS) + 1;
+  const repairFrom = car.needsRepair ? Math.max(0, Math.round((dayStart(today) - start) / DAY_MS)) : Infinity;
+  const out = [];
+  let prev = null;
+  for (let i = 0; i < days; i += 1) {
+    const a = start + i * DAY_MS;
+    // Возврат и новая выдача в один день — день за той, что началась раньше; но если прежняя тянется, её отрезок не рвём
+    const here = segs.filter((s) => s.from < a + DAY_MS && s.to > a);
+    const seg = here.includes(prev) ? prev : here[0] || (i >= repairFrom ? car : null);
+    if (seg && seg === prev) out[out.length - 1][2] = i;
+    else if (seg) out.push([seg === car ? 'service' : ['rent', 'reserve', 'service'].includes(seg.kind) ? seg.kind : 'rent', i, i]);
+    prev = seg;
+  }
+  return out;
 }
 
 /** Модель для сравнения с WS: буквы и цифры без пробелов, без «(1019)» в конце названия */

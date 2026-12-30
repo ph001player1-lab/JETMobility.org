@@ -1656,7 +1656,7 @@ button.mk-stile:hover, button.mk-stile:focus-visible, button.cab-stat:hover, but
 .fd-bar { display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: center; justify-content: space-between; min-width: 0; }
 .fd-bar .chips { flex-wrap: wrap; overflow: visible; }
 .fd-bar__days { font-size: 13px; }
-.fd-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr)); gap: 10px; }
+.fd-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr)); gap: 10px; align-items: start; }
 .fd-card { display: flex; flex-direction: column; gap: 10px; min-width: 0; padding: 10px; border: 1px solid var(--line); border-radius: 14px; background: var(--surface-2); }
 .fd-card__top { display: grid; grid-template-columns: 112px minmax(0, 1fr); gap: 12px; align-items: start; }
 .fd-card__photo { display: grid; place-items: center; height: 88px; border-radius: 10px; overflow: hidden; background: var(--surface); font-size: 30px; }
@@ -1665,20 +1665,100 @@ button.mk-stile:hover, button.mk-stile:focus-visible, button.cab-stat:hover, but
 .fd-card h4 { margin: 0; font-size: 15px; line-height: 1.25; overflow-wrap: anywhere; }
 .fd-card__price b { font-size: 20px; line-height: 1.2; font-variant-numeric: tabular-nums; }
 .fd-card__price span { display: block; font-size: 13px; color: var(--muted); font-variant-numeric: tabular-nums; }
-.fd-card__free { font-size: 13px; font-weight: 600; color: var(--free); }
-.fd-card__plates { display: flex; flex-wrap: wrap; gap: 6px; }
-.fd-card__plates .car__plate { margin: 0; padding: 4px 9px; border: 1px solid var(--line); background: var(--surface); color: var(--text); }
-.fd-plate { cursor: pointer; }
-.fd-plate:hover { border-color: var(--brand); }
+.fd-free { font-size: 13px; font-weight: 600; color: var(--free); }
+.fd-taken { font-size: 13px; font-weight: 600; color: var(--muted); }
+.fd-near { justify-self: start; align-self: start; }
+.fd-row .fd-near { margin-top: 4px; }
 .fd-card__btns { display: flex; flex-wrap: wrap; gap: 6px; margin-top: auto; }
 .fd-card__btns .btn { flex: 1 1 auto; }
-.fd-card__btns [data-fd-calc] { flex: 0 0 auto; }
-.fd-more, .fd-busybtn { justify-self: start; }
-.fd-sub { font-size: 13px; font-weight: 600; color: var(--muted); }
-.fd-busy { display: grid; gap: 0; margin: 0; padding: 0; list-style: none; }
-.fd-busy li { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(72px, auto); gap: 2px 12px; align-items: baseline; padding: 7px 0; border-bottom: 1px solid var(--line); font-size: 14px; }
-.fd-busy__when { color: var(--muted); white-space: nowrap; }
-.fd-busy__sum { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.fd-card__btns .fd-icon { flex: 0 0 auto; }
+.fd-sub { margin-top: 6px !important; font-size: 14px; font-weight: 600; color: var(--muted); }
+.fd-card.is-busy, .fd-row.is-busy { background: transparent; }
+.fd-info { display: flex; flex-wrap: wrap; gap: 4px 14px; align-items: center; font-size: 13px; }
+.fd-info .link { margin-left: auto; }
+.fd-key { display: inline-block; width: 14px; height: 10px; margin-right: 6px; border-radius: 3px; vertical-align: baseline; }
+/* Срок на стыке сезонов: какие дни в каком сезоне и сколько стоит каждый — как в калькуляторе сайта */
+.fd-dot { display: inline-block; flex: none; width: 9px; height: 9px; margin-right: 6px; border-radius: 50%; }
+.fd-seasons { display: flex; flex-wrap: wrap; gap: 4px 14px; align-items: baseline; padding: 8px 12px; border-radius: 10px; background: var(--surface-2); font-size: 13px; }
+.fd-seasons__i { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.fd-parts { display: grid; gap: 6px; font-size: 13px; font-variant-numeric: tabular-nums; }
+.fd-parts__bar { display: flex; gap: 2px; height: 8px; border-radius: 4px; overflow: hidden; }
+.fd-parts__bar i { display: block; min-width: 4px; }
+.fd-parts ul { display: grid; gap: 3px; margin: 0; padding: 0; list-style: none; }
+.fd-parts li { display: grid; grid-template-columns: auto minmax(0, 1fr) auto minmax(62px, auto); align-items: baseline; }
+.fd-parts li > span:nth-of-type(2) { color: var(--muted); white-space: nowrap; }
+.fd-parts li b { text-align: right; white-space: nowrap; }
+.fd-parts small { color: var(--muted); font-size: 12px; }
+.fd-partsline { display: flex; flex-wrap: wrap; gap: 0 12px; font-size: 13px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.fd-partsline span { white-space: nowrap; }
+.fd-ax__seasons { position: relative; height: 5px; margin: 1px 0 3px; }
+.fd-ax__seasons i { position: absolute; top: 0; bottom: 0; border-radius: 2px; box-shadow: inset -1px 0 0 var(--surface); }
+/* Календарь машин модели: выбранные даты и неделя до и после. Строка — машина, полоса — ваши даты */
+.fd-key--free { background: color-mix(in srgb, var(--free) 45%, transparent); }
+.fd-key--rent, .fd-key--busy, .fd-b--rent, .fd-b--busy { background: var(--rent); }
+.fd-key--reserve, .fd-b--reserve { background: var(--reserve); }
+.fd-key--service, .fd-b--service { background: var(--service); }
+.fd-cal { display: grid; min-width: 0; align-content: start; }
+.fd-u { display: flex; align-items: stretch; width: 100%; min-width: 0; height: 18px; padding: 0; border: 0; background: none; font: inherit; color: inherit; text-align: left; }
+.fd-u:has(.fd-u__n) { height: 26px; }
+button.fd-u { cursor: pointer; }
+.fd-u__n { flex: 0 0 66px; align-self: center; overflow: hidden; white-space: nowrap; font-size: 13px; font-variant-numeric: tabular-nums; color: var(--muted); }
+.fd-u.is-free .fd-u__n { font-weight: 700; color: var(--text); }
+button.fd-u .fd-u__n { text-decoration: underline; text-underline-offset: 3px; }
+button.fd-u:hover .fd-band { background: color-mix(in srgb, var(--free) 65%, transparent); }
+.fd-track { position: relative; flex: 1 1 auto; min-width: 0; box-shadow: inset 0 -1px 0 var(--line); }
+.fd-band { position: absolute; top: 0; bottom: 0; display: grid; place-items: center; background: color-mix(in srgb, var(--text) 9%, transparent); border: solid var(--muted); border-width: 0 1px; font-size: 11px; font-style: normal; font-weight: 700; line-height: 1; }
+.is-free .fd-band { background: color-mix(in srgb, var(--free) 40%, transparent); }
+.fd-b { position: absolute; top: 2px; bottom: 3px; display: grid; align-items: center; padding: 0 4px; border-radius: 4px; overflow: hidden; font-size: 10.5px; font-style: normal; font-weight: 600; line-height: 1; white-space: nowrap; color: #17110a; font-variant-numeric: tabular-nums; }
+.fd-b--service { color: #fff; }
+@media (prefers-color-scheme: dark) { .fd-b--service { color: #17110a; } }
+.fd-ax { container-type: inline-size; min-width: 0; font-size: 11px; line-height: 1.3; color: var(--muted); font-variant-numeric: tabular-nums; }
+.fd-ax--plates { margin-left: 66px; }
+.fd-ax__marks { position: relative; height: 16px; }
+.fd-ax__marks span { position: absolute; top: 0; white-space: nowrap; }
+.fd-ax__marks .is-main { font-weight: 700; color: var(--text); }
+.fd-ax__days { display: none; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); text-align: center; }
+.fd-ax__days i { font-style: normal; }
+.fd-ax__days .is-in { font-weight: 700; color: var(--text); }
+@container (min-width: 440px) { .fd-ax__days--s { display: grid; } }
+@container (min-width: 820px) { .fd-ax__days--m { display: grid; } }
+.fd-combo { display: grid; gap: 6px; padding: 10px; border: 1px dashed var(--line); border-radius: 10px; font-size: 13px; }
+.fd-combo__head { font-weight: 600; }
+.fd-combo ul { display: grid; gap: 2px; margin: 0; padding: 0; list-style: none; }
+.fd-combo ul b { font-variant-numeric: tabular-nums; }
+.fd-combo li { display: grid; grid-template-columns: 82px minmax(0, 1fr) auto; gap: 0 8px; align-items: baseline; }
+.fd-combo li b { white-space: nowrap; }
+.fd-combo small { color: var(--muted); font-size: inherit; }
+.fd-combo__s { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.fd-combo__sum { font-weight: 700; font-variant-numeric: tabular-nums; }
+/* Список: модель — строка, шкала дат общая и остаётся вверху при прокрутке */
+.fd-rows { display: grid; min-width: 0; }
+.fd-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px 14px; align-items: start; min-width: 0; padding: 10px 0; border-bottom: 1px solid var(--line); }
+.fd-row__cal { grid-column: 1 / -1; grid-row: 2; display: grid; gap: 8px; min-width: 0; }
+.fd-row__main { display: grid; gap: 2px; min-width: 0; }
+.fd-row h4 { margin: 0; font-size: 14px; line-height: 1.25; overflow-wrap: anywhere; }
+.fd-row .fd-card__price { display: flex; flex-wrap: wrap; gap: 0 10px; align-items: baseline; }
+.fd-row .fd-card__price b { font-size: 16px; }
+.fd-row__btns { display: flex; gap: 6px; justify-content: flex-end; }
+.fd-rows__ax { position: sticky; top: 60px; z-index: 4; padding: 6px 0 4px; background: var(--surface); }
+.fd-rows__ax > .fd-row__cal { grid-row: 1; }
+@media (min-width: 900px) {
+  .fd-row { grid-template-columns: 230px minmax(0, 1fr) 232px; }
+  .fd-row > .fd-row__cal { grid-column: 2; grid-row: 1; }
+  .fd-row__btns { grid-column: 3; grid-row: 1; }
+  .fd-row .fd-combo { grid-template-columns: minmax(0, 1fr) auto; }
+  .fd-row .fd-combo__head, .fd-row .fd-combo ul { grid-column: 1 / -1; }
+  .fd-row .fd-combo__sum { align-self: center; }
+}
+@media (max-width: 700px) {
+  /* Телефон: виды техники и «Карточки / Список» идут одним потоком — меньше пустых строк */
+  .fd-bar { justify-content: flex-start; gap: 8px; }
+  .fd-bar .chips:not(.fd-views) { display: contents; }
+  .fd-views { flex-wrap: nowrap; gap: 6px; }
+  .fd-bar .chip { padding: 6px 10px; }
+  .fd-view__t { display: none; }
+  .fd-row__btns [data-fd-calc] { display: none; }
+}
 .fd-copyarea { position: fixed; inset: 0 auto auto 0; width: 1px; height: 1px; opacity: 0; }
 @media (max-width: 520px) {
   .fd-form .field { flex: 1 1 130px; }
@@ -5554,13 +5634,53 @@ button.fa-cd { cursor: pointer; }
 .fa-tb th, .fa-tb td { padding: 7px 4px; border-bottom: 1px solid var(--line); text-align: right; font-weight: 400; }
 .fa-tb thead th { color: var(--muted); font-size: 12.5px; }
 .fa-tb tbody th { font-weight: 600; text-align: left; }
-/* Кнопка входа в «Обзоре» */
-.fa-open { display: flex; align-items: center; gap: 10px; width: 100%; margin: 4px 0 12px; padding: 12px 16px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); color: var(--text); font: inherit; text-align: left; cursor: pointer; box-shadow: var(--shadow); }
-.fa-open:hover { border-color: var(--brand); }
-.fa-open > span { font-size: 22px; }
-.fa-open b { font-size: 16px; }
-.fa-open small { flex: 1; min-width: 0; color: var(--muted); font-size: 13.5px; }
-.fa-open i { color: var(--muted); font-style: normal; font-size: 22px; line-height: 1; }
+/* «Обзор»: завод в уменьшенном виде */
+.fa-mini { display: grid; gap: 12px; max-width: none; margin: 4px 0 14px; padding: 12px 14px; }
+.fa-mt { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 12px; }
+.fa-mt h2 { margin: 0; font-size: 17px; }
+.fa-mt span { color: var(--muted); font-size: 13.5px; }
+.fa-mt .btn { margin-left: auto; }
+.fa-mg { display: grid; gap: 12px; min-width: 0; }
+.fa-mf { min-width: 0; align-self: end; }
+.fa-mr { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; align-items: end; }
+/* Цех: пилообразная крыша сверху, внутри — название, число и что не так */
+.fa-ms { position: relative; display: grid; align-content: center; gap: 1px; margin-top: 12px; padding: 8px; border: 2px solid var(--fa-steel); border-radius: 0 0 6px 6px; background: var(--fa-shop); color: var(--text); font: inherit; text-align: left; cursor: pointer; }
+.fa-ms::before { content: ""; position: absolute; inset: -13px -2px auto; height: 12px; background: var(--fa-steel); clip-path: polygon(0 100%, 0 15%, 33.3% 100%, 33.3% 15%, 66.6% 100%, 66.6% 15%, 100% 100%); }
+.fa-ms:hover, button.fa-cd:hover { filter: brightness(.975); }
+.fa-ms b { overflow: hidden; font-size: 13px; text-overflow: ellipsis; white-space: nowrap; }
+.fa-ms strong { font-size: 23px; font-weight: 800; letter-spacing: -.02em; line-height: 1.15; }
+.fa-ms small { color: var(--muted); font-size: 12px; line-height: 1.25; }
+.fa-ms .fa-lp { position: absolute; top: 8px; right: 7px; width: 10px; height: 25px; }
+.fa-ms .fa-lp::after { height: 8px; }
+.fa-ms .fa-lp.is-warn::after { top: 8.5px; }
+.fa-ms.is-neck { outline: 2.5px dashed var(--brand); outline-offset: 3px; }
+/* Лента конвейера и проценты перехода между цехами */
+.fa-mb { position: relative; height: 24px; margin-top: 6px; }
+.fa-mb::before { content: ""; position: absolute; inset: 8px 0 auto; height: 8px; border-radius: 4px; background: repeating-linear-gradient(90deg, var(--fa-steel) 0 9px, var(--fa-roll) 9px 13px); }
+.fa-mb b { position: absolute; top: 0; padding: 2px 8px; transform: translateX(-50%); border: 1.5px solid var(--fa-steel); border-radius: 12px; background: var(--surface); font-size: 12.5px; line-height: 18px; white-space: nowrap; }
+.fa-mb b.is-neck { border-color: var(--brand); background: var(--fa-hot); color: var(--brand); }
+.fa-mini .fa-cd { padding: 9px 12px; }
+.fa-mini .fa-strip i { height: 26px; line-height: 26px; }
+.fa-mini .fa-cd .fa-rw { grid-template-columns: minmax(70px, auto) 1fr auto; padding: 3px 0; }
+.fa-mm { display: grid; gap: 8px; min-width: 0; align-content: stretch; }
+.fa-mini .fa-mm .fa-sf { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; margin: 0; padding: 7px 14px; border-radius: 10px; }
+.fa-mini .fa-sf b { font-size: 20px; white-space: nowrap; }
+.fa-mini .fa-neck { padding: 8px 12px; }
+.fa-mini .fa-neck b { font-size: 14.5px; }
+.fa-mini .fa-neck p { font-size: 13.5px; }
+@media (max-width: 640px) {
+  /* Узкий цех: лампа — полосой под крышей, цвет стоит на своём месте (слева красный, справа зелёный) */
+  .fa-mr { gap: 5px; }
+  .fa-ms { padding: 13px 6px 6px; }
+  .fa-ms b { font-size: 12px; }
+  .fa-ms strong { font-size: 19px; }
+  .fa-ms small { font-size: 11px; }
+  .fa-ms .fa-lp { inset: 5px 6px auto; width: auto; height: 5px; }
+  .fa-ms .fa-lp::after { top: 0 !important; bottom: auto; left: 0; right: auto; width: 33.3%; height: 5px; }
+  .fa-ms .fa-lp.is-warn::after { left: 33.3%; }
+  .fa-ms .fa-lp.is-ok::after { left: 66.6%; }
+}
+@media (min-width: 900px) { .fa-mg { grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr) minmax(0, 1fr); } }
 /* Справа — место под круглые кнопки портала: сейф и проценты они не закрывают */
 @media (min-width: 1100px) and (max-width: 1700px) { .fa-svg { width: calc(100% - 60px); } }
 @media (max-width: 1099.98px) {

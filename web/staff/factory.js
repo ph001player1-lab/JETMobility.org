@@ -1,6 +1,6 @@
 /*
  * «🏭 Завод» — весь бизнес одной схемой (сервер — server/src/factory.js). Видят владелец и админ,
- * вход — кнопкой в «Обзоре» (в полосе вкладок его нет, адрес — #factory).
+ * уменьшенный завод сразу виден в «Обзоре» (preview), весь экран — кнопкой «Подробнее» (адрес — #factory).
  * Два вида: «Завод» — цеха, баки парка, труба денег и сейф; «Потоки» — толщина линии = сколько людей или денег.
  * Телефон и узкое окно — тот же конвейер сверху вниз. Нажали на блок — окно с причинами и списком, что исправить.
  * Тексты — trRu (словари tr.<язык>.js), цвета — переменные .fa в staff.css (светлая и тёмная тема).
@@ -422,6 +422,47 @@
         ${safeHtml()}</div>`;
     }
 
+    /* ------------------------------------------------------------ «Обзор»: завод в уменьшенном виде */
+
+    /**
+     * Видно сразу, без нажатий (решение владельца 30.12): воронка, парк, деньги и узкое место.
+     * Нажали на цех — то же окно с причинами, что на большом экране; «Подробнее» — весь завод
+     */
+    function preview() {
+      const d = st.data;
+      const wrap = (inner) => `<section class="card fa fa-mini" data-fa-mini aria-label="${esc(tr('Завод'))}">
+        <div class="fa-mt"><h2>🏭 ${esc(tr('Завод'))}</h2><span>${d ? esc(rangeName(d.range)) : ''}</span>
+          <button type="button" class="btn btn--small" data-tab="factory">${esc(tr('Подробнее'))} ›</button></div>${inner}</section>`;
+      if (!d) return wrap(st.failed ? failedHtml() : `<div class="fa-wait"><span class="spinner" aria-hidden="true"></span> ${esc(tr('Собираю цифры…'))}</div>`);
+      const q = reqs();
+      const m = d.money;
+      const shopBtn = (key, name, value, sub, h) => `<button type="button" class="fa-ms${neckOn(key) ? ' is-neck' : ''}" style="min-height:${h}px" data-fa-block="${key}">${lampHtml(key)}<b>${esc(name)}</b><strong>${esc(value)}</strong><small>${esc(sub)}</small></button>`;
+      const step = (i, value, on) => `<b class="${on ? 'is-neck' : ''}" style="left:${i * 25}%">${esc(value)}</b>`;
+      const sum = (k) => d.fleet.types.reduce((a, x) => a + (x[k] || 0), 0);
+      const strip = [['rent', 'cl'], ['reserve', 'res'], ['service', 'srv'], ['free', 'free']].map(([k, c]) => [sum(k), c]).filter(([n]) => n > 0)
+        .map(([n, c]) => `<i class="is-${c}" style="flex:${n}">${n}</i>`).join('');
+      const max = Math.max(m.revenue, outSum(), 1);
+      return wrap(`<div class="fa-mg">
+        <div class="fa-mf"><div class="fa-mr">
+            ${shopBtn('gates', tr('Ворота'), num(d.gates.total), badgeText('gates') || tr('зашли на сайты'), 112)}
+            ${shopBtn('dialogs', tr('Диалоги'), dialogsN(), badgeText('dialogs') || dialogsSub() || tr('написали нам'), 102)}
+            ${shopBtn('requests', tr('Заявки'), num(q.total), badgeText('requests') || tr('{n} ещё в работе', { n: q.work }), 92)}
+            ${shopBtn('bookings', tr('Брони'), num(q.reached), badgeText('bookings') || tr('дошли до брони'), 82)}
+          </div>
+          <div class="fa-mb">${step(1, gateDialog(), neckOn('dialogs'))}${step(2, pct(d.dialogs.withRequest, d.dialogs.base), neckOn('requests'))}${step(3, pct(q.reached, q.total), neckOn('bookings'))}</div></div>
+        <button type="button" class="fa-cd${neckOn('fleet') ? ' is-neck' : ''}" data-fa-block="fleet"><span class="fa-hd"><b>${esc(tr('Парк'))}</b><small>${d.fleet.total} ${esc(pl(d.fleet.total, 'единица сейчас', 'единицы сейчас', 'единиц сейчас'))}</small>${lampHtml('fleet')}</span>
+          <span class="fa-strip">${strip}</span>${legendHtml()}${idleHtml()}</button>
+        <div class="fa-mm"><button type="button" class="fa-cd" data-fa-block="money"><span class="fa-hd"><b>${esc(tr('Деньги'))}</b><small>${esc(badgeText('money'))}</small>${lampHtml('money')}</span>
+            ${barRow(tr('Выручка'), m.revenue, max, thb(m.revenue))}${barRow(tr('Расходы'), outSum(), max, thb(outSum()), 'srv')}</button>
+          <button type="button" class="fa-sf${m.profit < 0 ? ' is-minus' : ''}" data-fa-block="safe"><span>${esc(tr(m.profit < 0 ? 'Ушло больше, чем пришло' : 'Чистый остаток'))}</span><b>${thb(m.profit)}</b></button></div>
+      </div>${neckHtml()}`);
+    }
+    /** Цифры пришли — перерисовать только этот блок: остальной «Обзор» и прокрутка остаются на месте */
+    function paintPreview() {
+      const el = document.querySelector('[data-fa-mini]');
+      if (el) el.outerHTML = preview();
+    }
+
     /* ------------------------------------------------------------ Вид «Потоки» */
 
     const rib = (x0, y0, x1, y1, h, c, o = 0.42) => { const mid = (x0 + x1) / 2; return h > 0 ? P(`M${x0} ${y0}C${mid} ${y0} ${mid} ${y1} ${x1} ${y1}V${y1 + h}C${mid} ${y1 + h} ${mid} ${y0 + h} ${x0} ${y0 + h}Z`, { f: c, o }) : ''; };
@@ -729,7 +770,7 @@
     // Повернули телефон или сузили окно — перерисовать другим видом
     window.matchMedia(`(max-width: ${NARROW - 0.02}px)`).addEventListener?.('change', () => ctx.rerender());
 
-    return { render, load, onClick, onSubmit, canRefresh: () => !st.own };
+    return { render, preview, paintPreview, load, onClick, onSubmit, canRefresh: () => !st.own };
   }
 
   window.STAFF_FACTORY = { create };

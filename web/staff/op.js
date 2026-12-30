@@ -154,7 +154,7 @@
       // Бронь: техника и даты известны — цена по «Прайсу» (один раз на каждую новую пару)
       const bf = st.view === 'draft' && !st.done ? st.draft?.form : null;
       if (bf?.kind === 'booking') {
-        const key = `${bf.vehicleId}|${bf.bookFrom}|${bf.bookTo}|${comboOf(bf) ? comboOf(bf).map((x) => `${x.plate}:${x.from}`).join(',') : ''}`;
+        const key = `${bf.vehicleId}|${bf.bookFrom}|${bf.bookTo}|${comboOf(bf) ? comboOf(bf).map((x) => `${x.vehicleId || x.plate}:${x.from}`).join(',') : ''}`;
         if (key !== st.bookKey) { st.bookKey = key; st.bookQuote = null; st.bookFree = null; st.bookOthers = null; st.prepay = null; st.ppKey = ppKeyOf(bf); setTimeout(bookingQuote, 0); }
         // Предоплата по правилам: другая сумма или клиент — пересчитать (сезон и даты — в запросе цены)
         else if (bf.vehicleId && datesOk(bf) && ppKeyOf(bf) !== st.ppKey) { st.ppKey = ppKeyOf(bf); clearTimeout(ppTimer); ppTimer = setTimeout(loadPrepay, 0); }
@@ -795,7 +795,7 @@
       const first = comboOf(f)[0];
       const last = comboOf(f)[comboOf(f).length - 1];
       const off = first.from !== f.bookFrom || last.to !== f.bookTo || String(first.vehicleId || '') !== String(f.vehicleId || '');
-      const rows = segs.map((x, i) => `<li>${i + 1}) <b>${esc(dm(x.from))}–${esc(dm(x.to))}</b> · ${esc(x.model || '')} · ${esc(x.plate)}${x.total ? ` · ${esc(t('op.combo.sum', { days: x.days, perDay: ctx.money(x.perDay), sum: ctx.money(x.total) }))}` : ''}${x.free === false ? ` <b class="op-agp-err">⛔ ${esc(t('op.combo.busy'))}</b>` : ''}</li>`).join('');
+      const rows = segs.map((x, i) => `<li>${i + 1}) <b>${esc(dm(x.from))}–${esc(dm(x.to))}</b> · ${esc(x.model || '')}${x.plate ? ` · ${esc(x.plate)}` : ''}${x.total ? ` · ${esc(t('op.combo.sum', { days: x.days, perDay: ctx.money(x.perDay), sum: ctx.money(x.total) }))}` : ''}${x.free === false ? ` <b class="op-agp-err">⛔ ${esc(t('op.combo.busy'))}</b>` : ''}</li>`).join('');
       return `<div class="op-sub op-combo"><b>🔀 ${esc(t('op.combo.title'))}</b>
         <ul class="jr-small">${rows}</ul>
         <p class="muted jr-small">${esc(t('op.combo.hint', { n: segs.length - 1 }))}</p>

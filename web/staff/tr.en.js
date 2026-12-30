@@ -4051,7 +4051,6 @@ window.STAFF_TR.en = {
   "записей": "entries",
   "Техника в ремонте сейчас": "Vehicles in repair now",
   "Открытые задачи сервиса": "Open service jobs",
-  "весь бизнес одной схемой: клиенты, парк, деньги, ошибки": "the whole business on one map: clients, fleet, money, errors",
   "в брони": "booked",
   /* Инвесторы в «Парке», начало расчётов в будущем, долгие запросы */
   "CRM": "CRM",

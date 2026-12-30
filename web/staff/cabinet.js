@@ -75,6 +75,7 @@
     const calc = window.STAFF_CALC.create(ctx, { key: 'cab', narrow: true, models: () => (st.data?.prices?.models || []).map((m) => m.model) });
     // «Что свободно на даты»: как на сайте, без номеров; в просмотре админом — ссылка этого агента, без брони
     const free = window.STAFF_FREE.create(ctx, {
+      below: { label: () => t('cab.myRequests'), to: '#cab-reqs' },
       key: 'cab', canCopy: true, toCalc: (x) => calc.show(x),
       params: () => (st.source ? `cab=1&source=${encodeURIComponent(st.source)}` : 'cab=1')
     });

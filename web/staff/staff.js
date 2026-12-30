@@ -672,7 +672,7 @@
     if (state.tab === 'bots') bots.load();
     if (state.tab === 'team') team.load();
     if (state.tab === 'logistics') logistics.load();
-    if (state.tab === 'factory') factory.load();
+    if (state.tab === 'factory' || (state.tab === 'overview' && seesFactory())) factory.load();
     if (state.tab === 'analyst') analyst.load();
     if (state.tab === 'home') myDay.load();
     // «📚 Правила»: грузим сразу у всех — значок «🆕», если правила поменялись
@@ -1538,7 +1538,7 @@
     if (tab === 'bots') bots.load();
     if (tab === 'team') team.load();
     if (tab === 'logistics') logistics.load();
-    if (tab === 'factory') factory.load();
+    if (tab === 'factory' || (tab === 'overview' && seesFactory())) factory.load();
     if (tab === 'analyst') analyst.load();
     if (tab === 'home') myDay.load();
     if (tab === 'rules') rules.load();
@@ -2227,11 +2227,14 @@
       if (to === 'free') { state.filters = { q: '', type: 'all', status: 'free', investor: 'all' }; return setTab('fleet'); }
       return setTab(to);
     },
-    rerender: () => { if (state.tab === 'factory') $('#view').innerHTML = factory.render(); }
+    rerender: () => {
+      if (state.tab === 'factory') $('#view').innerHTML = factory.render();
+      if (state.tab === 'overview') factory.paintPreview();
+    }
   });
-  /** Вход на «Завод» — широкой кнопкой вверху «Обзора» (владелец и админ) */
-  const factoryButton = () => (tabs().some((x) => x.id === 'factory')
-    ? `<button type="button" class="fa-open" data-tab="factory"><span aria-hidden="true">🏭</span><b>${esc(trRu('Завод'))}</b><small>${esc(trRu('весь бизнес одной схемой: клиенты, парк, деньги, ошибки'))}</small><i aria-hidden="true">›</i></button>` : '');
+  /** Завод в «Обзоре» виден сразу, в уменьшенном виде (владелец и админ); весь экран — «Подробнее» */
+  const seesFactory = () => tabs().some((x) => x.id === 'factory');
+  const factoryPreview = () => (seesFactory() ? factory.preview() : '');
 
   /* ------------------------------------------- «📥 Перенос из Автопроката» (скриншоты) */
 
@@ -3106,7 +3109,7 @@
   function renderOverview() {
     if (!state.fleet) return loadingBox();
     const all = cars();
-    if (!all.length) return `${factoryButton()}${renderProblems()}<div class="empty">${esc(t(state.fleet.enabled ? 'ov.noWsData' : 'ov.wsOff'))}</div>`;
+    if (!all.length) return `${factoryPreview()}${renderProblems()}<div class="empty">${esc(t(state.fleet.enabled ? 'ov.noWsData' : 'ov.wsOff'))}</div>`;
 
     const count = (status, type) => all.filter((c) => (!status || c.status === status) && (!type || c.type === type)).length;
     // «Сейчас»: свободна, в аренде, в сервисе. Брони — отдельным блоком ниже
@@ -3160,7 +3163,7 @@
       </div>`;
 
     return `
-      ${factoryButton()}
+      ${factoryPreview()}
       ${renderProblems()}
       ${renderRequestsBlock(fresh)}
       <h2 class="section-title">${esc(t('ov.rightNow', { vehicles: tn('n.vehicles', all.length) }))}</h2>
@@ -4925,7 +4928,7 @@
       if (state.tab === 'tickets' && tickets.onClick(event)) return;
       if (state.tab === 'team' && team.onClick(event)) return;
       if (state.tab === 'logistics' && logistics.onClick(event)) return;
-      if (state.tab === 'factory' && factory.onClick(event)) return;
+      if (['factory', 'overview'].includes(state.tab) && factory.onClick(event)) return;
       if (state.tab === 'home' && myDay.onClick(event)) return;
       if (state.tab === 'analyst' && analyst.onClick(event)) return;
       if (state.tab === 'rules' && rules.onClick(event)) return;
