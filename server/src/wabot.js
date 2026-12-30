@@ -28,7 +28,8 @@ import { HttpError, sendJson, readJson } from './http.js';
 import { can, roleOf } from './roles.js';
 import * as db from './db.js';
 import { handleClientText, handleClientChoice, isRestartText, isCommandText, answerInThread, tWork, hoursNote, withHours, modelOfCaption, pickByReply, staffTestCommand, pendingReply, leadInThread, askHeardAfterQuestion, heardStep } from './client.js';
-import { collectBurst, flushBurst } from './burst.js';
+import { collectBurst, flushBurst, absorbBurst } from './burst.js';
+import { alike, REPEAT_MS } from './botOutgoing.js';
 import { keepIncoming, doneIncoming, workOn, tooLate, lateIncoming } from './inbox.js';
 import { noReplyNeeded } from './thanksText.js';
 import { aiReady, aiLeads } from './botAi.js';
@@ -556,7 +557,6 @@ function acceptClient(body) {
 // Последний ответ в чате: тот же вопрос второй раз подряд (клиент написал два
 // сообщения, пока бот «печатал») не повторяем
 const lastReply = new Map();
-const REPEAT_MS = 90 * 1000;
 
 // Сообщения одного клиента обрабатываем по очереди (он может написать два подряд)
 const chains = new Map();
@@ -573,24 +573,24 @@ function inChat(key, task) {
  */
 function receiveClient(c, body, inId = null) {
   const text = String(body.text || '').trim();
-  const answer = (bodies, direct, ids = []) => inChat(c.key, () => workOn(ids, async () => {
+  const answer = (bodies, direct, ids = []) => inChat(c.key, () => workOn(ids, async (more) => {
     // Пока клиент писал, разговор взял менеджер из портала — бот молчит (сообщения уже в портале);
     // или охранник остановил бота в этом диалоге
     if (heldBy(c.key) || (guardStops(c.key) && !staffOf(c))) return undefined;
-    if (bodies.length === 1) return handleClient(c, bodies[0]);
+    if (bodies.length === 1) return handleClient(c, bodies[0], more);
     // Несколько сообщений подряд — одним; ответ на фото (свайп) берём из последнего такого сообщения
     const quoted = [...bodies].reverse().find((b) => b.quotedId) || {};
     return handleClient(c, {
       ...bodies[bodies.length - 1], text: bodies.map((b) => String(b.text || '').trim()).join('\n'),
       quotedId: quoted.quotedId || null, quotedText: quoted.quotedText || '', quotedPhoto: Boolean(quoted.quotedPhoto), quotedOwn: Boolean(quoted.quotedOwn)
-    });
+    }, more);
   }));
   if (text && !body.media && !isCommandText(text) && !hasSourceMark(text)) {
     collectBurst(c.key, body, answer, inId);
     return;
   }
   flushBurst(c.key);
-  inChat(c.key, () => workOn(inId, () => handleClient(c, body)));
+  inChat(c.key, () => workOn(inId, (more) => handleClient(c, body, more)));
 }
 
 /**
@@ -977,14 +977,16 @@ async function staffInbound(c, ui, body, who) {
   return undefined;
 }
 
-async function handleClient(c, rawBody) {
-  const body = await withTranscript(c, rawBody);
+async function handleClient(c, rawBody, more = null) {
+  const heard = await withTranscript(c, rawBody);
   // Голосовое: охранник проверяет и слова расшифровки (взлом бота, чужие данные)
-  if (body !== rawBody && await guardTranscript(c.key, { text: body.text })) return undefined;
+  if (heard !== rawBody && await guardTranscript(c.key, { text: heard.text })) return undefined;
+  // Своя копия: клиент может дописать, пока ИИ думает (absorb), — тогда здесь будет весь текст
+  const body = { ...heard };
   const ui = wabotUi(c.key, async (text) => {
     const last = lastReply.get(c.key);
     // Тот же вопрос дважды подряд не повторяем (кроме «передал менеджеру» — его клиент ждёт на каждое сообщение)
-    if (!ui.allowRepeat && last && last.text === text && Date.now() - last.at < REPEAT_MS) {
+    if (!ui.allowRepeat && last && alike(last.text, text) >= 0.97 && Date.now() - last.at < REPEAT_MS) {
       console.log(`WhatsApp bot: same reply to ${c.key} not repeated`);
       return;
     }
@@ -995,6 +997,19 @@ async function handleClient(c, rawBody) {
   const chat = {
     channel: 'whatsapp', key: c.key, id: c.jid, name: c.name, phone: c.phone ? `+${c.phone}` : null, ui,
     managerOption: true,
+    // Клиент дописал, пока ИИ думал: забираем — ответим на всё одним сообщением (client.js, withAll)
+    absorb: () => {
+      const got = absorbBurst(c.key);
+      if (!got) return null;
+      if (more) more(got.ids); else got.ids.forEach(doneIncoming);
+      const quoted = [...got.parts].reverse().find((b) => b.quotedId);
+      if (quoted) chat.repliedTo = repliedModel(c, quoted);
+      const extra = got.parts.map((b) => String(b.text || '').trim()).filter(Boolean).join('\n');
+      body.text = [String(body.text || '').trim(), extra].filter(Boolean).join('\n');
+      return extra;
+    },
+    // Пока ИИ думал, разговор взял менеджер или охранник остановил бота — бот молчит
+    stopped: () => heldBy(c.key) || (guardStops(c.key) && !staffOf(c)),
     // Новая заявка: клиент только что получил её номер — статус «ждёт менеджера» не повторяем
     afterRequest: (request) => db.setSetting(`wa_status:${c.key}`, statusSignature(request)),
     // Сотрудник начал или закончил «тест»: старое меню не в счёт

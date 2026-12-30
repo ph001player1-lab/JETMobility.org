@@ -25,23 +25,29 @@
 import * as db from './db.js';
 import { VEHICLE_TYPES, formatShortDate, formatThb, rentalDays } from './format.js';
 import { parseDateRange, todayIso } from './dates.js';
-import { findAvailableModels, sheetsEnabled, wantedModelOffer, modelInText, modelFreeRanges } from './fleet.js';
+import { findAvailableModels, sheetsEnabled, wantedModelOffer, modelInText, modelFreeRanges, modelNames } from './fleet.js';
 import { comboPlan, comboOf, comboPlates } from './combo.js';
 import { publishRequest } from './staff.js';
 import { rememberChatRef, chatRefOf, chatSourceKnown, heardOptions, resolveHeard, rememberHeard, heardKeyOfText, setRequestHeard } from './marketing.js';
 import { LANGUAGES, LANGUAGE_PROMPT, LANGUAGE_LIST_BUTTON, normalizeLanguage, t } from './i18n.js';
 import { noteBotChat } from './gameLive.js';
-import { aiTurn, aiWanted, validDates, aiLeads, aiLeadTurn } from './botAi.js';
+import { aiTurn, aiWanted, validDates, aiLeads, aiLeadTurn, aiReady } from './botAi.js';
 import { clientBookings, aiAccess } from './aiClientData.js';
 import { modelPhoto, moreModelPhotos, modelInfo } from './botCards.js';
 import { offHoursSince } from './util.js';
 import { placeBooking, questionToOpen, mediaToOpen, openRequestOf, sameBooking, bookingLine, siteMessengerNote, siteDeliveryTime, botNote, attachCombo } from './requestMerge.js';
-import { handoffGate, handoffAnswer, priorityOf, senderOfReason, logHandoff, logUnknown, linkUnknown, noteWithQuestions, unknownFor, questionsLine, pendingOf, setPending, clearPending, asksHuman, HANDOFF_REASONS } from './botHandoff.js';
+import { handoffGate, handoffAnswer, priorityOf, senderOfReason, logHandoff, logUnknown, linkUnknown, noteWithQuestions, unknownFor, questionsLine, pendingOf, setPending, clearPending, asksHuman, handedOver, passedQuestions, HANDOFF_REASONS } from './botHandoff.js';
 import { draftCodeIn, draftByCode, claimDraft } from './siteDrafts.js';
 import { g } from './groupTexts.js';
 import { markStage } from './dialogs.js';
 import { markRequestSender, isTestStart, isTestStop, isBareNumber, startClientTest, stopClientTest, TEST_HOURS } from './staffSender.js';
 import { followupChoice, followupText } from './requestFollowup.js';
+import { holdBurst, freeBurst } from './burst.js';
+import { talking, draftFlaws, fixNote, withoutGreeting, withoutQuestion, latinWords, recentMessages, alike, REPEAT_MS, scriptOf } from './botOutgoing.js';
+import { namedModels, pickedModel, chooseModel as decideModel } from './botPick.js';
+import { cleanWhen, hasTime, joinWhen, whenForClient } from './botWhen.js';
+import { stumbleIn, noteStumble, noteCalled } from './botStumbles.js';
+import { saysArrived } from './botArrived.js';
 
 // В списке WhatsApp максимум 10 строк: 9 моделей + «Помогите выбрать»
 const MAX_MODEL_OPTIONS = 9;
@@ -61,7 +67,6 @@ const LANGUAGE_OPTIONS = Object.entries(LANGUAGES).map(([code, l]) => ({ id: `la
 const WANTED_MS = 24 * 3600000;
 const wanted = new Map();
 const wantedOf = (key) => { const w = wanted.get(key); return w && Date.now() - w.at < WANTED_MS ? w : null; };
-const scriptLang = (text) => (/[Ѐ-ӿ]/.test(text) ? 'ru' : /[฀-๿]/.test(text) ? 'th' : /[一-鿿]/.test(text) ? 'zh' : /[a-z]{2,}\s+[a-z]{2,}/i.test(text) ? 'en' : null);
 // Сообщение с сайта: «Интересует …» на любом из языков сайта (web/site/i18n.js, wa.model)
 const SITE_WANT = /интересует|interested in|สนใจ|感兴趣/i;
 async function rememberWanted(chat, text) {
@@ -264,14 +269,21 @@ export function hoursNote(chatKey, lang, said = '', { once = false, now = Date.n
 }
 export const withHours = (chatKey, lang, reply, opts) => { const h = hoursNote(chatKey, lang, reply, opts); return h ? `${reply}\n\n${h}` : reply; };
 
-/** Начало диалога: язык спрашиваем один раз, дальше он запомнен для этого чата */
-async function startFlow(chat) {
+/** Последнее сообщение бота — это же и только что (клиент нажал «старт» два раза) */
+function justSaid(chat, text) {
+  const last = recentMessages(chat.key, 10).find((m) => m.who !== 'client');
+  return Boolean(last && last.who === 'bot' && Date.now() - Date.parse(last.at) < REPEAT_MS && alike(last.text, text) >= 0.95);
+}
+
+/** Начало диалога: язык спрашиваем один раз, дальше он запомнен для этого чата. hello — поздороваться в любом случае */
+async function startFlow(chat, { hello: greet = false } = {}) {
   const lang = chatLanguage(chat);
   if (!lang) return askLanguage(chat);
-  // ИИ ведёт разговор: приветствие без меню — дальше клиент пишет словами
+  // ИИ ведёт разговор: приветствие без меню — дальше клиент пишет словами. Посреди разговора бот не здоровается заново
   if (leadOn(chat)) {
     db.saveSession(chat.key, { step: 'ai', at: new Date().toISOString() });
-    return chat.ui.send(t(lang, 'lead_hello'));
+    if (!greet && (justSaid(chat, t(lang, 'lead_hello')) || justSaid(chat, t(lang, 'lead_ask')))) return undefined;
+    return chat.ui.send(t(lang, greet || !talking(chat.key) ? 'lead_hello' : 'lead_ask'));
   }
   db.saveSession(chat.key, { step: 'type' });
   // Пришёл с сайта с моделью — напомним её; нет — подскажем сайт, где фото и свободные даты
@@ -536,7 +548,11 @@ function confirmAnswer(text) {
   return words.length <= 5 && words.every((w) => CONFIRM_YES.has(w)) ? 'yes' : null;
 }
 
-/** «🚗 Автомобиль MG ZS / 📅 23.01 – 06.02 (15 дн.) / 💰 ≈ 12 750 ฿» — что уйдёт менеджеру */
+/** Как и когда клиент получает технику — на его языке (заметка для группы — на английском, botWhen.js) */
+const whenLine = (lang, ui, s) => (s.handoverTime ? t(lang, s.handover === 'delivery' ? 'when_line_delivery' : s.handover === 'pickup' ? 'when_line_pickup' : 'when_line',
+  { time: ui.esc(whenForClient({ said: s.handoverClient, own: s.handoverOwn, note: s.handoverTime }, lang, latinWords(s.handoverOwn || ''))) }) : '');
+
+/** «🚗 Автомобиль MG ZS / 📅 23.01 – 06.02 (15 дн.) / 💰 ≈ 12 750 ฿» — что уйдёт менеджеру, строками */
 function bookingCard(lang, ui, s) {
   const type = VEHICLE_TYPES[s.vehicleType] ? t(lang, `type_${s.vehicleType}`) : '';
   const days = validDates(s.dateFrom, s.dateTo) ? rentalDays(s.dateFrom, s.dateTo) : null;
@@ -545,9 +561,11 @@ function bookingCard(lang, ui, s) {
     days ? `📅 ${t(lang, 'confirm_period', { period: `${formatShortDate(s.dateFrom)} – ${formatShortDate(s.dateTo)}`, days })}` : '',
     comboOf(s.combo) ? `${t(lang, 'combo_card')}\n${comboLines(lang, ui, comboOf(s.combo))}` : '',
     s.estimateThb ? `💰 ≈ ${formatThb(s.estimateThb)}` : '',
-    s.handoverTime ? t(lang, s.handover === 'delivery' ? 'when_line_delivery' : s.handover === 'pickup' ? 'when_line_pickup' : 'when_line', { time: ui.esc(s.handoverTime) }) : ''
-  ].filter(Boolean).join('\n');
+    whenLine(lang, ui, s)
+  ].filter(Boolean);
 }
+// Карточку клиент видел давно — показываем целиком ещё раз
+const CARD_MS = 3600000;
 
 /** Открытая заявка клиента одной строкой: «🚗 Автомобиль Ford EcoSport, 23.01 – 06.02» */
 const openLine = (lang, ui, r) => [
@@ -559,23 +577,36 @@ const openLine = (lang, ui, r) => [
  * Перед заявкой — подтверждение: что именно уйдёт менеджеру. Заявка — только после «Да».
  * У клиента уже есть открытая бронь с другими данными — «заменить в #N» или «нужна ещё одна»;
  * точно такая же — напоминаем её номер, новой не будет.
+ * Карточка — один раз: клиент спросил что-то и ответ дан (reply) — дальше только «Всё верно?»; поменялось —
+ * только изменённые строки (за декабрь — 39 одинаковых карточек подряд).
  */
-async function askConfirm(chat, lang, session, phone = chat.phone || null, name = chat.name) {
+async function askConfirm(chat, lang, session, phone = chat.phone || null, name = chat.name, { reply = '' } = {}) {
   const { ui } = chat;
   const open = await openRequestOf(whoOfChat(chat)).catch((err) => { console.error(`Open request of ${chat.key} not checked:`, err.message); return null; });
   if (open && sameBooking(open, session)) {
     db.clearSession(chat.key);
     return ui.send(t(lang, 'request_exists', { id: open.id, what: openLine(lang, ui, open) }));
   }
-  // Перед заявкой — как и когда нужна техника (один раз за оформление; клиент уже сказал — не спрашиваем)
-  if (!session.handoverTime) return askWhen(chat, lang, session, phone, name);
+  // Перед заявкой — как и когда нужна техника (один раз за оформление; клиент уже сказал — не спрашиваем).
+  // Место назвал, а время нет — спросим время, тоже один раз
+  if (!session.handoverTime || (!session.whenAsked && !hasTime(`${session.handoverTime} ${session.handoverClient || ''} ${session.handoverOwn || ''}`))) {
+    if (reply) await ui.send(reply);
+    return askWhen(chat, lang, session, phone, name);
+  }
   const other = open && open.kind !== 'question' ? open : null;
-  db.saveSession(chat.key, { ...session, step: 'confirm', confirmPhone: phone, confirmName: name, openId: other?.id || null, at: new Date().toISOString() });
+  const lines = bookingCard(lang, ui, session);
+  const before = Array.isArray(session.card?.lines) && Date.now() - Date.parse(session.card.at || 0) < CARD_MS && (session.card.openId || null) === (other?.id || null) ? session.card.lines : null;
+  const fresh = before ? lines.filter((l) => !before.includes(l)) : lines;
+  // Поменялось всё (другой язык, другая техника на другие даты) — карточка целиком
+  const whole = !before || (lines.length > 1 && fresh.length === lines.length);
+  db.saveSession(chat.key, { ...session, step: 'confirm', confirmPhone: phone, confirmName: name, openId: other?.id || null, card: { lines, openId: other?.id || null, at: new Date().toISOString() }, at: new Date().toISOString() });
+  const ask = t(lang, other ? 'confirm_ask_open' : 'confirm_ask');
   const text = [
-    t(lang, 'confirm_title'),
-    bookingCard(lang, ui, session),
-    other ? `${t(lang, 'confirm_has_open', { id: other.id, what: openLine(lang, ui, other) })}\n${t(lang, 'confirm_ask_open')}` : t(lang, 'confirm_ask')
-  ].join('\n\n');
+    reply,
+    ...(whole ? [t(lang, 'confirm_title'), lines.join('\n'), other ? t(lang, 'confirm_has_open', { id: other.id, what: openLine(lang, ui, other) }) : '']
+      : fresh.length ? [`${t(lang, 'confirm_changed')}\n${fresh.join('\n')}`] : []),
+    ask
+  ].filter(Boolean).join('\n\n');
   const options = other
     ? [{ id: 'confirm:replace', title: t(lang, 'confirm_replace', { id: other.id }) }, { id: 'confirm:another', title: t(lang, 'confirm_another') }, { id: 'confirm:edit', title: t(lang, 'confirm_edit') }]
     : [{ id: 'confirm:yes', title: t(lang, 'confirm_yes') }, { id: 'confirm:edit', title: t(lang, 'confirm_edit') }];
@@ -605,8 +636,12 @@ function handoverKind(text) {
 async function askWhen(chat, lang, session, phone = chat.phone || null, name = chat.name) {
   db.saveSession(chat.key, {
     ...session, step: 'when', confirmPhone: phone, confirmName: name, openId: null,
+    // Про время спросим отдельно один раз: в первом ответе часто только место
+    whenAsked: Boolean(session.whenAsked || session.handoverTime) || undefined,
     lead: session.lead || leadOn(chat) || undefined, at: new Date().toISOString()
   });
+  // Куда привезти, клиент уже сказал — осталось время
+  if (session.handoverTime) return askText(chat, lang, t(lang, 'when_ask_time'));
   if (HANDOVER.includes(session.handover)) return askText(chat, lang, t(lang, session.handover === 'delivery' ? 'when_ask_delivery' : 'when_ask_pickup'));
   const day = validDates(session.dateFrom, session.dateTo) ? t(lang, 'when_day', { date: formatShortDate(session.dateFrom) }) : '';
   return chat.ui.choices(t(lang, 'when_ask', { day }), withBack(lang, [
@@ -617,7 +652,9 @@ async function askWhen(chat, lang, session, phone = chat.phone || null, name = c
 
 /** Клиент ответил, как и когда — дальше карточка заявки на подтверждение */
 function gotWhen(chat, lang, session, said, kind = null) {
-  const next = { ...session, handover: HANDOVER.includes(kind) ? kind : HANDOVER.includes(session.handover) ? session.handover : handoverKind(said), handoverTime: String(said).trim().slice(0, 300) };
+  // Место назвал раньше, теперь время — вместе; слова клиента — и ему, и менеджеру
+  const own = [String(said).trim(), session.handoverTime && !hasTime(session.handoverTime) ? session.handoverTime : ''].filter(Boolean).join(', ').slice(0, 300);
+  const next = { ...session, handover: HANDOVER.includes(kind) ? kind : HANDOVER.includes(session.handover) ? session.handover : handoverKind(own), handoverTime: own, handoverOwn: own, handoverClient: null };
   return askConfirm(chat, lang, next, session.confirmPhone, session.confirmName);
 }
 
@@ -663,6 +700,12 @@ async function confirmChoice(chat, lang, value, { button = false } = {}) {
     // Кнопка со старого сообщения: заявка уже у менеджера — напомним номер; иначе — сначала
     const open = await openRequestOf(whoOfChat(chat)).catch(() => null);
     if (open && open.kind !== 'question') return chat.ui.send(t(lang, 'request_exists', { id: open.id, what: openLine(lang, chat.ui, open) }));
+    // «Изменить» и «Позвать менеджера» понятны и без карточки
+    if (value === 'edit' && leadOn(chat)) return editRequest(chat, lang, leadState(session));
+    if (value === 'manager') {
+      logHandoff(chat.key, 'client_asked', 'now');
+      return handOver(chat, lang, '', '', leadOn(chat) ? leadState(session) : null, { priority: 'question' });
+    }
     return startFlow(chat);
   }
   db.saveSession(chat.key, { ...session, step: 'sending' });
@@ -890,25 +933,23 @@ async function siteWhenAnswer(chat, session, text) {
 
 /* ------------------------------------------------ Исправление выбора словами */
 
-const compact = (v) => String(v || '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '');
+/** Модели, которые бот показал клиенту */
+const shownOf = (session) => [...new Set([...(session?.shown || []), ...(session?.lastShown || []), ...(session?.options || []).map((o) => o?.model)].filter(Boolean))];
 
-/** Клиент назвал одну из показанных моделей («нет, я выбрала mgzs») — какую; иначе null */
+/** Клиент назвал одну из показанных моделей («нет, я выбрала mgzs», «форза 300») — какую; иначе null (botPick.js) */
 function shownModelIn(text, session) {
-  const said = compact(text);
-  const models = [...new Set([...(session?.shown || []), ...(session?.lastShown || []), ...(session?.options || []).map((o) => o?.model).filter(Boolean)])];
-  const hits = models.filter((m) => compact(m).length >= 3 && said.includes(compact(m)));
-  if (!hits.length) return null;
-  // «MG ZS» и «MG ZS EV» — берём самое длинное совпадение
-  return hits.sort((a, b) => compact(b).length - compact(a).length)[0];
+  const hits = namedModels(text, shownOf(session));
+  return hits.length === 1 ? hits[0] : null;
 }
 
-/** Показанные модели, которые названы в тексте (ответ бота): «MG ZS» внутри «MG ZS EV» не считаем отдельно */
-function shownModelsIn(text, session) {
-  const said = compact(text);
-  const models = [...new Set([...(session?.shown || []), ...(session?.lastShown || [])])];
-  const hits = models.filter((m) => compact(m).length >= 3 && said.includes(compact(m)));
-  return hits.filter((m) => !hits.some((o) => o !== m && compact(o).length > compact(m).length && compact(o).includes(compact(m))));
-}
+/** Показанные модели, которые названы в тексте (ответ бота) */
+const shownModelsIn = (text, session) => namedModels(text, shownOf(session));
+
+/** Клиент выбрал другую из показанных моделей (не вопрос про неё). ИИ не ведёт разговор — достаточно названия */
+const otherPicked = (chat, text, session) => {
+  const model = pickedModel(text, shownOf(session)) || (leadOn(chat) || /[?？]/u.test(text) ? null : shownModelIn(text, session));
+  return model && !same(model, session.model) ? model : null;
+};
 
 /* --------------------------- Выбор модели: «Хочу этот» без кнопок (WhatsApp) */
 
@@ -966,7 +1007,7 @@ export async function pickByReply(chat, model, text) {
   const session = db.getSession(chat.key);
   const lang = chatLanguage(chat);
   if (!lang || !model || !pickable(session)) return false;
-  if (!isPickWords(text) && compact(text) !== compact(model)) return false;
+  if (!isPickWords(text) && pickedModel(text, [model]) !== model) return false;
   noteBotChat(chat);
   console.log(`Client bot: ${chat.key} replied to the photo of ${model} — picked`);
   await switchModel(chat, normalizeLanguage(lang), session, model);
@@ -974,10 +1015,15 @@ export async function pickByReply(chat, model, text) {
 }
 
 /** Клиент выбрал (кнопкой «Хочу этот» или словами) другую машину — свободна ли, и дальше к подтверждению */
-async function switchModel(chat, lang, session, model) {
+async function switchModel(chat, lang, given, model) {
+  // Модель другого вида («скутер», а выбрал машину) — ищем среди её вида, а не говорим «занята»
+  const type = (await modelInText(model).catch(() => null))?.type;
+  const session = type && VEHICLE_TYPES[type] && type !== given.vehicleType ? { ...given, vehicleType: type } : given;
+  if (!validDates(session.dateFrom, session.dateTo)) return askModelDates(chat, lang, session, model, type);
   const aiPath = !!session.lead || ['ai', 'confirm'].includes(session.step);
-  const { free } = await freeFor(session, [], { role: aiPath, chat });
-  const pick = (free || []).find((o) => same(o.model, model));
+  const { free, freeError } = await freeFor(session, [model], { role: aiPath, chat });
+  // Наличие проверить не вышло — это не «занята»: заявку с этой моделью проверит менеджер
+  const pick = (free || []).find((o) => same(o.model, model)) || (freeError ? { model } : null);
   if (!pick) {
     if (session.step === 'when') {
       // Вопрос «как и когда» остаётся — выбранная раньше модель тоже
@@ -992,6 +1038,16 @@ async function switchModel(chat, lang, session, model) {
   const next = { ...session, model: pick.model, estimateThb: pick.total || null, freeUnits: pick.plates?.join(', ') || null };
   if (session.lead || ['ai', 'confirm'].includes(session.step)) return bookModel(chat, lang, { ...next, step: 'ai' }, pick, null);
   return afterModel(chat, lang, next);
+}
+
+/** Клиент выбрал модель, а даты неизвестны (кнопка под старым фото) — спрашиваем даты, модель помним */
+async function askModelDates(chat, lang, session, model, type = null) {
+  const kind = type || (await modelInText(model).catch(() => null))?.type || session?.vehicleType || null;
+  wanted.set(chat.key, { model, type: kind, at: Date.now() });
+  const lead = leadOn(chat);
+  db.saveSession(chat.key, { ...(lead ? leadState(session) : {}), step: lead ? 'ai' : 'dates', ...(kind ? { vehicleType: kind } : {}), dateFrom: undefined, dateTo: undefined, model: null, focus: model, at: new Date().toISOString() });
+  const ask = t(lang, 'pick_dates', { model: chat.ui.b(model), example: chat.ui.b(DATE_EXAMPLE) });
+  return lead ? chat.ui.send(ask) : askText(chat, lang, ask);
 }
 
 /**
@@ -1027,8 +1083,8 @@ export async function handleClientText(chat, text, contact = null) {
     const answer = confirmAnswer(text);
     if (answer === 'yes' && !session.openId) return confirmChoice(chat, lang, 'yes');
     if (answer === 'no') return confirmChoice(chat, lang, 'edit');
-    const model = shownModelIn(text, session);
-    if (model && !same(model, session.model)) return switchModel(chat, lang, session, model);
+    const model = otherPicked(chat, text, session);
+    if (model) return switchModel(chat, lang, session, model);
     if (leadOn(chat) && await aiLead(chat, text, session)) return undefined;
     return askConfirm(chat, lang, session, session.confirmPhone, session.confirmName);
   }
@@ -1048,8 +1104,8 @@ export async function handleClientText(chat, text, contact = null) {
   }
   // Бот спросил «откуда узнали», а клиент поправил выбор («нет, я выбрала MG ZS») — без ИИ, сразу на ту модель
   if (session?.step === 'ai' && session.askedHeard && session.model && chatLanguage(chat) && !RESTART_WORDS.includes(word)) {
-    const model = shownModelIn(text, session);
-    if (model && !same(model, session.model)) return switchModel(chat, normalizeLanguage(chatLanguage(chat)), session, model);
+    const model = otherPicked(chat, text, session);
+    if (model) return switchModel(chat, normalizeLanguage(chatLanguage(chat)), session, model);
   }
   // ИИ ведёт весь разговор (botAi.js); не смог — дальше обычный бот
   if (leadOn(chat) && !RESTART_WORDS.includes(word) && await aiLead(chat, text, session)) return undefined;
@@ -1091,8 +1147,8 @@ export async function handleClientText(chat, text, contact = null) {
 
     case 'heard': {
       // Вместо ответа «откуда узнали» клиент поправил выбор («нет, я выбрала MG ZS»)
-      const model = shownModelIn(text, session);
-      if (model && !same(model, session.model)) return switchModel(chat, lang, session, model);
+      const model = otherPicked(chat, text, session);
+      if (model) return switchModel(chat, lang, session, model);
       return askHeard(chat, lang, session);
     }
 
@@ -1106,8 +1162,8 @@ export async function handleClientText(chat, text, contact = null) {
         return chat.ui.send(tWork(chat.key, lang, 'request_next', { restart: chat.ui.restartHint(lang) }));
       }
       if (!String(text || '').trim()) return askText(chat, lang, t(lang, session.step === 'heard_agent' ? 'ask_heard_agent' : 'ask_heard_other'));
-      const model = shownModelIn(text, session);
-      if (model && !same(model, session.model)) return switchModel(chat, lang, { ...session, step: 'heard' }, model);
+      const model = otherPicked(chat, text, session);
+      if (model) return switchModel(chat, lang, { ...session, step: 'heard' }, model);
       return afterHeard(chat, lang, session, resolveHeard(session.step === 'heard_agent' ? 'agent' : 'other', text));
     }
 
@@ -1115,8 +1171,8 @@ export async function handleClientText(chat, text, contact = null) {
       const said = String(text || '').trim();
       // Геопозиция или фото без подписи — просим словами (сама точка видна менеджеру в переписке)
       if (!said) return askWhen(chat, lang, session, session.confirmPhone, session.confirmName);
-      const model = shownModelIn(text, session);
-      if (model && !same(model, session.model)) return switchModel(chat, lang, session, model);
+      const model = otherPicked(chat, text, session);
+      if (model) return switchModel(chat, lang, session, model);
       // Вопрос вместо ответа («а доставка платная?») — ответит ИИ, и снова тот же вопрос
       if (/[?？]/.test(said) && !/\d/.test(said) && await tryAi(chat, text, session)) return undefined;
       return gotWhen(chat, lang, session, said);
@@ -1162,8 +1218,22 @@ export async function answerInThread(chat, text, thread) {
  */
 async function tryAi(chat, text, session, { thread = null } = {}) {
   if (!aiWanted(text)) return false;
+  if (await atOffice(chat, text)) return { intent: 'manager', reply: '', managerNote: '' };
+  if (await stumbledAgain(chat, text)) return { intent: 'manager', reply: '', managerNote: '' };
+  chat.unknown = null;
+  chat.handed = false;
+  const r = await withAll(chat, text, (said) => aiReply(chat, said, session, { thread }));
+  if (!r && aiReady() && noteStumble(chat.key, 'no_ai')) {
+    await callHuman(chat, text);
+    return { intent: 'manager', reply: '', managerNote: '' };
+  }
+  if (r && !r.guarded) await passUnknown(chat, thread);
+  return r;
+}
+
+async function aiReply(chat, text, session, { thread = null } = {}) {
   const current = chatLanguage(chat);
-  const r = await aiTurn(chat, { session, lang: current, text, thread });
+  const r = await careful(chat, (fix) => aiTurn(chat, { session, lang: current, text, thread, fix }), { current, text });
   if (!r) return false;
   // 🛡 Охранник остановил бота (ИИ заметил попытку) — клиенту уже ответили, дальше решает админ
   if (r.guarded) return r;
@@ -1172,8 +1242,9 @@ async function tryAi(chat, text, session, { thread = null } = {}) {
   const reply = r.reply ? ui.esc(r.reply) : '';
   const base = session?.step === 'lang' ? null : session;
 
-  // Чего бот не знал — в заявку и в список «Бот не знал ответа»
-  if (r.unknownQuestion) logUnknown(chat.key, r.unknownQuestion, lang);
+  // Чего бот не знал — в список «Бот не знал ответа» и сразу менеджеру (passUnknown)
+  noteUnknown(chat, r.unknownQuestion, lang);
+  if (chat.stuck) { await callHuman(chat, text); return { ...r, intent: 'manager', managerNote: '' }; }
   if (r.intent === 'manager' || r.intent === 'offer_manager') {
     // Сразу к менеджеру — только просьба о человеке, текущая аренда, жалоба; иначе «Передать?» (botHandoff.js)
     const how = await managerTurn(chat, lang, r, null, { text, thread });
@@ -1225,13 +1296,12 @@ async function tryAi(chat, text, session, { thread = null } = {}) {
   return r;
 }
 
-/** Язык: не выбран — берём язык сообщения; клиент перешёл на другой язык — продолжаем на нём */
+/** Язык ответа: не выбран — язык сообщения; клиент перешёл на другой язык — продолжаем на нём */
+const turnLanguage = (current, language, text) => (!current || (language !== current && scriptOf(text) === language) ? language : normalizeLanguage(current));
 function adoptLanguage(chat, current, language, text) {
-  if (!current || (language !== current && scriptLang(text) === language)) {
-    db.setChatLanguage(chat.key, language);
-    return language;
-  }
-  return normalizeLanguage(current);
+  const lang = turnLanguage(current, language, text);
+  if (!current || lang !== current) db.setChatLanguage(chat.key, lang);
+  return lang;
 }
 
 // Метку «🤝 Агент» или «🏢 B2B» поставил бот (по словам ИИ): менеджер проверит и снимет «🙋 Это клиент»
@@ -1293,12 +1363,19 @@ async function managerTurn(chat, lang, r, keep, { text = '', thread: given = nul
     const bookings = await clientBookings(chat).catch(() => []);
     ownBooking = Boolean(bookings?.length) || Boolean(await openRequestOf(whoOfChat(chat)).catch(() => null));
   }
-  const gate = r.intent === 'manager' ? handoffGate({ reason, text, ownBooking, pending: Boolean(offered) }) : 'offer';
+  // «Передать?» второй раз не спрашиваем: клиент уже видел вопрос, или менеджер уже занимается им
+  const seen = Boolean(thread) || (handedOver(chat.key) && Boolean(await openRequestOf(whoOfChat(chat)).catch(() => null)));
+  const gate = r.intent === 'manager' ? handoffGate({ reason, text, ownBooking, pending: Boolean(offered) }) : offered || seen ? 'now' : 'offer';
   if (gate === 'now') {
+    chat.handed = true;
+    // «Передал менеджеру» клиент ждёт на каждый свой вопрос
+    ui.allowRepeat = true;
     const why = reason || offered?.reason || (asksHuman(text) ? 'client_asked' : 'other');
     logHandoff(chat.key, why, offered ? 'accepted' : 'now', { asked: Boolean(offered) });
     chat.lastIntent = 'manager';
-    const reply = r.reply ? ui.esc(r.reply) : '';
+    // Вопрос «Передать?» из ответа ИИ убираем: уже передано
+    const said = r.intent === 'manager' ? r.reply : [withoutQuestion(r.reply), t(lang, seen ? 'manager_sees' : 'forwarded')].filter(Boolean).join('\n\n');
+    const reply = said ? ui.esc(said) : '';
     if (thread) {
       // Обращение уже у менеджеров: сообщение клиента они видят (ведущий, «Переписка» портала) — новый вопрос не нужен
       if (thread.id) {
@@ -1404,7 +1481,7 @@ export async function staffTestCommand(chat, text) {
   if (!chatLanguage(chat) && /[а-яё\u0e00-\u0e7f\u4e00-\u9fff]/i.test(said)) db.setChatLanguage(chat.key, lang);
   console.log(`Staff ${chat.key}: client test started`);
   await chat.ui.send(t(lang, 'staff_test_on', { hours: TEST_HOURS }));
-  await startFlow(chat);
+  await startFlow(chat, { hello: true });
   return true;
 }
 
@@ -1412,6 +1489,7 @@ export async function staffMessage(chat, text, who) {
   const said = String(text || '').trim();
   const lang = staffLang(chat, said);
   const agent = who.kind === 'agent';
+  chat.ui.allowRepeat = true;
   // Только цифра (ответ на старое меню клиента) — не вопрос команде: подсказка, заявку не создаём
   // (агенту подсказки про «тест» нет — его сообщение идёт менеджеру)
   if (!agent && isBareNumber(said)) {
@@ -1469,6 +1547,8 @@ export async function mediaForManager(chat, item) {
 async function mediaToManager(chat, items, open) {
   const lang = normalizeLanguage(chatLanguage(chat) || open.lang);
   const photos = items.filter((i) => i.media === 'photo').length;
+  // «Получили» клиент ждёт на каждое фото
+  chat.ui.allowRepeat = true;
   await chat.ui.send(withHours(chat.key, lang, t(lang, photos === items.length ? 'photo_forwarded' : 'media_forwarded'), { once: true }));
   const kinds = new Map();
   for (const i of items) kinds.set(i.media, (kinds.get(i.media) || 0) + 1);
@@ -1476,6 +1556,173 @@ async function mediaToManager(chat, items, open) {
   const caption = [...new Set(items.map((i) => String(i.caption || '').trim()).filter(Boolean))].join(' / ');
   const images = (await Promise.all(items.map((i) => Promise.resolve(i.image).catch(() => null)))).filter(Boolean);
   await mediaToOpen(open, { what, caption, images });
+}
+
+/* ------------------------------------------------ Один ответ на всё и проверка перед отправкой */
+
+/** Клиент дописал, пока ИИ думал, — думаем заново, сразу над всем */
+class MoreSaid extends Error { constructor(text) { super('the client wrote more'); this.text = text; } }
+/** Пока ИИ думал, разговор взял менеджер или бота остановил охранник — бот молчит */
+class Hushed extends Error {}
+const MORE_TIMES = 2;
+
+/**
+ * Ход ИИ над всем, что клиент написал: пока он думает, новые сообщения копятся (burst.js), а не становятся вторым
+ * ответом. До первой отправки клиенту ход можно начать заново. Канал даёт chat.absorb() — забрать дописанное,
+ * chat.stopped() — боту уже нельзя отвечать
+ */
+async function withAll(chat, text, turn) {
+  let said = text;
+  holdBurst(chat.key);
+  try {
+    for (let i = 0; ; i += 1) {
+      chat.canAbsorb = i < MORE_TIMES;
+      try {
+        return await turn(said);
+      } catch (err) {
+        if (err instanceof Hushed) {
+          console.log(`Client bot AI: ${chat.key} — a manager took the chat while the AI was thinking, the bot is silent`);
+          chat.lastIntent = 'guard';
+          return { guarded: true, intent: 'guard' };
+        }
+        if (!(err instanceof MoreSaid)) throw err;
+        console.log(`Client bot AI: ${chat.key} — the client wrote more while the AI was thinking, answering everything at once`);
+        said = `${said}\n${err.text}`;
+      }
+    }
+  } finally {
+    chat.canAbsorb = false;
+    freeBurst(chat.key);
+  }
+}
+
+async function think(chat, promise) {
+  const r = await promise;
+  if (!r || r.guarded) return r;
+  if (chat.stopped?.()) throw new Hushed();
+  const more = chat.canAbsorb ? chat.absorb?.() : null;
+  if (more) throw new MoreSaid(more);
+  return r;
+}
+
+/** Модели парка и слова клиента — их латиницей писать можно на любом языке */
+async function latinOf(chat, text) {
+  const models = await modelNames().catch(() => []);
+  return latinWords(models, text, recentMessages(chat.key, 20).filter((m) => m.who === 'client').map((m) => m.text));
+}
+
+/**
+ * Ответ ИИ через сторожа (botOutgoing.js): не тот язык, английские слова, почти тот же текст второй раз — один раз
+ * просим переписать. Приветствие посреди разговора убирает код. ask(fix) — вызов ИИ
+ */
+async function careful(chat, ask, { current, text }) {
+  let r = await think(chat, ask(null));
+  if (!r || r.guarded) return r;
+  const allowed = await latinOf(chat, text);
+  const check = () => draftFlaws(chat.key, { reply: r.reply, outro: r.outro || '', pitches: (r.options || []).map((o) => o.pitch) }, turnLanguage(current, r.language, text),
+    { allowed, repeat: !['show', 'search', 'photos', 'dates', 'combo', 'restart'].includes(r.intent) });
+  let flaws = check();
+  if (flaws.length) {
+    console.log(`Client bot AI: ${chat.key} — draft not sent (${flaws.map((f) => f.rule + (f.words ? `: ${f.words.join(', ')}` : '')).join('; ')}), asking the AI to rewrite`);
+    const again = await think(chat, ask(fixNote(r.reply, flaws, turnLanguage(current, r.language, text))));
+    if (again?.guarded) return again;
+    if (again) { r = again; flaws = check(); }
+  }
+  // И со второго раза почти то же самое — бот застрял: два раза подряд — зовём человека
+  chat.stuck = flaws.some((f) => f.rule === 'repeat') && noteStumble(chat.key, 'repeat', r.reply);
+  if (talking(chat.key)) r.reply = withoutGreeting(r.reply);
+  return r;
+}
+
+/** Последнее, что сказал бот (или менеджер): одно сообщение, а моделей в нём нет — всё с прошлого сообщения клиента */
+function lastBotText(chat, models) {
+  const list = recentMessages(chat.key, 20);
+  const from = list.findIndex((m) => m.who !== 'client');
+  if (from < 0) return '';
+  const said = [];
+  for (let i = from; i < list.length && list[i].who !== 'client'; i += 1) said.push(list[i].text || '');
+  return namedModels(said[0], models).length ? said[0] : said.join('\n');
+}
+
+/* ------------------------------------------------ Бот не знает или не справляется — менеджер */
+
+/** Вопрос, на который бот не знал ответа: в журнал (один раз) и запомнить — после ответа он уйдёт менеджеру */
+function noteUnknown(chat, question, lang) {
+  const q = String(question || '').trim();
+  // Этот вопрос сегодня уже у менеджера — второй раз не передаём
+  if (!q || passedQuestions(chat.key).some((x) => alike(x, q) >= 0.7)) return;
+  if (!unknownFor(chat.key).some((x) => alike(x, q) >= 0.7)) logUnknown(chat.key, q, lang);
+  chat.unknown = q;
+}
+
+/**
+ * Чего бот не знал — сразу менеджеру (решение владельца 30.12): раньше вопрос ждал заявки, и за месяц 86 вопросов
+ * остались без ответа. Клиент уже услышал «уточню у менеджера»; ожидание видно на мониторе в офисе
+ */
+async function passUnknown(chat, thread = null) {
+  const q = chat.unknown;
+  chat.unknown = null;
+  // Менеджеру уже передали в этом же ходе (вместе с этим вопросом) или заявка только что ушла с ним
+  if (!q || chat.handed) return;
+  const line = questionsLine(unknownFor(chat.key));
+  if (!line) return;
+  try {
+    // Обращение WhatsApp, внутри которого идёт разговор, — запись туда; иначе открытая заявка или новый вопрос
+    if (thread?.id && !(await openRequestOf(whoOfChat(chat)).catch(() => null))) {
+      botNote(thread.id, line);
+      linkUnknown(chat.key, thread.id);
+      return;
+    }
+    const question = await questionForManager(chat, line, { priority: 'question' });
+    // Клиенту о новом вопросе уже сказали — статус «ждёт менеджера» не повторяем
+    if (question) chat.afterRequest?.(question);
+    console.log(`Client bot: ${chat.key} — the bot did not know the answer, the question went to the managers${question ? ` (#${question.id})` : ''}`);
+  } catch (err) {
+    console.error(`Unknown question of ${chat.key} not passed to the managers:`, err.message);
+  }
+}
+
+/** «Вы меня не поняли», тот же вопрос ещё раз — второй сбой подряд: true — позвали менеджера */
+async function stumbledAgain(chat, text) {
+  const kind = stumbleIn(chat.key, text);
+  if (!kind || !noteStumble(chat.key, kind, text)) return false;
+  await callHuman(chat, text);
+  return true;
+}
+
+/**
+ * Клиент пишет, что он в офисе: коротко отвечаем и зовём менеджера, карточка на табло загорается (monitor.js).
+ * Второй раз за полчаса то же самое не повторяем — дальше отвечает обычный разговор
+ */
+const HERE_AGAIN_MS = 30 * 60000;
+async function atOffice(chat, text) {
+  if (!saysArrived(text)) return false;
+  const said = recentMessages(chat.key, 30).filter((m) => m.who === 'client' && Date.now() - Date.parse(m.at) < HERE_AGAIN_MS && saysArrived(m.text));
+  if (said.length > 1) return false;
+  const lang = normalizeLanguage(chatLanguage(chat) || scriptOf(text) || 'en');
+  console.log(`Client bot: ${chat.key} — the client is in the office, calling a manager`);
+  chat.lastIntent = 'manager';
+  chat.handed = true;
+  await chat.ui.send(withHours(chat.key, lang, t(lang, 'at_office')));
+  const question = await questionForManager(chat, noteWithQuestions(g('bot.at_office'), chat.key), { lang, priority: 'booking' })
+    .catch((err) => { console.error(`Manager not called for ${chat.key}:`, err.message); return null; });
+  if (question) chat.afterRequest?.(question);
+  return true;
+}
+
+/** Разговор не получается — зовём менеджера сами (botStumbles.js): клиент знает, что ответит человек */
+async function callHuman(chat, text) {
+  const lang = normalizeLanguage(chatLanguage(chat) || scriptOf(text) || 'en');
+  console.log(`Client bot: ${chat.key} — two failures in a row, calling a manager`);
+  chat.lastIntent = 'manager';
+  chat.handed = true;
+  await chat.ui.send(withHours(chat.key, lang, t(lang, 'called_manager')));
+  const note = noteWithQuestions(g('bot.stumbled', { text: String(text || '').trim().slice(0, 200) || '—' }), chat.key);
+  const question = await questionForManager(chat, note, { lang, priority: 'question' }).catch((err) => { console.error(`Manager not called for ${chat.key}:`, err.message); return null; });
+  if (question) chat.afterRequest?.(question);
+  const open = question || await openRequestOf(whoOfChat(chat)).catch(() => null);
+  noteCalled(chat.key, open?.id || null);
+  logHandoff(chat.key, 'other', 'now', { requestId: open?.id || null });
 }
 
 /* ------------------------------------------------ ИИ ведёт весь разговор */
@@ -1563,7 +1810,23 @@ async function aiLead(chat, text, session) {
   if (!leadStep(session)) return false;
   // Язык словом на шаге «язык» — обычный бот (ИИ не нужен)
   if (session?.step === 'lang' && languageFromText(text)) return false;
+  // «Я в офисе» (код на табло) — зовём менеджера сразу
+  if (await atOffice(chat, text)) return true;
+  // «Вы меня не поняли» второй раз подряд — зовём менеджера, а не пробуем снова
+  if (await stumbledAgain(chat, text)) return true;
+  chat.unknown = null;
+  chat.handed = false;
+  const ok = await withAll(chat, text, (said) => leadTurn(chat, said, session));
+  if (!ok) {
+    if (!aiReady() || !noteStumble(chat.key, 'no_ai')) return false;
+    await callHuman(chat, text);
+    return true;
+  }
+  if (!ok.guarded) await passUnknown(chat, chat.inThread || null);
+  return true;
+}
 
+async function leadTurn(chat, text, session) {
   const current = chatLanguage(chat);
   const state = leadState(session);
   // Клиент видит заявку на подтверждение (или меню «откуда узнали») — ИИ знает об этом
@@ -1582,14 +1845,16 @@ async function aiLead(chat, text, session) {
   let found = await freeFor(state, prefer, { chat });
   // Нужная модель свободна только часть срока — комбо (решение владельца 22.12): ИИ предлагает его (intent «combo»)
   let combo = await comboFor(chat, state, prefer, found);
-  let r = await aiLeadTurn(chat, { ...ctx, state: { ...state, awaitingConfirm, awaitingWhen }, ...found, combo });
+  let r = await careful(chat, (fix) => aiLeadTurn(chat, { ...ctx, state: { ...state, awaitingConfirm, awaitingWhen }, ...found, combo, fix }), { current, text });
   if (!r) { pauseLead(chat); return false; }
   if (r.guarded) { chat.lastIntent = 'guard'; return true; }
   const lang = adoptLanguage(chat, current, r.language, text);
   const { ui } = chat;
   chat.lastIntent = r.intent;
-  // Чего бот не знал — в заявку и в список «Бот не знал ответа» (botHandoff.js)
-  if (r.unknownQuestion) logUnknown(chat.key, r.unknownQuestion, lang);
+  // Чего бот не знал — в список «Бот не знал ответа» и сразу менеджеру (passUnknown)
+  noteUnknown(chat, r.unknownQuestion, lang);
+  // Второй раз подряд нечего добавить к прошлому ответу — дальше человек
+  if (chat.stuck) { await callHuman(chat, text); return true; }
 
   // Что стало известно: тип, даты, пожелания. Сменился тип или даты — выбор и показанное сначала
   const next = { ...state, step: 'ai', at: new Date().toISOString() };
@@ -1598,7 +1863,17 @@ async function aiLead(chat, text, session) {
   if (dates) Object.assign(next, { dateFrom: dates.from, dateTo: dates.to });
   if (r.wishes) next.wishes = r.wishes;
   // Клиент сказал, как и когда нужна техника (на вопрос бота или сам) — в заявку
-  if (r.handoverTime) Object.assign(next, { handover: r.handover || handoverKind(r.handoverTime), handoverTime: r.handoverTime });
+  // Заметка — менеджерам на языке группы, handoverClient — клиенту на его языке; «сегодня», «время не указано» — лишние
+  const note = cleanWhen(r.handoverTime) || (awaitingWhen ? String(r.handoverTime || '').trim() : '');
+  if (note) {
+    // Место назвал раньше, теперь — только время: в заявке нужно и то и другое
+    const when = joinWhen(state.handoverTime, note);
+    const added = when !== note;
+    const own = [String(text).trim(), added ? state.handoverOwn : ''].filter(Boolean).join(', ').slice(0, 300);
+    Object.assign(next, { handover: r.handover || handoverKind(when) || state.handover || null, handoverTime: when,
+      handoverClient: (added ? joinWhen(state.handoverClient, r.handoverClient) : cleanWhen(r.handoverClient)) || null,
+      handoverOwn: awaitingWhen ? own : when === state.handoverTime ? state.handoverOwn || null : null });
+  }
   const changed = next.vehicleType !== state.vehicleType || next.dateFrom !== state.dateFrom || next.dateTo !== state.dateTo;
   next.focus = focusBefore;
   if (changed) Object.assign(next, { model: null, shown: [], lastShown: [], focus: null, combo: null });
@@ -1610,7 +1885,7 @@ async function aiLead(chat, text, session) {
   }
   if (r.intent === 'restart') {
     db.saveSession(chat.key, { step: 'ai', at: next.at });
-    await ui.send(r.reply ? ui.esc(r.reply) : t(lang, 'lead_hello'));
+    await ui.send(r.reply ? ui.esc(r.reply) : t(lang, talking(chat.key) ? 'lead_ask' : 'lead_hello'));
     return true;
   }
 
@@ -1626,8 +1901,9 @@ async function aiLead(chat, text, session) {
       return true;
     }
     const intro = r.reply && r.intent !== 'search' ? r.reply : '';
-    const second = await aiLeadTurn(chat, { ...ctx, lang, state: next, ...found, combo, justSearched: true });
+    const second = await careful(chat, (fix) => aiLeadTurn(chat, { ...ctx, lang, state: next, ...found, combo, justSearched: true, fix }), { current: lang, text });
     if (second?.guarded) return true;
+    if (chat.stuck) { db.saveSession(chat.key, next); await callHuman(chat, text); return true; }
     if (!second) {
       // Второй ход не получился — обычный список моделей с ценами
       pauseLead(chat);
@@ -1646,8 +1922,9 @@ async function aiLead(chat, text, session) {
   // «Когда свободна модель?» — календарь этой модели на 60 дней, и ИИ отвечает ещё раз уже с датами
   if (r.intent === 'dates') {
     const md = r.model && aiAccess().calendar ? await modelFreeRanges(r.model, todayIso(), 60).catch((err) => { console.error('Model free dates failed:', err.message); return null; }) : null;
-    const second = md ? await aiLeadTurn(chat, { ...ctx, lang, state: next, ...found, combo, modelDates: md }) : null;
+    const second = md ? await careful(chat, (fix) => aiLeadTurn(chat, { ...ctx, lang, state: next, ...found, combo, modelDates: md, fix }), { current: lang, text }) : null;
     if (second?.guarded) return true;
+    if (chat.stuck) { db.saveSession(chat.key, next); await callHuman(chat, text); return true; }
     r = second && second.intent !== 'dates' ? (second.reply ? second : { ...second, reply: r.reply }) : { ...r, intent: 'answer' };
     if (r.intent === 'manager' || r.intent === 'offer_manager') {
       await managerTurn(chat, lang, r, next, { text });
@@ -1674,27 +1951,30 @@ async function aiLead(chat, text, session) {
   }
 
   const free = found.free || [];
-  // «Хочу этот», «беру», «да» без названия модели: «этот» — машина, о которой шёл разговор; ИИ выбрал другую — берём её.
-  // Разговор ни о какой одной не шёл, а показано несколько — спрашиваем, какую (не угадываем)
-  if (r.intent === 'book' && !awaitingWhen && isPickWords(text) && !(r.model && same(r.model, state.model))) {
-    if (focusBefore && !same(focusBefore, r.model)) {
-      console.log(`Client bot AI: ${chat.key} «${text.slice(0, 40)}» → ${r.model || '—'}, but the talk was about ${focusBefore} — taking ${focusBefore}`);
+  // Какую модель берёт клиент — по порядку botPick.js: фото, на которое ответил; название в его словах; модель, о которой
+  // бот спросил только что; модель ИИ; машина, о которой шёл разговор. Непонятно — спрашиваем, а не угадываем
+  if (r.intent === 'book' && !awaitingWhen) {
+    const pick = decideModel({
+      text, words: isPickWords(text), repliedTo: chat.repliedTo || null, known: free.map((o) => o.model), shown: next.lastShown?.length ? next.lastShown : shownOf(next),
+      botSaid: lastBotText(chat, shownOf(next)), focus: state.focus || null, aiModel: r.model || null, chosen: state.model || null
+    });
+    if (pick?.ask) {
+      console.log(`Client bot AI: ${chat.key} «${text.slice(0, 40)}» — several models in the talk, asking which one`);
       db.saveSession(chat.key, next);
-      await switchModel(chat, lang, next, focusBefore);
+      await askWhich(chat, lang, pick.ask);
       return true;
     }
-    if (!focusBefore && (next.lastShown || []).length > 1) {
-      console.log(`Client bot AI: ${chat.key} «${text.slice(0, 40)}» — several models shown, asking which one`);
+    if (pick?.model && !same(pick.model, r.model)) {
+      console.log(`Client bot AI: ${chat.key} «${text.slice(0, 40)}» → ${r.model || '—'}, taking ${pick.model} (${pick.why})`);
       db.saveSession(chat.key, next);
-      await askWhich(chat, lang, next.lastShown);
+      await switchModel(chat, lang, next, pick.model);
       return true;
     }
   }
   // Ответ на «как и когда» — к подтверждению заявки (та же модель; другую — через «book» ниже)
   // (модель может быть пустой — «подберёт менеджер»)
-  if (awaitingWhen && next.handoverTime && !changed && (!r.model || same(r.model, session.model)) && !['show', 'search', 'photos'].includes(r.intent)) {
-    if (r.reply) await ui.send(ui.esc(r.reply));
-    await askConfirm(chat, lang, { ...next, model: session.model, estimateThb: session.estimateThb, freeUnits: session.freeUnits }, session.confirmPhone, session.confirmName);
+  if (awaitingWhen && next.handoverTime && (r.intent === 'book' || !state.handoverTime || hasTime(r.handoverTime)) && !changed && (!r.model || same(r.model, session.model)) && !['show', 'search', 'photos'].includes(r.intent)) {
+    await askConfirm(chat, lang, { ...next, model: session.model, estimateThb: session.estimateThb, freeUnits: session.freeUnits }, session.confirmPhone, session.confirmName, { reply: ui.esc(r.reply || '') });
     return true;
   }
   if ((r.intent === 'show' || r.intent === 'search') && free.length) return presentOptions(chat, lang, next, free, r);
@@ -1715,8 +1995,7 @@ async function aiLead(chat, text, session) {
   }
   // Ответили на вопрос, а заявка ждёт подтверждения — снова «Всё верно?» с кнопками
   if (awaitingConfirm && session.model && !changed) {
-    if (r.reply) await ui.send(ui.esc(r.reply));
-    await askConfirm(chat, lang, { ...session, ...next, model: session.model, estimateThb: session.estimateThb, freeUnits: session.freeUnits }, session.confirmPhone, session.confirmName);
+    await askConfirm(chat, lang, { ...session, ...next, model: session.model, estimateThb: session.estimateThb, freeUnits: session.freeUnits }, session.confirmPhone, session.confirmName, { reply: ui.esc(r.reply || '') });
     return true;
   }
   // Ответили на вопрос при предложенном комбо — номера 1 / 2 / 3 действуют дальше
@@ -1825,8 +2104,7 @@ async function bookModel(chat, lang, state, pick, r) {
     Object.assign(next, { heardCode: heard.code, heardText: heard.code ? null : heard.text });
   }
   // «Откуда узнали» здесь не спрашиваем — последним вопросом после заявки (askHeardAfter)
-  if (r?.reply) await ui.send(ui.esc(r.reply));
-  await askConfirm(chat, lang, next);
+  await askConfirm(chat, lang, next, chat.phone || null, chat.name, { reply: ui.esc(r?.reply || '') });
   // true обязательно: иначе aiLead вернёт пустое и обычный бот снова покажет список моделей
   return true;
 }
@@ -1843,15 +2121,26 @@ function pickable(session) {
   return Boolean(session && PICK_STEPS.has(session.step) && session.vehicleType && validDates(session.dateFrom, session.dateTo));
 }
 async function pickShown(chat, lang, value) {
-  const session = db.getSession(chat.key);
+  let session = db.getSession(chat.key);
   await chat.ui.ack();
-  if (!pickable(session)) return startFlow(chat);
   let model = value;
   if (/^\d+$/.test(String(value))) {
     const caption = String(chat.ui.pressedText?.() || '').split('\n')[0].trim();
-    model = shownModelIn(caption, session) || (caption ? null : session.lastShown?.[Number(value)]) || null;
+    model = shownModelIn(caption, session) || (caption ? (await modelInText(caption).catch(() => null))?.model : session?.lastShown?.[Number(value)]) || null;
   }
   if (!model) return startFlow(chat);
+  if (!pickable(session)) {
+    // Кнопка под старым фото: заявка уже есть — те же даты (бот предложит заменить или добавить); нет — спрашиваем даты
+    const open = await openRequestOf(whoOfChat(chat)).catch(() => null);
+    if (!open || open.kind === 'question' || !validDates(open.date_from, open.date_to)) return askModelDates(chat, lang, session, model);
+    if (same(open.model, model)) return chat.ui.send(t(lang, 'request_exists', { id: open.id, what: openLine(lang, chat.ui, open) }));
+    session = { step: 'ai', vehicleType: open.vehicle_type, dateFrom: open.date_from, dateTo: open.date_to, at: new Date().toISOString() };
+  }
+  // Эта модель уже выбрана, бот ждёт ответа: второе нажатие подряд — молча, позже — тот же вопрос
+  if (same(session.model, model) && ['when', 'confirm'].includes(session.step)) {
+    if (Date.now() - Date.parse(session.at || 0) < 60000) return undefined;
+    return (session.step === 'when' ? askWhen : askConfirm)(chat, lang, session, session.confirmPhone, session.confirmName);
+  }
   return switchModel(chat, lang, session, model);
 }
 

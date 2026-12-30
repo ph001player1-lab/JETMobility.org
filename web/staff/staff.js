@@ -1943,6 +1943,7 @@
     hasCar: (plate) => cars().some((c) => c.plate === plate),
     openCar: (plate) => openVehicle(plate),
     openDeal: (id) => deals.open(Number(id)),
+    openChat: (key) => bots.openChat({ key }),
     openTab: () => openLearning('feed'),
     rerender: () => { if (state.tab === 'settings') $('#view').innerHTML = settings.render(); }
   }) : null;

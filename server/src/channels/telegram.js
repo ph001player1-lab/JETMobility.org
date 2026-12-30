@@ -9,9 +9,10 @@ import { tg, sendMessage, sendPhoto, inlineKeyboard, answerCallback, downloadFil
 import { sttConfigured, transcribe } from '../stt.js';
 import { handleClientText, handleClientChoice, isCommandText, mediaForManager, questionForManager, staffMessage, staffTestCommand } from '../client.js';
 import { senderOf, clientTestOf, isTestStart, isTestStop } from '../staffSender.js';
-import { collectBurst, flushBurst } from '../burst.js';
+import { collectBurst, flushBurst, absorbBurst, isThinking } from '../burst.js';
+import { repeats, noteSaid, forgetSaid } from '../botOutgoing.js';
 import { inChatOrder } from '../chatQueue.js';
-import { beginIncoming, postponeIncoming, workOn } from '../inbox.js';
+import { beginIncoming, doneIncoming, postponeIncoming, workOn } from '../inbox.js';
 import { logClientIn, logOut, heldBy, noteTranscript, attachImageLater } from '../botChats.js';
 import { clientWaits } from '../leadRoute.js';
 import { accountsTelegram } from '../accounts.js';
@@ -22,12 +23,21 @@ import { gReport as g } from '../groupTexts.js';
 function telegramUi(chatId, query = null, inId = null) {
   // Всё, что бот пишет клиенту, — и в журнал переписки (вкладка «Боты»), когда сообщение ушло:
   // по журналу видно, ответил ли бот (inbox.js после перезапуска не отвечает второй раз)
-  const log = (text, extra = '', media = null, image = null) => logOut({ key: `tg:${chatId}`, text: [text, extra].filter(Boolean).join('\n'), media, image });
-  return {
+  const key = `tg:${chatId}`;
+  const log = (text, extra = '', media = null, image = null) => logOut({ key, text: [text, extra].filter(Boolean).join('\n'), media, image });
+  // Тот же текст второй раз подряд за полторы минуты не шлём (botOutgoing.js): клиент нажал «старт» или кнопку дважды
+  const again = (ui, text) => {
+    if (ui.allowRepeat || !repeats(key, text)) return false;
+    console.log(`Telegram bot: same reply to ${key} not repeated`);
+    return true;
+  };
+  const ui = {
     b: (text) => `<b>${escapeHtml(text)}</b>`,
     esc: escapeHtml,
     send: async (text, { removeKeyboard = false } = {}) => {
+      if (again(ui, text)) return null;
       const sent = await sendMessage(chatId, text, removeKeyboard ? { reply_markup: { remove_keyboard: true } } : {});
+      noteSaid(key, text);
       log(text);
       return sent;
     },
@@ -39,13 +49,16 @@ function telegramUi(chatId, query = null, inId = null) {
       return sent;
     },
     choices: async (text, options) => {
+      if (again(ui, text)) return null;
       const sent = await sendMessage(chatId, text, { reply_markup: inlineKeyboard(options.map((o) => [{ text: o.title, callback_data: o.id }])) });
+      noteSaid(key, text);
       log(text, options.map((o) => `▫️ ${o.title}`).join('\n'));
       return sent;
     },
     // Фото техники; button {id, title} — кнопка под фото («Хочу этот»)
     photos: true,
     photo: async (buffer, caption = '', { button = null } = {}) => {
+      forgetSaid(key);
       const markup = button ? { reply_markup: inlineKeyboard([[{ text: button.title, callback_data: button.id }]]) } : {};
       if (buffer) {
         try {
@@ -75,6 +88,8 @@ function telegramUi(chatId, query = null, inId = null) {
           if (!/message is not modified/i.test(err.message)) throw err;
         });
       }
+      // Кнопки у прошлого вопроса сняты — задать его ещё раз можно
+      forgetSaid(key);
       if (note) {
         await sendMessage(chatId, note);
         log(note);
@@ -84,19 +99,32 @@ function telegramUi(chatId, query = null, inId = null) {
     },
     restartHint: () => '/start'
   };
+  return ui;
 }
 
 function telegramChat(chatId, from, query = null, inId = null) {
-  return {
+  const key = `tg:${chatId}`;
+  const chat = {
     channel: 'telegram',
-    key: `tg:${chatId}`,
+    key,
     id: chatId,
     name: from?.first_name || '',
     // Ник (@…) — в заявку: телефон в Telegram не спрашиваем
     username: from?.username || null,
     phone: null,
-    ui: telegramUi(chatId, query, inId)
+    ui: telegramUi(chatId, query, inId),
+    // Клиент дописал, пока ИИ думал: забираем — ответим на всё одним сообщением (client.js, withAll)
+    more: null,
+    absorb: () => {
+      const got = absorbBurst(key);
+      if (!got) return null;
+      if (chat.more) chat.more(got.ids); else got.ids.forEach(doneIncoming);
+      return got.parts.map((p) => String(p || '').trim()).filter(Boolean).join('\n');
+    },
+    // Пока ИИ думал, разговор взял менеджер или охранник остановил бота — бот молчит (сотрудника в тесте не касается)
+    stopped: () => heldBy(key) || (guardStops(key) && !clientTestOf({ channel: 'telegram', chatId }))
   };
+  return chat;
 }
 
 /** Голосовое клиента → текст (stt.js); null — нет ключа или не распознали */
@@ -199,7 +227,11 @@ export async function handleTelegramPrivateMessage(msg, inId = null) {
   if (text && !media && !contact && !text.startsWith('/') && !isCommandText(text)) {
     postponeIncoming(inId);
     collectBurst(chat.key, text, (parts, direct, ids) => {
-      const go = () => workOn(ids, async () => (heldBy(chat.key) || guardStops(chat.key) ? undefined : handleClientText(chat, parts.join('\n'))));
+      const go = () => workOn(ids, async (more) => {
+        if (heldBy(chat.key) || guardStops(chat.key)) return undefined;
+        chat.more = more;
+        return handleClientText(chat, parts.join('\n'));
+      });
       return direct ? go() : inChatOrder(chat.key, go);
     }, inId);
     return undefined;
@@ -210,9 +242,28 @@ export async function handleTelegramPrivateMessage(msg, inId = null) {
   return handleClientText(chat, msg.text || msg.caption || spoken || '', contact);
 }
 
+/** Простой текст клиента, пока ИИ думает над его прошлым сообщением: принимаем вне очереди чата — войдёт в тот же ответ */
+export function joinsThinking(update) {
+  const m = update?.message;
+  return Boolean(m?.chat?.id != null && m.text && !m.contact && !/^\s*\//.test(m.text) && !isCommandText(m.text) && isThinking(`tg:${m.chat.id}`));
+}
+
+// Последнее нажатие в чате: та же кнопка того же сообщения второй раз подряд за 20 секунд — одно нажатие
+const DOUBLE_MS = 20000;
+const lastPress = new Map();
+function doublePress(key, query) {
+  const press = `${query.message?.message_id}:${query.data}`;
+  const last = lastPress.get(key);
+  lastPress.delete(key);
+  lastPress.set(key, { press, at: Date.now() });
+  if (lastPress.size > 2000) lastPress.delete(lastPress.keys().next().value);
+  return Boolean(last && last.press === press && Date.now() - last.at < DOUBLE_MS);
+}
+
 export function handleTelegramClientCallback(query, action, value, inId = null) {
   const chatId = query.message?.chat?.id;
   if (!chatId) return answerCallback(query);
+  const double = doublePress(`tg:${chatId}`, query);
   const title = query.message?.reply_markup?.inline_keyboard?.flat().find((b) => b.callback_data === query.data)?.text;
   logClientIn({ channel: 'telegram', key: `tg:${chatId}`, address: chatId, name: query.from?.first_name || '', text: `🔘 ${title || value || action}`, extId: `cb${query.id}` });
   if (heldBy(`tg:${chatId}`)) return answerCallback(query);
@@ -220,7 +271,7 @@ export function handleTelegramClientCallback(query, action, value, inId = null) 
   refreshNick(chat);
   // 🛡 Охранник: нажатия кнопок тоже считаются (сотня нажатий в минуту — робот)
   return guardIntake(chat.key, { text: `🔘 ${title || value || action}` })
-    .then((stop) => (stop ? answerCallback(query) : Promise.resolve(flushBurst(`tg:${chatId}`, true)).then(() => handleClientChoice(chat, action, value))));
+    .then((stop) => (stop || double ? answerCallback(query) : Promise.resolve(flushBurst(`tg:${chatId}`, true)).then(() => handleClientChoice(chat, action, value))));
 }
 
 /**

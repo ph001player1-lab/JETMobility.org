@@ -30,6 +30,7 @@ import { rememberRun, lastRun } from './reportLibrary.js';
 import { loadDictionary, rebuildDictionary, dictionaryRules, switchRule } from './dictionary.js';
 import { runSanity, openOddities, closedOddities } from './sanityCheck.js';
 import { noteRun, learningHistory } from './learningHistory.js';
+import { dialogErrors } from './dialogLibrary.js';
 
 const HOUR_MS = 3600000;
 const NIGHT = { hour: 3, minute: 30 };
@@ -132,6 +133,8 @@ export function learningRoute(staff, req, res) {
     last: withText(lastErrors(40)),
     // Что за неделю прочитали неверно или не поняли: раньше об этом Кадровик ставил задачу админу (решение 28.12)
     week: misread(),
+    // Клиентский бот: диалоги с ошибкой по неделям (dialogLibrary.js)
+    bot: dialogErrors(),
     // О чём пишут в группе, а правила для этого ещё нет (newEvents.js)
     events: newEvents(),
     rules: dictionaryRules(),

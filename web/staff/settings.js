@@ -505,7 +505,12 @@
       const c = d.contacts;
       const map = c.map || {};
       const mapSrc = map.lat ? `https://www.google.com/maps?q=${map.lat},${map.lng}&z=16&output=embed` : '';
-      return `<section class="card set-sec set-site"><h3>📞 ${trRu('Контакты на сайте')} jetmobility.org</h3>
+      return `<section class="card set-sec"><h3>🖥 ${trRu('Табло в офис')}</h3>
+          <p><a href="https://jetmobility.org/tv" target="_blank" rel="noopener"><b>jetmobility.org/tv</b></a></p>
+          <p class="mk-tip">${trRu('Наберите этот адрес в браузере телевизора: заявки, выдачи и возвраты на сегодня, обновляется само. Вход не нужен, поменять на табло ничего нельзя. Имён, телефонов и цен там нет.')}</p>
+          <p class="mk-tip">${trRu('«Готова» загорится, когда механик или менеджер напишет в рабочую группу номер машины и «ready» или «готова».')}</p>
+        </section>
+        <section class="card set-sec set-site"><h3>📞 ${trRu('Контакты на сайте')} jetmobility.org</h3>
         <p class="muted jr-small">${trRu('Что здесь сохраните — через минуту на сайте: в шапке, в разделе «Контакты» и внизу страницы. kokoncar.com не меняется.')} ${d.saved ? `${trRu('Последний раз сохранил(а)')} ${esc(d.by || '—')}, ${esc(ctx.dateTime(d.at))}.` : trRu('Пока на сайте то, что было в коде.')}</p>
         <div data-set-sitemsg>${status(st.siteMsg)}</div>
         <form data-set-sitecontacts novalidate>

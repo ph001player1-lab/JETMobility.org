@@ -70,6 +70,7 @@ import { todayIso } from './dates.js';
 import { HttpError, sendJson, readJson } from './http.js';
 import { isOwnerOrAdmin } from './opPerms.js';
 import { regbookAskList, regbookOpen, readReplyBooks } from './analystPhotos.js';
+import { yearAskItem, yearLeft, yearText, yearAnswer } from './yearAsk.js';
 import { inventoryCandidate, inventoryLeft, inventoryText, freshItems, pingText, takeAnswer } from './analystInventory.js';
 import { staleQuestions, staleOpen, closedActionOf, STALE_ASK_DAYS } from './analystStale.js';
 import { oldMatter, sameQuestion, wantsToSee, weekOf, booksList, booksText, booksNamed, BOOKS_N } from './analystQuiet.js';
@@ -145,6 +146,7 @@ const q = {
   aboutMsg: db.raw.prepare("SELECT * FROM analyst_questions WHERE msg_id = ? AND state IN ('queued', 'asked', 'unclear') AND instr(data, '\"fin\":true') = 0"),
   hypState: db.raw.prepare('SELECT state FROM analyst_hypotheses WHERE id = ?'),
   hypKeyNo: db.raw.prepare("SELECT 1 FROM analyst_hypotheses WHERE key = ? AND state = 'no' LIMIT 1"),
+  yearOpen: db.raw.prepare("SELECT id FROM analyst_questions WHERE key LIKE 'year:%' AND state = 'queued' LIMIT 1"),
   taxAsked: db.raw.prepare("SELECT COUNT(*) AS n FROM analyst_questions WHERE key LIKE 'tax:%' AND asked_at >= ?"),
   booksAsked: db.raw.prepare("SELECT * FROM analyst_questions WHERE key LIKE 'regbooks:%' AND state IN ('queued', 'asked') AND id != ?"),
   // Машины, о которых в рабочей группе уже спрашивали сегодня
@@ -442,6 +444,7 @@ function oldText(row, d) {
   if (d.kind === 'inventory') return `${inventoryText(d)}\n${MARK(row.id)}`;
   if (d.kind === 'debt') return `${debtText(d)}\n${MARK(row.id)}`;
   if (d.kind === 'cost') return `${costText(d)}\n${MARK(row.id)}`;
+  if (d.kind === 'year') return `${yearText(d)}\n${MARK(row.id)}`;
   if (d.kind === 'regbook') {
     return `🔎 ${d.what}: please send a photo of the registration book (เล่มทะเบียน) — the page with the frame number and the year.\nReply to this message with the photo. «no book» — if we don't have it here.\n${MARK(row.id)}`;
   }
@@ -1007,6 +1010,12 @@ async function oldCandidates(now) {
     const books = booksList(regbookAskList(now), now);
     if (books.items.length) out.push({ key: booksKey, deal: 'regbooks', prio: 5, data: { kind: 'regbooks', what: 'Registration books', plate: null, ...books } });
   }
+  // Клиенты спрашивают год выпуска, а в карточке его нет — одна модель в день (yearAsk.js)
+  const yearKey = `year:${todayIso(new Date(now))}`;
+  if (analystTasks().fields && !q.byKey.get(yearKey) && !q.yearOpen.get()) {
+    const y = yearAskItem(now);
+    if (y) out.push({ key: yearKey, deal: 'year', prio: 5, data: { kind: 'year', what: y.model, plate: null, ...y } });
+  }
   // 📋 Инвентаризация не сошлась: ответа в отчётах нет — спросить одним сообщением (analystInventory.js)
   const inv = await inventoryCandidate(snap?.cars || [], now).catch((err) => { console.error('Analyst inventory failed:', err.message); return null; });
   if (inv) out.push(inv);
@@ -1066,6 +1075,7 @@ function stillOpen(d, snap, now, docAskOpen = null) {
   if (d.kind === 'inventory') return inventoryLeft(d).length > 0;
   if (d.kind === 'debt') return Boolean(debtOf(d.msg, now));
   if (d.kind === 'cost') return Boolean(costOf(d.expense));
+  if (d.kind === 'year') return yearLeft(d);
   if (d.kind === 'noplate') return platelessBookings(now, snap).some((b) => String(b.id) === String(d.msgId));
   const car = (snap?.cars || []).find((c) => plateKey(c.plate) === plateKey(d.plate));
   if (!car) return false;
@@ -1113,7 +1123,7 @@ async function askOld(row, d0, now) {
     return send(row, oldText(row, d), rep ? quoteOf(rep.id, rep.author, rep.text) : null, { ...d, reportId: rep?.id || null }, now);
   }
   // Налог — не по сделке: отдельным сообщением
-  if (d.kind === 'tax' || d.kind === 'regbook') return send(row, oldText(row, d), null, { ...d }, now);
+  if (['tax', 'regbook', 'year'].includes(d.kind)) return send(row, oldText(row, d), null, { ...d }, now);
   if (d.kind === 'regbooks') {
     // Список новой недели: прошлый больше не ждёт
     const dd = { ...d, items: (d.items || []).slice(0, BOOKS_N) };
@@ -1315,6 +1325,19 @@ async function oldAnswer(row, d, replies, snap, now) {
     console.log(`Analyst question ${row.key}: registration book → ${d.result}`);
     return;
   }
+  // Год выпуска: пишет в карточку сам; непонятный ответ никого не держит — спросит снова через две недели
+  if (d.kind === 'year') {
+    const last = replies[replies.length - 1];
+    const text = replies.map((r) => String(r.text || '').trim()).filter(Boolean).join('\n');
+    d.answers = [...(d.answers || []), { at: last.ts, by: last.author_name || (last.author ? `+${last.author}` : ''), text: clip(text, 300) }];
+    const res = yearAnswer(row, d, replies, now);
+    d.result = res.result;
+    const { proposeNow } = await import('./analyst.js');
+    for (const p of res.proposals) d.done = await proposeNow(p);
+    q.answered.run('answered', clip(text, 300), last.id, last.ts, JSON.stringify(d), row.id);
+    console.log(`Analyst question ${row.key}: model year → ${d.result}${d.done ? ` (${res.proposals.length} ${d.done})` : ''}`);
+    return;
+  }
   if (d.kind === 'regbooks') return booksAnswer(row, d, replies);
   if (d.kind === 'inventory') return inventoryReply(row, d, replies, snap);
   // Просят показать бронь или отчёт — показать, а не считать ответом (решение 25.12)
@@ -1464,7 +1487,7 @@ async function lateAnswers(snap, now) {
 /* ------------------------------------------------------------ Догадки: ответ, напоминания, проверка (решение 22.12) */
 
 // Заданный вопрос, дело которого решили без ответа в группе, — больше не напоминать (машинным — нужен снимок парка)
-const GONE_KINDS = new Set(['hyp', 'overdue', 'repair_late', 'repair_date', 'repair_ready', 'notissued', 'wsext', 'tax', 'regbook', 'regbooks', 'inventory', 'debt', 'cost']);
+const GONE_KINDS = new Set(['hyp', 'overdue', 'repair_late', 'repair_date', 'repair_ready', 'notissued', 'wsext', 'tax', 'regbook', 'regbooks', 'inventory', 'debt', 'cost', 'year']);
 const CAR_KINDS = new Set(['overdue', 'repair_late', 'repair_date', 'repair_ready', 'notissued', 'wsext']);
 
 // Догадки, у которых есть предупреждение в «Обзоре» (после внесения — проверить, ушло ли оно)
@@ -1799,6 +1822,8 @@ function repliesOf(row, d, reportId, seen) {
 export function pingDue(row, d, now) {
   // Список техпаспортов ждёт до следующего; «выдана?» — без напоминаний: бронь закроется сама (решение 25.12)
   if (d.kind === 'regbooks') return null;
+  // Год выпуска не срочный: не напоминаем, без ответа через три дня закрываем
+  if (d.kind === 'year') return now - (Date.parse(row.asked_at || '') || now) > 3 * DAY_MS ? 'expire' : null;
   if (d.kind === 'notissued') return now - (Date.parse(row.asked_at || '') || now) > NOT_ISSUED_WAIT_MS ? 'expire' : null;
   const n = d.pings || 0;
   const since = Date.parse(d.pingAt || row.asked_at || '');
@@ -2219,6 +2244,7 @@ const PORTAL_ACTIONS = {
   tax: ['date', 'not_yet'],
   regbook: ['none'],
   regbooks: [],
+  year: [],
   inventory: [],
   debt: [],
   repair_date: ['until', 'done'],
@@ -2371,7 +2397,7 @@ export async function scanQuestions(now = Date.now()) {
       // 2. Нет ответа: напоминание с @ (до 3, решение 22.12), потом «без ответа» — строкой в «Обзоре»
       const due = pingDue(row, d, now);
       if (due === 'expire') {
-        if (d.kind !== 'notissued') d.noAnswer = true;
+        if (!['notissued', 'year'].includes(d.kind)) d.noAnswer = true;
         q.setState.run('expired', JSON.stringify(d), row.id);
         console.log(`Analyst question ${row.key}: no answer${d.noAnswer ? ` after ${PINGS} reminders` : ''}`);
       } else if (due === 'ping') pings.push({ row, d });
@@ -2470,6 +2496,9 @@ export async function scanQuestions(now = Date.now()) {
       // «Клиент заплатил старый долг?» — просьба владельца: раньше напоминаний
       const debt = list.find((x) => x.d.kind === 'debt');
       if (debt && await askOld(debt.row, debt.d, now)) { asked += 1; continue; }
+      // Год модели, о которой спросил клиент, — раз в день и раньше напоминаний: клиент ждёт ответа
+      const year = list.find((x) => x.d.kind === 'year');
+      if (year && await askOld(year.row, year.d, now)) { asked += 1; continue; }
       // «Выдана?» — один раз и до срока, когда бронь закроется сама: раньше напоминаний, с предоплатой — первой
       const last1 = list.filter((x) => x.d.kind === 'notissued' && canAsk(x)).sort((a, b) => ((b.d.paid || 0) - (a.d.paid || 0)) || (a.row.id - b.row.id))[0];
       if (last1 && await askOld(last1.row, last1.d, now)) { asked += 1; continue; }
@@ -2697,7 +2726,8 @@ function questionRow(r) {
     kind, what: d.what || null, missing: d.missing || [], until: d.until || null, doneDay: d.doneDay || null, jobId: d.jobId || null, from: d.from || null, to: d.to || null,
     wsUntil: d.wsUntil || null, portalUntil: d.portalUntil || null, hypId: d.hypId || null, vehicleId: d.vehicleId || null,
     msgId: r.fresh ? r.msg_id : d.reportId || d.msgId || d.msg || null, result: d.result || null,
-    books: d.items ? { items: d.items.map((x) => x.what), total: d.total || d.items.length, none: (d.none || []).length, read: d.books || 0 } : null, paid: d.paid || 0,
+    year: d.kind === 'year' ? { model: d.model, clients: d.clients || 0, cars: (d.items || []).length } : null,
+    books: d.kind !== 'year' && d.items ? { items: d.items.map((x) => x.what), total: d.total || d.items.length, none: (d.none || []).length, read: d.books || 0 } : null, paid: d.paid || 0,
     opts: d.opts || null, fin: Boolean(d.fin), pings: d.pings || 0, noAnswer: Boolean(d.noAnswer), picked: d.picked || null, verified: d.verified || null,
     free: d.free ? { model: d.free.model, free: (d.free.free || []).slice(0, 8) } : null,
     debt: d.kind === 'debt' ? { thb: d.thb, cur: d.cur || null, day: d.day, answer: d.debt || null } : null,

@@ -14,7 +14,7 @@ const empty = { en: { title: '', body: '' }, th: { title: '', body: '' }, zh: { 
 
 test('миграция: три правила для ботов и сайта + «Предоплата брони», «Пробег», «Страховка» (без сайта), «Документы» и «Поездки», с переводами', () => {
   const items = kbList();
-  assert.equal(items.length, 8);
+  assert.equal(items.length, 12);
   assert.equal(items.filter((x) => x.key === 'prepay_terms').length, 1);
   const km = items.find((x) => x.key === 'mileage_terms');
   assert.equal(km.section, 'rent');
@@ -23,7 +23,8 @@ test('миграция: три правила для ботов и сайта + 
   assert.ok(kbSite('en').some((x) => x.title === 'Mileage' && /2,000 THB/.test(x.body)));
   assert.ok(kbSite('th').some((x) => x.title === 'ระยะทาง'));
   assert.ok(items.every((x) => x.client && x.staff));
-  assert.ok(items.every((x) => x.site === (x.key !== 'insurance_terms')), 'на сайте всё, кроме страховки');
+  const offSite = ['insurance_terms', 'payment_terms', 'helmet_terms', 'child_seat_terms', 'islands_terms'];
+  assert.ok(items.every((x) => x.site === !offSite.includes(x.key)), 'на сайте всё, кроме страховки и ответов на частые вопросы');
   assert.match(kbText('client'), /Доставка по Пхукету: Доставка и возврат по всему Пхукету, место не важно\. С 11:00 до 18:00 — 500 ฿ в одну сторону/);
   assert.match(kbText('client'), /В другое время — 900 ฿.*обычно это 800 ฿/);
   assert.match(kbText('staff'), /до 18:00/);
@@ -53,6 +54,12 @@ test('миграция: три правила для ботов и сайта + 
   assert.match(ins.tr.zh.body, /20,000 泰铢/);
   for (const l of ['en', 'th', 'zh']) assert.equal(ins.tr[l].body.split('\n').length, ins.body.split('\n').length, `строк столько же (${l})`);
   assert.match(kbSite('en')[0].body, /500 ฿/);
+  // Частые вопросы, на которые бот не знал ответа (миграция 101): слова владельца и менеджера, с переводами
+  assert.match(kbText('client'), /Чем можно платить: .*Банковские карты не принимаем/);
+  assert.match(kbText('client'), /Шлемы: К скутеру или мотоциклу один обычный шлем даём бесплатно.*200 ฿.*400 ฿.*500 ฿.*800 ฿/);
+  assert.match(kbText('client'), /Детское кресло: .*500 ฿ за всю аренду.*1 000 ฿/);
+  assert.match(kbText('client'), /Панган, Самуи и другие острова: .*точную сумму считает менеджер/);
+  for (const key of offSite.slice(1)) for (const l of ['en', 'th', 'zh']) assert.ok(items.find((x) => x.key === key).tr[l].body, `${key} ${l}`);
   // Документы и поездки за пределы Пхукета (миграция 70): ответы владельца 18.12 — для бота, сотрудников и сайта
   const doc = items.find((x) => x.key === 'documents_terms');
   assert.equal(doc.section, 'rent');
@@ -75,28 +82,28 @@ test('миграция: три правила для ботов и сайта + 
 
 test('новый пункт для сайта без ИИ: сохранён, на других языках не показан', async () => {
   const v = kbVersion();
-  const { item, trError } = await kbSave(boss, { icon: '🛵', title: 'Шлемы', body: 'Два шлема бесплатно.', client: true, staff: false, site: true, tr: empty });
+  const { item, trError } = await kbSave(boss, { icon: '🛵', title: 'Шлемы-тест', body: 'Два шлема бесплатно.', client: true, staff: false, site: true, tr: empty });
   assert.equal(trError, 'ai_no_key');
   assert.ok(kbVersion() > v);
-  assert.equal(item.title, 'Шлемы');
-  assert.ok(kbText('client').includes('Шлемы: Два шлема бесплатно.'));
-  assert.ok(!kbText('staff').includes('Шлемы'));
-  assert.ok(kbSite('ru').some((x) => x.title === 'Шлемы'));
+  assert.equal(item.title, 'Шлемы-тест');
+  assert.ok(kbText('client').includes('Шлемы-тест: Два шлема бесплатно.'));
+  assert.ok(!kbText('staff').includes('Шлемы-тест'));
+  assert.ok(kbSite('ru').some((x) => x.title === 'Шлемы-тест'));
   assert.ok(!kbSite('en').some((x) => x.body.includes('helmet')));
   assert.equal(kbSite('en').length, 7);
 });
 
 test('перевод руками: сохраняется как есть, ИИ не нужен', async () => {
-  const id = kbList().find((x) => x.title === 'Шлемы').id;
+  const id = kbList().find((x) => x.title === 'Шлемы-тест').id;
   const tr = { en: { title: 'Helmets', body: 'Two helmets free.' }, th: { title: 'หมวกกันน็อก', body: 'ฟรีสองใบ' }, zh: { title: '头盔', body: '免费两个头盔。' } };
-  const { item, trError } = await kbSave(boss, { id, icon: '🛵', title: 'Шлемы', body: 'Два шлема бесплатно.', client: true, staff: false, site: true, tr });
+  const { item, trError } = await kbSave(boss, { id, icon: '🛵', title: 'Шлемы-тест', body: 'Два шлема бесплатно.', client: true, staff: false, site: true, tr });
   assert.equal(trError, null);
   assert.equal(item.tr.en.title, 'Helmets');
   assert.ok(kbSite('zh').some((x) => x.title === '头盔'));
 });
 
 test('русский текст поменяли, перевод не тронули, ИИ недоступен — старый перевод убран', async () => {
-  const x = kbList().find((i) => i.title === 'Шлемы');
+  const x = kbList().find((i) => i.title === 'Шлемы-тест');
   const { trError, item } = await kbSave(boss, { ...x, body: 'Один шлем бесплатно.' });
   assert.equal(trError, 'ai_no_key');
   assert.equal(item.tr.en.body, '');

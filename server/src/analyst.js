@@ -67,6 +67,7 @@ import { MONEY_RULES, MONEY_KINDS, FIN_KINDS, isAccountant, mayAnswerKind, money
 import { dupExpense } from './moneyReplaced.js';
 import { DOC_RULES, docProposals, renewalValid, writeDoc, undoDoc } from './analystDocs.js';
 import { PHOTO_RULES } from './analystPhotoRules.js';
+import { YEAR_RULES } from './yearAsk.js';
 import { photoProposals, photoStillValid, photoApply, photoUndo, photoDecide, photoTick } from './analystPhotos.js';
 import { FLEET_RULES, fleetProposals, FLEET_ANSWERS, fleetStillValid, fleetDecide } from './analystFleet.js';
 import { PLATE_RULES, plateProposals, strangerProposals, strangerValid } from './analystPlates.js';
@@ -123,6 +124,7 @@ export const RULES = {
   ...MONEY_RULES,
   ...DOC_RULES,
   ...PHOTO_RULES,
+  ...YEAR_RULES,
   ...FLEET_RULES,
   ...PLATE_RULES,
   ...VEHICLE_RULES,

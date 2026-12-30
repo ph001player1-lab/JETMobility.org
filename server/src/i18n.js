@@ -633,6 +633,27 @@ const TEXTS = {
     th: 'ภาษา: {lang} คำขอ #{id} ของคุณอยู่กับผู้จัดการแล้ว จะตอบกลับที่นี่ค่ะ',
     zh: '语言：{lang}。您的申请 #{id} 已交给经理，回复会发到这里。'
   },
+  /* «Передать менеджеру?» не спрашиваем: вопрос уже у него */
+  manager_sees: {
+    en: 'A manager already has your question and will answer right here in this chat 👌',
+    ru: 'Ваш вопрос уже у менеджера, он ответит здесь, в этом чате 👌',
+    th: 'เจ้าหน้าที่ได้รับคำถามของคุณแล้ว และจะตอบในแชทนี้ค่ะ 👌',
+    zh: '您的问题已在客服那里，客服会在这个对话里回复您 👌'
+  },
+  /* Клиент пишет, что он уже в офисе (код на табло или сам) */
+  at_office: {
+    en: 'Welcome! 👋 The manager knows you are here and will come to you in a minute.',
+    ru: 'Добро пожаловать! 👋 Менеджер знает, что вы здесь, и подойдёт к вам через минуту.',
+    th: 'ยินดีต้อนรับค่ะ! 👋 เจ้าหน้าที่ทราบแล้วว่าคุณมาถึง และจะมาหาคุณในอีกสักครู่ค่ะ',
+    zh: '欢迎光临！👋 客服已经知道您到了，马上就来接待您。'
+  },
+  /* Два сбоя подряд («вы меня не поняли») — бот сам зовёт человека */
+  called_manager: {
+    en: 'Sorry, it looks like I didn\'t get you right. I\'ve called a manager — they will answer you right here in this chat 🙏',
+    ru: 'Извините, кажется, я вас не так понял. Позвал менеджера — он ответит вам здесь, в этом чате 🙏',
+    th: 'ขออภัยค่ะ ดูเหมือนฉันจะเข้าใจผิด ฉันแจ้งเจ้าหน้าที่แล้ว เจ้าหน้าที่จะตอบคุณในแชทนี้ค่ะ 🙏',
+    zh: '抱歉，我好像没有理解您的意思。我已经叫了客服，客服会在这个对话里回复您 🙏'
+  },
   lang_continue: {
     en: 'Language: {lang}. Let\'s continue — what can I help with?',
     ru: 'Язык: {lang}. Продолжаем — чем помочь?',
@@ -653,10 +674,17 @@ const TEXTS = {
     zh: '您想租什么——踏板车、摩托车还是汽车？租哪几天？'
   },
   pick_taken: {
-    en: '😔 {model} has just been booked for these dates. Write to me and I\'ll find a similar one.',
-    ru: '😔 {model} на эти даты только что забронировали. Напишите — подберу похожий вариант.',
-    th: '😔 {model} เพิ่งถูกจองในวันดังกล่าว พิมพ์มาได้เลย เดี๋ยวช่วยหารุ่นใกล้เคียงให้ค่ะ',
-    zh: '😔 {model} 这几天刚被预订了。给我留言，我帮您找类似的车。'
+    en: '😔 {model} is not free for all of these dates. Shall I find a similar one, or would other dates work?',
+    ru: '😔 {model} на все эти даты не свободна. Подобрать похожую или подойдут другие даты?',
+    th: '😔 {model} ไม่ว่างครบทุกวันที่เลือกค่ะ ให้ช่วยหารุ่นใกล้เคียง หรือเปลี่ยนวันที่ได้ไหมคะ?',
+    zh: '😔 {model} 在这些日期不是每天都有空。要我找类似的车，还是换个日期？'
+  },
+  /* «Хочу этот» под старым фото: дат ещё нет */
+  pick_dates: {
+    en: 'Great choice — {model}! For which dates do you need it? For example: {example}.',
+    ru: 'Отличный выбор — {model}! На какие даты нужна? Например: {example}.',
+    th: 'เลือกได้ดีมากค่ะ — {model}! ต้องการวันไหนคะ? เช่น {example}',
+    zh: '很棒的选择——{model}！您需要哪几天？例如：{example}。'
   },
   card_price: {
     en: '{total} for {days} days · {perDay}/day',
@@ -688,6 +716,13 @@ const TEXTS = {
     th: 'ประมาณกี่โมงจะมาที่ออฟฟิศคะ? เช่น “ประมาณ 11:00 น.”',
     zh: '您大概几点到我们门店？例如：“11 点左右”。'
   },
+  /* Куда привезти, клиент уже сказал — осталось время */
+  when_ask_time: {
+    en: 'And at about what time? For example: “around 2 pm”.',
+    ru: 'И примерно к какому времени? Например: «к 14:00».',
+    th: 'แล้วประมาณกี่โมงคะ? เช่น “ประมาณ 14:00 น.”',
+    zh: '大概几点？例如：“14:00 左右”。'
+  },
   when_line_delivery: { en: '🚚 Delivery: {time}', ru: '🚚 Доставка: {time}', th: '🚚 จัดส่ง: {time}', zh: '🚚 送车上门：{time}' },
   when_line_pickup: { en: '🏢 Pick-up at the office: {time}', ru: '🏢 Заберёте в офисе: {time}', th: '🏢 รับเองที่ออฟฟิศ: {time}', zh: '🏢 门店自取：{time}' },
   when_line: { en: '🕒 {time}', ru: '🕒 {time}', th: '🕒 {time}', zh: '🕒 {time}' },
@@ -698,6 +733,8 @@ const TEXTS = {
     th: 'กรุณาตรวจสอบคำขอก่อนส่งให้เจ้าหน้าที่ค่ะ:',
     zh: '请核对要发给客服的申请：'
   },
+  /* Карточку клиент уже видел — показываем только то, что поменялось */
+  confirm_changed: { en: 'Updated ✅', ru: 'Поменял ✅', th: 'แก้ไขแล้วค่ะ ✅', zh: '已修改 ✅' },
   confirm_period: { en: '{period} ({days} days)', ru: '{period} ({days} дн.)', th: '{period} ({days} วัน)', zh: '{period}（{days}天）' },
   confirm_any_model: { en: 'the manager will pick a model', ru: 'модель подберёт менеджер', th: 'เจ้าหน้าที่จะช่วยเลือกรุ่นให้', zh: '车型由客服挑选' },
   confirm_ask: {

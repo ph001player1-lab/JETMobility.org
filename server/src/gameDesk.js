@@ -58,7 +58,7 @@ const SERVICE_DAYS = 7;
 export const DESK_ROLES = ['owner', 'manager', 'finance', 'service', 'delivery', 'agent', 'investor', 'marketing'];
 
 const bkkDay = (ms) => new Date(ms + BKK).toISOString().slice(0, 10);
-const dayStart = (ms) => Date.parse(`${bkkDay(ms)}T00:00:00+07:00`);
+export const dayStart = (ms) => Date.parse(`${bkkDay(ms)}T00:00:00+07:00`);
 const low = (s) => String(s || '').trim().toLowerCase();
 const minutesSince = (at, now) => Math.max(0, Math.round((now - Date.parse(at)) / 60000));
 const round = (n) => Math.round(Number(n) || 0);
@@ -104,6 +104,8 @@ async function cached(key, ms, fn) {
   memo.set(key, { at: now, value });
   return value;
 }
+/** Для тестов: забыть собранное. */
+export const _forget = () => memo.clear();
 async function safe(label, fn, fallback = null) {
   try { return await fn(); } catch (err) { console.error(`Game desk: ${label} failed:`, err.message); return fallback; }
 }
@@ -133,7 +135,7 @@ const dealsNow = (now) => cached('deals', 30000, async () => {
 });
 
 /** Техника сейчас (без проданной) */
-const fleetNow = () => cached('fleet', 15000, async () => {
+export const fleetNow = () => cached('fleet', 15000, async () => {
   const snap = await getPortalSnapshot().catch(() => null);
   return (snap?.cars || []).filter((c) => !isSold(c.plate));
 });
@@ -154,7 +156,7 @@ const cardOf = (c, kind, at) => {
 };
 
 /** Выдачи и возвраты за день (0 — сегодня, 1 — завтра…) — из статусов портала (бронь начинается, аренда заканчивается) */
-function dayPlan(cars, now, withClients, offset = 0) {
+export function dayPlan(cars, now, withClients, offset = 0) {
   const a = dayStart(now) + offset * DAY;
   const b = a + DAY;
   const out = [];
@@ -581,7 +583,7 @@ function placeOf(x) {
     return null;
   }
 }
-const withPlaces = (list) => list.map((x) => ({ ...x, place: placeOf(x) }));
+export const withPlaces = (list) => list.map((x) => ({ ...x, place: placeOf(x) }));
 
 async function deliveryDesk(staff, ctx) {
   const { now, cars, viewAs } = ctx;

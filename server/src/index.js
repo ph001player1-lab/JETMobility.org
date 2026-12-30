@@ -48,7 +48,7 @@ import { startLearning } from './learning.js';
 import { startWabotLink, wabotInbox } from './wabot.js';
 import { keepIncoming, startInbox, inboxBusy, workOn } from './inbox.js';
 import { pauseBursts } from './burst.js';
-import { telegramWaits } from './channels/telegram.js';
+import { joinsThinking, telegramWaits } from './channels/telegram.js';
 import { startAnalystQuestions } from './analystQuestions.js';
 import { startInventory } from './inventory.js';
 import { startGroupContracts } from './groupContracts.js';
@@ -123,7 +123,10 @@ function runUpdate(update, inId = null) {
   const { chatId, type } = chatOfUpdate(update);
   // Счётчик схемы: из лички (клиенты и сотрудники) или из групп; время — обработка обновления
   const metricKey = type === 'private' ? 'tg.in.client' : 'tg.in.group';
-  inChatOrder(chatId != null ? `tg:${chatId}` : null, async () => {
+  // Клиент пишет, пока ИИ думает над его прошлым сообщением: простой текст принимаем сразу, вне очереди чата, —
+  // бот забирает его в тот же ответ (burst.js), а не отвечает вторым сообщением
+  const joins = type === 'private' && joinsThinking(update);
+  inChatOrder(chatId != null && !joins ? `tg:${chatId}` : null, async () => {
     const done = stopwatch(metricKey);
     try {
       await workOn(inId, () => handleUpdate(update, inId));
@@ -150,8 +153,13 @@ async function handleApi(handler, req, res, url) {
   }
 }
 
+/** Табло для телевизора: частые быстрые запросы не должны портить счётчики и лампу «ОТКЛИК» */
+const isBoard = (pathname) => pathname === '/api/public/board' || /^\/tv\/?$/i.test(pathname);
+
 /** Станция схемы для запроса: портал, открытое API, страницы сайта; служебные — не считаем */
 function metricKeyOf(method, pathname) {
+  // Табло в офисе спрашивает само каждые 10 секунд — это не посетители сайта
+  if (isBoard(pathname)) return null;
   if (pathname.startsWith('/api/staff/')) return 'portal.api';
   if (pathname.startsWith('/api/public/')) return 'site.api';
   if (pathname.startsWith('/webhooks/') || pathname.startsWith('/diag/') || pathname === '/health') return null;
@@ -166,7 +174,7 @@ const server = http.createServer((req, res) => {
   const metricKey = metricKeyOf(req.method, pathname);
   return watchRequest(req, res, () => safeRequest(req, res, url), ({ ms, wait, file, status }) => {
     // Лампа «ОТКЛИК» — как быстро портал готовит ответ: без отдачи фото и файлов и без ожидания ИИ
-    recordRequest(file ? null : ms, status);
+    recordRequest(file || isBoard(pathname) ? null : ms, status);
     if (!metricKey) return;
     count(metricKey, { ok: status < 500, ms: ms + wait, error: status >= 500 ? `HTTP ${status} ${req.method} ${pathname.slice(0, 60)}` : null });
     if (status < 400) noteSlow(req.method, pathname, ms, wait);

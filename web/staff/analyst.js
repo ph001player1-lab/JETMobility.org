@@ -980,6 +980,7 @@
             : x.kind === 'tax' ? t('an.q.ctx.tax', { d: x.until ? `${dShort(x.until)}.${String(x.until).slice(0, 4)}` : '…' })
               : x.kind === 'regbook' ? t('an.q.ctx.regbook', { x: missing || '—' })
               : x.kind === 'regbooks' ? t('an.q.ctx.regbooks', { n: x.books?.items.length || 0, total: x.books?.total || 0, read: x.books?.read || 0, none: x.books?.none || 0 })
+              : x.kind === 'year' ? t('an.q.ctx.year', { n: x.year?.clients || 0, c: x.year?.cars || 0 })
               : x.kind === 'noplate' ? t('an.q.ctx.noplate', { d: `${dShort(x.from)}–${dShort(x.to || x.from)}` })
               : x.kind === 'repair_date' ? t('an.q.ctx.repairDate', { d: dShort(x.from) })
                 : x.kind === 'repair_late' ? t('an.q.ctx.repairLate', { d: dShort(x.until) })
@@ -1048,6 +1049,8 @@
           <p class="muted jr-small">${esc(t('an.q.noPlateHint'))}</p>`;
       } else if (x.kind === 'regbooks') {
         return `<p class="muted jr-small">${esc(t('an.q.regbooksHint'))}</p>`;
+      } else if (x.kind === 'year') {
+        return `<p class="muted jr-small">${esc(t('an.q.yearHint'))}</p>`;
       } else if (x.kind === 'regbook') {
         body = `<div class="an-q__row">${b('none', `🚫 ${t('an.q.noBook')}`)}</div>
           <p class="muted jr-small">${esc(t('an.q.regbookHint'))}</p>`;

@@ -8,15 +8,13 @@
  *   /cars-1/…, /motorbikes-1/…, /scooters/…     старые адреса Wix → 301
  *   /k7m                      короткая ссылка источника (агента): главная, код запоминает site.js
  *   /t/k7m, /w/k7m            она же — сразу в Telegram-бот или WhatsApp с меткой
+ *   /tv                       табло для телевизора в офисе (monitor.js): только просмотр
  *   /sitemap.xml, /robots.txt
  * Готовые страницы держим в памяти минуту: каталог и наличие обновляются
  * не чаще. Картинки, стили и скрипты отдаёт Caddy из папки web/site.
  * ============================================================================
  */
 
-import fs from 'node:fs';
-import path from 'node:path';
-import crypto from 'node:crypto';
 import { config } from '../config.js';
 import { brandForHost } from './brands.js';
 import { withStories } from './stories.js';
@@ -31,28 +29,11 @@ import * as modern from './render.js';
 import * as classic from './classic.js';
 import { esc, SITE_CSP } from './common.js';
 import { sourceByShort, shortTarget } from '../marketing.js';
+import { assetUrl } from './assets.js';
+import { TV_PATH, sendTv } from './tv.js';
 
 const PAGE_CACHE_MS = 60 * 1000;
 const pageCache = new Map();
-
-/* ---------------------------------------------- Версии файлов для кэша */
-
-// site.js?v=<хеш> — после обновления браузер сразу берёт новый файл
-const assetVersions = new Map();
-function assetUrl(name) {
-  const file = path.join(config.site.dir, name);
-  try {
-    const { mtimeMs } = fs.statSync(file);
-    let known = assetVersions.get(name);
-    if (!known || known.mtimeMs !== mtimeMs) {
-      known = { mtimeMs, hash: crypto.createHash('sha1').update(fs.readFileSync(file)).digest('hex').slice(0, 10) };
-      assetVersions.set(name, known);
-    }
-    return `/${name}?v=${known.hash}`;
-  } catch {
-    return `/${name}`;
-  }
-}
 
 const THEMES = { modern, classic };
 
@@ -177,6 +158,12 @@ export async function handleSite(req, res, url) {
 
   if (pathname === '/robots.txt') {
     sendText(req, res, 'text/plain', robots(brand), brand);
+    return true;
+  }
+
+  // Табло в офис: пульт телевизора ставит первую букву заглавной, поэтому /Tv и /TV — тоже оно
+  if (TV_PATH.test(pathname)) {
+    sendTv(req, res, brand);
     return true;
   }
 

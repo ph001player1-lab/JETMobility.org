@@ -1,0 +1,477 @@
+[
+ {
+  "what": "двойной «старт» за 4 секунды — два приветствия",
+  "rule": "faults",
+  "lang": "ru",
+  "messages": [
+   {
+    "who": "client",
+    "text": "/start"
+   },
+   {
+    "who": "bot",
+    "text": "Здравствуйте! 👋 Я виртуальный менеджер JET Mobility. Что хотите арендовать и на какие даты?"
+   },
+   {
+    "who": "bot",
+    "text": "Здравствуйте! 👋 Я виртуальный менеджер JET Mobility. Что хотите арендовать и на какие даты?"
+   }
+  ],
+  "want": [
+   "repeat",
+   "hello"
+  ]
+ },
+ {
+  "what": "карточка заявки трижды при вопросах клиента",
+  "rule": "faults",
+  "lang": "ru",
+  "messages": [
+   {
+    "who": "client",
+    "text": "беру"
+   },
+   {
+    "who": "bot",
+    "text": "Проверьте, пожалуйста, заявку для менеджера:\n\n🛵 Скутер Lambretta V200\n📅 29.12 – 31.12 (3 дн.)\n💰 ≈ 1 740 ฿\n🚚 Доставка: около 14:00, Раваи\n\nВсё верно? Отправляю менеджеру?"
+   },
+   {
+    "who": "client",
+    "text": "а залог?"
+   },
+   {
+    "who": "bot",
+    "text": "Проверьте, пожалуйста, заявку для менеджера:\n\n🛵 Скутер Lambretta V200\n📅 29.12 – 31.12 (3 дн.)\n💰 ≈ 1 740 ฿\n🚚 Доставка: около 14:00, Раваи\n\nВсё верно? Отправляю менеджеру?"
+   }
+  ],
+  "want": [
+   "repeat"
+  ]
+ },
+ {
+  "what": "английская заметка в русской карточке",
+  "rule": "faults",
+  "lang": "ru",
+  "names": [
+   "Lambretta V200"
+  ],
+  "messages": [
+   {
+    "who": "client",
+    "text": "Привезите в Раваи к 9"
+   },
+   {
+    "who": "bot",
+    "text": "Проверьте, пожалуйста, заявку для менеджера:\n\n🛵 Скутер Lambretta V200\n📅 29.12 – 31.12 (3 дн.)\n💰 ≈ 1 740 ฿\n🚚 Доставка: around 09:00, Rawai\n\nВсё верно?"
+   }
+  ],
+  "want": [
+   "language"
+  ]
+ },
+ {
+  "what": "русская заметка в английской карточке",
+  "rule": "faults",
+  "lang": "en",
+  "names": [
+   "Honda ADV 350"
+  ],
+  "messages": [
+   {
+    "who": "client",
+    "text": "bring it to the hotel please"
+   },
+   {
+    "who": "bot",
+    "text": "Please check the request for the manager:\n\n🛵 Scooter Honda ADV 350\n💰 ≈ 7 520 ฿\n🚚 Delivery: около 10:00, отель Andaman\n\nIs everything correct?"
+   }
+  ],
+  "want": [
+   "language"
+  ]
+ },
+ {
+  "what": "четыре цены со знаком ฿ — это не тайский",
+  "rule": "faults",
+  "lang": "en",
+  "names": [
+   "Honda ADV 350",
+   "Honda Forza 300"
+  ],
+  "messages": [
+   {
+    "who": "client",
+    "text": "what is free for my dates"
+   },
+   {
+    "who": "bot",
+    "text": "Free for your dates:\n1. Honda ADV 350 — 7 520 ฿\n2. Honda Forza 300 — 6 900 ฿\n3. Honda PCX — 3 200 ฿\n4. Yamaha NMAX — 3 100 ฿"
+   }
+  ],
+  "want": []
+ },
+ {
+  "what": "клиент перешёл на английский — ответ по-английски не ошибка",
+  "rule": "faults",
+  "lang": "ru",
+  "messages": [
+   {
+    "who": "client",
+    "text": "Привет"
+   },
+   {
+    "who": "bot",
+    "text": "Здравствуйте! Что ищете?"
+   },
+   {
+    "who": "client",
+    "text": "do you speak english please"
+   },
+   {
+    "who": "bot",
+    "text": "Sure! What would you like to rent and for which dates?"
+   }
+  ],
+  "want": []
+ },
+ {
+  "what": "выбор языка — ещё не разговор",
+  "rule": "faults",
+  "lang": "ru",
+  "messages": [
+   {
+    "who": "client",
+    "text": "/start"
+   },
+   {
+    "who": "bot",
+    "text": "Русский"
+   },
+   {
+    "who": "bot",
+    "text": "Здравствуйте! 👋 Я виртуальный менеджер JET Mobility. Что хотите арендовать и на какие даты?"
+   }
+  ],
+  "want": []
+ },
+ {
+  "what": "имя клиента кириллицей в английском ответе",
+  "rule": "faults",
+  "lang": "en",
+  "messages": [
+   {
+    "who": "client",
+    "text": "I need a car tomorrow"
+   },
+   {
+    "who": "bot",
+    "text": "Thank you, Дмитрий Тестов! Which car would you like?"
+   }
+  ],
+  "want": []
+ },
+ {
+  "what": "напоминание повторяться может",
+  "rule": "faults",
+  "lang": "ru",
+  "messages": [
+   {
+    "who": "client",
+    "text": "Подумаю"
+   },
+   {
+    "who": "bot",
+    "text": "Аренда ещё актуальна? Если да, помогу выбрать и забронировать.",
+    "auto": "followup"
+   },
+   {
+    "who": "bot",
+    "text": "Аренда ещё актуальна? Если да, помогу выбрать и забронировать.",
+    "auto": "followup"
+   }
+  ],
+  "want": []
+ },
+ {
+  "what": "английское слово в русском ответе",
+  "rule": "draft",
+  "lang": "ru",
+  "names": [
+   "Honda ADV 350"
+  ],
+  "text": "Самый economical вариант — Honda ADV 350.",
+  "want": [
+   "economical"
+  ]
+ },
+ {
+  "what": "марки, места и ABS латиницей — можно",
+  "rule": "draft",
+  "lang": "ru",
+  "names": [
+   "Honda ADV 350"
+  ],
+  "text": "Honda ADV 350 с ABS привезём в Rawai, у Andaman Beach Hotel.",
+  "want": null
+ },
+ {
+  "what": "слово самого клиента — можно",
+  "rule": "draft",
+  "lang": "ru",
+  "client": [
+   "а top case есть?"
+  ],
+  "text": "Да, top case есть, он бесплатный.",
+  "want": null
+ },
+ {
+  "what": "русскому клиенту целиком по-английски",
+  "rule": "draft",
+  "lang": "ru",
+  "text": "Sure! Both scooters are free for your dates.",
+  "want": "language"
+ },
+ {
+  "what": "тайский клиент — ответ по-тайски с ценой",
+  "rule": "draft",
+  "lang": "th",
+  "names": [
+   "Honda ADV 350"
+  ],
+  "text": "Honda ADV 350 ราคา 900 ฿ ต่อวัน",
+  "want": null
+ },
+ {
+  "what": "«Здравствуйте» посреди разговора снимаем",
+  "rule": "greeting",
+  "text": "Здравствуйте! 👋 Да, шлемы бесплатно.",
+  "want": "Да, шлемы бесплатно."
+ },
+ {
+  "what": "«Добрый день, Анна!»",
+  "rule": "greeting",
+  "text": "Добрый день, Анна! Залог 5 000 ฿.",
+  "want": "Залог 5 000 ฿."
+ },
+ {
+  "what": "«Hi again!»",
+  "rule": "greeting",
+  "text": "Hi again! Good news: the scooter is free.",
+  "want": "Good news: the scooter is free."
+ },
+ {
+  "what": "«Приветливый» — не приветствие",
+  "rule": "greeting",
+  "text": "Приветливый персонал ждёт вас в офисе.",
+  "want": "Приветливый персонал ждёт вас в офисе."
+ },
+ {
+  "what": "одно приветствие оставляем: пустым ответ быть не может",
+  "rule": "greeting",
+  "text": "Здравствуйте!",
+  "want": "Здравствуйте!"
+ },
+ {
+  "what": "«Forza 300» — это Honda Forza 300",
+  "rule": "pick",
+  "text": "Forza 300",
+  "known": [
+   "Honda Forza 300",
+   "Honda ADV 350"
+  ],
+  "shown": [
+   "Honda Forza 300",
+   "Honda ADV 350"
+  ],
+  "want": "Honda Forza 300"
+ },
+ {
+  "what": "«форзу 300» по-русски с падежом",
+  "rule": "pick",
+  "text": "беру форзу 300",
+  "known": [
+   "Honda Forza 300",
+   "Honda ADV 350"
+  ],
+  "shown": [
+   "Honda Forza 300",
+   "Honda ADV 350"
+  ],
+  "want": "Honda Forza 300"
+ },
+ {
+  "what": "«да» на модель, о которой бот спросил",
+  "rule": "pick",
+  "text": "Да",
+  "words": true,
+  "known": [
+   "Honda Forza 300",
+   "Yamaha Tracer 9 GT"
+  ],
+  "shown": [
+   "Honda Forza 300",
+   "Yamaha Tracer 9 GT"
+  ],
+  "botSaid": "Советую Yamaha Tracer 9 GT. Оформляем?",
+  "aiModel": "Honda Forza 300",
+  "want": "Yamaha Tracer 9 GT"
+ },
+ {
+  "what": "MG HS: код не меняет модель, которую ИИ понял верно",
+  "rule": "pick",
+  "text": "давайте кроссовер",
+  "known": [
+   "MG HS",
+   "Ford Ranger 4WD"
+  ],
+  "shown": [
+   "MG HS",
+   "Ford Ranger 4WD"
+  ],
+  "focus": "Ford Ranger 4WD",
+  "aiModel": "MG HS",
+  "want": "MG HS"
+ },
+ {
+  "what": "«да» на вопрос с двумя моделями — спрашиваем, какую",
+  "rule": "pick",
+  "text": "да",
+  "words": true,
+  "known": [
+   "Honda Forza 300",
+   "Honda ADV 350"
+  ],
+  "shown": [
+   "Honda Forza 300",
+   "Honda ADV 350"
+  ],
+  "botSaid": "Есть Honda Forza 300 и Honda ADV 350. Берёте?",
+  "want": {
+   "ask": [
+    "Honda Forza 300",
+    "Honda ADV 350"
+   ]
+  }
+ },
+ {
+  "what": "ответ на фото — модель на фото",
+  "rule": "pick",
+  "text": "эту",
+  "words": true,
+  "repliedTo": "Honda ADV 350",
+  "known": [
+   "Honda Forza 300",
+   "Honda ADV 350"
+  ],
+  "shown": [
+   "Honda Forza 300",
+   "Honda ADV 350"
+  ],
+  "botSaid": "Honda Forza 300?",
+  "aiModel": "Honda Forza 300",
+  "want": "Honda ADV 350"
+ },
+ {
+  "what": "русскому клиенту — его слова, а не английская заметка",
+  "rule": "when",
+  "lang": "ru",
+  "said": "",
+  "note": "around 09:00, Rawai",
+  "own": "к 9 утра в Раваи",
+  "want": "к 9 утра в Раваи"
+ },
+ {
+  "what": "«today» при доставке завтра убираем",
+  "rule": "when",
+  "lang": "en",
+  "said": "today around 17:00, Kamala",
+  "note": "",
+  "own": "",
+  "want": "around 17:00, Kamala"
+ },
+ {
+  "what": "«time not specified yet» клиенту не показываем",
+  "rule": "when",
+  "lang": "en",
+  "said": "pickup at the office, time not specified yet",
+  "note": "",
+  "own": "",
+  "want": "pickup at the office"
+ },
+ {
+  "what": "место, потом время — в заявке и то и другое",
+  "rule": "join",
+  "before": "hotel Andaman, Patong",
+  "now": "14:00",
+  "want": "14:00, hotel Andaman, Patong"
+ },
+ {
+  "what": "новое место заменяет старое",
+  "rule": "join",
+  "before": "hotel Andaman",
+  "now": "villa in Rawai, 10:00",
+  "want": "villa in Rawai, 10:00"
+ },
+ {
+  "what": "«в отель Андаман» — времени нет",
+  "rule": "time",
+  "text": "в отель Андаман",
+  "want": false
+ },
+ {
+  "what": "«напишу позже» — ответ, второй раз не спрашиваем",
+  "rule": "time",
+  "text": "время напишу позже",
+  "want": true
+ },
+ {
+  "what": "«Escalate it please» — согласие",
+  "rule": "answer",
+  "text": "Escalate it please",
+  "want": "yes"
+ },
+ {
+  "what": "«не надо» — отказ",
+  "rule": "answer",
+  "text": "не надо",
+  "want": "no"
+ },
+ {
+  "what": "«вы меня не поняли»",
+  "rule": "not_understood",
+  "text": "Вы меня не поняли",
+  "want": true
+ },
+ {
+  "what": "«I already told you»",
+  "rule": "not_understood",
+  "text": "I already told you, 5 January",
+  "want": true
+ },
+ {
+  "what": "«не понял, где офис» — это не о боте",
+  "rule": "not_understood",
+  "text": "не понял где у вас офис",
+  "want": false
+ },
+ {
+  "what": "тот же вопрос второй раз после ответа бота",
+  "rule": "again",
+  "text": "Сколько стоит доставка в Карон?",
+  "messages": [
+   {
+    "who": "client",
+    "text": "Сколько стоит доставка в Карон?"
+   },
+   {
+    "who": "bot",
+    "text": "Доставляем по всему острову!"
+   },
+   {
+    "who": "client",
+    "text": "сколько стоит доставка в карон"
+   }
+  ],
+  "want": true
+ }
+]

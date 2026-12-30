@@ -1929,7 +1929,9 @@ export const MIGRATIONS = [
   { version: 96, name: 'Приход и возврат залога: «Что произошло» с первого шага операции', up: moneySaid },
   { version: 97, name: 'Расход с налогом или страховкой: отметка вместо номера машины', up: (db) => addColumns(db, 'expenses', [['no_car', 'TEXT']]) },
   { version: 98, name: 'Объединение заявок: как было — для «Разъединить»; «вариант заняли» той же поездкой', up: requestMergesTable },
-  { version: 99, name: 'История кассы Автопроката: справка для Аналитика, в расчёты не входит', up: cashHistoryTable }
+  { version: 99, name: 'История кассы Автопроката: справка для Аналитика, в расчёты не входит', up: cashHistoryTable },
+  { version: 100, name: 'Бот споткнулся: повтор, нет ответа ИИ, «вы не поняли» — два подряд зовут менеджера', up: botStumblesTable },
+  { version: 101, name: '📚 Правила компании: оплата, шлемы, детское кресло, поездки на острова', up: (db) => addRules(db, CLIENT_ANSWERS_RULES, 0) }
 ];
 
 /**
@@ -2921,14 +2923,53 @@ export const DOCS_TRIPS_RULES = [
   }
 ];
 
+/**
+ * Частые вопросы клиентов, на которые бот не знал ответа (решение владельца 30.12). Слова — его же правила из рабочей
+ * группы (шлемы 07.10, детские кресла 23.09) и ответы менеджера клиентам. Для бота и сотрудников; на сайт не выводим:
+ * включить можно галочкой в «📚 Правилах», переводы готовы.
+ */
+export const CLIENT_ANSWERS_RULES = [
+  {
+    key: 'payment_terms', icon: '💳',
+    ru: { title: 'Чем можно платить', body: 'Аренду, доставку и залог можно оплатить в батах, долларах, рублях или USDT — наличными или переводом. Банковские карты не принимаем. Сумму в другой валюте по курсу на день оплаты называет менеджер.' },
+    en: { title: 'How to pay', body: 'Rent, delivery and the deposit can be paid in Thai baht, US dollars, roubles or USDT — in cash or by transfer. We do not accept bank cards. A manager tells you the amount in another currency at the rate of the payment day.' },
+    th: { title: 'วิธีชำระเงิน', body: 'ค่าเช่า ค่าจัดส่ง และเงินมัดจำ ชำระเป็นบาท ดอลลาร์สหรัฐ รูเบิล หรือ USDT ได้ ทั้งเงินสดและโอน เราไม่รับบัตรธนาคาร ผู้จัดการจะแจ้งยอดในสกุลเงินอื่นตามอัตราของวันที่ชำระ' },
+    zh: { title: '付款方式', body: '租金、送车费和押金可用泰铢、美元、卢布或USDT支付，现金或转账均可。我们不接受银行卡。其他货币的金额由经理按付款当日汇率告知。' }
+  },
+  {
+    key: 'helmet_terms', icon: '🪖',
+    ru: { title: 'Шлемы', body: 'К скутеру или мотоциклу один обычный шлем даём бесплатно. Второй обычный шлем — 200 ฿ за всю аренду, а если аренда дольше двух месяцев — 400 ฿. Новый или почти новый шлем — 500 ฿ при аренде до месяца и 800 ฿, если дольше; эта цена действует и для первого шлема. Есть шлемы для взрослых и детей: нужные размеры и количество лучше написать заранее.' },
+    en: { title: 'Helmets', body: 'One regular helmet is included free of charge with a scooter or motorbike. A second regular helmet costs 200 THB for the whole rental, or 400 THB if the rental is longer than two months. A new or nearly new helmet costs 500 THB for a rental of up to one month and 800 THB for a longer one; this price also applies to the first helmet. We have helmets for adults and children: please tell us the sizes and the number in advance.' },
+    th: { title: 'หมวกกันน็อก', body: 'เช่าสกู๊ตเตอร์หรือมอเตอร์ไซค์ รับหมวกกันน็อกธรรมดา 1 ใบฟรี ใบที่สองแบบธรรมดา 200 บาทตลอดการเช่า หรือ 400 บาทหากเช่านานกว่า 2 เดือน หมวกใหม่หรือเกือบใหม่ 500 บาทสำหรับการเช่าไม่เกิน 1 เดือน และ 800 บาทหากนานกว่านั้น ราคานี้ใช้กับหมวกใบแรกด้วย มีหมวกสำหรับผู้ใหญ่และเด็ก กรุณาแจ้งขนาดและจำนวนล่วงหน้า' },
+    zh: { title: '头盔', body: '租踏板车或摩托车免费提供一个普通头盔。第二个普通头盔整个租期200泰铢；租期超过两个月为400泰铢。全新或近乎全新的头盔：租期一个月以内500泰铢，超过一个月800泰铢，第一个头盔也按此价格。成人和儿童头盔都有，请提前告知尺寸和数量。' }
+  },
+  {
+    key: 'child_seat_terms', icon: '🧒',
+    ru: { title: 'Детское кресло', body: 'Детское кресло в автомобиль — 500 ฿ за всю аренду, а если аренда дольше месяца — 1 000 ฿. Напишите возраст, вес и рост ребёнка: менеджер подберёт кресло и подтвердит, что оно свободно.' },
+    en: { title: 'Child seat', body: 'A child seat for a car costs 500 THB for the whole rental, or 1,000 THB if the rental is longer than one month. Please tell us the age, weight and height of the child: a manager will choose a seat and confirm that it is available.' },
+    th: { title: 'คาร์ซีทเด็ก', body: 'คาร์ซีทสำหรับรถยนต์ 500 บาทตลอดการเช่า หรือ 1,000 บาทหากเช่านานกว่า 1 เดือน กรุณาแจ้งอายุ น้ำหนัก และส่วนสูงของเด็ก ผู้จัดการจะเลือกคาร์ซีทและยืนยันว่ามีว่าง' },
+    zh: { title: '儿童座椅', body: '汽车儿童座椅整个租期500泰铢；租期超过一个月为1,000泰铢。请告知孩子的年龄、体重和身高，经理会挑选合适的座椅并确认是否有货。' }
+  },
+  {
+    key: 'islands_terms', icon: '⛴',
+    ru: { title: 'Панган, Самуи и другие острова', body: 'На нашей технике можно поехать на острова на пароме, например на Панган или Самуи. Паром оплачивает клиент, доплаты нам за выезд нет, пробег считается как обычно. Доставка и возврат — на Пхукете. Привезти технику на другой остров или забрать её там можем только по запросу: клиент оплачивает паром, топливо и работу водителя, точную сумму считает менеджер.' },
+    en: { title: 'Koh Phangan, Koh Samui and other islands', body: 'You can take our vehicles to the islands by ferry, for example to Koh Phangan or Koh Samui. The client pays for the ferry; there is no extra fee from us for the trip, and mileage is counted as usual. Delivery and return are in Phuket. We can bring a vehicle to another island or collect it there only on request: the client pays for the ferry, the fuel and the driver, and a manager calculates the exact amount.' },
+    th: { title: 'เกาะพะงัน เกาะสมุย และเกาะอื่น ๆ', body: 'นำรถของเราขึ้นเรือเฟอร์รี่ไปเกาะต่าง ๆ ได้ เช่น เกาะพะงันหรือเกาะสมุย ลูกค้าจ่ายค่าเรือเอง เราไม่คิดค่าเดินทางออกนอกเกาะเพิ่ม และนับระยะทางตามปกติ การส่งและคืนรถอยู่ที่ภูเก็ต การส่งหรือรับรถที่เกาะอื่นทำได้เฉพาะเมื่อขอเท่านั้น ลูกค้าจ่ายค่าเรือ ค่าน้ำมัน และค่าคนขับ ผู้จัดการจะคำนวณยอดที่แน่นอน' },
+    zh: { title: '帕岸岛、苏梅岛及其他岛屿', body: '您可以乘渡轮把我们的车开到其他岛屿，例如帕岸岛或苏梅岛。渡轮费用由客户承担，出岛我们不另收费，里程照常计算。送车和还车均在普吉岛。如需在其他岛屿送车或取车，仅可按需安排：客户承担渡轮、燃油和司机费用，具体金额由经理计算。' }
+  }
+];
+
 /** Миграция 70: правила из DOCS_TRIPS_RULES. Уже есть (по ключу) — не трогаем: текст могли поправить в портале */
-function docsTripsRules(db) {
+function docsTripsRules(db) { addRules(db, DOCS_TRIPS_RULES, 1); }
+
+/** Правила в «📚 Правила компании»: site — сразу и на сайт. Уже есть (по ключу) — не трогаем */
+function addRules(db, rules, site) {
   const at = new Date().toISOString();
-  for (const r of DOCS_TRIPS_RULES) {
+  for (const r of rules) {
     if (db.prepare('SELECT id FROM kb_items WHERE key = ?').get(r.key)) continue;
     const sort = (db.prepare('SELECT COALESCE(MAX(sort), 0) m FROM kb_items').get().m || 0) + 10;
     db.prepare(`INSERT INTO kb_items (icon, title, body, for_client, for_staff, for_site, site_tr, sort, updated_at, updated_by, section, key)
-      VALUES (?, ?, ?, 1, 1, 1, ?, ?, ?, 'система', 'rent', ?)`).run(r.icon, r.ru.title, r.ru.body, JSON.stringify({ en: r.en, th: r.th, zh: r.zh }), sort, at, r.key);
+      VALUES (?, ?, ?, 1, 1, ?, ?, ?, ?, 'система', 'rent', ?)`).run(r.icon, r.ru.title, r.ru.body, site, JSON.stringify({ en: r.en, th: r.th, zh: r.zh }), sort, at, r.key);
     db.prepare("INSERT INTO rules_log (at, by_name, section, title, what) VALUES (?, 'система', 'rent', ?, 'новое правило')").run(at, r.ru.title);
   }
 }
@@ -3508,4 +3549,21 @@ function requestMergesTable(db) {
     CREATE INDEX IF NOT EXISTS request_merges_other ON request_merges (other_id);
   `);
   if (db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'request_snatched'").get()) addColumns(db, 'request_snatched', [['same_trip', 'INTEGER NOT NULL DEFAULT 0']]);
+}
+
+/** Сбои клиентского бота (botStumbles.js): kind — что случилось, called — после этого позвали менеджера (заявка request_id) */
+function botStumblesTable(db) {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS bot_stumbles (
+      id         INTEGER PRIMARY KEY AUTOINCREMENT,
+      chat_key   TEXT NOT NULL,
+      kind       TEXT NOT NULL,
+      note       TEXT,
+      called     INTEGER NOT NULL DEFAULT 0,
+      request_id INTEGER,
+      at         TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS bot_stumbles_chat ON bot_stumbles (chat_key, at);
+    CREATE INDEX IF NOT EXISTS bot_stumbles_at ON bot_stumbles (at);
+  `);
 }

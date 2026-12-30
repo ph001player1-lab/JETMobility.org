@@ -151,6 +151,10 @@ function stillWaiting(w, now) {
   return Boolean(chatLead(w.chat_key));
 }
 
+/** Все, кто сейчас ждёт ответа человека во взятых разговорах — для табло в офисе (monitor.js) */
+export const clientsWaiting = (now = Date.now()) => q.waits.all().filter((w) => stillWaiting(w, now))
+  .map((w) => ({ ...w, leadRequestId: chatLead(w.chat_key)?.requestId || null }));
+
 /** Клиенты, которые ждут ответа этого сотрудника (для 🔔 и заголовка вкладки) */
 export function waitingFor(email, now = Date.now()) {
   const out = [];

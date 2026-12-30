@@ -14,7 +14,7 @@ import { fleetMoved, importFromSheet, markMovedWithoutSheet, vehicleUnits, catal
 import { parsePrice, buildPricing, priceSheetNames, SEASONS_SHEET, quotePlate, quoteDetail } from './pricing.js';
 import { priceActive, importFromSheets, buildPortalPricing, priceFromByModel } from './price.js';
 import { getSetting, raw } from './db.js';
-import { portalSnapshot, freeOnDates } from './vehicleStatus.js';
+import { portalSnapshot, freeOnDates, freeChecker } from './vehicleStatus.js';
 import { isSold, rememberSoldModels } from './sold.js';
 import { coloursIn, fleetNames, modelsNamed, vehicleColours } from './vehicleNames.js';
 
@@ -476,8 +476,9 @@ export async function wantedModelOffer(model, from, to, vehicleType = null) {
 }
 
 /**
- * Когда модель свободна в ближайшие days дней (с from, обычно сегодня): дни, когда свободна хоть одна
- * её единица, склеены в периоды. Для бота: «когда свободен Harley?». Заявки машину не держат (22.12).
+ * Когда модель свободна в ближайшие days дней (с from, обычно сегодня): периоды, на которые свободна ОДНА И ТА ЖЕ
+ * её единица. Раньше дни разных единиц склеивались в один период, и бот обещал 10 дней, которых нет ни у одной
+ * машины (9 диалогов за декабрь). Для бота: «когда свободен Harley?». Заявки машину не держат (22.12).
  *   { model, type, units, from, to, ranges: [{ from, to }] } или null (модели нет в парке)
  */
 export async function modelFreeRanges(model, from, days = 60) {
@@ -492,23 +493,30 @@ export async function modelFreeRanges(model, from, days = 60) {
   const snapshot = portalSnapshot(units);
   const carByPlate = new Map(snapshot.cars.map((c) => [plateKey(c.plate), c]));
   const cars = mine.map((u) => carByPlate.get(plateKey(u.plate))).filter(Boolean);
-  const ranges = [];
-  const push = (list, day, t) => {
-    const prev = list[list.length - 1];
-    if (prev && prev.next === day) { prev.to = day; } else list.push({ from: day, to: day });
-    list[list.length - 1].next = new Date(t + 86400000).toISOString().slice(0, 10);
-  };
-  let to = from;
-  for (let i = 0, t = Date.parse(`${from}T00:00:00Z`); i < days; i += 1, t += 86400000) {
-    const day = new Date(t).toISOString().slice(0, 10);
-    to = day;
-    if (cars.some((car) => freeOnDates(car, day, day))) push(ranges, day, t);
-  }
-  const clean = (list) => list.map(({ from: f, to: t2 }) => ({ from: f, to: t2 }));
+  const list = Array.from({ length: days }, (_, i) => new Date(Date.parse(`${from}T00:00:00Z`) + i * 86400000).toISOString().slice(0, 10));
   return {
     model: mine[0].model, type: mine[0].type || catalog.get(mine[0].model)?.type || null, units: cars.length,
-    from, to, ranges: clean(ranges)
+    from, to: list[list.length - 1] || from, ranges: unitRanges(cars.map((car) => { const free = freeChecker(car); return list.map((day) => free(day, day)); }), list)
   };
+}
+
+/**
+ * Периоды по машинам: free[i][d] — свободна ли машина i в день days[d]. Каждый период — одна машина весь срок;
+ * одинаковые и вложенные в более длинный убираем
+ */
+export function unitRanges(free, days) {
+  const all = [];
+  for (const row of free) {
+    for (let i = 0; i < days.length; i += 1) {
+      if (!row[i]) continue;
+      let j = i;
+      while (j + 1 < days.length && row[j + 1]) j += 1;
+      all.push({ from: days[i], to: days[j] });
+      i = j;
+    }
+  }
+  return all.filter((r, i) => !all.some((o, k) => k !== i && o.from <= r.from && o.to >= r.to && (o.from !== r.from || o.to !== r.to || k < i)))
+    .sort((a, b) => (a.from < b.from ? -1 : a.from > b.from ? 1 : a.to < b.to ? -1 : 1));
 }
 
 /* ------------------------------------- Модель «как написали в группе» → единицы парка */
@@ -616,6 +624,11 @@ function wsSays(car, from, to) {
   const day = 86400000;
   if (car.wsBook.some((x) => x.to && Math.abs(x.from - a) <= 1.5 * day && Math.abs(x.to - b) <= 1.5 * day)) return 'same';
   return car.wsBook.some((x) => x.from < b && (x.to === null || x.to > a)) ? 'busy' : null;
+}
+
+/** Названия всех моделей каталога */
+export async function modelNames() {
+  return [...(await loadFleet()).catalog.keys()].filter(Boolean);
 }
 
 /** Модель из каталога, названная в тексте («Интересует Honda Click 160 с …» — сообщение с сайта) */

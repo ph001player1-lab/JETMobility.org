@@ -97,12 +97,16 @@ export function lateIncoming(id) {
   setTimeout(() => { quiet('late', () => { const row = q().one.get(id); if (row) step(row, Date.now())?.(); }); }, RETRY_MS).unref?.();
 }
 
-/** Ответить на сообщения ids: fn выполнена — строк больше нет; не вышло — повтор через минуту */
+/**
+ * Ответить на сообщения ids: fn выполнена — строк больше нет; не вышло — повтор через минуту. fn получает more(ids):
+ * по ходу дела бот забрал ещё сообщения (клиент дописал, пока ИИ думал) — их судьба та же
+ */
 export async function workOn(ids, fn) {
   const list = (Array.isArray(ids) ? ids : [ids]).filter(Boolean);
   list.forEach(beginIncoming);
+  const more = (extra) => (extra || []).filter(Boolean).forEach((id) => { if (!list.includes(id)) list.push(id); beginIncoming(id); });
   try {
-    const r = await fn();
+    const r = await fn(more);
     list.forEach((id) => { if (!postponed.has(id)) doneIncoming(id); });
     return r;
   } catch (err) {

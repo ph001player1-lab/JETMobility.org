@@ -14,7 +14,8 @@
  *                                                     черновик под кодом (siteDrafts.js)
  *   POST /api/public/hit                             — счётчик kokoncar.com (сайт на Wix):
  *                                                     открытия страниц и нажатия кнопок связи
- * Госномера и количество единиц наружу не отдаём.
+ *   GET  /api/public/board                           — табло для телевизора в офисе (/tv, monitor.js)
+ * Госномера и количество единиц наружу не отдаём (кроме табло: там госномера разрешил владелец).
  * ============================================================================
  */
 
@@ -506,6 +507,8 @@ async function siteHit(req, res) {
 }
 
 const ROUTES = {
+  // Табло в офис: модуль берёт данные из портала — подключаем при первом обращении, чтобы не замыкать импорт
+  'GET /api/public/board': async (req, res) => (await import('./monitor.js')).boardRoute(req, res),
   // Подпись документа клиентом по ссылке (documents.js)
   'POST /api/public/sign': (req, res) => publicSign(req, res),
   'POST /api/public/visit': visit,

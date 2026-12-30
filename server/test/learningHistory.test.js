@@ -41,7 +41,7 @@ test('журнал изменений: ключи не повторяются, �
   assert.equal(new Set(CHANGES.map((c) => c.key)).size, CHANGES.length);
   const versions = new Set(PAST_RUNS.map((r) => r.version));
   for (const c of CHANGES) {
-    assert.ok(['library', 'uncertainty', 'actions', 'inbox'].includes(c.metric), c.key);
+    assert.ok(['library', 'uncertainty', 'actions', 'inbox', 'bot'].includes(c.metric), c.key);
     assert.ok(['code', 'analyst'].includes(c.kind), c.key);
     if (c.version) assert.ok(versions.has(c.version) && c.at, c.key);
     if (c.metric === 'actions') assert.ok(c.rules.length, c.key);

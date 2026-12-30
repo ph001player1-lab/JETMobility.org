@@ -189,7 +189,8 @@ export async function catalogFacts() {
     const parts = [];
     const overKm = [];
     const years = m.plates.map((p) => yearOf.get(keyOf(p))).filter(Boolean);
-    const year = years.length ? (Math.min(...years) === Math.max(...years) ? String(years[0]) : `${Math.min(...years)}–${Math.max(...years)}`) : '';
+    // Год известен не у всех машин модели — так и говорим: про остальные ответит менеджер
+    const year = years.length ? `${Math.min(...years) === Math.max(...years) ? years[0] : `${Math.min(...years)}–${Math.max(...years)}`}${years.length < m.plates.length ? ` (known for ${access.fleet ? `${years.length} of ${m.plates.length}` : 'some'} units)` : ''}` : '';
     let deposit = null;
     for (const s of seasons) {
       const rate = rates.get(`${s.id}|model|${m.model}`) || m.plates.map((p) => rates.get(`${s.id}|plate|${p}`)).find(Boolean);
@@ -338,7 +339,7 @@ export function validDates(from, to, now = Date.now()) {
  * Ответ: { language, intent, reply, vehicleType, dateFrom, dateTo, model, managerNote } или null
  * (ИИ выключен, нет ключа, лимит, ошибка — тогда отвечает обычный бот).
  */
-export async function aiTurn(chat, { session = null, lang = null, text = '', thread = null } = {}) {
+export async function aiTurn(chat, { session = null, lang = null, text = '', thread = null, fix = null } = {}) {
   if (!aiReady()) return null;
   // Брони клиента, который пишет (по роли «🤖 ИИ-бот», только его: чат, номер, ник)
   const bookings = await clientBookings(chat).catch((err) => { console.error('Client bookings for the AI failed:', err.message); return undefined; });
@@ -366,8 +367,9 @@ export async function aiTurn(chat, { session = null, lang = null, text = '', thr
       ...(bookings !== undefined ? ['', bookingsBlock(bookings)] : []),
       ...(prepayRule ? [prepayRule] : []),
       '',
-      'Conversation (oldest first; answer the LAST client message):',
-      ...history
+      'Conversation (oldest first; answer everything the client wrote after the last message of the bot, in one reply):',
+      ...history,
+      ...(fix ? ['', fix] : [])
     ].join('\n')
   }];
   return runAi(chat, step, RULES(), content, SCHEMA, (result) => {
@@ -443,7 +445,7 @@ How a good conversation goes:
 3. With the list "Free for the client's dates" in the message → intent "show": choose the 2–3 options that fit this client best (the cheaper ones first unless the wishes say otherwise; the model the client asked for, if it is free) and give each a "pitch": one short line in the client's language on why it suits THIS client (economical, comfortable for two, powerful, big trunk, easy for beginners…), from the model description and your general knowledge of the model. No prices in the pitch — the system puts the total, the price per day and the deposit under each photo. "reply": one short lead-in before the photos. "outro": one short question after the photos (which one they like, or whether to show something else). Never list the options in "reply" or "outro".
 4. The client chooses in words ("the white one", "the second", "Click", "the cheapest one") → intent "book", "model" = the exact name from the free list. "This one", "I want it", "yes" mean the model the conversation was last about: the photo the client replied to, or the one model the last messages discussed. If several models were shown and it is not clear which one the client means, do not guess: intent "answer" and ask which one, naming them. On WhatsApp the photos are numbered (1️⃣ 2️⃣ 3️⃣ before the model name): "2" or "the second" → the model with that number in the latest photos. A correction counts too ("no, I chose the MG ZS", "not this one, the second") → intent "book" with the model they mean now. "reply": confirm the choice in one short sentence. Then the system shows the client the request card (model, dates, total) and asks them to confirm it; only after the client confirms does it go to the managers with a number. So never say the request is sent, never invent a number, never say the booking is confirmed. Never ask for a phone number: the managers reply in this chat.
 5. Never ask where the client heard about us: the system asks it as the last question, after the request is sent. If the client says it on their own (while "Source unknown: yes"), fill "heard" with the closest key from the list and "heardText" with the client's words, and go on with the conversation as usual.
-6. Right before the request card the system asks the client how and when they want to get the vehicle: delivery (where and at about what time) or pick-up at our office (at about what time they will come). Never ask this yourself at the start of the conversation or before the model is chosen. When the client says it (an answer to that question, or on their own at any moment), fill "handover" ("delivery" or "pickup"; empty if unclear) and "handoverTime": a short note for the managers in ${staffLangName()} with the time and, for delivery, the place, in the client's own details (e.g. "${requestsLang() === 'en' ? 'around 14:00, Andaman hotel, Patong' : 'к 14:00, отель Andaman, Патонг'}"). An approximate answer or "I don't know yet" counts too. When the client answers that question → intent "book" with the chosen model and an empty reply, or one short sentence. If the client asks something instead, answer it (intent "answer") and ask again in one short question how and when they want to get it. A delivery time or place alone is never a reason for intent "manager": the managers see it in the request. Never promise that a delivery at that time is possible or free — the manager confirms it.
+6. Right before the request card the system asks the client how and when they want to get the vehicle: delivery (where and at about what time) or pick-up at our office (at about what time they will come). Never ask this yourself at the start of the conversation or before the model is chosen. When the client says it (an answer to that question, or on their own at any moment), fill "handover" ("delivery" or "pickup"; empty if unclear) and "handoverTime": a short note for the managers in ${staffLangName()} with the time and, for delivery, the place, in the client's own details (e.g. "${requestsLang() === 'en' ? 'around 14:00, Andaman hotel, Patong' : 'к 14:00, отель Andaman, Патонг'}"). Write the clock time and the place only: never "today" or "tomorrow" (the dates are in the request) and never "time not specified". "handoverClient": the same note in the client's language, the way the client will read it in the request card. An approximate answer or "I don't know yet" counts too. When the client answers that question → intent "book" with the chosen model and an empty reply, or one short sentence. If the client asks something instead, answer it (intent "answer") and ask again in one short question how and when they want to get it. A delivery time or place alone is never a reason for intent "manager": the managers see it in the request. Never promise that a delivery at that time is possible or free — the manager confirms it.
 
 Other intents:
 - "answer": just reply — conditions, deposit, documents, delivery, the address, the price per day "from …" before the dates are known, small talk. Gently move towards the type and the dates, with at most one question at the end.
@@ -451,7 +453,7 @@ Other intents:
 - "dates": the client asks when a model is free or for its nearest free dates ("when is the Harley free?", "which dates are free for the Vespa?"), or the model they want is busy on their dates and they ask about other dates. "model" = its exact name from the fleet list (a short name like "hd" or "vespa" → the matching model). The system checks that model's calendar for the next 60 days and calls you again with "Free dates of …". "reply" may stay empty.
 - "manager": a person is needed right now. Only for: the client asks for a manager or a person (handoffReason "client_asked"); a problem with the client's current rental or booking — accident, breakdown, police, extension, cancellation, payment, refund, deposit (handoffReason "current_rental"); a complaint (handoffReason "complaint"); an agent or intermediary (travel agent, hotel or villa staff, tour desk, concierge) asks about a booking, price or vehicle for their client (handoffReason "agent"); a cooperation or partnership proposal that is not a rental — listing our vehicles on their site, advertising, supplies, joint business (handoffReason "b2b"); for "agent" and "b2b" never sell, never ask questions, "reply" only thanks them and says a manager got it and will answer soon. "reply" says the managers got the question and will answer soon; when the office is closed now (see "Office now"), say instead that a manager will contact them during working hours, daily 10:00–19:00 Thailand time; for an accident first ask whether everyone is safe; "managerNote" is a one-line summary for the managers.
 - "offer_manager": you offer to pass the client to a manager and wait for the answer; the system creates the request only after the client says yes. For: the client haggles and the cheaper free options do not suit them (handoffReason "bargain": "reply" says a manager will personally discuss the price with them and asks whether to pass it); the client wants a model "On request" (handoffReason "held"); anything else that really needs a person (handoffReason "other"). "reply": one short question whether to pass it. "managerNote": what the manager needs (model, dates, the price the client wants).
-- A question the facts do not answer (a document, a condition, a place, a detail of a model): never invent the answer and do not hand over. Say you want to answer exactly and will check it with a manager, who will answer when they process the request; then, in the same message, go on with a question that leads to the booking (intent "answer", or whatever fits). Put the client's question into "unknownQuestion" — the system adds it to the request card.
+- A question the facts do not answer (a document, a condition, a place, a detail of a model): never invent the answer and do not hand over. Say you want to answer exactly and have asked a manager, who will answer right here in this chat; then, in the same message, go on with a question that leads to the booking (intent "answer", or whatever fits). Put the client's question into "unknownQuestion" — the system sends it to a manager at once. If the conversation shows this question was already passed to a manager, do not repeat it.
 - "combo": only with the block "Combo for …" in the message: the model the client wants is free only on part of their dates, and the system can give it for those days and a swap vehicle for the other days (we deliver the swap and pick up the other vehicle ourselves, free of charge; each model is paid at its own price). Offer it instead of saying the model is busy: "model" = that model, "reply" empty or one short sentence; the system sends the exact offer with the parts, the prices and the choices. When the state says the combo was already shown and the client asks about it, answer from the block (intent "answer"); when they want another model or other dates, go on as usual.
 - "restart": the client wants to start from scratch (another rental, everything new).
 
@@ -488,7 +490,7 @@ const LEAD_INTENTS = ['answer', 'search', 'show', 'book', 'photos', 'dates', 'co
 const LEAD_SCHEMA = {
   type: 'object',
   additionalProperties: false,
-  required: ['language', 'intent', 'reply', 'outro', 'vehicleType', 'dateFrom', 'dateTo', 'wishes', 'options', 'model', 'heard', 'heardText', 'handover', 'handoverTime', 'managerNote', 'handoffReason', 'unknownQuestion', 'suspicion'],
+  required: ['language', 'intent', 'reply', 'outro', 'vehicleType', 'dateFrom', 'dateTo', 'wishes', 'options', 'model', 'heard', 'heardText', 'handover', 'handoverTime', 'handoverClient', 'managerNote', 'handoffReason', 'unknownQuestion', 'suspicion'],
   properties: {
     language: { type: 'string', enum: LANGS },
     intent: { type: 'string', enum: LEAD_INTENTS },
@@ -512,6 +514,7 @@ const LEAD_SCHEMA = {
     heardText: { type: 'string' },
     handover: { type: 'string', enum: ['', 'delivery', 'pickup'] },
     handoverTime: { type: 'string' },
+    handoverClient: { type: 'string' },
     managerNote: { type: 'string' },
     handoffReason: { type: 'string', enum: ['', ...HANDOFF_REASONS] },
     unknownQuestion: { type: 'string' },
@@ -528,9 +531,9 @@ const thb = (n) => `${Math.round(Number(n) || 0).toLocaleString('en-US')} THB`;
  * [{ model, total, perDay, days, deposit, units, about }] (null — даты ещё не известны или
  * проверить нельзя); justSearched — система только что проверила наличие.
  * Ответ: { language, intent, reply, outro, vehicleType, dateFrom, dateTo, wishes, options, model,
- * heard, heardText, handover, handoverTime, managerNote } или null (тогда отвечает обычный бот).
+ * heard, heardText, handover, handoverTime, handoverClient, managerNote } или null (тогда отвечает обычный бот).
  */
-export async function aiLeadTurn(chat, { lang = null, text = '', state = {}, free = null, freeError = false, justSearched = false, modelDates = null, combo = null, wantedModel = null, sourceUnknown = false, heardList = [], bookings, repliedTo = null } = {}) {
+export async function aiLeadTurn(chat, { lang = null, text = '', state = {}, free = null, freeError = false, justSearched = false, modelDates = null, combo = null, wantedModel = null, sourceUnknown = false, heardList = [], bookings, repliedTo = null, fix = null } = {}) {
   // Клиент уже пропадал с брони — только по предоплате (причину не называть)
   const prepayRule = await prepayOnlyLine(chat).catch(() => null);
   if (!aiReady()) return null;
@@ -569,7 +572,7 @@ export async function aiLeadTurn(chat, { lang = null, text = '', state = {}, fre
     freeBlock.push('', `Combo for ${combo.model} (exact, from the company system): ${combo.sameModel ? `free on all ${combo.days} days of the client, but on different vehicles of the same model` : `free on ${combo.wantedDays} of the client's ${combo.days} days, the other days a swap vehicle`}; we deliver the swap and pick up the other vehicle ourselves, free of charge. Parts: ${combo.segments.map((x) => `${span(x)} ${x.model} (${x.days} days${x.total ? `, ${thb(x.total)}` : ''})`).join('; ')}.${combo.total ? ` Total ${thb(combo.total)}.` : ''}${combo.deposit ? ` Deposit ${thb(combo.deposit)}.` : ''}`);
   }
   const datesBlock = modelDates ? ['', modelDates.ranges.length
-    ? `Free dates of ${modelDates.model} from ${modelDates.from} to ${modelDates.to} (exact, from the company system;${access.fleet ? ` ${modelDates.units} pcs;` : ''} any day not listed below is booked): ${modelDates.ranges.slice(0, 8).map(span).join(', ')}.`
+    ? `Free dates of ${modelDates.model} from ${modelDates.from} to ${modelDates.to} (exact, from the company system;${access.fleet ? ` ${modelDates.units} pcs;` : ''} each period below is one and the same vehicle free for all of it; two periods are different vehicles or have busy days between them, never join them into one; a day not listed is booked): ${modelDates.ranges.slice(0, 8).map(span).join(', ')}.`
     : `Free dates of ${modelDates.model}: none from ${modelDates.from} to ${modelDates.to} — every unit is booked; offer similar models.`] : [];
   const content = [{
     type: 'text',
@@ -589,12 +592,13 @@ export async function aiLeadTurn(chat, { lang = null, text = '', state = {}, fre
       ...(prepayRule ? [prepayRule] : []),
       justSearched ? '\nThe system has just checked availability for these dates: present the options now (intent "show"), or say that nothing is free.' : null,
       '',
-      'Conversation (oldest first; answer the LAST client message):',
-      ...history
+      'Conversation (oldest first; answer everything the client wrote after the last message of the bot, in one reply):',
+      ...history,
+      ...(fix ? ['', fix] : [])
     ].filter((l) => l !== null).join('\n')
   }];
   const step = justSearched ? 'lead_show' : modelDates ? 'lead_dates' : 'lead';
-  return runAi(chat, step, LEAD_RULES(), content, LEAD_SCHEMA, (result) => {
+  return runAi(chat, fix ? `${step}_fix` : step, LEAD_RULES(), content, LEAD_SCHEMA, (result) => {
     const out = {
       language: LANGS.includes(result.language) ? result.language : (lang || 'en'),
       intent: LEAD_INTENTS.includes(result.intent) ? result.intent : 'answer',
@@ -611,6 +615,7 @@ export async function aiLeadTurn(chat, { lang = null, text = '', state = {}, fre
       heardText: String(result.heardText || '').slice(0, 200),
       handover: ['delivery', 'pickup'].includes(result.handover) ? result.handover : '',
       handoverTime: String(result.handoverTime || '').trim().slice(0, 200),
+      handoverClient: String(result.handoverClient || '').trim().slice(0, 200),
       managerNote: String(result.managerNote || '').slice(0, 300),
       ...handoffFields(result)
     };

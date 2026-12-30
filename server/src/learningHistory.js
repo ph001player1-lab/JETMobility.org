@@ -30,6 +30,7 @@ const q = () => Q || (Q = {
   days: db.raw.prepare('SELECT day, thb FROM data_uncertainty WHERE day >= ? ORDER BY day'),
   dayBefore: db.raw.prepare('SELECT day, thb FROM data_uncertainty WHERE day < ? ORDER BY day DESC LIMIT 1'),
   dayOf: db.raw.prepare('SELECT day, thb FROM data_uncertainty WHERE day = ?'),
+  dialogs: db.raw.prepare("SELECT COUNT(*) AS n, COALESCE(SUM(bot_error IS NOT NULL AND bot_error != ''), 0) AS bad FROM dialog_verdicts WHERE upto >= ? AND upto < ? AND outcome != 'other'"),
   acts: db.raw.prepare("SELECT rule, SUM(state = 'applied') AS done, SUM(state = 'undone') AS undone FROM analyst_actions WHERE at >= ? AND state IN ('applied', 'undone') GROUP BY rule")
 });
 
@@ -94,6 +95,20 @@ function actionsResult(c) {
   return { done, undone, verdict: actionsVerdict(done, undone) };
 }
 
+/** Диалоги клиентского бота с ошибкой на 100: три недели до изменения и всё, что после (метки ИИ-Продажника) */
+const BOT_BEFORE_MS = 21 * 86400000;
+const BOT_ENOUGH = 15;   // меньше диалогов — доля ничего не говорит
+function botResult(c) {
+  const share = (from, to) => {
+    const r = q().dialogs.get(from, to);
+    return { n: r.n, per: r.n ? Math.round((100 * r.bad) / r.n) : 0 };
+  };
+  const before = share(new Date(Date.parse(c.at) - BOT_BEFORE_MS).toISOString(), c.at);
+  const after = share(c.at, '9999');
+  if (before.n < BOT_ENOUGH || after.n < BOT_ENOUGH) return { compared: after.n, verdict: 'soon' };
+  return { was: before.per, now: after.per, compared: after.n, verdict: compare(before.per, after.per, ['helped', 'worse']) };
+}
+
 /** Доделано после перезапусков (inbox.js) */
 function inboxResult() {
   const s = parse(db.getSetting('inbox.saved') || '{}', {});
@@ -101,7 +116,7 @@ function inboxResult() {
   return { done, verdict: done ? 'helped' : 'idle' };
 }
 
-const RESULT = { library: libraryResult, uncertainty: uncertaintyResult, actions: actionsResult, inbox: inboxResult };
+const RESULT = { bot: botResult, library: libraryResult, uncertainty: uncertaintyResult, actions: actionsResult, inbox: inboxResult };
 
 /** Словарь: что включилось и выключилось, по дням */
 function dictionaryChanges() {

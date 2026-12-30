@@ -5425,6 +5425,7 @@ details.stk-sec { display: block; }
 .lh-note { margin: 4px 0 0; font-size: 13px; line-height: 1.35; }
 .lh-tiles { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin-bottom: 12px; }
 .lh-tile { padding: 14px 16px; min-width: 0; }
+.lh-bot .lh-chart { max-width: 460px; }
 .lh-big { margin: 0 0 4px; font-size: 13px; font-weight: 600; }
 .lh-big b { margin-right: 4px; font-size: 22px; white-space: nowrap; }
 .lh-chart { display: block; width: 100%; height: auto; overflow: visible; }

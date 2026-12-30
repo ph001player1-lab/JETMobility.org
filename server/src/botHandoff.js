@@ -29,6 +29,8 @@ const ASK_HUMAN = /менеджер|оператор|человек|живой|�
 const URGENT = /дтп|авари|разбил|сломал|слома|поломк|не заводит|не едет|заглох|прокол|спустил|колесо|полици|штраф|эвакуат|украл|угнал|accident|crash|broke|broken|won'?t start|doesn'?t start|not starting|flat tyre|flat tire|puncture|police|fine|towed|stolen|อุบัติเหตุ|ชน|รถเสีย|เสีย|สตาร์ทไม่ติด|ยางแบน|ตำรวจ|ถูกขโมย|事故|撞|坏了|爆胎|警察|罚款|被偷/iu;
 
 const YES = /^(да|ага|угу|давай|давайте|передай|передайте|передавай|конечно|хорошо|ок|окей|ok|okay|yes|yeah|yep|yup|sure|please|pls|go ahead|of course|ใช่|ได้|โอเค|ตกลง|เอา|好|好的|是|可以|行|嗯)$/iu;
+// Слова согласия своими словами: «Escalate it please», «передай ему», «connect me», «do it», «пусть напишет менеджер»
+const YES_PHRASE = /^(?:(?:ну|тогда|да|yes|ok|okay|please|just)\s+)*(?:(?:escalate|forward|transfer|connect|pass)(?:\s+(?:it|me|this|him|us|to|the|a|with|manager|operator|on|please|pls|then|now))*|do (?:it|that|so)(?:\s+(?:please|pls|then|now))*|go for it|let(?:'|’)?s do (?:it|that)|i(?:'|’)?d like that|(?:передай|передайте|передавай|передавайте|переда[её]м|свяжи|свяжите|соедини|соедините|зови|зовите|позови|позовите)(?:\s+(?:меня|нас|это|ему|их|его|вопрос|с|со|менеджеру|менеджера|менеджером|человеку|человека|человеком|пожалуйста|плиз|тогда|сейчас))*|пусть\s+(?:менеджер|он|человек)?\s*(?:напишет|ответит|свяжется|позвонит)(?:\s+(?:мне|нам|менеджер))*)$/iu;
 const NO = /^(нет|не надо|не нужно|неа|no|nope|no thanks|not now|later|ไม่|ไม่ต้อง|ไม่เป็นไร|不|不用|不要|算了)$/iu;
 
 const words = (text) => String(text || '').trim().toLowerCase().replace(/[!.,)(?¿¡🙏👍🙂😊]+/gu, ' ').replace(/\s+/g, ' ').trim();
@@ -43,7 +45,7 @@ export function handoffAnswer(text) {
   if (YES.test(v) || NO.test(v)) return YES.test(v) ? 'yes' : 'no';
   const [first, second] = v.split(' ');
   if (NO.test(first) || NO.test(`${first} ${second || ''}`.trim())) return 'no';
-  if (YES.test(first)) return 'yes';
+  if (YES.test(first) || YES_PHRASE.test(v)) return 'yes';
   return null;
 }
 
@@ -105,6 +107,8 @@ const q = {
   stats: db.raw.prepare('SELECT reason, outcome, COUNT(*) n FROM bot_handoffs WHERE at >= ? GROUP BY reason, outcome'),
   unknownCount: db.raw.prepare('SELECT COUNT(*) n FROM bot_unknown WHERE at >= ?'),
   unknownList: db.raw.prepare('SELECT id, chat_key, request_id, question, lang, at FROM bot_unknown WHERE at >= ? ORDER BY id DESC LIMIT ?'),
+  handed: db.raw.prepare("SELECT 1 FROM bot_handoffs WHERE chat_key = ? AND outcome IN ('now', 'accepted') AND at >= ? LIMIT 1"),
+  passed: db.raw.prepare('SELECT question FROM bot_unknown WHERE chat_key = ? AND request_id IS NOT NULL AND at >= ?'),
   unknownChats: db.raw.prepare('SELECT DISTINCT chat_key FROM bot_unknown WHERE at >= ?')
 };
 
@@ -121,6 +125,16 @@ export function handoffStats(since) {
   }
   out.unknown = q.unknownCount.get(since).n;
   return out;
+}
+
+/** Вопросы, на которые бот не знал ответа и которые за последние сутки уже ушли менеджеру */
+export function passedQuestions(chatKey, now = Date.now()) {
+  try { return q.passed.all(String(chatKey), new Date(now - 24 * 3600000).toISOString()).map((r) => r.question); } catch { return []; }
+}
+
+/** Вопрос этого клиента уже передан менеджеру за последние сутки — «Передать?» больше не спрашиваем */
+export function handedOver(chatKey, now = Date.now()) {
+  try { return Boolean(q.handed.get(String(chatKey), new Date(now - 24 * 3600000).toISOString())) || passedQuestions(chatKey, now).length > 0; } catch { return false; }
 }
 
 /** Последние вопросы, на которые бот не знал ответа (список в карточке Консультанта и фильтр «Переписок») */

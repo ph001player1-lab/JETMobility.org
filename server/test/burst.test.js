@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { tempDataDir } from './helpers.js';
 
 tempDataDir();
-const { collectBurst, flushBurst, burstsPending, _burstTiming } = await import('../src/burst.js');
+const { collectBurst, flushBurst, burstsPending, holdBurst, freeBurst, absorbBurst, isThinking, _burstTiming } = await import('../src/burst.js');
 const { isCommandText } = await import('../src/client.js');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -46,4 +46,33 @@ test('кнопка или «старт» — сначала накопленно
 test('команды бот не копит', () => {
   for (const v of ['1', '8.', '2)', '2️⃣', '🔟', '0', 'start', 'Старт', '/start', 'назад', 'язык']) assert.equal(isCommandText(v), true, v);
   for (const v of ['Oke', 'Now', '?', 'Click forza', '15.12-20.12', '2 bikes please']) assert.equal(isCommandText(v), false, v);
+});
+
+test('пока ИИ думает, новое сообщение не становится вторым ответом: его забирают в тот же ход', async () => {
+  _burstTiming(20, 60);
+  const calls = [];
+  const run = (parts) => { calls.push(parts); };
+  holdBurst('tg:7');
+  assert.equal(isThinking('tg:7'), true);
+  collectBurst('tg:7', 'И ещё вопрос', run, 5);
+  await sleep(50);
+  assert.deepEqual(calls, [], 'таймер вышел, но ИИ ещё думает');
+  assert.deepEqual(absorbBurst('tg:7'), { parts: ['И ещё вопрос'], ids: [5] });
+  assert.equal(absorbBurst('tg:7'), null);
+  freeBurst('tg:7');
+  await sleep(20);
+  assert.deepEqual(calls, []);
+  assert.equal(isThinking('tg:7'), false);
+});
+
+test('ИИ закончил и не забрал — сообщение не теряется, отвечаем на него следующим ходом', async () => {
+  _burstTiming(10, 30);
+  const calls = [];
+  holdBurst('tg:8');
+  collectBurst('tg:8', 'Уже после ответа', (parts) => { calls.push(parts); });
+  await sleep(40);
+  freeBurst('tg:8');
+  await sleep(10);
+  assert.deepEqual(calls, [['Уже после ответа']]);
+  assert.equal(burstsPending(), 0);
 });

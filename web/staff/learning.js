@@ -2,6 +2,7 @@
  * 🧠 Обучение системы (решения владельца 25.12 и 26.12; сервер — server/src/learning.js, learningHistory.js, changes.js).
  * «Настройки → 🧠 Обучение», видят владелец и админ. Части:
  *  - Графики и лента: три графика ошибок и список «что поменяли и что это дало», номера связывают ленту с графиками;
+ *  - Клиентский бот: диалоги с ошибкой по неделям, цель и последние ошибки;
  *  - По темам: чему код научился, а чему нет;
  *  - Словарь: чему научились сами; правило можно выключить и вернуть;
  *  - Ночная проверка: что в данных не похоже на правду;
@@ -36,7 +37,7 @@
     money_cur: 'Одна сумма в валюте записана дважды: бухгалтером и в группе'
   };
   const MONEY = { revenue: 'доход', prepaid: 'предоплата', deposit: 'залог взяли', returned: 'залог вернули' };
-  const PARTS = [['feed', 'Графики и лента'], ['topics', 'По темам'], ['dict', 'Словарь'], ['odd', 'Ночная проверка'], ['log', 'Журнал ошибок'], ['deploy', 'Проверка версии']];
+  const PARTS = [['feed', 'Графики и лента'], ['bot', 'Клиентский бот'], ['topics', 'По темам'], ['dict', 'Словарь'], ['odd', 'Ночная проверка'], ['log', 'Журнал ошибок'], ['deploy', 'Проверка версии']];
   // Лента: чьё изменение и что оно дало
   const WHO = { code: 'правило в коде', analyst: 'правило Аналитика', self: 'выучил сам', version: 'новая версия' };
   const VERDICT = {
@@ -94,7 +95,7 @@
       if (!d.weeks.length) return `<p class="muted">${esc(tr('Отчётов пока нет.'))}</p>`;
       return `<p class="muted jr-small">${esc(tr('Цель — чтобы число в столбце «на 100 отчётов» каждую неделю становилось меньше. Опечатки авторов в него не входят.'))}</p>
         ${table(['Неделя', 'Отчётов', 'Прочли неверно', 'На 100 отчётов', 'Опечатки авторов', 'Ошибки Аналитика', 'Статусы'], d.weeks.map((w, i) => [
-    `${esc(ddmm(w.week))}–${esc(ddmm(plus6(w.week)))}${i ? '' : ` <span class="muted">${esc(tr('идёт'))}</span>`}`, num(w.reports), num(w.wrong), `<b>${w.per100 == null ? '—' : num(w.per100)}</b>`, num(w.author), num(w.analyst + w.guess), num(w.status)
+    `${esc(ddmm(w.week))}–${esc(ddmm(plus6(w.week)))}${i ? '' : ` <span class="muted">${esc(tr('ещё идёт'))}</span>`}`, num(w.reports), num(w.wrong), `<b>${w.per100 == null ? '—' : num(w.per100)}</b>`, num(w.author), num(w.analyst + w.guess), num(w.status)
   ]))}`;
     }
 
@@ -307,6 +308,10 @@
         if (c.shared) notes.push(tr('вместе с другими изменениями этой выкатки'));
       }
       if (c.metric === 'uncertainty' && c.was != null) { main = `${num(c.was)} → ${thb(c.now)}`; notes.push(tr('совпало по времени: влияют и ответы людей')); }
+      if (c.metric === 'bot') {
+        main = c.was == null ? '' : `${num(c.was)} → ${num(c.now)}`;
+        notes.push(c.was == null ? tr('нужно хотя бы 15 диалогов после выкатки, сейчас {n}', { n: num(c.compared) }) : tr('диалогов с ошибкой на 100, после выкатки — {n}', { n: num(c.compared) }));
+      }
       if (c.metric === 'actions') main = c.done + c.undone ? tr('решений: {n}, отменено: {m}', { n: num(c.done + c.undone), m: num(c.undone) }) : tr('решений ещё не было');
       if (c.metric === 'inbox') { main = tr('доделано сообщений: {n}', { n: num(c.done) }); notes.push(tr('после перезапусков сервера')); }
       if (c.metric === 'dictionary') {
@@ -332,6 +337,32 @@
     const n = c.point ? marks.get(c.point.day || c.point.version) : 0;
     return `<li><span class="lh-n">${n ? `<i>${n}</i>` : ''}</span><span class="lh-d">${esc(ddmm(bkkDay(c.at)))}</span><span class="lh-w"><b>${esc(titleOf(c))}</b><small>${esc(tr(WHO[c.kind] || c.kind))}</small></span><span class="lh-r">${outcome(c)}</span><span class="lh-v lh-${tone}">${esc(tr(said))}</span></li>`;
   }).join('')}</ul>${all || list.length === h.changes.length ? '' : `<button type="button" class="lrn-link" data-lrn-more="feed">${esc(tr('показать все'))} (${h.changes.length})</button>`}</section>`;
+    }
+
+    /* ---------------------------------------------------- Клиентский бот */
+
+    /** Диалоги с ошибкой по неделям, цель, что код видит сам и последние ошибки с переходом в переписку */
+    function bot(d) {
+      const b = d.bot;
+      const weeks = [...(b?.weeks || [])].reverse().filter((w) => w.per100 != null);
+      if (!weeks.length) return `<section class="card"><h3>${esc(tr('Клиентский бот'))}</h3>${few()}</section>`;
+      const w = weeks[weeks.length - 1];
+      const prev = weeks[weeks.length - 2];
+      const [side, tone] = !prev || prev.per100 === w.per100 ? ['', 'mid'] : [tr('на прошлой неделе {n}', { n: num(prev.per100) }), w.per100 < prev.per100 ? 'ok' : 'bad'];
+      const goal = b.ready ? tr('Цель достигнута: меньше {n} две недели подряд. Можно начинать автоматическое оформление.', { n: b.goal })
+        : tr('Цель — меньше {n} две полные недели подряд, тогда начинаем автоматическое оформление. Таких недель сейчас: {k} из {m}.', { n: b.goal, k: b.good, m: b.goalWeeks });
+      const rows = b.weeks.map((x) => [`${esc(ddmm(x.week))}–${esc(ddmm(plus6(x.week)))}${x.week === b.current ? ` <span class="muted">${esc(tr('ещё идёт'))}</span>` : ''}`,
+        num(x.dialogs), num(x.wrong), `<b>${x.per100 == null ? '—' : num(x.per100)}</b>`, num(x.faults.repeat), num(x.faults.hello), num(x.faults.language), num(x.called)]);
+      const last = b.last.length ? `<ul class="lrn-list">${b.last.map((e) => `<li><span class="muted">${esc(when(e.at))}</span> ${esc(e.text)} <button type="button" class="lrn-link" data-lrn-chat="${esc(e.key)}">💬 ${esc(tr('переписка'))}</button></li>`).join('')}</ul>`
+        : `<p class="ok-line">✅ ${esc(tr('Ошибок не записано'))}</p>`;
+      return `<section class="card lh-bot"><h3>${esc(tr('Диалоги с ошибкой бота'))}</h3>
+        <p class="lh-big"><b>${esc(tr('{n} из 100', { n: num(w.per100) }))}</b>${side ? ` <span class="lh-${tone}">${esc(side)}</span>` : ''}</p>
+        ${chartBars(tr('Диалогов с ошибкой на 100 по неделям'), weeks.map((x) => ({ v: x.per100, title: `${ddmm(x.week)}–${ddmm(plus6(x.week))} · ${tr('{n} из {m}', { n: num(x.wrong), m: num(x.dialogs) })}` })), ddmm(weeks[0].week), w.week === b.current ? tr('эта неделя') : ddmm(w.week))}
+        <p class="lh-note">${esc(goal)}</p></section>
+        <section class="card lrn-body"><h3>${esc(tr('По неделям'))}</h3>
+        <p class="muted jr-small">${esc(tr('Ошибки отмечает ИИ-Продажник, когда разбирает диалоги. Повтор, приветствие посреди разговора и чужой язык код видит сам.'))}</p>
+        ${table(['Неделя', 'Диалогов', 'С ошибкой', 'На 100 диалогов', 'Повторился', 'Поздоровался снова', 'Чужой язык', 'Позвал менеджера'], rows)}
+        <h3>${esc(tr('Последние ошибки'))}</h3>${last}</section>`;
     }
 
     /* ---------------------------------------------------- По темам */
@@ -388,7 +419,7 @@
         : `<span class="lh-${r.now < r.was ? 'ok' : 'bad'}">${esc(tr('ошибок {a} → {b}, проверено на {n}', { a: num(r.was), b: num(r.now), n: num(r.compared) }))}</span>`}</li>`).join('')}</ul>`;
     }
     const inCard = (fn) => (d) => `<section class="card lrn-body">${fn(d)}</section>`;
-    const VIEW = { feed, topics, dict: inCard(dict), odd: inCard(odd), log: inCard(log), deploy: inCard((d) => deploy(d) + versions(d.history.runs)) };
+    const VIEW = { feed, bot, topics, dict: inCard(dict), odd: inCard(odd), log: inCard(log), deploy: inCard((d) => deploy(d) + versions(d.history.runs)) };
 
     /** Вкладка «Настройки → 🧠 Обучение» */
     function render() {
@@ -430,6 +461,8 @@
       if (rule) { toggleRule(Number(rule.dataset.lrnRule), rule.dataset.on === '1'); return true; }
       const dl = el.closest('[data-lrn-deal]');
       if (dl) { ctx.openDeal(Number(dl.dataset.lrnDeal)); return true; }
+      const chat = el.closest('[data-lrn-chat]');
+      if (chat) { ctx.openChat(chat.dataset.lrnChat); return true; }
       const c = el.closest('[data-lrn-car]');
       if (c) { ctx.openCar(c.dataset.lrnCar); return true; }
       return false;
