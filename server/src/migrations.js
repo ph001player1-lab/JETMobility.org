@@ -1928,7 +1928,8 @@ export const MIGRATIONS = [
   { version: 95, name: 'Инвесторы: откуда строка сверенного расчёта и сколько было у бухгалтера', up: (db) => addColumns(db, 'investor_ledger', [['origin', 'TEXT'], ['was', 'REAL']]) },
   { version: 96, name: 'Приход и возврат залога: «Что произошло» с первого шага операции', up: moneySaid },
   { version: 97, name: 'Расход с налогом или страховкой: отметка вместо номера машины', up: (db) => addColumns(db, 'expenses', [['no_car', 'TEXT']]) },
-  { version: 98, name: 'Объединение заявок: как было — для «Разъединить»; «вариант заняли» той же поездкой', up: requestMergesTable }
+  { version: 98, name: 'Объединение заявок: как было — для «Разъединить»; «вариант заняли» той же поездкой', up: requestMergesTable },
+  { version: 99, name: 'История кассы Автопроката: справка для Аналитика, в расчёты не входит', up: cashHistoryTable }
 ];
 
 /**
@@ -3465,6 +3466,26 @@ function investorLedger(db) {
     CREATE INDEX IF NOT EXISTS investor_ledger_plate ON investor_ledger (plate_key, day);
   `);
   addColumns(db, 'access_staff', [['investor_debt_from', 'TEXT'], ['investor_opening', 'INTEGER']]);
+}
+
+/** История кассы Автопроката (cashHistory.js): строки как в выгрузке, отдельно от fin_cashbook, по которой считают «Финансы» */
+function cashHistoryTable(db) {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS cash_history (
+      id          INTEGER PRIMARY KEY AUTOINCREMENT,
+      ts          TEXT NOT NULL,
+      booking     TEXT,
+      client      TEXT,
+      purpose     TEXT NOT NULL,
+      account     TEXT,
+      vehicle     TEXT,
+      plate       TEXT,
+      income      REAL NOT NULL DEFAULT 0,
+      expense     REAL NOT NULL DEFAULT 0,
+      description TEXT
+    );
+    CREATE INDEX IF NOT EXISTS cash_history_ts ON cash_history (ts);
+  `);
 }
 
 /**

@@ -11,6 +11,10 @@
 
 import * as db from './db.js';
 import { readFirstSheet } from './xlsx.js';
+import { saveCashHistory } from './cashHistory.js';
+
+// С 2 декабря 2026 деньги ведут портал и рабочая группа
+const CALC_END = '2026-12-02T17:00:00.000Z';
 
 /** Назначение платежа → статья сверки */
 export const PURPOSE_GROUP = {
@@ -46,7 +50,6 @@ const amount = (v) => {
   return Number.isFinite(n) ? n : 0;
 };
 
-/** Загрузить файл кассы: { rows, from, to, replaced } */
 const cashFixes = () => { try { return JSON.parse(db.getSetting('cashbook_fixes') || '[]'); } catch { return []; } };
 /** Поправки к кассе — поверх загруженных строк: в самом Автопрокате опечатка осталась, и новый файл принёс бы её снова */
 function applyCashFixes() {
@@ -64,7 +67,8 @@ export function fixCashIncome(x) {
   return applyCashFixes();
 }
 
-export function importCashbook(buffer, by) {
+/** Строки выгрузки «Касса»: [{ ts, booking, client, purpose, account, vehicle, plate, income, expense, description, status }] */
+export function parseCashbook(buffer) {
   let table;
   try {
     table = readFirstSheet(buffer);
@@ -97,6 +101,25 @@ export function importCashbook(buffer, by) {
     });
   }
   if (!rows.length) throw Object.assign(new Error('not_cashbook'), { code: 'not_cashbook' });
+  return rows;
+}
+
+/** Поправленные опечатки (fixCashIncome) — и в новой выгрузке: в самом Автопрокате они остались */
+export function withCashFixes(rows) {
+  const fixes = cashFixes();
+  return rows.map((r) => { const f = fixes.find((x) => x.ts === r.ts && x.booking === r.booking && x.plate === r.plate && x.was === r.income); return f ? { ...r, income: f.now } : r; });
+}
+
+/**
+ * Загрузить файл кассы. Все строки — в историю для Аналитика (cashHistory.js). В расчёт «Финансов» — только за время,
+ * которое считается по кассе (до 2 декабря 2026): дальше деньги ведут портал и группа, и свежая выгрузка подменила бы их
+ */
+export function importCashbook(buffer, by) {
+  const all = parseCashbook(buffer);
+  const history = saveCashHistory(withCashFixes(all), by);
+  const was = cashbookMeta();
+  const rows = all.filter((r) => (was ? r.ts >= was.coveredFrom && r.ts <= was.coveredTo : r.ts < CALC_END));
+  if (!rows.length) return { ...was, rows: 0, all: all.length, replaced: 0, history };
   const from = rows.reduce((m, r) => (r.ts < m ? r.ts : m), rows[0].ts);
   const to = rows.reduce((m, r) => (r.ts > m ? r.ts : m), rows[0].ts);
 
@@ -118,7 +141,7 @@ export function importCashbook(buffer, by) {
   const meta = { at: new Date().toISOString(), by, rows: rows.length, from, to, coveredFrom: covered.a, coveredTo: covered.b };
   db.setSetting('cashbook_import', JSON.stringify(meta));
   console.log(`Cashbook import by ${by}: ${rows.length} rows ${from.slice(0, 10)}…${to.slice(0, 10)} (replaced ${replaced})`);
-  return { ...meta, replaced };
+  return { ...meta, all: all.length, replaced, history };
 }
 
 export function cashbookMeta() {

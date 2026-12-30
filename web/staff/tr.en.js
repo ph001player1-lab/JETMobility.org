@@ -506,7 +506,10 @@ window.STAFF_TR.en = {
   "Касса загружена:": "Cash book uploaded:",
   "последняя загрузка": "last upload",
   "Сверяем там, где есть и касса, и отчёты группы.": "We check where there are both the cash book and group reports.",
-  "Загрузите выгрузку «Касса» из WS (Отчёты → Касса → Excel). Портал сравнит её с отчётами группы и покажет расхождения. Повторная загрузка заменяет данные за тот же период.": "Upload the «Cash book» export from WS (Reports → Cash book → Excel). The portal compares it with group reports and shows differences. Uploading again replaces data for the same period.",
+  "Загрузите выгрузку «Касса» из WS (Отчёты → Касса → Excel). Портал сравнит её с отчётами группы и покажет расхождения. Повторная загрузка заменяет данные за тот же период. Всю кассу видит Аналитик, а расчёты с 3 декабря идут по порталу и группе.": "Upload the «Cash book» export from WS (Reports → Cash book → Excel). The portal compares it with group reports and shows differences. Uploading again replaces data for the same period. The Analyst sees the whole cash book; calculations from 3 December use the portal and the group.",
+  "Аналитик видит их все.": "The Analyst sees all of them.",
+  "В расчётах — только по": "Calculations use them only up to",
+  "дальше деньги считают по порталу и группе.": "after that money is counted from the portal and the group.",
   "Сверка: группа и касса WS": "Check: group and WS cash book",
   "За выбранный период нет одновременно и кассы, и отчётов группы (отчёты есть с": "For the selected period there are not both the cash book and group reports (reports exist from",
   "По месяцам: аренда, доп. услуги и предоплата": "By month: rent, extras and prepayment",
@@ -4411,4 +4414,6 @@ window.STAFF_TR.en = {
   "бот больше не напоминает о таком вопросе; «две оплаты» и чужую сумму правило не принимает": "the bot no longer reminds about such a question; «two payments» or an unknown sum is not accepted by the rule",
   "Сдача клиенту — не расход: второй раз из прибыли не вычитается": "Change given to a client is not an expense: it is not taken from the profit twice",
   "слово узнаём с опечатками, по-русски, по-английски и по-тайски; «Change tire» и «Change in company» остаются расходом": "the word is recognised with typos, in Russian, English and Thai; «Change tire» and «Change in company» stay expenses",
+  "Аналитик ищет ответы в кассе Автопроката с марта 2025 года": "The Analyst looks for answers in the Avtoprokat cash book since March 2025",
+  "сумма, день и вид расхода совпали только у одной машины — относит сам и закрывает вопрос; круглой сумме нужна вторая улика; итоги «Финансов» касса не меняет": "the sum, day and expense type match only one vehicle: it links the money itself and closes the question; a round sum needs a second clue; the cash book does not change the Finance totals"
 };

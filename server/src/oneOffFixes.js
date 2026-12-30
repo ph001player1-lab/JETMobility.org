@@ -30,7 +30,8 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import zlib from 'node:zlib';
 import { openSealed } from './push.js';
-import { fixCashIncome } from './cashbook.js';
+import { fixCashIncome, withCashFixes } from './cashbook.js';
+import { saveCashHistory } from './cashHistory.js';
 import { invalidateStatuses, statusHistories, closeHiddenRent, clearStatusFix, setStatusFix, setEventWa, addCheck, addStatusEvent, addPastRent, storeOldCheck, storeWsRepair } from './vehicleStatus.js';
 import { getWsSnapshot } from './ws/sync.js';
 import { checkoutTime } from './rentRules.js';
@@ -2295,9 +2296,28 @@ export async function splitRequest756() {
   console.log(`One-off: request #152 — ${result}`);
 }
 
+/**
+ * Касса Автопроката с марта 2025 по 29 декабря 2026 — в базу, чтобы Аналитик искал в ней ответы (решение владельца 30.12).
+ * Имена клиентов и суммы — только у сервера: файл зашифрован его открытым ключом, как у investorLedger716.
+ * Строки идут в cash_history: в выручку, расходы и расчёты инвесторов они не входят
+ */
+export async function cashHistory778(file = new URL('./sealed/cash778.txt', import.meta.url)) {
+  const FLAG = 'fix:cash-history-778';
+  if (db.getSetting(FLAG)) return;
+  let data;
+  try { data = JSON.parse(zlib.gunzipSync(Buffer.from(openSealed(fs.readFileSync(file, 'utf8').trim()), 'base64')).toString('utf8')); } catch (err) {
+    console.log(`One-off: the cash history is not for this server (${err.message})`);
+    return;
+  }
+  const rows = data.rows.map((r) => Object.fromEntries(data.fields.map((k, i) => [k, r[i]])));
+  const meta = saveCashHistory(withCashFixes(rows), 'Портал');
+  db.setSetting(FLAG, `done ${new Date().toISOString()}: ${meta.rows} rows`);
+  console.log(`One-off: Avtoprokat cash history — ${meta.rows} rows, ${meta.from.slice(0, 10)} to ${meta.to.slice(0, 10)}`);
+}
+
 const FIXES = [fixRequest47, mergeRequests48to50, presetAvatars, markRequest83Staff, glueRepeats, fixAnalystIssued, closeTestRequest82, fixPlate9534,
   fixBooking4039Parts, fixJolionPeak, rereadMultiBlockReports, adsAgentSource, agentCommission10, markRent198Agent, mergeAgentDuplicates75,
-  fixAgentAdvance5257, markPartners434, linkAgentMarks437, reapplyBookingAnswers440, fixBooking3961Moved, restoreContacts475, fixTwoOrders479, fixOldTwoOrders483, archiveMoneyRequests484, fixSwap486, rereadReports488, forgetBotQuestions489, provenReports494, delivery1367Euro499, rental3961ToRequest107, reportQuestions514, aiLimit100, booking1788Note519, rent744November525, splitRent276On527, returnFiveRents528, inventoryQuestion550, stockCheck554, swapBookings558, portalTagPlates568, linkMoney575, rent4198Zero581, dupExpense3954, fixMileageScore616, fixMileage3652, askDebt3782, askCost188, returnExpenseNotes735, withdrawCostAsk188, cancelBooking9546On636, rent4198Reread643, wsStatusesToPortal643, correctionQuestions647, swap3954To284On654, twoCarsOrder660, requestSources663, catalogSpecs670, deposit9321Reread715, twin1455712, investorLedger716, investorSheets747, swapPlan752, taxDates753, splitRequest756];
+  fixAgentAdvance5257, markPartners434, linkAgentMarks437, reapplyBookingAnswers440, fixBooking3961Moved, restoreContacts475, fixTwoOrders479, fixOldTwoOrders483, archiveMoneyRequests484, fixSwap486, rereadReports488, forgetBotQuestions489, provenReports494, delivery1367Euro499, rental3961ToRequest107, reportQuestions514, aiLimit100, booking1788Note519, rent744November525, splitRent276On527, returnFiveRents528, inventoryQuestion550, stockCheck554, swapBookings558, portalTagPlates568, linkMoney575, rent4198Zero581, dupExpense3954, fixMileageScore616, fixMileage3652, askDebt3782, askCost188, returnExpenseNotes735, withdrawCostAsk188, cancelBooking9546On636, rent4198Reread643, wsStatusesToPortal643, correctionQuestions647, swap3954To284On654, twoCarsOrder660, requestSources663, catalogSpecs670, deposit9321Reread715, twin1455712, investorLedger716, investorSheets747, swapPlan752, taxDates753, splitRequest756, cashHistory778];
 export const _oneOffFixes = FIXES;
 
 export function startOneOffFixes() {

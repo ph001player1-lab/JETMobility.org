@@ -187,7 +187,8 @@
       try {
         const r = await send('/finance/cashbook', file, 'application/octet-stream');
         await load();
-        st.upload = { kind: 'ok', text: `✓ ${trRu('Загружено строк:')} ${num(r.rows)} (${day(r.from)} — ${day(r.to)})${r.replaced ? `, ${trRu('заменено прежних:')} ${num(r.replaced)}` : ''}.` };
+        const h = r.history;
+        st.upload = { kind: 'ok', text: `✓ ${trRu('Загружено строк:')} ${num(r.all)} (${day(h.from)} — ${day(h.to)}). ${trRu('Аналитик видит их все.')} ${trRu('В расчётах — только по')} ${day(r.to || r.coveredTo)}: ${trRu('дальше деньги считают по порталу и группе.')}` };
         ctx.rerender();
       } catch (err) {
         st.upload = { kind: 'error', text: ERRORS[err.code] || trRu('Не удалось загрузить файл.') };
@@ -781,7 +782,7 @@
         ${status(st.upload)}` : '';
       const intro = meta
         ? `${trRu('Касса загружена:')} ${esc(day(meta.coveredFrom))} — ${esc(day(meta.coveredTo))} (${trRu('последняя загрузка')} ${esc(when(meta.at))}). ${trRu('Сверяем там, где есть и касса, и отчёты группы.')}`
-        : trRu('Загрузите выгрузку «Касса» из WS (Отчёты → Касса → Excel). Портал сравнит её с отчётами группы и покажет расхождения. Повторная загрузка заменяет данные за тот же период.');
+        : trRu('Загрузите выгрузку «Касса» из WS (Отчёты → Касса → Excel). Портал сравнит её с отчётами группы и покажет расхождения. Повторная загрузка заменяет данные за тот же период. Всю кассу видит Аналитик, а расчёты с 3 декабря идут по порталу и группе.');
       const title = trRu('Сверка: группа и касса WS');
       const w = d.wsCheck;
       if (!meta) return section('ws', title, uploadBox, intro);

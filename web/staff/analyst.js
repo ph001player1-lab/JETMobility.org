@@ -1063,7 +1063,7 @@
 
     /* ---------------------------------------- Вывод Аналитика (вариант 2) */
 
-    const SRC_ICON = { group: '💬', portal: '🟦', acc: '📒', doc: '📄', ws: '🟧', req: '📨', fin: '💵', answer: '🗨', note: '✍️', money: '💰' };
+    const SRC_ICON = { group: '💬', portal: '🟦', acc: '📒', doc: '📄', ws: '🟧', req: '📨', fin: '💵', answer: '🗨', note: '✍️', money: '💰', book: '📙' };
     let reasonChain = Promise.resolve();
 
     /** Вывод по вопросу: грузится по очереди; пока грузится новый — виден прежний */
@@ -1104,6 +1104,7 @@
       if (f.k === 'value') return `${fieldName(f.field)} = ${fieldValue(f.field, f.value)} (${fromName(f.from)})`;
       if (f.k === 'doc') return t(f.kind === 'return' ? 'an.rs.docReturn' : 'an.rs.docContract', { n: f.number || '—' });
       if (f.k === 'acc') return `${f.mine ? '👉 ' : ''}${qt(f.text, 100)}${f.thb !== null && f.thb !== undefined ? ` — ${thb(f.thb)}` : ''}`;
+      if (f.k === 'cash') return [`#${f.plate}`, f.purpose, `${f.income ? '+' : '−'}${thb(f.income || f.expense)}`, f.client, qt(f.text, 80), f.same ? t('an.rs.sameSum') : ''].filter(Boolean).join(' · ');
       if (f.k === 'card') return [plateCar(f), f.status ? statusName(f.status) : '', f.busy, f.wsModel ? quote(f.wsModel) : ''].filter(Boolean).join(' · ');
       if (f.k === 'similar') return t('an.fl.simF', { car: plateCar(f) }) + (f.typo ? ` · ${t('an.fl.typo')}` : '');
       if (f.k === 'newplate') return t('an.fl.newPlate', { plate: `#${f.plate || '?'}`, list: whyWords(f.why) });

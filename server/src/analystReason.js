@@ -23,18 +23,20 @@
  */
 import crypto from 'node:crypto';
 import * as db from './db.js';
-import { nowIso, DAY_MS } from './util.js';
+import { nowIso, DAY_MS, bangkokDay } from './util.js';
 import { HttpError, sendJson, readJson } from './http.js';
 import { isOwnerOrAdmin } from './opPerms.js';
 import { mayAnswerKind } from './analystMoney.js';
 import { evidenceOf } from './analystEvidence.js';
 import { plateKey, getPortalSnapshot } from './fleet.js';
+import { canonKey } from './plateAlias.js';
+import { cashHistoryDays, cashHistoryOf } from './cashHistory.js';
 import { aiAllowed } from './itSettings.js';
 import { statusOptions, bestKey } from './analystStatus.js';
 import { isBookingMode, bookingLabel } from './analystBookings.js';
 import { AI_WAIT_CODES } from './ai/codes.js';
 
-export const SOURCE_ORDER = ['group', 'portal', 'acc', 'doc', 'ws'];
+export const SOURCE_ORDER = ['group', 'portal', 'acc', 'doc', 'ws', 'book'];
 const LANGS = new Set(['ru', 'en', 'th']);
 const LANG_NAME = { ru: 'Russian', en: 'English', th: 'Thai' };
 const MONEY_SRC = ['contract', 'group', 'portal', 'acc'];
@@ -417,8 +419,33 @@ export async function factsOf(h, { deep = false, notes = [] } = {}) {
       push({ src: 'fin', at: r.ts, k: 'msg', author: clip(r.author_name, 40), text: maskPhones(clip(r.text, 400)) });
     }
   }
+  if (h.kind !== 'field' && h.kind !== 'fleet') cashFacts(h, p, push, deep);
   for (const n of notes) push({ src: n.src === 'answer' ? 'answer' : 'note', at: n.at, k: 'note', author: clip(n.by, 40), text: maskPhones(clip(n.text, 500)) });
   return facts;
+}
+
+/**
+ * Касса Автопроката (cashHistory.js): что было с этой машиной в дни вопроса, а по деньгам — у кого в тот день та же сумма.
+ * Только справка: статусов и сумм по ней портал не меняет
+ */
+function cashFacts(h, p, push, deep) {
+  const d = h.data || {};
+  const [a, b] = p.days || [addDay(bangkokDay(), -14), bangkokDay()];
+  const around = deep ? 30 : 3;
+  const thb = Math.round(Number(d.pay?.thb ?? d.expense?.thb ?? (d.currency === 'THB' ? d.amount : 0)) || 0);
+  const same = (r) => thb > 0 && Math.abs((r.income || r.expense) - thb) <= 1;
+  const others = thb && p.days ? cashHistoryDays(addDay(a, -1), addDay(b, 1)).filter(same) : [];
+  const own = p.plate ? cashHistoryOf(p.plate, addDay(a, -around), addDay(b, around)) : [];
+  const far = (r) => Math.min(Math.abs(dayNum(r.day) - dayNum(a)), Math.abs(dayNum(r.day) - dayNum(b)));
+  const seen = new Set();
+  for (const r of [...others, ...own.sort((x, y) => Number(same(y)) - Number(same(x)) || far(x) - far(y))]) {
+    const id = [r.at, r.plate, r.purpose, r.income, r.expense].join('|');
+    if (seen.has(id)) continue;
+    if (seen.size >= (deep ? 12 : 5)) break;
+    seen.add(id);
+    push({ src: 'book', at: r.day, k: 'cash', plate: r.plate, purpose: r.purpose, income: r.income, expense: r.expense, client: clip(r.client, 40) || null,
+      text: maskPhones(clip(r.text, 120)) || null, same: same(r) });
+  }
 }
 
 /** Факты по карточке «Парка» или Автопроката: что есть, похожие, события портала, сообщения группы */
@@ -455,7 +482,8 @@ function fleetFacts(d, push, deep) {
 function factText(f) {
   const span = f.from || f.to ? ` ${f.from || '?'}→${f.to || '?'}` : '';
   const src = { group: 'work group', portal: 'portal', acc: 'accountant report', doc: 'contract/document', ws: 'Avtoprokat (only for comparison)',
-    req: 'client request', fin: 'accountant group', answer: 'answer in the work group', note: 'owner note', money: 'money in the portal (Finance)' }[f.src] || f.src;
+    req: 'client request', fin: 'accountant group', answer: 'answer in the work group', note: 'owner note', money: 'money in the portal (Finance)',
+    book: 'Avtoprokat cash book (old system, reference only)' }[f.src] || f.src;
   const at = f.at ? `, ${String(f.at).slice(0, 16).replace('T', ' ')}` : '';
   let body = '';
   const pinNote = f.tag === 'rent' ? ' (the RENTAL report — a fact)' : f.tag === 'book' ? ' (the BOOKING report — in question)' : f.pinned ? ' (the portal relies on this message)' : '';
@@ -470,6 +498,7 @@ function factText(f) {
   else if (f.k === 'value') body = `${f.field} = ${f.value} (from ${f.from})`;
   else if (f.k === 'doc') body = `${f.kind} No ${f.number}`;
   else if (f.k === 'acc') body = `${f.mine ? '(this car) ' : ''}"${f.text}"${f.thb !== null ? ` = ${f.thb} THB` : ''}`;
+  else if (f.k === 'cash') body = `#${f.plate}: ${f.purpose} ${f.income ? `+${f.income}` : `-${f.expense}`} THB${f.client ? `, client ${f.client}` : ''}${f.text ? `: "${f.text}"` : ''}${f.same ? ' (the same sum as in question)' : ''}`;
   else if (f.k === 'card') body = `${f.side === 'ws' ? 'Avtoprokat' : 'portal'} card: ${f.model || '?'} ${f.plate ? `#${f.plate}` : 'without a plate'}${f.status ? `, status ${f.status}` : ''}${f.busy ? `, busy: ${f.busy}` : ''}${f.wsModel ? `, Avtoprokat name «${f.wsModel}»` : ''}`;
   else if (f.k === 'newplate') body = `the ${f.kind || 'report'} names plate #${f.plate} which is not in the fleet${f.until ? `; the portal rent of this vehicle ends ${String(f.until).slice(0, 10)}` : ''}; matches this vehicle by: ${[].concat(f.why || []).join(', ') || '—'}`;
   else if (f.k === 'similar') body = `unmatched vehicle with the same model: ${f.model || '?'} ${f.plate ? `#${f.plate}` : 'without a plate'}${f.typo ? ' (plate differs by one digit)' : ''}`;
@@ -557,6 +586,11 @@ export function ruleReason(h, facts, options) {
     add(why, facts.find((f) => f.k === 'money' || f.k === 'expense'));
     msgs.slice(0, 2).forEach((f) => add(why, f));
     facts.filter((f) => f.k === 'acc' && f.mine).slice(0, 2).forEach((f) => add(why, f));
+    // Касса Автопроката: та же сумма у этой машины — за, у другой — против
+    const car = [...(h.data?.rentals || []), ...(h.data?.cars || [])].find((x) => String(x.key ?? x.vehicleId) === String(pick))?.plate;
+    const booked = facts.filter((f) => f.k === 'cash' && f.same);
+    const mine = booked.find((f) => car && canonKey(f.plate) === canonKey(car));
+    add(mine || !car ? why : against, mine || booked[0]);
     add(why, facts.find((f) => f.k === 'status' && f.src === 'portal'));
   }
   // Ответы в группе и заметки владельца — всегда на виду
@@ -594,7 +628,7 @@ the WhatsApp work group, the accountant and Avtoprokat (an old rental system). T
 Write your conclusion for the owner in ${LANG_NAME[lang] || 'Russian'}: plain short sentences, no jargon.
 
 Source priority (higher wins): 1) work group reports, 2) actions in the portal, 3) accountant and accountant group,
-4) contract, 5) Avtoprokat — only for comparison, it is often late. A clear work group report wins unless two other
+4) contract, 5) Avtoprokat and its cash book — only for comparison, it is often late. A clear work group report wins unless two other
 sources contradict it; then say so and be less sure.
 
 A rental outranks a booking: an issue with a report and photos is a fact. When a rental overlaps a booking, never question

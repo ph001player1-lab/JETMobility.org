@@ -50,7 +50,9 @@ import { isOwnerOrAdmin } from './opPerms.js';
 import { roleOf } from './roles.js';
 import { rentRecon, payExists, rentalExists, payLinkOf, linkPay, unlinkPay } from './rentRecon.js';
 import { reportsBetween, accountantFigures } from './finbot.js';
-import { currentRates } from './finance.js';
+import { currentRates, PURPOSE_CATEGORY } from './finance.js';
+import { cashHistoryDays, sameSum } from './cashHistory.js';
+import { canonKey } from './plateAlias.js';
 import { listVehicles, getVehicle, vehicleByPlate } from './fleetStore.js';
 import { invalidateFleet } from './fleet.js';
 import { isSold } from './sold.js';
@@ -70,8 +72,8 @@ const EXP_OK_MS = 7 * DAY_MS;
 const OPEN_LIMIT = 40;                // открытых денежных вопросов не больше — остальные подождут
 export const CAR_CATEGORIES = new Set(['fuel', 'repair', 'wash', 'insurance', 'tax', 'vehicles', 'loan']);
 export const MONEY_RULES = {
-  pay_acc: 96, pay_name: 94, pay_amount: 92,
-  exp_text: 97, exp_acc: 96, exp_ledger: 93, exp_service: 85,
+  pay_acc: 96, pay_name: 94, pay_amount: 92, pay_cash: 92,
+  exp_text: 97, exp_acc: 96, exp_ledger: 93, exp_cash: 92, exp_service: 85,
   money_check: 60, repair_cost: 60,
   twin_cur: 96, twin_typo: 94, twin_sum: 93, twin_near: 92, twin_close: 85, twin_far: 75,
   inv_plate: 96, inv_name: 93, inv_ask: 60,
@@ -92,7 +94,7 @@ const WEAK = new Set(['honda', 'yamaha', 'suzuki', 'kawasaki', 'vespa', 'piaggio
 const q = {
   moveText: db.raw.prepare('SELECT note, party, by_name FROM cash_moves WHERE id = ?'),
   moveAlive: db.raw.prepare('SELECT id FROM cash_moves WHERE id = ? AND deleted_at IS NULL'),
-  msgText: db.raw.prepare('SELECT text, author_name FROM wa_messages WHERE id = ?'),
+  msgText: db.raw.prepare('SELECT text, author_name, data FROM wa_messages WHERE id = ?'),
   looseExpenses: db.raw.prepare(`SELECT id, date, thb, amount, currency, category, vendor, note, method, by_name, created_at FROM expenses
     WHERE deleted_at IS NULL AND (plate IS NULL OR plate = '') AND vehicle_id IS NULL AND no_car IS NULL AND COALESCE(account, '') NOT LIKE 'alexey%' AND date >= ? ORDER BY date, id`),
   expense: db.raw.prepare('SELECT * FROM expenses WHERE id = ?'),
@@ -206,11 +208,16 @@ function payText(p) {
   }
   return q.msgText.get(p.key.slice(1))?.text || p.note || '';
 }
+/** День начала из отчёта о брони («From: 05.12.26») — или null, если это не бронь из группы */
+function bookedFrom(p) {
+  if (!p.key.startsWith('g') || p.kind !== 'booking') return null;
+  try { return JSON.parse(q.msgText.get(p.key.slice(1))?.data || '{}').fields?.from || null; } catch { return null; }
+}
 export const payView = (p) => ({ key: p.key, at: p.at, day: bangkokDay(Date.parse(p.at)), thb: round(p.thb), src: p.src, kind: p.kind,
   who: p.who || '', note: String(p.note || '').slice(0, 160), method: p.method || null });
 
 /** Улики «эти деньги — за эту аренду» */
-function payEvidence(p, payDay, text, r, acc, otherModel = false) {
+function payEvidence(p, payDay, text, r, acc, otherModel = false, cash = null) {
   const words = new Set(tokens(text));
   const exp = r.expected?.thb;
   const gap = exp != null ? exp - r.received : null;
@@ -231,26 +238,42 @@ function payEvidence(p, payDay, text, r, acc, otherModel = false) {
   if (name) { take(amount ? 97 : 93 + (edge ? 1 : 0), 'pay_name'); why.push('name'); }
   if (amount) { take(model ? 92 : 85, 'pay_amount'); why.push(amountGap ? 'gap' : 'full'); }
   if (model) { take(edge ? 70 : 62, 'pay_amount'); why.push('model'); }
+  // Касса Автопроката: та же сумма в тот же день только у этой машины. Круглая сумма могла совпасть случайно —
+  // тогда нужна ещё одна улика. Аренда уже оплачена — эти деньги в ней, скорее всего, посчитаны: второй раз не относим.
+  // Сумма в тот день только у другой машины — «сумма = недоплате» здесь слабее
+  const owed = gap == null || gap >= p.thb - Math.max(100, p.thb * 0.02);
+  if (cash?.only && cash.keys.has(canonKey(r.plate)) && owed && !(otherModel && !model)) {
+    take(conf ? 94 : cash.round ? 80 : 92, 'pay_cash');
+    why.push('cash');
+  } else if (cash?.only && !cash.keys.has(canonKey(r.plate)) && amount && rule === 'pay_amount') conf = Math.min(conf, 70);
   if (!conf) return null;
   if (edge) why.push('edge');
   if (why.length >= 4) conf = Math.min(98, conf + 1);
   return { conf, rule, why };
 }
 
+/** Предоплата за новую бронь — не за аренду, которая шла раньше этого отчёта и началась в другой день */
+const otherRent = (begins, payDay, r) => Boolean(begins && r.fromDay && r.fromDay < addDaysIso(payDay, -1) && Math.abs(dayDiff(begins, r.fromDay)) > 2);
+
 /** Аренды-кандидаты для денег (лучшие сверху); exclude — ключ аренды, который уже не подошёл */
-function payCandidates(p, rows, acc, today, exclude = null) {
+function payCandidates(p, rows, acc, today, exclude = null, history = []) {
   const payDay = bangkokDay(Date.parse(p.at));
   const text = payText(p);
   const words = new Set(tokens(text));
   const named = rows.some((r) => modelHit(r.model, words));
+  const cash = sameSum(history, { thb: round(p.thb), day: payDay, side: 'income' });
+  const begins = bookedFrom(p);
   const out = [];
   for (const r of rows) {
     if (r.key === exclude || r.status === 'free') continue;
+    if (otherRent(begins, payDay, r)) continue;
     const to = r.toDay || today;
     if (payDay < addDaysIso(r.fromDay, -3) || payDay > addDaysIso(to, 2)) continue;
-    const ev = payEvidence(p, payDay, text, r, acc, named);
+    const ev = payEvidence(p, payDay, text, r, acc, named, cash);
     if (ev) out.push({ r, ...ev });
   }
+  // Одна круглая сумма в кассе Автопроката — ради неё одной не спрашиваем
+  if (out.every((x) => x.conf <= 80 && x.why.every((w) => w === 'cash' || w === 'edge'))) return [];
   return out.sort((a, b) => b.conf - a.conf || String(a.r.fromDay).localeCompare(String(b.r.fromDay)));
 }
 
@@ -305,7 +328,7 @@ function repairEndDay(j, v) {
 }
 
 /** Машины-кандидаты для расхода (лучшие сверху) */
-function expenseCandidates(e, cars, acc, ledger, jobs) {
+function expenseCandidates(e, cars, acc, ledger, jobs, history = []) {
   const text = expText(e);
   const words = new Set(tokens(text));
   const days = new Set(daysAround(e.date));
@@ -357,6 +380,9 @@ function expenseCandidates(e, cars, acc, ledger, jobs) {
       add(v, late > 1 ? conf - (conf === 92 ? 12 : 10) : conf, 'exp_service', 'service');
     }
   }
+  // Касса Автопроката: тот же расход (сумма, день и вид) только у одной машины. Круглая сумма — нужна ещё улика
+  const cash = sameSum(history, { thb: round(e.thb), day: e.date, side: 'expense', fits: (r) => PURPOSE_CATEGORY[r.purpose] === e.category });
+  if (cash.only && (!cash.round || byCar.size)) for (const v of cars) if (cash.keys.has(canonKey(v.plate))) add(v, byCar.has(v.id) || !cash.round ? 92 : 80, 'exp_cash', 'cash');
   return [...byCar.values()].map((x) => ({ ...x, conf: x.n >= 2 ? Math.min(98, x.conf + 2) : x.conf }))
     .filter((x) => x.conf >= 60)
     .sort((a, b) => b.conf - a.conf);
@@ -401,10 +427,11 @@ export async function moneyProposals(now, props, hyps, ctx = {}) {
   const replaced = replacedProposals(from, today, (id, plate) => { const v = getVehicle(id) || vehicles().find((x) => samePlate(x.plate, plate)); return v ? carView(v).model : ''; });
   props.push(...replaced);
   const old = new Set(replaced.map((p) => p.data.ref));
+  const history = cashHistoryDays(addDaysIso(from, -1), addDaysIso(today, 1));
   // 1. Деньги без машины
   for (const p of loose) {
     if (p.linkedTo || !(p.thb > 0) || bangkokDay(Date.parse(p.at)) < from) continue;
-    push(payDecision(p, payCandidates(p, rows, acc, today), `pay:${p.key}`));
+    push(payDecision(p, payCandidates(p, rows, acc, today, null, history), `pay:${p.key}`));
   }
   // 2. Расходы без машины
   const cars = vehicles();
@@ -412,7 +439,7 @@ export async function moneyProposals(now, props, hyps, ctx = {}) {
   const jobs = q.jobs.all(new Date(now + DAY_MS).toISOString(), new Date(Date.parse(`${from}T00:00:00+07:00`)).toISOString());
   for (const e of q.looseExpenses.all(from)) {
     if (!CAR_CATEGORIES.has(e.category) || !(e.thb > 0)) continue;
-    push(expenseDecision(e, expenseCandidates(e, cars, acc, ledger, jobs), `exp:${e.id}`));
+    push(expenseDecision(e, expenseCandidates(e, cars, acc, ledger, jobs, history), `exp:${e.id}`));
   }
   // 3. Закончившиеся аренды: договор / группа / портал / бухгалтер
   const live = new Set();
@@ -496,7 +523,12 @@ function twinValid(d) {
 /** Ещё в силе (деньги не привязаны, у расхода нет машины) */
 export function moneyStillValid(p) {
   const d = p.data || {};
-  if (p.kind === 'pay') return payExists(d.pay?.key) && !payLinkOf(d.pay?.key);
+  if (p.kind === 'pay') {
+    if (!payExists(d.pay?.key) || payLinkOf(d.pay?.key)) return false;
+    // Вопрос, где все варианты — прошлые аренды, а в отчёте новая бронь: отвечать не на что
+    const begins = d.rentals?.length && !d.rentalKey ? bookedFrom(d.pay) : null;
+    return !begins || d.rentals.some((r) => !otherRent(begins, d.pay.day, r));
+  }
   if (p.kind === 'expense') {
     const e = q.expense.get(d.expense?.id);
     return Boolean(e && !e.deleted_at && !String(e.plate || '').trim() && !e.vehicle_id);

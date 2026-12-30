@@ -961,7 +961,8 @@ export async function scanAnalyst(now = Date.now()) {
       // Спрашивали, а фактов стало больше (в Автопрокате освободилась, срок вышел) — ответ уже не нужен, делает сам
       const was = q.hypByKey.get(p.key);
       // Даты нашлись в заявке или переписке клиента уже после вопроса — тоже; доказано, что деньги одни (залог сошёлся), — тоже
-      const sure = was?.state === 'open' && (FACT_RULES.has(p.rule) || p.kind === 'twin' || p.data?.dateTypo?.proof) && conf >= thr && !dry;
+      // Ответ нашёлся в кассе Автопроката (решение 30.12) — людям отвечать уже не нужно
+      const sure = was?.state === 'open' && (FACT_RULES.has(p.rule) || p.kind === 'twin' || p.data?.dateTypo?.proof || p.data?.why?.includes?.('cash')) && conf >= thr && !dry;
       if (q.actionByKey.get(p.key) || (was && !sure) || sameUnderOldKey(p)) continue;
       if (conf < thr) {
         // Не уверен — спросить: варианты «да» (то, что он нашёл) и «нет»
