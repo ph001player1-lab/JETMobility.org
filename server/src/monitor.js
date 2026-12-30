@@ -31,9 +31,10 @@ import { untakenNew, clientsWaiting } from './leadRoute.js';
 import { chatByKey, chatForRequest } from './botChats.js';
 import { directOf } from './requestDirect.js';
 import { samePhone } from './phoneMatch.js';
-import { serviceDoneOf } from './journal/parse.js';
 import { getCatalog } from './publicApi.js';
 import { saysArrived } from './botArrived.js';
+import { handoverSaid } from './bookingWhen.js';
+import { datesFor, serviceDoneOf } from './journal/parse.js';
 import { tvVersion } from './site/assets.js';
 
 const MIN = 60000;
@@ -97,6 +98,8 @@ const stmts = () => {
     unknown: db.raw.prepare('SELECT chat_key, request_id, at FROM bot_unknown WHERE at >= ? AND request_id IS NOT NULL ORDER BY at'),
     answered: db.raw.prepare("SELECT 1 FROM bot_messages WHERE chat_key = ? AND who = 'manager' AND at >= ? LIMIT 1"),
     request: db.raw.prepare('SELECT * FROM requests WHERE id = ?'),
+    booked: db.raw.prepare(`SELECT m.ts, m.text, m.data FROM wa_message_plates p JOIN wa_messages m ON m.id = p.message_id
+      WHERE p.plate = ? AND m.kind = 'booking' AND m.status != 'ignored' ORDER BY m.ts DESC LIMIT 12`),
     clientSaid: db.raw.prepare("SELECT chat_key, at, text FROM bot_messages WHERE who = 'client' AND at >= ? AND text IS NOT NULL ORDER BY at")
   };
   return q;
@@ -160,11 +163,35 @@ function requestCards(now, here) {
   });
 }
 
+/**
+ * Где и когда выдаём: форма брони в портале, а чего в ней нет — отчёт группы об этой же брони (машина и первый день).
+ * Место и время, которые перенос из Автопроката поставил сам, не считаем: лучше без времени, чем ложная тревога
+ */
+function whereTo(x) {
+  if (x.kind !== 'pickup') return x;
+  const p = x.place;
+  const mine = { delivery: p && !p.placeGuess ? p.delivery : null, time: p && !p.timeGuess ? p.time : '' };
+  if (mine.delivery !== null && mine.time) return x;
+  const day = new Date(Date.parse(x.at) + 7 * HOUR).toISOString().slice(0, 10);
+  for (const r of stmts().booked.all(String(x.plate))) {
+    let fields = {};
+    try { fields = JSON.parse(r.data || '{}')?.fields || {}; } catch { continue; }
+    if (datesFor(fields, String(x.plate)).from !== day) continue;
+    const said = handoverSaid(r.text, fields, day);
+    // «Time: now» — везём сразу: время отчёта
+    const time = said.time === 'now' ? new Date(Date.parse(r.ts) + 7 * HOUR).toISOString().slice(11, 16) : said.time;
+    mine.delivery ??= said.delivery;
+    mine.time ||= time;
+    break;
+  }
+  return { ...x, place: mine.delivery === null && !mine.time ? null : mine };
+}
+
 /** Время выдачи или возврата: из формы брони («к 15:00»), иначе из статуса; выдача без времени — null */
 function timeOf(x, now) {
   const m = /^(\d{1,2}):(\d{2})$/.exec(x.place?.time || '');
   if (m) return dayStart(Date.parse(x.at)) + Number(m[1]) * HOUR + Number(m[2]) * MIN;
-  return x.allDay ? null : Date.parse(x.at);
+  return x.allDay || x.kind === 'pickup' ? null : Date.parse(x.at);
 }
 
 function deskCard(x, now, { colours, said, here, phoneOf }) {
@@ -185,7 +212,7 @@ function deskCard(x, now, { colours, said, here, phoneOf }) {
     return { ...base, since: came.at, level: requestLevel('here', 0, Math.floor((now - came.at) / MIN)), say: SAY.here, order: came.at - DAY };
   }
   const ready = said.some((t) => namesPlate(t, x.plate) && saysReady(t));
-  const place = x.place ? (x.place.delivery ? 'delivery' : 'office_out') : 'pickup';
+  const place = (x.place?.delivery ?? null) === null ? 'pickup' : x.place.delivery ? 'delivery' : 'office_out';
   return { ...base, ready, level: pickupLevel(at === null ? null : Math.floor((at - now) / MIN), ready), order: at ?? dayStart(now) + DAY,
     say: SAY[ready ? (place === 'delivery' ? 'ready_delivery' : 'ready') : place] };
 }
@@ -213,7 +240,7 @@ export async function boardNow(now = Date.now()) {
   const here = arrivals(now);
   // Телефон клиента брони — только чтобы узнать пришедшего; на табло не уходит
   const phoneOf = (x) => { const s = cars.find((c) => c.plate === x.plate)?.segments?.find((v) => v.kind === 'reserve' && v.from === x.at); return s?.client?.phone || ''; };
-  const desk = withPlaces(plan).map((x) => deskCard(x, now, { colours, said, here, phoneOf }));
+  const desk = withPlaces(plan).map(whereTo).map((x) => deskCard(x, now, { colours, said, here, phoneOf }));
   // Уже выдали: пришёл, получил и больше не ждёт
   const issued = cars.flatMap((c) => (c.segments || []).filter((s) => s.kind === 'rent' && !s.late && Date.parse(s.from) >= today && Date.parse(s.from) <= now));
   for (const a of here) if (issued.some((s) => isClientOf(a, s.client?.phone) && Date.parse(s.from) >= a.at - HOUR)) a.used = true;

@@ -4454,5 +4454,9 @@ window.STAFF_TR.en = {
   "Табло в офис": "Office board",
   "Наберите этот адрес в браузере телевизора: заявки, выдачи и возвраты на сегодня, обновляется само. Вход не нужен, поменять на табло ничего нельзя. Имён, телефонов и цен там нет.": "Type this address in the TV browser: today's requests, pick-ups and returns, updated by itself. No sign-in, nothing can be changed on the board. No names, phones or prices there.",
   "«Готова» загорится, когда механик или менеджер напишет в рабочую группу номер машины и «ready» или «готова».": "“Ready” lights up when the mechanic or a manager writes the plate and “ready” in the work group.",
-  "ещё идёт": "in progress"
+  "ещё идёт": "in progress",
+  "Табло берёт время и место выдачи из отчёта группы: «Delivery time: 3:30pm», «Time: now», «Pickup at the office»": "The board takes the pick-up time and place from the group report: “Delivery time: 3:30pm”, “Time: now”, “Pickup at the office”",
+  "понимает опечатки, русский и английский; «12:00» и «в офисе» из Автопроката за время и место не считает": "understands typos, Russian and English; the default “12:00” and “at the office” from Avtoprokat are not taken as time and place",
+  "Код в памятке договора и на табло: выкатка проверяет, что он рисуется на самом сервере": "QR code in the contract memo and on the board: each deploy checks that it is drawn on the server itself",
+  "раньше файл искали там, где он есть только у разработчика": "the file used to be looked for in a place that exists only on the developer’s computer"
 };

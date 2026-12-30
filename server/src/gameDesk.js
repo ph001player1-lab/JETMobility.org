@@ -571,7 +571,10 @@ function placeOf(x) {
     if (x.kind === 'pickup') {
       const e = x.opId ? bookingExtras(formOf(x.opId) || {}) : null;
       if (!e) return null;
-      return { delivery: e.handover ? e.handover === 'delivery' : Boolean(e.address || e.deliveryFee), address: e.address || '', time: e.time || '' };
+      // Перенос из Автопроката места и времени не знает: «в офисе» и «12:00» там стоят, пока человек не поправил
+      const ws = formOf(x.opId)?.wsImport;
+      return { delivery: e.handover ? e.handover === 'delivery' : Boolean(e.address || e.deliveryFee), address: e.address || '', time: e.time || '',
+        ...(ws && e.handover !== 'delivery' && !ws.placeFrom ? { placeGuess: true } : {}), ...(ws && e.time === ws.startTime ? { timeGuess: true } : {}) };
     }
     const doc = parse(q.rentDoc.get(x.plate)?.data);
     const pick = (doc.extras || []).find((v) => v.key === 'pickup');

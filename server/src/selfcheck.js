@@ -91,6 +91,8 @@ async function inside() {
       else info.push(`статусы машин: ${was.total}, сменилось ${was.changed.length}`);
     } else info.push(`статусы машин: ${snap.cars.length} (сравнить можно со следующей выкатки)`);
   }
+  // Файлы портала и сайта в контейнере лежат отдельно: код для договора и табло должен рисоваться и здесь
+  await step('QR-код', async () => { if (!(await import('./docs/qr.js')).qrSvg('https://example.com').includes('<svg')) throw new Error('не рисуется'); });
   await step('«Обзор»', async () => (await import('./dashboard.js')).collectProblems(now, 'ru'));
   await step('Баланс', async () => (await import('./balance.js')).computeBalance((await import('./util.js')).bangkokDay(now), now));
   await step('Сверка с бухгалтером', async () => {
