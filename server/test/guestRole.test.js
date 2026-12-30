@@ -127,12 +127,16 @@ test('Календарь на свои даты: прошлого нет, тол
   for (const s of SECRETS) assert.ok(!r.text.includes(s), s);
 });
 
-test('Цены: таблица по сезонам, калькулятор и подбор по бюджету; полный прайс закрыт', async () => {
+test('Цены: таблица по сезонам, калькулятор и «Что свободно на даты» (без номеров и брони); полный прайс закрыт', async () => {
   const p = (await call('GET', '/api/staff/guest/prices')).json();
   assert.ok(p.prices.models.some((m) => m.model === 'Test Free 160' && m.rates[season.id].tiers[0] === 600));
   const quote = (await call('GET', `/api/staff/price/quote?model=${encodeURIComponent('Test Free 160')}&from=${day(10)}&days=2`)).json();
   assert.equal(quote.quote.total, 1650, '3 суток по 550');
-  assert.equal((await call('GET', `/api/staff/price/fit?from=${day(10)}&days=2`)).status, 200);
+  const free = await call('GET', `/api/staff/free?from=${day(10)}&to=${day(12)}`);
+  assert.equal(free.status, 200);
+  assert.equal(free.json().link, null);
+  assert.ok(free.json().models.some((m) => m.model === 'Test Free 160' && m.total === 1650));
+  assert.ok(free.json().models.every((m) => !('plates' in m) && !('vehicleId' in m)), 'гость не видит номеров и не бронирует');
   assert.equal((await call('GET', '/api/staff/price')).status, 403);
 });
 

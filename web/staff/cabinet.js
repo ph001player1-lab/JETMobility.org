@@ -73,6 +73,11 @@
     const dmy = (iso) => (iso ? `${iso.slice(8, 10)}.${iso.slice(5, 7)}.${iso.slice(0, 4)}` : '—');
     // Калькулятор — тот же, что в «Прайсе»: модель и даты → сумма по сезонам (без госномеров)
     const calc = window.STAFF_CALC.create(ctx, { key: 'cab', narrow: true, models: () => (st.data?.prices?.models || []).map((m) => m.model) });
+    // «Что свободно на даты»: как на сайте, без номеров; в просмотре админом — ссылка этого агента, без брони
+    const free = window.STAFF_FREE.create(ctx, {
+      key: 'cab', canCopy: true, toCalc: (x) => calc.show(x),
+      params: () => (st.source ? `cab=1&source=${encodeURIComponent(st.source)}` : 'cab=1')
+    });
     // Просмотр админом: комиссия и «💸 Выплатить» по сделкам — тот же блок, что в «Маркетинге»
     const am = window.JR_AGENT_MONEY.create({
       api,
@@ -113,6 +118,7 @@
       return `<div class="cab">
         ${renderHead(d)}
         ${renderStats(d)}
+        ${free.html()}
         <div class="cab-grid">
           <div class="cab-col">
             ${d.payout ? renderPayout(d) : ''}
@@ -613,7 +619,7 @@
     /* ------------------------------------------------------- События */
 
     function onClick(event) {
-      if (calc.onClick(event)) return true;
+      if (free.onClick(event) || calc.onClick(event)) return true;
       if (adminMoney(st.data) && event.target.closest('.cab') && am.onClick(event.target)) return true;
       // «Выплачено» — к списку выплат: когда, сколько и как
       if (event.target.closest('[data-cab-paid]')) {
@@ -644,7 +650,7 @@
     }
 
     function onInput(event) {
-      if (calc.onInput(event)) return true;
+      if (free.onInput(event) || calc.onInput(event)) return true;
       const el = event.target;
       const form = el.closest('[data-cab-form], [data-cab-cash], [data-cab-ask]');
       if (!form || !el.name) return false;
@@ -653,7 +659,7 @@
     }
 
     function onChange(event) {
-      if (calc.onChange(event)) return true;
+      if (free.onChange(event) || calc.onChange(event)) return true;
       const el = event.target;
       if (adminMoney(st.data) && am.onChange(el)) return true;
       // Валюта не баты — поле «оставил себе» прячется: комиссия только в батах

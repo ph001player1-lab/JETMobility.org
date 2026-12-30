@@ -320,7 +320,7 @@ export function startAgents() {
 /* ----------------------------------------------------------------- Кабинет */
 
 /** Какой источник смотрит сотрудник: свой (агент) или выбранный (просмотр админом) */
-function cabinetSource(staff, url) {
+export function cabinetSource(staff, url) {
   const asked = Number(url?.searchParams?.get('source')) || 0;
   if (asked && (can(staff, 'marketing.view') || can(staff, 'access.admin'))) {
     const s = sourceById(asked);

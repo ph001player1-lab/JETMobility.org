@@ -33,6 +33,8 @@
     const periodText = (s) => s.periods.map((p) => `${dm(p.from)}–${dm(p.to)}`).join(', ');
     // Калькулятор наверху (общий с «Кабинетом» и «Парком») — модели, у которых есть машины
     const calc = window.STAFF_CALC.create(ctx, { key: 'price', models: () => st.data.models.filter((m) => m.plates.length).map((m) => m.model) });
+    // «Что свободно на даты» — над калькулятором: сотрудникам с номерами свободных машин
+    const free = window.STAFF_FREE.create(ctx, { key: 'price', canCopy: true, toCalc: (x) => calc.show(x) });
 
     /* ------------------------------------------------------------ Данные */
 
@@ -325,6 +327,7 @@
       if (!st.data) return `<div class="pr"><div class="empty">${esc(t('pr.loading'))}</div></div>`;
       if (!st.data.active) return `<div class="pr"><div class="empty">${esc(t('pr.notYet'))}</div></div>`;
       return `<div class="pr">
+        ${free.html()}
         ${calc.html()}
         <div class="pr-head">
           <div class="chips pr-seasons" role="group" aria-label="${esc(t('pr.seasons'))}">${seasonChips()}</div>
@@ -472,7 +475,7 @@
     function onInput(event) {
       const el = event.target;
       if (!el.closest?.('.pr')) return false;
-      if (calc.onInput(event)) return true;
+      if (free.onInput(event) || calc.onInput(event)) return true;
       if (el.matches('[data-pr-q]')) {
         st.q = el.value;
         const pos = el.selectionStart;
@@ -503,7 +506,7 @@
     function onChange(event) {
       const el = event.target;
       if (!el.closest?.('.pr')) return false;
-      if (calc.onChange(event)) return true;
+      if (free.onChange(event) || calc.onChange(event)) return true;
       if (el.matches('[data-pr-imp-files]')) {
         const list = [...(el.files || [])];
         if (!list.length) return true;
@@ -546,7 +549,7 @@
       if (!el.closest('.pr')) return false;
       const dlg = el.closest('#pr-dialog');
       if (dlg && (el === dlg || el.closest('[data-pr-close]'))) { closeDialog(); return true; }
-      if (calc.onClick(event)) return true;
+      if (free.onClick(event) || calc.onClick(event)) return true;
       if (el.closest('[data-pr-import]')) { st.imp = st.imp ? null : { files: null, data: null, mapping: null, busy: false, error: null }; st.msg = null; rerender(); return true; }
       if (el.closest('[data-pr-imp-cancel]')) { st.imp = null; rerender(); return true; }
       if (el.closest('[data-pr-imp-apply]')) { if (!st.imp?.busy) importPreview(true); return true; }

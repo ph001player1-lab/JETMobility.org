@@ -10,7 +10,7 @@ const db = await import('../src/db.js');
 await import('../src/opsRegistry.js');
 const { invalidateStatuses } = await import('../src/vehicleStatus.js');
 const { saveVehicle } = await import('../src/fleetStore.js');
-const { findAvailableModels, budgetModels, wantedModelOffer, getFleet, invalidateFleet, clientHiddenPlates } = await import('../src/fleet.js');
+const { findAvailableModels, budgetModels, dateBoard, wantedModelOffer, getFleet, invalidateFleet, clientHiddenPlates } = await import('../src/fleet.js');
 const { _setWsSnapshot, WS_COMPARE_KEY } = await import('../src/ws/sync.js');
 const { bangkokDay } = await import('../src/util.js');
 
@@ -47,9 +47,9 @@ test('бот и сайт: карточек «нет в Автопрокате» 
   const staff = await findAvailableModels('scooter', from, to, { staff: true });
   assert.deepEqual(freeOf(staff, 'Test Glide X').sort(), ['8301', '8302']);
   assert.deepEqual(freeOf(staff, 'Test Glide Y'), ['8303']);
-  // Подбор по бюджету: на сайте модели нет, в калькуляторе портала есть
+  // Подбор по бюджету: на сайте модели нет; «Что свободно на даты» у сотрудника — есть
   assert.equal((await budgetModels(from, to)).some((m) => m.model === 'Test Glide Y'), false);
-  assert.equal((await budgetModels(from, to, { staff: true })).find((m) => m.model === 'Test Glide Y')?.free, 1);
+  assert.equal((await dateBoard(from, to, { staff: true })).find((m) => m.model === 'Test Glide Y')?.units.length, 1);
   // Выбранная клиентом модель: единственная единица скрыта — свободной не называем
   const w = await wantedModelOffer('Test Glide Y', from, to, 'scooter');
   assert.ok(!w?.fully);

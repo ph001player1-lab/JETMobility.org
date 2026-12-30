@@ -45,7 +45,7 @@ import { HttpError, sendJson, readJson, readBody, parseCookies, clientIp, rateLi
 import { findStaff, normalizeEmail, isValidEmail, adminList, isAdminEmail } from './staffUsers.js';
 import { mailEnabled, sendMail } from './mail.js';
 import { getWsSnapshot, wsSyncStatus } from './ws/sync.js';
-import { getFleet, sheetsEnabled, plateKey, invalidateFleet as invalidateFleetCache, getPortalSnapshot, calendarSnapshot, budgetModels } from './fleet.js';
+import { getFleet, sheetsEnabled, plateKey, invalidateFleet as invalidateFleetCache, getPortalSnapshot, calendarSnapshot } from './fleet.js';
 import { tariffOn, quoteDetail, TIER_LABELS } from './pricing.js';
 import { addDaysIso } from './util.js';
 import { priceActive, priceView, listSeasons, applyChanges, revertChange, PriceError } from './price.js';
@@ -131,6 +131,7 @@ import { listTickets, ticketsBadge, createTicket, uploadShot, getShot, setTicket
 import { pushKey, pushSubscribe, pushUnsubscribe, pushDevices, attention, attentionNoReply } from './push.js';
 import { noteLogin, loginTroubleRoute, loginTroubles, clearTrouble } from './loginTrouble.js';
 import { avatarsGet, avatarSave } from './avatars.js';
+import { freeBoard } from './freeBoard.js';
 import { agentCabinet, agentRequest, agentPayoutDelete, ownClientTails, agentCashHandover, agentCashDelete, agentsCash, canAcceptAgentCash, pricesForAgent } from './agent.js';
 import { investorExcel, investorSheetRoute } from './investorBook.js';
 import { investorCabinet, investorBriefRoute, investorPayout, investorPayoutDelete, investorList, investorsSummary, vehicleReportRoute } from './investor.js';
@@ -1186,21 +1187,6 @@ async function priceQuote(staff, req, res, url) {
   });
 }
 
-/**
- * Подбор по бюджету в калькуляторе («Прайс», «Кабинет» агента и партнёра): все модели на даты —
- * сумма, в сутки, залог, сколько свободно из скольких. Бюджет фильтрует браузер. Права — как у
- * калькулятора; госномеров в ответе нет.
- */
-async function priceFit(staff, req, res, url) {
-  if (!staff.sourceId) needAny(staff, ['price.view', 'fleet.view', 'marketing.view', 'access.admin']);
-  const from = String(url.searchParams.get('from') || '');
-  const n = Number(url.searchParams.get('days'));
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(from) || !Number.isInteger(n) || n < 1 || n > 365) throw new HttpError(400, 'bad_dates');
-  const to = addDaysIso(from, n);
-  const models = await budgetModels(from, to, { staff: true });
-  sendJson(res, 200, { from, to, days: n + 1, models });
-}
-
 /* ------------------------------------------- Заявки: работа из портала */
 
 async function requestWork(staff, req, res, action) {
@@ -2252,7 +2238,8 @@ const ROUTES = {
   'POST /api/staff/price/import': signedIn(priceImport),
   'GET /api/staff/guest/prices': signedIn(guestPrices),
   'GET /api/staff/price/quote': signedIn(priceQuote),
-  'GET /api/staff/price/fit': signedIn(priceFit),
+  // «Что свободно на даты»: «Кабинет» агента, «Прайс» (freeBoard.js)
+  'GET /api/staff/free': signedIn(freeBoard),
   'POST /api/staff/requests/delete': signedIn(requestDelete),
   'GET /api/staff/dashboard': dashboard,
   'GET /api/staff/alerts': signedIn(alertsRoute),

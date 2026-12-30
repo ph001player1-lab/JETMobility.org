@@ -16,6 +16,8 @@
     const { api, t, esc, money } = ctx;
     const st = { data: null, failed: false, season: null };
     const calc = window.STAFF_CALC.create(ctx, { key: 'guest', models: () => (st.data?.models || []).map((m) => m.model) });
+    // Гость только смотрит: без номеров, брони и текста клиенту
+    const free = window.STAFF_FREE.create(ctx, { key: 'guest', toCalc: (x) => calc.show(x) });
 
     /* ------------------------------------------------------------ «Парк» */
 
@@ -86,11 +88,11 @@
     function render() {
       if (st.failed && !st.data) return `<div class="card empty">${esc(t('app.loadFailed'))}</div>`;
       if (!st.data) return ctx.loading();
-      return `<div class="gs">${calc.html()}${table()}</div>`;
+      return `<div class="gs">${free.html()}${calc.html()}${table()}</div>`;
     }
 
     function onClick(event) {
-      if (calc.onClick(event)) return true;
+      if (free.onClick(event) || calc.onClick(event)) return true;
       const season = event.target.closest('[data-gs-season]');
       if (!season) return false;
       st.season = season.dataset.gsSeason;
@@ -99,9 +101,9 @@
     }
 
     // Пока считают в калькуляторе, фоновое обновление «Прайс» не перерисовывает
-    const canRefresh = () => !document.activeElement?.closest?.('[data-calc-box]');
+    const canRefresh = () => !document.activeElement?.closest?.('[data-calc-box] input, [data-calc-box] select, [data-fd-box] input');
 
-    return { load, render, renderCar, onClick, onInput: calc.onInput, onChange: calc.onChange, onSubmit: () => false, canRefresh };
+    return { load, render, renderCar, onClick, onInput: (e) => free.onInput(e) || calc.onInput(e), onChange: (e) => free.onChange(e) || calc.onChange(e), onSubmit: () => false, canRefresh };
   }
 
   window.STAFF_GUEST = { create, TABS };

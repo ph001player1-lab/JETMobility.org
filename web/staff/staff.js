@@ -2043,6 +2043,7 @@
   const price = window.STAFF_PRICE.create({
     api, t, esc, can, money, dateTime,
     locale: () => LOCALES[lang],
+    openBooking: (prefill) => op.openBooking(prefill),
     seasonName: (name) => (I18N.en[`season.${name}`] ? t(`season.${name}`) : name),
     rerender: () => { if (state.tab === 'price') { $('#view').innerHTML = price.render(); price.afterRender(); } }
   });
@@ -2051,6 +2052,7 @@
 
   const cabinet = window.STAFF_CABINET.create({
     api, t, esc, money, dateTime,
+    openBooking: (prefill) => op.openBooking(prefill),
     lang: () => lang,
     locale: () => LOCALES[lang],
     today: () => new Date(Date.now() + TZ_OFFSET_MS).toISOString().slice(0, 10),

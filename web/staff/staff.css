@@ -1642,32 +1642,48 @@ button.mk-stile:hover, button.mk-stile:focus-visible, button.cab-stat:hover, but
 .pr-calc--narrow .pr-calc__form { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
 .pr-calc--narrow .pr-calc__model { grid-column: 1 / -1; }
 .pr-calc__car { display: block; padding: 6px 0 2px; font-size: 16px; }
-/* «💰 Бюджет» в калькуляторе: сумма + «за всю аренду / в сутки», список моделей под бюджет */
-.pr-fit { display: grid; gap: 8px; padding: 10px 12px; border: 1px dashed var(--line); border-radius: 12px; background: var(--surface-2); }
-.pr-fit__row { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: end; }
-.pr-fit__budget { flex: 1 1 180px; max-width: 260px; }
-.pr-fit__budget .search { font-variant-numeric: tabular-nums; }
-.pr-fit__modes { padding-bottom: 4px; }
-.pr-fit__out { display: grid; gap: 8px; }
-.pr-fit__out p { margin: 0; }
-.pr-fit__head { font-size: 14px; }
-.pr-fit__list { display: grid; gap: 6px; max-height: 340px; overflow-y: auto; overscroll-behavior: contain; }
-.pr-fit__item {
-  display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 10px; align-items: baseline; text-align: left;
-  width: 100%; padding: 8px 10px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); color: var(--text); font: inherit; cursor: pointer;
+/* «🔎 Что свободно на даты» (freeboard.js): даты и бюджет, кнопки видов, карточки моделей, занятые */
+.fd { display: grid; gap: 12px; padding: 14px 16px; }
+.fd, .pr-calc { scroll-margin-top: 72px; }
+.fd h3 { margin: 0; font-size: 17px; }
+.fd p { margin: 0; }
+.fd-form { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: end; }
+.fd-form .field { flex: 1 1 150px; min-width: 0; max-width: 240px; }
+.fd-form .search { width: 100%; min-width: 0; font-variant-numeric: tabular-nums; }
+.fd-form__modes { padding-bottom: 4px; }
+.fd-form__modes[hidden] { display: none; }
+.fd-out { display: grid; gap: 12px; min-width: 0; }
+.fd-bar { display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: center; justify-content: space-between; min-width: 0; }
+.fd-bar .chips { flex-wrap: wrap; overflow: visible; }
+.fd-bar__days { font-size: 13px; }
+.fd-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr)); gap: 10px; }
+.fd-card { display: flex; flex-direction: column; gap: 10px; min-width: 0; padding: 10px; border: 1px solid var(--line); border-radius: 14px; background: var(--surface-2); }
+.fd-card__top { display: grid; grid-template-columns: 112px minmax(0, 1fr); gap: 12px; align-items: start; }
+.fd-card__photo { display: grid; place-items: center; height: 88px; border-radius: 10px; overflow: hidden; background: var(--surface); font-size: 30px; }
+.fd-card__photo img { display: block; width: 100%; height: 88px; object-fit: contain; }
+.fd-card__main { display: grid; gap: 2px; align-content: start; min-width: 0; }
+.fd-card h4 { margin: 0; font-size: 15px; line-height: 1.25; overflow-wrap: anywhere; }
+.fd-card__price b { font-size: 20px; line-height: 1.2; font-variant-numeric: tabular-nums; }
+.fd-card__price span { display: block; font-size: 13px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.fd-card__free { font-size: 13px; font-weight: 600; color: var(--free); }
+.fd-card__plates { display: flex; flex-wrap: wrap; gap: 6px; }
+.fd-card__plates .car__plate { margin: 0; padding: 4px 9px; border: 1px solid var(--line); background: var(--surface); color: var(--text); }
+.fd-plate { cursor: pointer; }
+.fd-plate:hover { border-color: var(--brand); }
+.fd-card__btns { display: flex; flex-wrap: wrap; gap: 6px; margin-top: auto; }
+.fd-card__btns .btn { flex: 1 1 auto; }
+.fd-card__btns [data-fd-calc] { flex: 0 0 auto; }
+.fd-more, .fd-busybtn { justify-self: start; }
+.fd-sub { font-size: 13px; font-weight: 600; color: var(--muted); }
+.fd-busy { display: grid; gap: 0; margin: 0; padding: 0; list-style: none; }
+.fd-busy li { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(72px, auto); gap: 2px 12px; align-items: baseline; padding: 7px 0; border-bottom: 1px solid var(--line); font-size: 14px; }
+.fd-busy__when { color: var(--muted); white-space: nowrap; }
+.fd-busy__sum { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.fd-copyarea { position: fixed; inset: 0 auto auto 0; width: 1px; height: 1px; opacity: 0; }
+@media (max-width: 520px) {
+  .fd-form .field { flex: 1 1 130px; }
+  .fd-form .fd-form__budget { flex-basis: 100%; max-width: none; }
 }
-.pr-fit__item:hover { border-color: var(--brand); }
-.pr-fit__item.is-on { border: 2px solid var(--brand); padding: 7px 9px; background: color-mix(in srgb, var(--brand) 8%, var(--surface)); }
-.pr-fit__item.is-busy { opacity: .72; }
-.pr-fit__item.is-over { border-style: dashed; }
-.pr-fit__name { font-weight: 600; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.pr-fit__sum { font-size: 16px; font-variant-numeric: tabular-nums; white-space: nowrap; text-align: right; }
-.pr-fit__sum small { font-size: 12px; font-weight: 500; color: var(--muted); margin-left: 2px; }
-.pr-fit__sub { font-size: 12px; color: var(--muted); min-width: 0; }
-.pr-fit__free { font-size: 12px; font-weight: 600; color: var(--free); text-align: right; white-space: nowrap; }
-.pr-fit__free.is-busy { color: var(--muted); }
-.pr-fit__busybtn { justify-self: start; }
-.pr-fit__overbox { display: grid; gap: 6px; padding-top: 6px; border-top: 1px solid var(--line); }
 /* Окно калькулятора машины («Парк»): без второй рамки внутри окна */
 .calc-sheet { width: min(640px, calc(100% - 16px)); }
 .calc-sheet .pr-calc { border: 0; box-shadow: none; background: none; padding: 0; }

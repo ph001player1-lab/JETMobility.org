@@ -314,11 +314,25 @@ export async function comboGrid(from, to, { staff = false } = {}) {
 }
 
 /**
- * Модели нужного типа, занятые на даты (сайт показывает их под свободными): [{ model, freeFrom }].
- * freeFrom — с какого дня модель можно взять: первый день внутри срока, с которого хоть одна
+ * С какого дня занятую модель можно взять: первый день внутри срока, с которого хоть одна
  * единица свободна до конца срока; нет такого — первый свободный день после срока (ищем 90 дней).
  * null — не нашли.
  */
+function firstFreeDay(cars, from, to) {
+  if (!cars.length) return null;
+  const iso = (t) => new Date(t).toISOString().slice(0, 10);
+  const start = Date.parse(`${from}T00:00:00Z`);
+  const end = Date.parse(`${to}T00:00:00Z`);
+  for (let t = start + 86400000; t <= end; t += 86400000) {
+    if (cars.some((c) => freeOnDates(c, iso(t), to))) return iso(t);
+  }
+  for (let t = end + 86400000; t <= start + 90 * 86400000; t += 86400000) {
+    if (cars.some((c) => freeOnDates(c, iso(t), iso(t)))) return iso(t);
+  }
+  return null;
+}
+
+/** Модели нужного типа, занятые на даты (сайт показывает их под свободными): [{ model, freeFrom }] */
 export async function busyModels(vehicleType, from, to, freeNames = []) {
   await loadFleet();
   const units = await clientUnits(loadedUnits());
@@ -332,38 +346,26 @@ export async function busyModels(vehicleType, from, to, freeNames = []) {
     const car = carByPlate.get(plateKey(u.plate));
     if (car) byModel.get(u.model).push(car);
   }
-  const iso = (t) => new Date(t).toISOString().slice(0, 10);
-  const start = Date.parse(`${from}T00:00:00Z`);
-  const end = Date.parse(`${to}T00:00:00Z`);
   const result = [];
   for (const [model, cars] of byModel) {
-    let freeFrom = null;
     // Свободна на весь срок — это не «занятая» (её нет в freeNames только у клиентов с «нет в Автопрокате»)
     if (cars.some((c) => freeOnDates(c, from, to))) continue;
-    if (cars.length) {
-      for (let t = start + 86400000; t <= end && !freeFrom; t += 86400000) {
-        if (cars.some((c) => freeOnDates(c, iso(t), to))) freeFrom = iso(t);
-      }
-      for (let t = end + 86400000; t <= start + 90 * 86400000 && !freeFrom; t += 86400000) {
-        if (cars.some((c) => freeOnDates(c, iso(t), iso(t)))) freeFrom = iso(t);
-      }
-    }
-    result.push({ model, freeFrom });
+    result.push({ model, freeFrom: firstFreeDay(cars, from, to) });
   }
   // Раньше освобождается — выше; без даты — в конце
   return result.sort((a, b) => (a.freeFrom || '9999').localeCompare(b.freeFrom || '9999') || a.model.localeCompare(b.model));
 }
 
 /**
- * Подбор по бюджету (калькулятор портала и сайт): все модели на даты — цена, залог и сколько
+ * Подбор по бюджету на сайте (в портале — dateBoard): все модели на даты — цена, залог и сколько
  * единиц свободно. Цена — самая дешёвая свободная единица (как в подборе и заявке), нет
  * свободных — самая дешёвая из всех. Модели без цены на эти даты пропускаем: их не сравнить
  * с бюджетом.
  *   [{ model, type, total, perDay, deposit, free, count }]
  */
-export async function budgetModels(from, to, { type = null, staff = false } = {}) {
+export async function budgetModels(from, to, { type = null } = {}) {
   const { pricing } = await loadFleet();
-  const all = staff ? loadedUnits() : await clientUnits(loadedUnits());
+  const all = await clientUnits(loadedUnits());
   const units = all.filter((u) => u.model && u.plate && (!type || u.type === type));
   const snapshot = portalSnapshot(units);
   const carByPlate = new Map(snapshot.cars.map((c) => [plateKey(c.plate), c]));
@@ -385,6 +387,38 @@ export async function budgetModels(from, to, { type = null, staff = false } = {}
     out.push({ model: row.model, type: row.type, total: q.total, perDay: q.perDay, deposit: q.deposit || 0, free, count: row.plates.length });
   }
   return out.sort((a, b) => a.total - b.total || a.model.localeCompare(b.model));
+}
+
+/**
+ * «🔎 Что свободно на даты» в портале (freeBoard.js): все модели сразу, свободные и занятые, — по тем же
+ * правилам, что подбор на сайте (findAvailableModels и busyModels), поэтому списки совпадают.
+ * staff: true — ещё и карточки, которых нет в Автопрокате (сотрудник видит весь парк).
+ *   [{ model, type, price, count, units: [свободные единицы, дешёвая первой], freeFrom }]
+ */
+export async function dateBoard(from, to, { staff = false } = {}) {
+  const { catalog, pricing } = await loadFleet();
+  const units = staff ? loadedUnits() : await clientUnits(loadedUnits());
+  const days = Math.round((Date.parse(to) - Date.parse(from)) / 86400000) + 1;
+  const snapshot = portalSnapshot(units);
+  const carByPlate = new Map(snapshot.cars.map((c) => [plateKey(c.plate), c]));
+  const byModel = new Map();
+  for (const u of units) {
+    if (!u.model || !u.plate || !u.type || isSold(u.plate)) continue;
+    if (!byModel.has(u.model)) byModel.set(u.model, { type: u.type, all: [] });
+    byModel.get(u.model).all.push({ unit: u, car: carByPlate.get(plateKey(u.plate)) || null, price: quotePlate(pricing, plateKey(u.plate), from, to) });
+  }
+  const out = [];
+  for (const [model, { type, all }] of byModel) {
+    const byPrice = (x, y) => (x.price?.total || Infinity) - (y.price?.total || Infinity) || String(x.unit.plate).localeCompare(String(y.unit.plate));
+    const free = all.filter((x) => x.car && freeOnDates(x.car, from, to)).sort(byPrice);
+    const cheapest = (free.length ? free : [...all].sort(byPrice))[0]?.price || null;
+    out.push({
+      model, type, count: all.length, units: free.map((x) => x.unit),
+      price: cheapest || (free.length ? priceFor(catalog.get(model), days) : null),
+      freeFrom: free.length ? null : firstFreeDay(all.map((x) => x.car).filter(Boolean), from, to)
+    });
+  }
+  return out;
 }
 
 /**

@@ -27,7 +27,7 @@ export const GUEST_ROUTES = new Set([
   'GET /api/staff/game/desk',
   'GET /api/staff/guest/prices',
   'GET /api/staff/price/quote',
-  'GET /api/staff/price/fit',
+  'GET /api/staff/free',
   // «Я здесь»: у гостя сервер ничего не записывает
   'POST /api/staff/pulse'
 ]);
