@@ -468,6 +468,17 @@
       doAct(a);
     }
 
+    /** «✖ Отменить» с карточки табло: карточка брони сразу на вопросе «почему отменяем» */
+    async function cancel(id) {
+      await open(id);
+      if (st.card?.ops?.canCancel) doAct('cancel');
+      else if (st.card?.cancel) {
+        doAct('cancel_group');
+        // Вопрос — под деньгами: на телефоне сразу прокручиваем к нему
+        dialogEl().querySelector('[data-dl-cx]')?.scrollIntoView({ block: 'center' });
+      }
+    }
+
     function paint() {
       const dlg = dialogEl();
       const keep = dlg.querySelector('.sheet__body')?.scrollTop || 0;
@@ -1243,7 +1254,7 @@
     let resizeTimer = null;
     window.addEventListener('resize', () => { clearTimeout(resizeTimer); resizeTimer = setTimeout(repaintSections, 150); });
 
-    return { section, afterRender, onClick, open, openAt, act, clientBlock, searchHits, forget, noOf };
+    return { section, afterRender, onClick, open, openAt, act, cancel, clientBlock, searchHits, forget, noOf };
   }
 
   window.STAFF_DEALS = { create };

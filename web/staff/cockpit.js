@@ -394,7 +394,7 @@
     dashboard: 'Обзор', attention: 'Обзор', alerts: 'Обзор', factory: 'Обзор', game: 'Игра', pulse: 'Игра', finance: 'Финансы', expenses: 'Финансы', money: 'Финансы',
     fleet: 'Парк', parkings: 'Парк', models: 'Парк', inventory: 'Инвентаризация', requests: 'Заявки', bots: 'Переписки', dialogs: 'Переписки', wabot: 'WhatsApp', wa: 'WhatsApp',
     op: '＋ Операция', ops: 'Операции', deal: 'Карточка аренды', deals: 'Карточка аренды', docs: 'Документы', journal: 'Журнал группы', analyst: 'Аналитик', verify: 'Аналитик', wsimport: 'Перенос из Автопроката',
-    crm: 'CRM', clients: 'CRM', marketing: 'Маркетинг', agent: 'Кабинет агента', investor: 'Кабинет инвестора', team: 'Персонал', learning: 'Персонал', service: 'Сервис', home: 'Мой день', logistics: 'Логистика',
+    crm: 'CRM', clients: 'CRM', marketing: 'Маркетинг', agent: 'Кабинет агента', investor: 'Кабинет инвестора', team: 'Персонал', learning: 'Персонал', service: 'Сервис', home: 'Мой день', board: 'ТВ', logistics: 'Логистика',
     price: 'Прайс', assistant: 'Помощник', voice: 'Помощник', settings: 'Настройки', access: 'Доступы', backup: 'Копия базы', server: 'Сервер', metrics: 'Схема', login: 'Вход', me: 'Вход'
   };
   /** «GET /finance/rent-recon» → «Финансы»; страницы сайта — «Сайт» */

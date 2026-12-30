@@ -155,6 +155,7 @@ import { checkAiSchemas } from './aiCheck.js';
 import { dialogsRoute, dialogChatRoute, dialogsAnalyzeRoute } from './dialogs.js';
 import { teamRoute, teamStatusRoute, teamAiRoute, teamRulesRoute, teamJobRoute, teamJobVersionRoute, teamJobSaveRoute, teamJobProposalRoute, teamGoalsRoute, teamGoalsSaveRoute } from './team.js';
 import { logisticsRoute } from './logistics.js';
+import { staffBoardRoute, boardReadyRoute } from './monitor.js';
 import { factoryRoute } from './factory.js';
 import { noPlateRoute } from './analystQuestions.js';
 import { analystRoute, analystApplyRoute, analystUndoRoute, analystDecideRoute, analystSettingsRoute, analystRunRoute, analystOn, analystCounts, analystActionRoute, analystQuestionRoute, undoAction, undoMergeOf } from './analyst.js';
@@ -2180,6 +2181,9 @@ const ROUTES = {
   'GET /api/staff/logistics': signedIn(logisticsRoute),
   // «🏭 Завод» — весь бизнес одной схемой (владелец и админ)
   'GET /api/staff/factory': signedIn(factoryRoute),
+  // «📺 ТВ» — табло из офиса с нажимаемыми карточками (владелец, админ, менеджер)
+  'GET /api/staff/board': signedIn(staffBoardRoute),
+  'POST /api/staff/board/ready': signedIn(boardReadyRoute),
   // 🔎 Аналитик ⑦ — владелец и админ (проверка в analyst.js)
   'GET /api/staff/analyst': signedIn(analystRoute),
   'GET /api/staff/analyst/evidence': signedIn(analystEvidenceRoute),

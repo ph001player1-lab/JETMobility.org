@@ -33,6 +33,7 @@ import { chatImageFile, chatFile, imageMime, docType, cleanFileName, MAX_FILE_BY
 import { clientDocs, clientDocPdf, DocError } from './documents.js';
 import { CLIENT_STYLE_DEFAULT } from './botStyle.js';
 import { directOf } from './requestDirect.js';
+import { seesBoard, onBoardChat } from './monitor.js';
 import { prepayOnlyView } from './crm.js';
 import { isLeader, takeByReply } from './requestWork.js';
 import { botAiSettings, saveBotAiSettings, botAiToday, botAiBlock, botBudget } from './botAi.js';
@@ -232,9 +233,9 @@ function resolveChat(staff, { key, request }) {
     return { chat: c, request: r };
   }
   if (!boss) {
-    // Менеджер — только диалоги, у которых есть заявка
+    // Менеджер — только диалоги, у которых есть заявка, и клиенты с карточек вкладки «📺 ТВ»
     const c = chatByKey(key);
-    if (!c || !can(staff, 'requests.view') || !requestsOf(c).length) throw new HttpError(403, 'owner_only');
+    if (!c || !can(staff, 'requests.view') || !(requestsOf(c).length || (seesBoard(staff) && onBoardChat(c.chat_key)))) throw new HttpError(403, 'owner_only');
     return { chat: c, request: null };
   }
   return { chat: chatByKey(key), request: null };

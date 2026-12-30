@@ -23,6 +23,9 @@ export function tvPage(brand) {
 <title>JET Mobility – office board</title>
 <meta name="robots" content="noindex, nofollow">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="/${esc(brand.assets)}/icon-32.png" sizes="32x32" type="image/png">
+<link rel="icon" href="/${esc(brand.assets)}/icon-192.png" sizes="192x192" type="image/png">
+<link rel="apple-touch-icon" href="/${esc(brand.assets)}/apple-touch-icon.png">
 <link rel="stylesheet" href="${esc(assetUrl('tv.css'))}">
 </head>
 <body data-v="${esc(tvVersion())}">

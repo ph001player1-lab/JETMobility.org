@@ -19,10 +19,13 @@
  * уходит только то, что собрано здесь по полям: номер карточки, модель, цвет, госномер, фото, время и статус.
  * Имён и телефонов клиентов, текста заявок, цен, залогов, долгов и имён сотрудников в ответе нет — проверяет
  * test/monitor.test.js. Госномера на табло владелец разрешил: менеджер ищет по ним машину.
+ *
+ * Вкладка «📺 ТВ» в портале (владелец, админ, менеджер; web/staff/tvboard.js) — те же карточки, но их можно нажать:
+ * /api/staff/board добавляет к карточке, что открыть (заявка, переписка, сделка), и кнопку «Готова».
  */
 import * as db from './db.js';
-import { sendJson, HttpError, clientIp, rateLimiter } from './http.js';
-import { workingMinutes } from './util.js';
+import { sendJson, readJson, HttpError, clientIp, rateLimiter } from './http.js';
+import { workingMinutes, bangkokDay } from './util.js';
 import { plateKey } from './fleet.js';
 import { listVehicles } from './fleetStore.js';
 import { vehicleColours } from './vehicleNames.js';
@@ -36,6 +39,8 @@ import { saysArrived } from './botArrived.js';
 import { handoverSaid } from './bookingWhen.js';
 import { datesFor, serviceDoneOf } from './journal/parse.js';
 import { tvVersion } from './site/assets.js';
+import { roleOf } from './roles.js';
+import { isOwnerOrAdmin } from './opPerms.js';
 
 const MIN = 60000;
 const HOUR = 60 * MIN;
@@ -86,6 +91,12 @@ export const saysReady = (text) => {
   const s = String(text || '').trim();
   return Boolean(s) && (serviceDoneOf(s) || (s.length <= 120 && READY.test(s) && !NOT_READY.test(s)));
 };
+/** Кнопка «Готова» в портале: { «номер|день»: { on, at, by } }, держим только сегодняшние */
+const READY_KEY = 'board.ready';
+const readyKey = (plate, day) => `${plateKey(plate)}|${day}`;
+function readyMarks(day) {
+  try { return Object.fromEntries(Object.entries(JSON.parse(db.getSetting(READY_KEY) || '{}')).filter(([k]) => k.endsWith(`|${day}`))); } catch { return {}; }
+}
 const namesPlate = (text, plate) => { const k = plateKey(plate).replace(/[^\p{L}\p{N}]/gu, ''); return Boolean(k) && new RegExp(`(?<![\\p{N}])${k}(?![\\p{N}])`, 'u').test(String(text)); };
 
 /* ------------------------------------------------------------ Запросы */
@@ -93,7 +104,7 @@ const namesPlate = (text, plate) => { const k = plateKey(plate).replace(/[^\p{L}
 let q = null;
 const stmts = () => {
   q ||= {
-    said: db.raw.prepare("SELECT text FROM wa_messages WHERE ts >= ? AND text IS NOT NULL AND length(text) <= 600"),
+    said: db.raw.prepare("SELECT ts, text FROM wa_messages WHERE ts >= ? AND text IS NOT NULL AND length(text) <= 600"),
     calls: db.raw.prepare('SELECT chat_key, request_id, at FROM bot_stumbles WHERE called = 1 AND at >= ? ORDER BY at'),
     unknown: db.raw.prepare('SELECT chat_key, request_id, at FROM bot_unknown WHERE at >= ? AND request_id IS NOT NULL ORDER BY at'),
     answered: db.raw.prepare("SELECT 1 FROM bot_messages WHERE chat_key = ? AND who = 'manager' AND at >= ? LIMIT 1"),
@@ -122,10 +133,10 @@ const isClientOf = (a, phone) => { const p = phoneOfChat(a); return Boolean(p &&
 /** R — заявки и клиенты, которым нужен человек */
 function requestCards(now, here) {
   const cards = new Map();
-  const put = (key, state, since, r) => {
+  const put = (key, state, since, r, chat = null) => {
     const rank = { here: 3, bot: 2, wait: 1, new: 0 };
     const old = cards.get(key);
-    if (!old || rank[state] > rank[old.state]) cards.set(key, { state, since, r: r || old?.r || null });
+    if (!old || rank[state] > rank[old.state]) cards.set(key, { state, since, r: r || old?.r || null, chat: chat || old?.chat || null });
   };
   const open = (id) => { const r = id ? stmts().request.get(Number(id)) : null; return r && !r.archived_at && !r.merged_into && r.channel !== 'test' && r.sender !== 'staff' && !directOf(r.id) ? r : null; };
   const keyOf = (r, chat) => (r ? `r${r.id}` : `c${chat}`);
@@ -137,13 +148,13 @@ function requestCards(now, here) {
     const id = w.request_id || w.leadRequestId;
     const r = open(id);
     if (id && !r) continue;
-    put(keyOf(r, w.chat_key), 'wait', since, r);
+    put(keyOf(r, w.chat_key), 'wait', since, r, w.chat_key);
   }
   for (const c of [...stmts().calls.all(iso(now - CALL_SHOWN_MS)), ...stmts().unknown.all(iso(now - CALL_SHOWN_MS))]) {
     const r = open(c.request_id);
     // Ответил в переписке или взял заявку после этого — человек уже занимается
     if (!r || (r.taken_at && r.taken_at >= c.at) || stmts().answered.get(c.chat_key, c.at)) continue;
-    if (cards.get(keyOf(r))?.state !== 'bot') put(keyOf(r), 'bot', Date.parse(c.at), r);
+    if (cards.get(keyOf(r))?.state !== 'bot') put(keyOf(r), 'bot', Date.parse(c.at), r, c.chat_key);
   }
   // Пришёл в офис, а выдачи сегодня на него нет: брони нет или она в другой день
   for (const a of here) {
@@ -151,14 +162,15 @@ function requestCards(now, here) {
     const mine = [...cards.values()].find((c) => c.r && chatForRequest(c.r)?.chat_key === a.key)?.r
       || db.listActiveRequests().find((r) => !r.archived_at && chatForRequest(r)?.chat_key === a.key) || null;
     if ((mine?.taken_at && Date.parse(mine.taken_at) >= a.at) || stmts().answered.get(a.key, iso(a.at))) continue;
-    put(keyOf(mine, a.key), 'here', a.at, mine);
+    put(keyOf(mine, a.key), 'here', a.at, mine, a.key);
   }
 
-  return [...cards.values()].map(({ state, since, r }) => {
+  return [...cards.values()].map(({ state, since, r, chat }) => {
     const [name, ru] = r?.model ? [r.model, ''] : r?.kind === 'question' ? QUESTION : TYPE_NAMES[r?.vehicle_type] || REQUEST;
     return {
       kind: 'R', code: r ? `R-${r.id}` : 'R', model: name, modelRu: ru, plate: '', colour: null, photoOf: r?.model || '',
-      since, at: null, level: requestLevel(state, workingMinutes(since, now), Math.floor((now - since) / MIN)), say: SAY[state], order: since
+      since, at: null, level: requestLevel(state, workingMinutes(since, now), Math.floor((now - since) / MIN)), say: state, order: since,
+      link: { request: r?.id || null, chat, take: Boolean(r && untakenNew(r)), type: r?.model ? '' : r?.kind === 'question' ? 'question' : TYPE_NAMES[r?.vehicle_type] ? r.vehicle_type : 'request' }
     };
   });
 }
@@ -194,27 +206,28 @@ function timeOf(x, now) {
   return x.allDay || x.kind === 'pickup' ? null : Date.parse(x.at);
 }
 
-function deskCard(x, now, { colours, said, here, phoneOf }) {
+function deskCard(x, now, { colours, isReady, here, phoneOf }) {
   const out = x.kind === 'pickup';
   const at = timeOf(x, now);
   const base = {
     kind: out ? 'B' : 'A', code: x.dealCard?.num ? `${out ? 'B' : 'A'}-${x.dealCard.num}` : out ? 'B' : 'A',
-    model: x.model, modelRu: '', plate: x.plate, colour: colours.get(plateKey(x.plate)) || null, photoOf: x.model, since: null, at
+    model: x.model, modelRu: '', plate: x.plate, colour: colours.get(plateKey(x.plate)) || null, photoOf: x.model, since: null, at,
+    link: { deal: x.dealCard?.id || null }
   };
   if (!out) {
     const after = Math.floor((now - at) / MIN);
     return { ...base, level: returnLevel(after), order: at,
-      say: SAY[dayStart(at) < dayStart(now) ? 'yesterday' : x.place ? (x.place.delivery ? 'collect' : 'office_back') : 'return'] };
+      say: dayStart(at) < dayStart(now) ? 'yesterday' : x.place ? (x.place.delivery ? 'collect' : 'office_back') : 'return' };
   }
   const came = here.find((a) => isClientOf(a, phoneOf(x)));
   if (came) {
     came.used = true;
-    return { ...base, since: came.at, level: requestLevel('here', 0, Math.floor((now - came.at) / MIN)), say: SAY.here, order: came.at - DAY };
+    return { ...base, since: came.at, level: requestLevel('here', 0, Math.floor((now - came.at) / MIN)), say: 'here', order: came.at - DAY, link: { ...base.link, chat: came.key } };
   }
-  const ready = said.some((t) => namesPlate(t, x.plate) && saysReady(t));
+  const ready = isReady(x.plate);
   const place = (x.place?.delivery ?? null) === null ? 'pickup' : x.place.delivery ? 'delivery' : 'office_out';
   return { ...base, ready, level: pickupLevel(at === null ? null : Math.floor((at - now) / MIN), ready), order: at ?? dayStart(now) + DAY,
-    say: SAY[ready ? (place === 'delivery' ? 'ready_delivery' : 'ready') : place] };
+    say: ready ? (place === 'delivery' ? 'ready_delivery' : 'ready') : place };
 }
 
 /** Срочные сверху, среди равных — кто раньше */
@@ -228,33 +241,47 @@ async function photosNow() {
   return (model) => map.get(String(model || '').trim().toLowerCase()) || '';
 }
 
-/** Всё табло: колонки и счётчики. Наружу — только перечисленные поля */
-export async function boardNow(now = Date.now()) {
+/** Всё табло: колонки и счётчики, со всеми полями карточек — наружу через boardNow и staffBoard */
+async function build(now) {
   const cars = await fleetNow();
   const today = dayStart(now);
   const plan = [...dayPlan(cars, now, false, 0).filter((x) => !x.done),
     // Вчерашний возврат, по которому отчёта нет: карточка не должна исчезнуть в полночь
     ...dayPlan(cars, now, false, -1).filter((x) => x.kind === 'return' && cars.some((c) => c.plate === x.plate && c.status === 'rent' && (c.segments || []).some((s) => s.kind === 'rent' && s.late)))];
   const colours = new Map(listVehicles().map((v) => [plateKey(v.plate), vehicleColours(v)[0] || null]));
-  const said = stmts().said.all(iso(today - 12 * HOUR)).map((r) => r.text);
+  const said = stmts().said.all(iso(today - 12 * HOUR)).filter((r) => saysReady(r.text));
+  const marks = readyMarks(bangkokDay(now));
+  // Сказали в группе или нажали в портале — верно последнее
+  const isReady = (plate) => {
+    const mark = marks[readyKey(plate, bangkokDay(now))];
+    const msg = said.filter((r) => namesPlate(r.text, plate)).map((r) => r.ts).sort().pop();
+    return mark && !(msg > mark.at) ? mark.on : Boolean(msg);
+  };
   const here = arrivals(now);
   // Телефон клиента брони — только чтобы узнать пришедшего; на табло не уходит
   const phoneOf = (x) => { const s = cars.find((c) => c.plate === x.plate)?.segments?.find((v) => v.kind === 'reserve' && v.from === x.at); return s?.client?.phone || ''; };
-  const desk = withPlaces(plan).map(whereTo).map((x) => deskCard(x, now, { colours, said, here, phoneOf }));
+  const desk = withPlaces(plan).map(whereTo).map((x) => deskCard(x, now, { colours, isReady, here, phoneOf }));
   // Уже выдали: пришёл, получил и больше не ждёт
   const issued = cars.flatMap((c) => (c.segments || []).filter((s) => s.kind === 'rent' && !s.late && Date.parse(s.from) >= today && Date.parse(s.from) <= now));
   for (const a of here) if (issued.some((s) => isClientOf(a, s.client?.phone) && Date.parse(s.from) >= a.at - HOUR)) a.used = true;
 
   const photo = await photosNow();
-  const show = (c) => ({
-    code: c.code, model: c.model, modelRu: c.modelRu, plate: c.plate, colour: c.colour,
-    photo: photo(c.photoOf), since: c.since, at: c.at, ready: Boolean(c.ready), level: c.level, say: c.say
-  });
-  const R = requestCards(now, here).sort(urgent);
-  const B = desk.filter((c) => c.kind === 'B').sort(urgent);
-  const A = desk.filter((c) => c.kind === 'A').sort(urgent);
-  return { now, v: tvVersion(), requests: R.map(show), pickups: B.map(show), returns: A.map(show), done: issued.length };
+  const full = (c) => ({ ...c, photo: photo(c.photoOf) });
+  return {
+    now, done: issued.length, requests: requestCards(now, here).sort(urgent).map(full),
+    pickups: desk.filter((c) => c.kind === 'B').sort(urgent).map(full), returns: desk.filter((c) => c.kind === 'A').sort(urgent).map(full)
+  };
 }
+
+/** Карточка для телевизора: только перечисленные поля — адрес открытый */
+const show = (c) => ({
+  code: c.code, model: c.model, modelRu: c.modelRu, plate: c.plate, colour: c.colour,
+  photo: c.photo, since: c.since, at: c.at, ready: Boolean(c.ready), level: c.level, say: SAY[c.say]
+});
+const view = (b, fn) => ({ now: b.now, v: tvVersion(), requests: b.requests.map(fn), pickups: b.pickups.map(fn), returns: b.returns.map(fn), done: b.done });
+export const boardNow = async (now = Date.now()) => view(await build(now), show);
+/** Карточка для портала: то же и что по ней открыть; слово статуса — ключом, переводит портал */
+export const staffBoard = async (now = Date.now()) => view(await build(now), (c) => ({ ...show(c), say: c.say, link: c.link }));
 
 /* ------------------------------------------------------------ Открытый адрес: GET /api/public/board */
 
@@ -272,4 +299,35 @@ export async function boardRoute(req, res) {
   }
   const data = await cache.data;
   sendJson(res, 200, { ...data, now: Date.now() }, { 'X-Robots-Tag': 'noindex, nofollow' });
+}
+
+/* ------------------------------------------------------------ Вкладка «📺 ТВ»: GET /api/staff/board, POST /api/staff/board/ready */
+
+export const seesBoard = (staff) => isOwnerOrAdmin(staff) || roleOf(staff) === 'manager';
+/**
+ * Клиент пришёл в офис или ждёт ответа, а заявки у него ещё нет: переписку с карточки менеджер открывает тоже.
+ * Остальные диалоги без заявки, как и раньше, — только владельцу и админу (botsPortal.js, resolveChat)
+ */
+const CHAT_OPEN_MS = 12 * HOUR;
+const fromBoard = new Map();
+export const onBoardChat = (key) => (fromBoard.get(String(key || '')) || 0) > Date.now();
+export async function staffBoardRoute(staff, req, res) {
+  if (!seesBoard(staff)) throw new HttpError(403, 'manager_only');
+  const data = await staffBoard();
+  const now = Date.now();
+  for (const [key, until] of fromBoard) if (until <= now) fromBoard.delete(key);
+  for (const c of [...data.requests, ...data.pickups]) if (c.link.chat && !c.link.request) fromBoard.set(c.link.chat, now + CHAT_OPEN_MS);
+  sendJson(res, 200, { ...data, now });
+}
+
+/** «Готова» / «Не готова» — кнопкой в портале: табло и вкладка меняются сразу, в группу ничего не уходит */
+export async function boardReadyRoute(staff, req, res) {
+  if (!seesBoard(staff)) throw new HttpError(403, 'manager_only');
+  const body = await readJson(req);
+  const plate = String(body?.plate || '').trim();
+  if (!plate || !listVehicles().some((v) => plateKey(v.plate) === plateKey(plate))) throw new HttpError(404, 'no_vehicle');
+  const day = bangkokDay(Date.now());
+  db.setSetting(READY_KEY, JSON.stringify({ ...readyMarks(day), [readyKey(plate, day)]: { on: Boolean(body.on), at: iso(Date.now()), by: staff.name || staff.email } }));
+  cache = null;
+  sendJson(res, 200, { ok: true });
 }

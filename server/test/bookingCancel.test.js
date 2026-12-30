@@ -11,7 +11,7 @@ await import('../src/opsRegistry.js');
 const { invalidateStatuses, statusHistories, cancelledBookings } = await import('../src/vehicleStatus.js');
 const { saveVehicle } = await import('../src/fleetStore.js');
 const { invalidateFleet } = await import('../src/fleet.js');
-const { dealsOfVehicle, invalidateDeals } = await import('../src/deals.js');
+const { dealById, dealsOfVehicle, invalidateDeals } = await import('../src/deals.js');
 const { cancelBooking, parseReason, reasonText } = await import('../src/bookingCancel.js');
 const crm = await import('../src/crm.js');
 const { prepayPlan, prepayCheck } = await import('../src/prepay.js');
@@ -109,4 +109,27 @@ test('новая бронь на те же даты после отмены — 
   assert.equal(all.length, 2, 'отменённая и новая');
   assert.deepEqual(all.map((c) => c.state).sort(), ['cancelled', 'planned']);
   assert.equal(statusHistories().get('7503').bookings.length, 1);
+});
+
+test('бронь из портала, которую внёс другой сотрудник: менеджер отменяет, пока её не выдали; агент, гость и бухгалтер — нет', async () => {
+  const { addStatusEvent } = await import('../src/vehicleStatus.js');
+  const { opsRights, cancelOperation } = await import('../src/opsRegistry.js');
+  const boss = { email: 'boss@test', name: 'Boss', role: 'admin' };
+  const u = unit('7504');
+  // Внёс админ три дня назад: «свои первые сутки» здесь ни при чём
+  addStatusEvent(u, { kind: 'reserve', from: dayIso(0), to: dayIso(4), clientName: 'Test Portal', clientPhone: '+66 80 000 7504' }, boss, Date.now() - 3 * DAY);
+  const ref = (u2, kind) => { const p = dealById(cardOf(u2, kind).id).parts[0]; assert.equal(p.src, 'portal'); return p.ref; };
+  const id = `ev${ref(u, 'booking')}`;
+  assert.equal(opsRights(id, manager).canCancel, true, 'менеджер — может');
+  assert.equal(opsRights(id, manager).canEdit, false, 'суммы чужой записи он не правит');
+  for (const role of ['agent', 'guest', 'finance', 'delivery']) assert.ok(!opsRights(id, { email: `${role}@test`, name: role, role })?.canCancel, `${role} — нет`);
+  const r = await cancelOperation(manager, { id, reasonCode: 'refused', reason: '' });
+  assert.equal(r.ok, true);
+  assert.equal(cardOf(u, 'booking').state, 'cancelled');
+  assert.ok(!opsRights(id, manager).canCancel, 'второй раз отменять нечего');
+
+  // Аренду, внесённую другим сотрудником, менеджер так не отменит
+  const v = unit('7505');
+  addStatusEvent(v, { kind: 'rent', from: dayIso(-1), to: dayIso(4), clientName: 'Test Rent', clientPhone: '+66 80 000 7505' }, boss, Date.now() - 3 * DAY);
+  assert.ok(!opsRights(`ev${ref(v, 'rent')}`, manager).canCancel, 'аренду — нет');
 });

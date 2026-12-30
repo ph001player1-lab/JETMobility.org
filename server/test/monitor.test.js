@@ -1,7 +1,7 @@
 // Табло в офис — jetmobility.org/tv (решение владельца 30.12): три колонки, цвет по времени ожидания, карточка уходит
 // сама. Адрес открытый, поэтому главное правило: ни имён, ни телефонов, ни цен, ни текста клиента наружу.
 // Данные выдуманы.
-import { test } from 'node:test';
+import { mock, test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { tempDataDir } from './helpers.js';
@@ -32,7 +32,13 @@ const today = new Date(T + 7 * HOUR).toISOString().slice(0, 10);
 const plus = (n) => new Date(T + 7 * HOUR + n * DAY).toISOString().slice(0, 10);
 const iso = (ms) => new Date(ms).toISOString();
 const fresh = () => { invalidateFleet(); invalidateStatuses(); _forget(); };
-const board = async (now = T) => { fresh(); return m.boardNow(now); };
+// Часы на всё время теста стоят на T: иначе итог зависел бы от часа запуска (ночью возврат «ещё не просрочен»)
+mock.timers.enable({ apis: ['Date'], now: T });
+const board = async (now = T) => {
+  mock.timers.setTime(now);
+  fresh();
+  try { return await m.boardNow(now); } finally { mock.timers.setTime(T); }
+};
 const find = (list, plate) => list.find((c) => c.plate === plate);
 
 const add = (plate, type, model, color = '') => saveVehicle({ plate, type, brand: 'Test', model, clientModel: model, color }, BOSS.email);
@@ -197,6 +203,79 @@ test('открытый адрес: только разрешённые поля,
   for (const c of body.requests) assert.equal(c.plate, '');
 });
 
+/* ------------------------------------------------------------ Вкладка «📺 ТВ» в портале: те же карточки, но их можно нажать */
+
+const { staffRoute } = await import('../src/staffPortal.js');
+const access = await import('../src/access.js');
+const crypto = await import('node:crypto');
+const session = (role) => {
+  const email = `tv-${role}@test.dev`;
+  access.saveStaff({ name: `Tv ${role}`, email, roleId: role }, BOSS.email, { isAdminEmail: () => false });
+  const token = crypto.randomBytes(24).toString('hex');
+  db.createStaffSession(crypto.createHash('sha256').update(token).digest('hex'), email, iso(Date.now() + DAY));
+  return `jr_staff=${token}`;
+};
+const COOKIE = Object.fromEntries(['admin', 'owner', 'manager', 'service', 'delivery', 'agent', 'investor', 'finance', 'guest'].filter((r) => r === 'admin' || access.getRole(r)).map((r) => [r, session(r)]));
+const portal = async (role, method, path, body) => {
+  const out = { status: 0, body: null };
+  const res = { headersSent: false, setHeader() {}, writeHead(st) { out.status = st; }, end(b) { try { out.body = JSON.parse(String(b || '{}')); } catch { out.body = String(b); } } };
+  const { Readable } = await import('node:stream');
+  const req = Object.assign(Readable.from(body ? [Buffer.from(JSON.stringify(body))] : []), { method, url: path, headers: { cookie: COOKIE[role], 'content-type': 'application/json', origin: 'https://staff.jetmobility.org', host: 'staff.jetmobility.org' }, socket: { remoteAddress: '203.0.113.79' } });
+  const url = new URL(path, 'http://x');
+  await staffRoute(method, url.pathname)(req, res, url).catch((err) => { out.status = err.status || 500; out.body = { error: err.code || err.message }; });
+  return out;
+};
+
+test('вкладка «ТВ»: владелец, админ и менеджер; остальным закрыта; у карточки есть, что открыть', async () => {
+  fresh();
+  assert.ok(Object.keys(COOKIE).length >= 8, 'роли проверены');
+  for (const role of Object.keys(COOKIE)) {
+    const allowed = ['admin', 'owner', 'manager'].includes(role);
+    const got = await portal(role, 'GET', '/api/staff/board');
+    assert.equal(got.status, allowed ? 200 : 403, role);
+    if (!allowed) assert.equal((await portal(role, 'POST', '/api/staff/board/ready', { plate: '7903', on: true })).status, 403, role);
+  }
+  addStatusEvent(filano, { kind: 'reserve', from: today, to: plus(2), clientName: SECRET.name, clientPhone: '+66 80 000 0787' }, BOSS, T - DAY);
+  fresh();
+  const b = await m.staffBoard(T);
+  const pick = find(b.pickups, '7903');
+  assert.ok(pick.link.deal, 'карточка брони');
+  assert.equal(pick.say, 'pickup', 'слово статуса — ключом, переводит портал');
+  for (const c of b.requests) assert.ok(c.link.request || c.link.chat, 'заявка или переписка');
+  const open = await board();
+  assert.deepEqual([open.requests.length, open.pickups.length, open.returns.length], [b.requests.length, b.pickups.length, b.returns.length], 'карточки те же, что на телевизоре');
+  assert.equal(JSON.stringify(open).includes('"link"'), false, 'на телевизор номера заявок и переписок не уходят');
+});
+
+test('кнопка «Готова» в портале меняет и табло; последнее слово — за тем, кто сказал позже', async () => {
+  const day = Date.now();
+  addStatusEvent(filano, { kind: 'reserve', from: new Date(day + 7 * HOUR).toISOString().slice(0, 10), to: plus(3), clientName: SECRET.name, clientPhone: '+66 80 000 0787' }, BOSS, day - DAY);
+  const now = async () => { fresh(); return find((await m.boardNow(day + 1000)).pickups, '7903'); };
+  assert.equal((await now()).ready, false);
+  assert.equal((await portal('manager', 'POST', '/api/staff/board/ready', { plate: '7903', on: true })).status, 200);
+  assert.deepEqual([(await now()).ready, (await now()).level], [true, 0]);
+  assert.equal((await portal('manager', 'POST', '/api/staff/board/ready', { plate: '7903', on: false })).status, 200);
+  assert.equal((await now()).ready, false);
+  // Механик позже написал в группу
+  storeMessage({ id: 'tv-ready-1', ts: iso(Date.now() + 500), author: '66800000798', authorName: 'Zorro Mechanic', source: 'live', text: '7903 ready' });
+  assert.equal((await now()).ready, true);
+  assert.equal((await portal('manager', 'POST', '/api/staff/board/ready', { plate: '0000', on: true })).status, 404);
+});
+
+test('клиент в офисе без заявки: менеджер открывает его переписку с карточки, чужие диалоги — нет', async () => {
+  const hi = (key, text) => { chats.logClientIn({ channel: 'whatsapp', key, address: `${key.slice(3)}@s.whatsapp.net`, name: 'Zena Walkin', phone: `+${key.slice(3)}`, text }); };
+  hi('wa:66800000785', ARRIVED_TEXT);
+  hi('wa:66800000786', 'hello');
+  const open = async (role, key) => (await portal(role, 'GET', `/api/staff/bots/chat?key=${encodeURIComponent(key)}`)).status;
+  assert.equal(await open('manager', 'wa:66800000785'), 403, 'пока карточку не показали');
+  fresh();
+  const card = (await portal('manager', 'GET', '/api/staff/board')).body.requests.find((c) => c.link.chat === 'wa:66800000785');
+  assert.deepEqual([card.say, card.link.request], ['here', null]);
+  assert.equal(await open('manager', 'wa:66800000785'), 200);
+  assert.equal(await open('manager', 'wa:66800000786'), 403, 'диалог без заявки, которого нет на табло');
+  assert.equal(await open('service', 'wa:66800000785'), 403);
+});
+
 test('страница /tv: короткий адрес без входа, закрыта от поисковиков, поднимется на старом телевизоре', async () => {
   for (const path of ['/tv', '/TV', '/Tv/']) {
     const r = await call(path);
@@ -204,6 +283,9 @@ test('страница /tv: короткий адрес без входа, за�
     assert.match(r.headers['X-Robots-Tag'], /noindex/);
     assert.match(r.body, /<script src="\/tv\.js\?v=[0-9a-f]{10}"/);
     assert.match(r.body, /<svg/, 'код «вы в офисе?»');
+    const icons = [...r.body.matchAll(/<link rel="(?:icon|apple-touch-icon)" href="\/([^"]+)"/g)].map((x) => x[1]);
+    assert.equal(icons.length, 3, 'значок Jet Mobility на вкладке браузера');
+    for (const f of icons) assert.ok(fs.existsSync(new URL(`../../web/site/${f}`, import.meta.url)), f);
     assert.doesNotMatch(r.body, /<form|<button|<a /, 'нажать на табло нечего');
   }
   const js = fs.readFileSync(new URL('../../web/site/tv.js', import.meta.url), 'utf8').replace(/\/\*[\s\S]*?\*\/|\/\/.*$/gm, '');

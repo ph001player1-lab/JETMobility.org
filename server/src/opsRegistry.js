@@ -24,7 +24,8 @@
 
 import * as db from './db.js';
 import { HttpError, sendJson, readJson } from './http.js';
-import { can, isExternal } from './roles.js';
+import { can, canFixDeals, isExternal } from './roles.js';
+import { dealById, dealsOfVehicle } from './deals.js';
 import { getVehicle, vehicleByPlate, setRepair, keyOf } from './fleetStore.js';
 import { eventsOfOp, eventsBetween, getEvent, undoEvent, redoEvent, editEvent, StatusError } from './vehicleStatus.js';
 import { addCashMove, movesOfOp, movesOfEvent, cancelMove, updateMove } from './cashMoves.js';
@@ -123,6 +124,18 @@ export function bookingCalcOf(opId, staff) {
     prepaid: p.prepaid, method: p.method }, staff);
 }
 
+/**
+ * Чужую бронь, которая ещё ждёт выдачи, отменяет и менеджер — как бронь из отчёта группы (решение владельца 30.12:
+ * с вкладки «📺 ТВ» менеджер подтверждает или отменяет). Уже выданную, другие операции и правку сумм — по-прежнему
+ * автор в первые сутки, владелец и админ. Агенту вне офиса — нет (canFixDeals)
+ */
+const WAITS = ['planned', 'waiting', 'missed'];
+function mayCancelWaiting(staff, ev, vehicle) {
+  if (!ev || ev.undone_at || ev.doc_id || ev.kind !== 'reserve' || !vehicle || !canFixDeals(staff)) return false;
+  return (dealsOfVehicle(vehicle.id)?.cards || []).some((c) => c.kind === 'booking' && WAITS.includes(c.state)
+    && dealById(c.id)?.parts.some((p) => p.src === 'portal' && String(p.ref) === String(ev.id)));
+}
+
 /** Строка списка по операции «＋ Операция» (full — для карточки: всё, что она создала) */
 function opItem(r, staff, full = false) {
   const form = parse(r.form, {}) || {};
@@ -150,7 +163,7 @@ function opItem(r, staff, full = false) {
     docs: result.filter((d) => d.type === 'doc').map((d) => ({ id: d.id, contractId: d.contractId || null, number: d.number, kind: d.kind })),
     // Приход: «За что» и «Что произошло» — вместе
     note: kind === 'income' ? joinNote((moves.find(live) || moves[0])?.note, r.note) : text(form.note || r.note || '', 200), edited: Boolean(r.edited_at),
-    canCancel: mayChange, canEdit: mayChange && EDITABLE.includes(kind)
+    canCancel: mayChange || (kind === 'booking' && state === 'done' && mayCancelWaiting(staff, ev, vehicle)), canEdit: mayChange && EDITABLE.includes(kind)
   };
   if (kind === 'booking') {
     const b = bookingMoney(moves);
@@ -195,7 +208,7 @@ function eventItem(e, staff, full = false) {
     moneyIn: sum(moves.filter((m) => live(m) && m.dir === 'in')), moneyOut: sum(moves.filter((m) => live(m) && m.dir === 'out')),
     docs: [], note: e.note || '', edited: Boolean(e.edited_at),
     // Выдачу по договору отменяют в договоре («Отменить выдачу») — там и документы
-    canCancel: mayChange && !e.doc_id, canEdit: false
+    canCancel: (mayChange && !e.doc_id) || (state === 'done' && mayCancelWaiting(staff, e, vehicle)), canEdit: false
   };
   if (!full) return item;
   return {

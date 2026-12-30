@@ -138,6 +138,8 @@
       }
       if (!dlg.open) dlg.showModal();
       renderCard();
+      // Вопрос «отменить?» и правка — под карточкой: на телефоне сразу прокручиваем к ним
+      if (st.mode !== 'view') dlg.querySelector('[data-ops-form]')?.scrollIntoView({ block: 'start' });
     }
 
     const line = (label, value) => (value ? `<div class="ops-kv"><span class="muted">${esc(label)}</span><span>${value}</span></div>` : '');

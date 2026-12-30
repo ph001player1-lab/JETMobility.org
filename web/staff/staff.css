@@ -5698,3 +5698,52 @@ button.fa-cd { cursor: pointer; }
   .fa-neck .btn { width: 100%; }
   .fa-dlg { border-radius: 0; }
 }
+
+/* ===================================================================== «📺 ТВ» — табло из офиса (/tv), карточки нажимаются */
+.tvb { padding: 14px; border-radius: 16px; background: #0b0e10; color: #fff; font-weight: 600; }
+.tvb-head { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 18px; margin-bottom: 14px; }
+.tvb-sums { display: flex; flex-wrap: wrap; gap: 6px 22px; flex: 1 1 auto; }
+.tvb-sum { display: inline-flex; align-items: center; gap: 8px; min-height: 40px; padding: 0; border: 0; background: none; color: #c3cbd0; font: inherit; font-size: 14px; text-align: left; }
+button.tvb-sum { cursor: pointer; }
+.tvb-sum b { font-size: 30px; line-height: 1; font-weight: 800; color: #fff; font-variant-numeric: tabular-nums; }
+.tvb-side { display: flex; align-items: center; gap: 14px; margin-left: auto; }
+.tvb-note { color: #ffb27a; font-size: 14px; }
+.tvb-clock { font-size: 30px; line-height: 1; font-weight: 800; font-variant-numeric: tabular-nums; }
+.tvb-link { display: grid; padding: 6px 12px; border: 1px solid #3b454b; border-radius: 10px; color: #fff; font-size: 14px; line-height: 1.25; text-decoration: none; }
+.tvb-link small { color: #a9b2b7; font-size: 12px; font-weight: 500; }
+.tvb-cols { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; align-items: start; }
+.tvb-col h2 { margin: 0 0 8px; font-size: 20px; font-weight: 800; }
+.tvb-list { display: grid; gap: 10px; }
+.tvb-empty { margin: 0; padding: 14px; border: 1px dashed #343c41; border-radius: 12px; color: #a9b2b7; font-weight: 500; }
+.tvb-card { overflow: hidden; border-radius: 12px; background: #1d2327; }
+.tvb-main { display: flex; gap: 12px; width: 100%; padding: 10px; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.tvb-main:hover { background: rgba(255, 255, 255, .07); }
+.tvb-main:focus-visible, .tvb-b:focus-visible, .tvb-link:focus-visible, button.tvb-sum:focus-visible { outline: 3px solid #fff; outline-offset: -3px; }
+.tvb-pic { flex: 0 0 92px; min-height: 68px; border-radius: 8px; background: #fff no-repeat center; background-size: cover; }
+.tvb-in { display: grid; flex: 1 1 auto; gap: 3px; min-width: 0; align-content: center; }
+.tvb-top { display: flex; justify-content: space-between; gap: 10px; font-size: 22px; line-height: 1.15; font-variant-numeric: tabular-nums; }
+.tvb-top b { font-weight: 800; white-space: nowrap; }
+.tvb-car { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 8px; font-size: 16px; line-height: 1.3; }
+.tvb-plate { padding: 0 7px; border-radius: 5px; background: #fff; color: #0b0e10; font-weight: 800; }
+.tvb-say { font-size: 14px; line-height: 1.35; }
+.tvb-dot { display: inline-block; width: 11px; height: 11px; margin-right: 5px; border: 1px solid #fff; border-radius: 50%; vertical-align: -1px; }
+.is-ok .tvb-say { color: #8fe3a4; }
+.tvb-foot { display: flex; flex-wrap: wrap; gap: 8px; padding: 0 10px 10px; }
+.tvb-b { flex: 1 1 auto; min-height: 42px; padding: 0 12px; border: 1px solid rgba(255, 255, 255, .28); border-radius: 10px; background: rgba(0, 0, 0, .3); color: #fff; font: inherit; font-size: 14.5px; white-space: nowrap; cursor: pointer; }
+.tvb-b--main { border-color: #fff; background: #fff; color: #0b0e10; }
+.tvb-b:disabled { opacity: .55; cursor: default; }
+.tvb-l1 { background: #ff7a1a; color: #160b02; }
+.tvb-l1 .tvb-plate { background: #160b02; color: #fff; }
+.tvb-l1 .tvb-b { border-color: rgba(22, 11, 2, .5); background: rgba(255, 255, 255, .25); color: #160b02; }
+.tvb-l1 .tvb-b--main { border-color: #160b02; background: #160b02; color: #fff; }
+.tvb-l2 { background: #c91812; animation: tvb-cry 1.2s steps(1) infinite; }
+@keyframes tvb-cry { 50% { background: #7c0d09; } }
+@media (prefers-reduced-motion: reduce) { .tvb-l2 { animation: none; } }
+@media (max-width: 900px) {
+  .tvb { padding: 12px 10px; margin: 0 -4px; }
+  .tvb-cols { grid-template-columns: minmax(0, 1fr); gap: 20px; }
+  .tvb-col { scroll-margin-top: 70px; }
+  .tvb-sums { flex: 1 1 100%; order: 2; display: grid; grid-template-columns: 1fr 1fr; gap: 4px 12px; }
+  .tvb-side { flex: 1 1 100%; margin: 0; }
+  .tvb-clock { margin-right: auto; order: -1; }
+}
