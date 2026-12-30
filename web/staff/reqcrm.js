@@ -115,7 +115,8 @@
           : sn.told && sn.botCan ? `<div class="muted jr-small">${esc(t(sn.alts.length || combo ? 'rq.sn.botLater' : 'rq.sn.botLaterNone'))}</div>`
             : sn.told ? `<div class="muted jr-small">${esc(t('rq.sn.botNo'))}</div>` : '';
       const btn = sn.offer ? `<button type="button" class="btn btn--small btn--primary" data-rq-sn-offer="${r.id}">📨 ${esc(t('rq.sn.offer'))}</button>` : '';
-      return `<div class="rq-sn"><b>⛔ ${esc(t('rq.sn.title'))}</b><div>${esc(head)}</div>${list}${state}${btn}</div>`;
+      const same = sn.sameTrip ? `<div class="rq-sn__same">❗ ${esc(t('rq.sn.same'))}</div>` : '';
+      return `<div class="rq-sn"><b>⛔ ${esc(t('rq.sn.title'))}</b><div>${esc(head)}</div>${same}${list}${state}${btn}</div>`;
     }
 
     /** Кнопки сделки — по этапу и правам (сервер решил, что можно) */

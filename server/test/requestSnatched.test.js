@@ -297,3 +297,50 @@ test('ночью не пишем: отметка в портале сразу, �
   await sn.snatchedTick(morning + HOUR / 2, { snap });
   assert.equal(groupMsgs('-100458').filter((m) => m.reply_to_message_id === 900 + r.id).length, 1, 'без повтора');
 });
+
+test('«вариант заняли» не уходит: менеджер уже ответил; бронь с теми же днями; бронь этого же клиента', async () => {
+  const cars = [['7461', 'Test Alfa'], ['7462', 'Test Bravo'], ['7463', 'Test Charlie'], ['7464', 'Test Delta']];
+  for (const [plate, model] of cars) saveVehicle({ plate, type: 'car', brand: 'Test', model: model.replace(/^Test /, ''), clientModel: model }, BY.email);
+  const busy = (plate, from, to, phone) => addStatusEvent({ plate }, { kind: 'reserve', from, to, clientName: { 7461: 'Oleg', 7462: 'Boris', 7463: 'Marta', 7464: 'Denis' }[plate], clientPhone: phone }, BY);
+  const others = { ...EARLIER, 7447: T - 4 * DAY, 7448: T - 4 * DAY, 7449: T - 4 * DAY };
+
+  // 1. Менеджер написал клиенту ДО отметки (как по заявке 153): группу просим, но бот клиенту молчит
+  const a = request(4601, 'Test Alfa');
+  chats.logOut({ key: 'tg:4601', text: 'Hi, the car is yours', who: 'manager', staff: BY });
+  db.raw.prepare("UPDATE bot_chats SET last_human_at = ? WHERE chat_key = 'tg:4601'").run(iso(T - 2 * HOUR));
+  busy('7461', shift(FROM, -1), TO, '+66 81 000 4611');
+  // 2. Бронь день в день с заявкой, телефон другой: подсказка «проверьте, не этот ли клиент», бот молчит
+  const b = request(4602, 'Test Bravo');
+  busy('7462', FROM, TO, '+66 81 000 4612');
+  // 3. Бронь на телефон из присоединённой заявки — его же сделка, отметки нет
+  const c = request(4603, 'Test Charlie');
+  const twin = db.createRequest({ channel: 'whatsapp', clientChatId: '4613@lid', clientPhone: '+66 81 000 4613', clientName: 'Test Friend', kind: 'question', comment: '?' });
+  db.raw.prepare('UPDATE requests SET merged_into = ?, archived_at = ? WHERE id = ?').run(c.id, iso(T), twin.id);
+  busy('7463', shift(FROM, -1), TO, '081 000 4613');
+  // 4. Бронь на чужой телефон, но уже привязана к другой заявке этого же клиента
+  const d = request(4604, 'Test Delta');
+  db.raw.prepare("UPDATE requests SET client_phone = '+66 81 000 4614' WHERE id = ?").run(d.id);
+  const own = db.createRequest({ channel: 'whatsapp', clientChatId: '4614@lid', clientPhone: '081 000 4614', clientName: 'Test D', vehicleType: 'car', model: 'Test Delta', dateFrom: FROM, dateTo: TO });
+  db.raw.prepare("INSERT INTO request_links (request_id, ref, kind, plate, date_from, date_to, state, at) VALUES (?, 'portal:x', 'booking', '7464', ?, ?, 'linked', ?)").run(own.id, shift(FROM, -1), TO, iso(T));
+  busy('7464', shift(FROM, -1), TO, '+66 81 000 4699');
+
+  const snap = await snapWith({ ...others, 7461: T - HOUR, 7462: T - HOUR, 7463: T - HOUR, 7464: T - HOUR });
+  tgSent.length = 0;
+  await sn.snatchedTick(T, { force: true, snap });
+  const marks = sn.snatchedMap();
+  assert.ok(marks.get(a.id)?.told, 'ведущего просим');
+  assert.equal(marks.get(a.id).sameTrip, false);
+  assert.equal(marks.get(b.id)?.sameTrip, true);
+  assert.equal(marks.get(c.id), undefined, 'бронь на телефон присоединённой заявки');
+  assert.equal(marks.get(d.id), undefined, 'бронь привязана к заявке этого же клиента');
+  const text = (id) => groupMsgs('-100458').find((x) => x.reply_to_message_id === 900 + id)?.text || '';
+  assert.doesNotMatch(text(a.id), /бот предложит|bot will offer/i, 'в группе не обещаем лишнего');
+  assert.match(text(b.id), /совпадают|same dates/i);
+  assert.doesNotMatch(text(b.id), /бот предложит|bot will offer/i);
+  const view = deals.lightDeals([db.getRequest(a.id), db.getRequest(b.id)], T);
+  assert.equal(view.get(a.id).snatched.botCan, false);
+  assert.equal(view.get(b.id).snatched.botCan, false);
+
+  await sn.snatchedTick(T + 3 * HOUR, { force: true, snap });
+  for (const id of ['4601', '4602', '4603', '4604']) assert.equal(tgSent.filter((x) => String(x.chat_id) === id).length, 0, `клиенту ${id} бот не писал`);
+});

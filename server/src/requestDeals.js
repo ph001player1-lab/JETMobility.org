@@ -182,7 +182,7 @@ function snatchedOf(r, stage, ctx) {
   const mark = ['new', 'work'].includes(stage) ? ctx.snatched?.get(r.id) || null : null;
   if (!mark) return null;
   let botCan = false;
-  try { botCan = !mark.quiet && !mark.bot && botWillOffer(r); } catch { botCan = false; }
+  try { botCan = !mark.quiet && !mark.bot && botWillOffer(r, mark); } catch { botCan = false; }
   return { ...mark, botCan };
 }
 

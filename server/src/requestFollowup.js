@@ -21,6 +21,8 @@
  * клиент молчит больше 3 дней, прошлое сообщение не дошло или просил не писать — не спрашиваем и сами не закрываем,
  * решает менеджер (autoSend.js: там же лимит 5 в час и 15 в день). «Не пишите мне» — одно «больше не будем» и тишина.
  * Клиент написал после такого архива — заявка снова «В работе», ведущему push.
+ * Один вопрос за разговор (решение владельца 30.12, nudgeDone в botReminders.js): в WhatsApp уже спрашивали — по чату или
+ * по заявке — либо клиент ответил «нет», «уже взял»: больше не спрашиваем, заявку ведёт менеджер.
  * Даты прошли, брони нет (Аналитик проверил ещё раз) — тихо в архив с пометкой.
  * У клиента после этой заявки была бронь или аренда, пусть и по другой его заявке (clientRequests.js, решение
  * 25.12) — не спрашиваем и «не ответил» не ставим; аренда на те же даты — заявки объединяет Аналитик.
@@ -50,7 +52,7 @@ import { lightDeals, notClient } from './requestDeals.js';
 import { recheckRequest } from './requestLinks.js';
 import { clientContext, dealAfter, mergeClientRequests } from './clientRequests.js';
 import { offerChoices, clearChoicesOf } from './channels/wabot.js';
-import { allowedPhone, reminderSettings } from './botReminders.js';
+import { allowedPhone, nudgeDone, reminderSettings } from './botReminders.js';
 import { pushFollowup } from './push.js';
 import { takerEmail } from './access.js';
 import { g } from './groupTexts.js';
@@ -226,6 +228,10 @@ export async function followupTick(now = Date.now(), { force = false } = {}) {
         continue;
       }
       if (!open || budget <= 0 || !reachable(chat) || autoStop(chat, 'followup', now)) continue;
+      // Один вопрос за разговор (решение владельца 30.12): уже спросили — по чату или по заявке — или клиент отказался.
+      // В Telegram по той же заявке остаётся второй вопрос: он закрывает её
+      const said = nudgeDone(chat.chat_key, now);
+      if (said === 'refused' || (said && (chat.channel === 'whatsapp' || !notes.some((n) => n.kind === 'fu_ask')))) continue;
       // Аналитик ещё раз ищет бронь или аренду клиента: нашёл — спрашивать нечего
       const found = await recheckRequest(r.id, now).catch(() => ({ linked: null }));
       if (found.linked) continue;

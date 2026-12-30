@@ -14,7 +14,7 @@ import * as db from './db.js';
 import { config } from './config.js';
 import { formatShortDate, rentalDays } from './format.js';
 import { findAvailableModels } from './fleet.js';
-import { mergeRequests } from './requestMerge.js';
+import { mergeRequests, unmergeRequest } from './requestMerge.js';
 import { telegramEnabled, sendMessage } from './telegram/api.js';
 import { logOut, chatForRequest } from './botChats.js';
 import { saveSource, placeSource, sourceByCode, sourceById, rememberChatAd, sourceOfSiteText } from './marketing.js';
@@ -2275,9 +2275,29 @@ export async function taxDates753() {
   console.log(`One-off: road tax dates — ${done.join(', ') || 'nothing to do'}`);
 }
 
+/**
+ * Заявку 152 (Telegram, поездка на Панган) по опечатке в номере объединили с чужой заявкой 153, а это та же поездка, что
+ * в 155 (решение владельца 30.12). 152 — снова отдельная: её записи и ник возвращаются от 153; затем — в 155, где клиента и
+ * ведут. Объединили вручную до снимков «как было», поэтому записи перечислены здесь. Клиентам и в группы — ничего
+ */
+export async function splitRequest756() {
+  const FLAG = 'fix:split-152-756';
+  if (db.getSetting(FLAG)) return;
+  const [r152, r153, r155] = [152, 153, 155].map((id) => db.getRequest(id));
+  const nick = r152?.client_username || null;
+  let result = 'skipped';
+  if (r152?.merged_into === 153 && r153 && !r153.merged_into && r155 && !r155.merged_into && !r155.archived_at
+    && unmergeRequest({ mainId: 153, otherId: 152, before: { client_username: null }, after: { client_username: nick }, notes: [409, 411, 412, 433, 454] }, FIXER)) {
+    await mergeRequests(155, 152, FIXER, { auto: true });
+    result = '152: 153 -> 155';
+  }
+  db.setSetting(FLAG, `done ${new Date().toISOString()}: ${result}`);
+  console.log(`One-off: request #152 — ${result}`);
+}
+
 const FIXES = [fixRequest47, mergeRequests48to50, presetAvatars, markRequest83Staff, glueRepeats, fixAnalystIssued, closeTestRequest82, fixPlate9534,
   fixBooking4039Parts, fixJolionPeak, rereadMultiBlockReports, adsAgentSource, agentCommission10, markRent198Agent, mergeAgentDuplicates75,
-  fixAgentAdvance5257, markPartners434, linkAgentMarks437, reapplyBookingAnswers440, fixBooking3961Moved, restoreContacts475, fixTwoOrders479, fixOldTwoOrders483, archiveMoneyRequests484, fixSwap486, rereadReports488, forgetBotQuestions489, provenReports494, delivery1367Euro499, rental3961ToRequest107, reportQuestions514, aiLimit100, booking1788Note519, rent744November525, splitRent276On527, returnFiveRents528, inventoryQuestion550, stockCheck554, swapBookings558, portalTagPlates568, linkMoney575, rent4198Zero581, dupExpense3954, fixMileageScore616, fixMileage3652, askDebt3782, askCost188, returnExpenseNotes735, withdrawCostAsk188, cancelBooking9546On636, rent4198Reread643, wsStatusesToPortal643, correctionQuestions647, swap3954To284On654, twoCarsOrder660, requestSources663, catalogSpecs670, deposit9321Reread715, twin1455712, investorLedger716, investorSheets747, swapPlan752, taxDates753];
+  fixAgentAdvance5257, markPartners434, linkAgentMarks437, reapplyBookingAnswers440, fixBooking3961Moved, restoreContacts475, fixTwoOrders479, fixOldTwoOrders483, archiveMoneyRequests484, fixSwap486, rereadReports488, forgetBotQuestions489, provenReports494, delivery1367Euro499, rental3961ToRequest107, reportQuestions514, aiLimit100, booking1788Note519, rent744November525, splitRent276On527, returnFiveRents528, inventoryQuestion550, stockCheck554, swapBookings558, portalTagPlates568, linkMoney575, rent4198Zero581, dupExpense3954, fixMileageScore616, fixMileage3652, askDebt3782, askCost188, returnExpenseNotes735, withdrawCostAsk188, cancelBooking9546On636, rent4198Reread643, wsStatusesToPortal643, correctionQuestions647, swap3954To284On654, twoCarsOrder660, requestSources663, catalogSpecs670, deposit9321Reread715, twin1455712, investorLedger716, investorSheets747, swapPlan752, taxDates753, splitRequest756];
 export const _oneOffFixes = FIXES;
 
 export function startOneOffFixes() {

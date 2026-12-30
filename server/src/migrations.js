@@ -1928,6 +1928,7 @@ export const MIGRATIONS = [
   { version: 95, name: 'Инвесторы: откуда строка сверенного расчёта и сколько было у бухгалтера', up: (db) => addColumns(db, 'investor_ledger', [['origin', 'TEXT'], ['was', 'REAL']]) },
   { version: 96, name: 'Приход и возврат залога: «Что произошло» с первого шага операции', up: moneySaid },
   { version: 97, name: 'Расход с налогом или страховкой: отметка вместо номера машины', up: (db) => addColumns(db, 'expenses', [['no_car', 'TEXT']]) },
+  { version: 98, name: 'Объединение заявок: как было — для «Разъединить»; «вариант заняли» той же поездкой', up: requestMergesTable }
 ];
 
 /**
@@ -3464,4 +3465,26 @@ function investorLedger(db) {
     CREATE INDEX IF NOT EXISTS investor_ledger_plate ON investor_ledger (plate_key, day);
   `);
   addColumns(db, 'access_staff', [['investor_debt_from', 'TEXT'], ['investor_opening', 'INTEGER']]);
+}
+
+/**
+ * Объединения заявок (requestMerge.js): undo — снимок «как было» для «✂ Разъединить», split_at — уже разъединили
+ * (сам Аналитик эту пару больше не объединяет). request_snatched.same_trip — занявшая бронь день в день совпала
+ * с заявкой: возможно, это тот же клиент, бот ему не пишет (requestSnatched.js)
+ */
+function requestMergesTable(db) {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS request_merges (
+      id       INTEGER PRIMARY KEY AUTOINCREMENT,
+      main_id  INTEGER NOT NULL,
+      other_id INTEGER NOT NULL,
+      at       TEXT NOT NULL,
+      by_name  TEXT,
+      undo     TEXT NOT NULL,
+      split_at TEXT,
+      split_by TEXT
+    );
+    CREATE INDEX IF NOT EXISTS request_merges_other ON request_merges (other_id);
+  `);
+  if (db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'request_snatched'").get()) addColumns(db, 'request_snatched', [['same_trip', 'INTEGER NOT NULL DEFAULT 0']]);
 }

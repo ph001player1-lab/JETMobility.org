@@ -18,6 +18,10 @@
  * Портал: «🔗 Объединить» — присоединить дубль к этой заявке. Данные дубля
  * дополняют пустые поля, комментарии переезжают, дубль уходит в архив с
  * пометкой «объединена в #N» (в статистике не считается).
+ * Защита от опечатки в номере (решение владельца 30.12): клиент, техника или даты
+ * у заявок разные — сервер не объединит, пока сотрудник не увидел обе рядом и не
+ * подтвердил (mergeDiffs). Каждое объединение хранит снимок «как было»
+ * (request_merges) — «✂ Разъединить» возвращает обе заявки (splitRequest).
  * ============================================================================
  */
 
@@ -32,6 +36,8 @@ import { imageMime } from './chatMedia.js';
 import { requestLead, markWaiting, untakenNew } from './leadRoute.js';
 import { clientTestOf, sameMode, isTestRequest } from './staffSender.js';
 import { comboOf } from './comboText.js';
+import { chatForRequest } from './botChats.js';
+import { modelKey } from './vehicleStatus.js';
 
 const OPEN_DAYS = 30;
 const OPEN_STAGES = new Set(['new', 'work', 'b2b', 'booked', 'confirmed']);
@@ -50,6 +56,13 @@ const q = {
   mergedInto: db.raw.prepare('UPDATE requests SET merged_into = ?, archived_at = ?, archived_by = ? WHERE id = ?'),
   split: db.raw.prepare('UPDATE requests SET merged_into = NULL, archived_at = ?, archived_by = ? WHERE id = ?'),
   noteIds: db.raw.prepare('SELECT id FROM request_notes WHERE request_id = ?'),
+  saveMerge: db.raw.prepare('INSERT INTO request_merges (main_id, other_id, at, by_name, undo) VALUES (?, ?, ?, ?, ?)'),
+  liveMerges: db.raw.prepare(`SELECT m.* FROM request_merges m JOIN requests o ON o.id = m.other_id JOIN requests r ON r.id = m.main_id
+    WHERE m.split_at IS NULL AND o.merged_into = m.main_id AND r.merged_into IS NULL ORDER BY m.id`),
+  liveMerge: db.raw.prepare('SELECT * FROM request_merges WHERE other_id = ? AND main_id = ? AND split_at IS NULL ORDER BY id DESC LIMIT 1'),
+  markSplit: db.raw.prepare('UPDATE request_merges SET split_at = ?, split_by = ? WHERE other_id = ? AND main_id = ? AND split_at IS NULL'),
+  wasSplit: db.raw.prepare('SELECT 1 FROM request_merges WHERE split_at IS NOT NULL AND ((main_id = ? AND other_id = ?) OR (main_id = ? AND other_id = ?)) LIMIT 1'),
+  priority: db.raw.prepare('UPDATE requests SET priority = ? WHERE id = ?'),
   noteBack: db.raw.prepare('UPDATE request_notes SET request_id = ? WHERE id = ? AND request_id = ?'),
   takeOver: db.raw.prepare("UPDATE requests SET status = 'taken', taken_by_id = ?, taken_by_name = ?, taken_at = ? WHERE id = ? AND status = 'new'"),
   fill: db.raw.prepare(`UPDATE requests SET
@@ -73,7 +86,7 @@ const q = {
 
 // Что объединение меняет в главной заявке — чтобы «↩ Отменить» вернуло как было
 const UNDO_COLS = ['kind', 'vehicle_type', 'date_from', 'date_to', 'model', 'estimate_thb', 'free_units', 'client_phone', 'client_username',
-  'heard_from', 'source_ref', 'comment', 'handover', 'handover_time', 'client_stay', 'status', 'taken_by_id', 'taken_by_name', 'taken_at'];
+  'heard_from', 'source_ref', 'comment', 'handover', 'handover_time', 'client_stay', 'status', 'taken_by_id', 'taken_by_name', 'taken_at', 'priority'];
 
 export class MergeError extends Error {
   constructor(code) { super(code); this.code = code; }
@@ -359,6 +372,54 @@ export async function mergeCandidates(id) {
   }));
 }
 
+/** Кто клиент заявки; телефон — и из переписки (в WhatsApp бывает скрыт в заявке) */
+const clientOf = (r) => ({ ...whoOf(r), phone: r.client_phone || chatForRequest(r)?.phone || '' });
+const isBike = (type) => (type ? type !== 'car' : null);
+
+/** Чем заявки отличаются: ['client', 'vehicle', 'dates'] — пусто, если это явно одно и то же. Чего нет — не сравниваем */
+export function mergeDiffs(main, other) {
+  const out = [];
+  if (!sameClient(other, clientOf(main)) && !sameClient(main, clientOf(other))) out.push('client');
+  const [a, b] = [isBike(main.vehicle_type), isBike(other.vehicle_type)];
+  if ((a !== null && b !== null && a !== b) || (main.model && other.model && modelKey(main.model) !== modelKey(other.model))) out.push('vehicle');
+  if (main.date_from && other.date_from && (main.date_from !== other.date_from || (main.date_to || '') !== (other.date_to || ''))) out.push('dates');
+  return out;
+}
+
+/** Можно ли присоединить otherId к mainId: { main, other } или MergeError */
+async function mergePair(mainId, otherId) {
+  const main = db.getRequest(Number(mainId));
+  const other = db.getRequest(Number(otherId));
+  if (!main || !other || main.channel === 'test' || other.channel === 'test') throw new MergeError('not_found');
+  if (main.id === other.id) throw new MergeError('same');
+  if (main.merged_into || other.merged_into) throw new MergeError('already_merged');
+  const stage = (await stagesOf([other])).get(other.id);
+  if (['booked', 'confirmed', 'rent', 'done'].includes(stage)) throw new MergeError('other_has_deal');
+  return { main, other };
+}
+
+/** Комментарий в сравнении — до целого слова */
+const cut = (text, max = 140) => {
+  const one = String(text || '').replace(/\s+/g, ' ').trim();
+  return one.length <= max ? one : `${one.slice(0, max).replace(/\s+\S*$/, '')}…`;
+};
+
+/** Обе заявки рядом перед объединением: { main, other, diffs }. contacts — можно показать телефон клиента целиком */
+export async function mergeCompare(mainId, otherId, { contacts = false } = {}) {
+  const { main, other } = await mergePair(mainId, otherId);
+  const stages = await stagesOf([main, other]);
+  const card = (r) => {
+    const phone = String(clientOf(r).phone || '');
+    return {
+      id: r.id, createdAt: r.created_at, channel: r.channel, name: r.client_name || '',
+      phone: !phone ? '' : contacts ? phone : `…${digits(phone).slice(-3)}`, username: contacts ? r.client_username || '' : '',
+      kind: r.kind || null, type: r.vehicle_type || null, model: r.model || '', from: r.date_from || null, to: r.date_to || null,
+      comment: cut(r.comment), stage: stages.get(r.id) || 'new', takenBy: r.status === 'taken' ? r.taken_by_name || '' : ''
+    };
+  };
+  return { main: card(main), other: card(other), diffs: mergeDiffs(main, other) };
+}
+
 /**
  * Присоединить заявку otherId к mainId: пустые поля главной — из дубля, комментарии
  * переезжают, дубль — в архив «объединена в #main». У дубля бронь или договор — нельзя
@@ -368,28 +429,27 @@ export async function mergeCandidates(id) {
  * onUndo получает снимок для «↩ Отменить» (unmergeRequest)
  */
 export async function mergeRequests(mainId, otherId, staff, { auto = false, onUndo = null } = {}) {
-  const main = db.getRequest(Number(mainId));
-  const other = db.getRequest(Number(otherId));
-  if (!main || !other || main.channel === 'test' || other.channel === 'test') throw new MergeError('not_found');
-  if (main.id === other.id) throw new MergeError('same');
-  if (main.merged_into || other.merged_into) throw new MergeError('already_merged');
-  const stage = (await stagesOf([other])).get(other.id);
-  if (['booked', 'confirmed', 'rent', 'done'].includes(stage)) throw new MergeError('other_has_deal');
-
+  const { main, other } = await mergePair(mainId, otherId);
   const otherBooking = other.kind !== 'question' && (other.model || other.date_from);
   const comment = [main.comment, other.comment && other.comment !== main.comment ? `#${other.id}: ${other.comment}` : null].filter(Boolean).join('\n') || null;
-  const moved = onUndo ? q.noteIds.all(other.id).map((n) => n.id) : [];
+  const moved = q.noteIds.all(other.id).map((n) => n.id);
+  let undo = null;
   db.raw.exec('BEGIN');
   try {
     if (auto && main.status === 'new' && other.status === 'taken') q.takeOver.run(other.taken_by_id, other.taken_by_name, other.taken_at, main.id);
     q.fill.run(main.model || main.date_from ? main.model || 'x' : null, otherBooking ? 1 : null,
       other.vehicle_type, other.date_from, other.date_to, other.model, other.estimate_thb, other.free_units,
       other.client_phone, other.client_username, other.heard_from, other.source_ref, comment, other.handover, other.handover_time, other.client_stay, main.id);
+    // Вопрос стал заявкой — и срочность уже не «❓ вопрос», а как у присоединённой
+    if (main.kind === 'question' && !db.getRequest(main.id).kind && other.priority) q.priority.run(other.priority, main.id);
     q.moveNotes.run(main.id, other.id);
     addNote(main.id, staff, 'merge', g('merge.mainNote', { id: other.id, what: other.kind === 'question' ? g('word.question') : g('word.request'),
       time: localTime(other.created_at), line: other.kind === 'question' ? String(other.comment || '—').slice(0, 300) : bookingLine(other) }));
     addNote(other.id, staff, 'merge', g('merge.otherNote', { id: main.id }));
     q.mergedInto.run(main.id, nowIso(), String(staff.email || staff.name || ''), other.id);
+    const pick = (r) => Object.fromEntries(UNDO_COLS.map((k) => [k, r[k] ?? null]));
+    undo = { mainId: main.id, otherId: other.id, before: pick(main), after: pick(db.getRequest(main.id)), notes: moved, archivedAt: other.archived_at, archivedBy: other.archived_by };
+    q.saveMerge.run(main.id, other.id, nowIso(), String(staff.name || staff.email || '').slice(0, 80), JSON.stringify(undo));
     db.raw.exec('COMMIT');
   } catch (err) {
     db.raw.exec('ROLLBACK');
@@ -397,10 +457,7 @@ export async function mergeRequests(mainId, otherId, staff, { auto = false, onUn
   }
   console.log(`Request #${other.id} merged into #${main.id} by ${staff.email || staff.name}`);
   const fresh = db.getRequest(main.id);
-  if (onUndo) {
-    const pick = (r) => Object.fromEntries(UNDO_COLS.map((k) => [k, r[k] ?? null]));
-    onUndo({ mainId: main.id, otherId: other.id, before: pick(main), after: pick(fresh), notes: moved, archivedAt: other.archived_at, archivedBy: other.archived_by });
-  }
+  if (onUndo) onUndo(undo);
   if (auto) {
     for (const r of [db.getRequest(other.id), fresh]) await refreshStaffMessage(r).catch((err) => console.error(`Request #${r.id}: Telegram card refresh failed:`, err.message));
     return fresh;
@@ -412,7 +469,7 @@ export async function mergeRequests(mainId, otherId, staff, { auto = false, onUn
 }
 
 /**
- * Разъединить (отмена объединения Аналитика): дубль снова отдельной заявкой — как был (открыт или в архиве),
+ * Разъединить по снимку undo: дубль снова отдельной заявкой — как был (открыт или в архиве),
  * его записи — обратно к нему; поля главной — прежние, если их с тех пор не меняли
  */
 export function unmergeRequest(undo, staff) {
@@ -424,11 +481,14 @@ export function unmergeRequest(undo, staff) {
     q.split.run(undo.archivedAt || null, undo.archivedBy || null, other.id);
     for (const id of undo.notes || []) q.noteBack.run(other.id, Number(id), main.id);
     for (const k of UNDO_COLS) {
-      const [was, set] = [undo.before?.[k] ?? null, undo.after?.[k] ?? null];
+      // Поля в снимке нет (снимок старее самой колонки) — не трогаем
+      if (!undo.before || !(k in undo.before)) continue;
+      const [was, set] = [undo.before[k] ?? null, undo.after?.[k] ?? null];
       if (was !== set && (main[k] ?? null) === set) db.raw.prepare(`UPDATE requests SET ${k} = ? WHERE id = ?`).run(was, main.id);
     }
     addNote(main.id, staff, 'merge', g('merge.splitMain', { id: other.id }));
     addNote(other.id, staff, 'merge', g('merge.splitOther', { id: main.id }));
+    q.markSplit.run(nowIso(), String(staff.name || staff.email || '').slice(0, 80), other.id, main.id);
     db.raw.exec('COMMIT');
   } catch (err) {
     db.raw.exec('ROLLBACK');
@@ -436,6 +496,31 @@ export function unmergeRequest(undo, staff) {
   }
   console.log(`Request #${other.id} split from #${main.id} by ${staff.email || staff.name}`);
   return true;
+}
+
+/** Эту пару уже разъединили: сами (Аналитик) больше не объединяем */
+export const wasSplit = (a, b) => Boolean(q.wasSplit.get(Number(a), Number(b), Number(a), Number(b)));
+
+/** Объединения, которые можно разъединить: [{ mainId, otherId, at, by }] — снимок есть, главная сама никуда не присоединена */
+export const liveMerges = () => q.liveMerges.all().map((m) => ({ mainId: m.main_id, otherId: m.other_id, at: m.at, by: m.by_name || '' }));
+
+/**
+ * «✂ Разъединить» в карточке: заявка otherId снова отдельная, в группы — одна строка (об объединении там писали).
+ * silent — без сообщений (объединял Аналитик: в группы не писали; разовая правка)
+ */
+export async function splitRequest(otherId, staff, { silent = false } = {}) {
+  const other = db.getRequest(Number(otherId));
+  if (!other) throw new MergeError('not_found');
+  if (!other.merged_into) throw new MergeError('not_merged');
+  const row = q.liveMerge.get(other.id, other.merged_into);
+  if (!row || db.getRequest(row.main_id)?.merged_into) throw new MergeError('no_snapshot');
+  if (!unmergeRequest(JSON.parse(row.undo), staff)) throw new MergeError('not_merged');
+  const fresh = db.getRequest(other.id);
+  if (silent) await refreshStaffMessage(fresh).catch((err) => console.error(`Request #${other.id}: Telegram card refresh failed:`, err.message));
+  else await announce(fresh, g('merge.splitGroup', { id: other.id, mainId: row.main_id, name: String(staff.name || staff.email || '').slice(0, 80) }), { withCard: false });
+  const main = db.getRequest(row.main_id);
+  if (main) await refreshStaffMessage(main).catch((err) => console.error(`Request #${main.id}: Telegram card refresh failed:`, err.message));
+  return { mainId: row.main_id, otherId: other.id };
 }
 
 export { BOT as _BOT };

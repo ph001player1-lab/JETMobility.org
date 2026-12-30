@@ -48,7 +48,7 @@ import { isOwnerOrAdmin } from './opPerms.js';
 import { aiBotSettings } from './itSettings.js';
 import { aiRolePerms, AI_ANALYST_ROLE } from './access.js';
 import { allCandidates, scanSince, matchOf, modelKey, linkRequest, unlinkRequest, linkState, allLinks, openRequests, sameTrip, fitScore, wheels } from './requestLinks.js';
-import { unmergeRequest } from './requestMerge.js';
+import { unmergeRequest, wasSplit } from './requestMerge.js';
 import { getPortalSnapshot, portalSnapshotNow, invalidateFleet, plateKey } from './fleet.js';
 import { addCheck, lastCheckOf, checksAfter, removeCheck, getEvent, setEventWa, statusChangeText } from './vehicleStatus.js';
 import { postFleetEvent } from './wabot.js';
@@ -670,12 +670,18 @@ export const mayMerge = () => analystOn() && !isDry() && analystTasks().links &&
 const mergeKey = (mainId, otherId) => `clientmerge:${mainId}:${otherId}`;
 /** Эти заявки уже объединяли (и разъединили) или на «Объединить?» ответили «нет» — сам больше не объединяет */
 export function mergeSeen(mainId, otherId) {
-  if (q.actionByKey.get(mergeKey(mainId, otherId)) || q.actionByKey.get(mergeKey(otherId, mainId))) return true;
+  if (wasSplit(mainId, otherId) || q.actionByKey.get(mergeKey(mainId, otherId)) || q.actionByKey.get(mergeKey(otherId, mainId))) return true;
   return [mainId, otherId].some((id) => q.hypsOfTarget.all('merge', `req:${id}`).some((h) => {
     const d = parse(h.data, {});
     const ids = [d.mainId, ...(d.others || [])].map(Number);
     return h.state === 'no' && ids.includes(Number(mainId)) && ids.includes(Number(otherId));
   }));
+}
+
+/** «✂ Разъединить» в карточке, а объединял Аналитик — отменяем его действие, как «↩ Отменить» у него. false — объединял не он */
+export function undoMergeOf(mainId, otherId, staff) {
+  const a = q.actionByKey.get(mergeKey(mainId, otherId));
+  return Boolean(a && a.state === 'applied' && undoAction(a.id, staff));
 }
 
 /** Нашлась аренда — заявку клиента на те же даты объединил с той, у которой аренда (clientRequests.js) */

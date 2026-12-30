@@ -3778,6 +3778,7 @@
         ${r.comment ? `<div class="req__line">💬 ${esc(t('req.clientComment'))}: ${esc(r.comment).replace(/\n/g, '<br>')}</div>` : ''}
         ${r.declinedBy.length ? `<div class="req__line muted">${esc(t('req.cant', { names: r.declinedBy.join(', ') }))}</div>` : ''}
         ${r.stage && !r.archived ? reqcrm.cardBlock(r) : ''}
+        ${joinedLines(r)}
         ${reqWorkBlock(r)}
         ${phoneDigits || nick || state.canManageRequests ? `
           <div class="req__actions">
@@ -3800,7 +3801,8 @@
     // «Переписка»: что клиент писал боту и менеджеру; ответить клиенту прямо отсюда
     // Всегда окно переписки в портале; переписки ещё нет (клиент не писал) — окно объяснит
     const chatBtn = `<button type="button" class="btn btn--small" data-req-chat="${r.id}">🗨 ${esc(t('req.chat'))}</button>`;
-    if (!state.canWorkRequests || r.archived) return `${directLine(r)}${reqNotes(r)}${chatBtn ? `<div class="req__actions req__work">${chatBtn}</div>` : ''}`;
+    const msg = state.reqWorkMsg?.id === r.id ? `<p class="md-status is-${state.reqWorkMsg.kind}" role="status">${esc(state.reqWorkMsg.text)}</p>` : '';
+    if (!state.canWorkRequests || r.archived) return `${directLine(r)}${reqNotes(r)}${chatBtn ? `<div class="req__actions req__work">${chatBtn}</div>` : ''}${msg}`;
     const btns = [];
     if (r.status === 'new') {
       btns.push(`<button type="button" class="btn btn--small btn--primary" data-req-take="${r.id}">✋ ${esc(t('req.take'))}</button>`);
@@ -3835,7 +3837,6 @@
         <div class="req__actions"><button type="submit" class="btn btn--small btn--primary">${esc(t('req.commentSave'))}</button>
           <button type="button" class="btn btn--small" data-req-comment-cancel>${esc(t('req.cancel'))}</button></div>
       </form>` : '';
-    const msg = state.reqWorkMsg?.id === r.id ? `<p class="md-status is-${state.reqWorkMsg.kind}" role="status">${esc(state.reqWorkMsg.text)}</p>` : '';
     return `${directLine(r)}${reqNotes(r)}<div class="req__actions req__work">${btns.join('')}</div>${form}${directForm}${handForm(r)}${mergeForm(r)}${msg}`;
   }
 
@@ -3872,6 +3873,7 @@
   function mergeForm(r) {
     const m = state.reqMerge;
     if (m?.id !== r.id) return '';
+    if (m.pair) return mergePair(r, m);
     const list = m.list == null ? `<p class="muted">…</p>`
       : m.list.length ? `<div class="req__actions">${m.list.map((c) => `
           <button type="button" class="btn btn--small" data-req-merge-do="${r.id}" data-other="${c.id}">#${c.id} · ${esc(dateTime(c.createdAt))} · ${c.kind === 'question' ? `💬 ${esc(t('ov.question'))}: ` : ''}${esc(c.line || '—')}${c.stage ? ` · ${esc(t(`rq.stage.${c.stage}`))}` : ''}</button>`).join('')}</div>`
@@ -3888,6 +3890,58 @@
       </form>`;
   }
 
+  /** Обе заявки рядом перед объединением: чем отличаются — выделено; отличия есть — «Всё равно объединить» */
+  function mergePair(r, m) {
+    const { main, other, diffs } = m.pair;
+    const row = (label, get, kind) => {
+      const [a, b] = [get(main), get(other)];
+      if (!a && !b) return '';
+      return `<tr${diffs.includes(kind) ? ' class="is-diff"' : ''}><th scope="row">${esc(label)}</th><td>${esc(a || '—')}</td><td>${esc(b || '—')}</td></tr>`;
+    };
+    const who = (x) => [x.name, x.phone, x.username ? `@${x.username.replace(/^@/, '')}` : '', CHANNELS[x.channel] || x.channel].filter(Boolean).join(' · ');
+    const dates = (x) => (x.from ? `${shortDate(x.from)} – ${shortDate(x.to || x.from)}` : '');
+    const stage = (x) => [t(`rq.stage.${x.stage}`), x.takenBy].filter(Boolean).join(' · ');
+    return `
+      <div class="req-note-form req-merge">
+        ${diffs.length ? `<p class="req-merge__warn" role="alert">⚠ ${esc(t('req.mergeDiff', { list: diffs.map((d) => t(`req.mergeDiff.${d}`)).join(', ') }))}</p>`
+          : `<p class="muted">${esc(t('req.mergeSame'))}</p>`}
+        <div class="req-merge__scroll"><table class="req-merge__t">
+          <thead><tr><td></td><th scope="col">#${main.id}<small>${esc(t('req.mergeStays'))}</small></th><th scope="col">#${other.id}<small>${esc(t('req.mergeGoes'))}</small></th></tr></thead>
+          <tbody>
+            ${row(t('req.mergeRow.client'), who, 'client')}
+            ${row(t('req.mergeRow.vehicle'), (x) => x.model || TYPE_ONE[x.type] || '', 'vehicle')}
+            ${row(t('req.mergeRow.dates'), dates, 'dates')}
+            ${row(t('req.mergeRow.comment'), (x) => x.comment, '')}
+            ${row(t('req.mergeRow.stage'), stage, '')}
+          </tbody>
+        </table></div>
+        <div class="req__actions">
+          <button type="button" class="btn btn--small ${diffs.length ? 'btn--danger-text' : 'btn--primary'}" data-req-merge-yes="${r.id}" data-other="${other.id}"${m.busy ? ' disabled' : ''}>${esc(t(diffs.length ? 'req.mergeAnyway' : 'req.mergeYes', { id: main.id, other: other.id }))}</button>
+          <button type="button" class="btn btn--small" data-req-merge-back="${r.id}">${esc(t('req.mergeBack'))}</button>
+          <button type="button" class="btn btn--small" data-req-merge-cancel>${esc(t('req.cancel'))}</button>
+        </div>
+      </div>`;
+  }
+
+  /** «✂ Разъединить» — у присоединённой заявки и у главной (по строке на каждую присоединённую) */
+  function joinedLines(r) {
+    const btn = (id) => (state.canWorkRequests ? ` <button type="button" class="btn btn--small" data-req-split="${id}" data-on="${r.id}">✂ ${esc(t('req.split'))}</button>` : '');
+    const own = r.mergedInto && r.canSplit ? `<div class="req__line req-joined">🔗 ${esc(t('req.mergedPill', { id: r.mergedInto }))}${btn(r.id)}</div>` : '';
+    return own + (r.joined || []).map((x) => `<div class="req__line req-joined">🔗 ${esc(t('req.joinedLine', { id: x.id }))}${x.line ? ` · ${esc(x.line)}` : ''}${x.by ? ` · ${esc(x.by)}` : ''}${btn(x.id)}</div>`).join('');
+  }
+
+  async function doSplit(id, on) {
+    if (!window.confirm(t('req.splitConfirm', { id }))) return;
+    try {
+      await api('/requests/split', { body: { id } });
+      state.reqWorkMsg = { id: on, kind: 'ok', text: t('req.splitOk', { id }) };
+    } catch (err) {
+      state.reqWorkMsg = { id: on, kind: 'error', text: err.code === 'no_snapshot' ? t('req.splitOld', { id }) : t('req.actionFailed') };
+    }
+    await loadData();
+    render();
+  }
+
   async function openMerge(id) {
     state.reqMerge = { id, list: null };
     state.reqWorkMsg = null;
@@ -3901,18 +3955,38 @@
     render();
   }
 
-  async function doMerge(id, other) {
+  const mergeError = (err, other) => (err.code === 'not_found' ? t('req.mergeNotFound', { other })
+    : err.code === 'already_merged' ? t('req.mergeAlready')
+      : err.code === 'other_has_deal' ? t('req.mergeHasDeal', { other }) : t('req.actionFailed'));
+
+  /** Сначала показываем обе заявки рядом: в номере легко ошибиться */
+  async function compareMerge(id, other) {
     if (!other || other === id) return;
-    if (!window.confirm(t('req.mergeConfirm', { id, other }))) return;
+    state.reqWorkMsg = null;
     try {
-      await api('/requests/merge', { body: { id, other } });
+      const pair = await api(`/requests/merge?id=${id}&other=${other}`);
+      if (state.reqMerge?.id === id) state.reqMerge.pair = pair;
+    } catch (err) {
+      state.reqWorkMsg = { id, kind: 'error', text: mergeError(err, other) };
+    }
+    render();
+  }
+
+  /** Сотрудник видел обе заявки и нажал кнопку — confirm. Пока смотрел, заявки поменялись — сервер покажет заново */
+  async function doMerge(id, other) {
+    const seen = state.reqMerge?.pair;
+    if (!seen || state.reqMerge.busy) return;
+    state.reqMerge.busy = true;
+    try {
+      await api('/requests/merge', { body: { id, other, confirm: seen.diffs.length > 0 } });
       state.reqMerge = null;
       state.reqWorkMsg = { id, kind: 'ok', text: t('req.mergedOk', { id, other }) };
     } catch (err) {
-      const text = err.code === 'not_found' ? t('req.mergeNotFound', { other })
-        : err.code === 'already_merged' ? t('req.mergeAlready')
-          : err.code === 'other_has_deal' ? t('req.mergeHasDeal', { other }) : t('req.actionFailed');
-      state.reqWorkMsg = { id, kind: 'error', text };
+      if (err.code === 'need_confirm') state.reqMerge = { ...state.reqMerge, busy: false, pair: err.data };
+      else {
+        state.reqMerge = { ...state.reqMerge, busy: false };
+        state.reqWorkMsg = { id, kind: 'error', text: mergeError(err, other) };
+      }
     }
     await loadData();
     render();
@@ -5012,7 +5086,12 @@
       const merge = event.target.closest('[data-req-merge]');
       if (merge) { openMerge(Number(merge.dataset.reqMerge)); return undefined; }
       const mergeDo = event.target.closest('[data-req-merge-do]');
-      if (mergeDo) { doMerge(Number(mergeDo.dataset.reqMergeDo), Number(mergeDo.dataset.other)); return undefined; }
+      if (mergeDo) { compareMerge(Number(mergeDo.dataset.reqMergeDo), Number(mergeDo.dataset.other)); return undefined; }
+      const mergeYes = event.target.closest('[data-req-merge-yes]');
+      if (mergeYes) { mergeYes.disabled = true; doMerge(Number(mergeYes.dataset.reqMergeYes), Number(mergeYes.dataset.other)); return undefined; }
+      if (event.target.closest('[data-req-merge-back]')) { state.reqMerge = { ...state.reqMerge, pair: null }; return render(); }
+      const split = event.target.closest('[data-req-split]');
+      if (split) { doSplit(Number(split.dataset.reqSplit), Number(split.dataset.on)); return undefined; }
       if (event.target.closest('[data-req-merge-cancel]')) { state.reqMerge = null; return render(); }
       const direct = event.target.closest('[data-req-direct]');
       if (direct) {
@@ -5136,7 +5215,7 @@
       const mergeF = event.target.closest?.('[data-req-merge-form]');
       if (mergeF) {
         event.preventDefault();
-        doMerge(Number(mergeF.dataset.reqMergeForm), Number(String(mergeF.elements.other.value).replace(/\D/g, '')));
+        compareMerge(Number(mergeF.dataset.reqMergeForm), Number(String(mergeF.elements.other.value).replace(/\D/g, '')));
         return;
       }
       const handF = event.target.closest?.('[data-req-hand-form]');

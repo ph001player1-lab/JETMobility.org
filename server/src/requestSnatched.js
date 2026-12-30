@@ -17,6 +17,9 @@
  *     B2B, при «📱 Ведут с личного номера», клиенту, который сам не писал на номер компании (CLAUDE.md),
  *     когда разговор держит менеджер или бота остановил охранник; окно 10:00–19:00. В WhatsApp — ещё и правила
  *     autoSend.js (клиент молчит больше 3 дней, не ответил на прошлое сообщение бота, просил не писать, лимит).
+ *     И ещё (решение владельца 30.12): менеджер уже отвечал клиенту по этой заявке — бот молчит (humanAnswered);
+ *     занявшая бронь — этого же клиента или его заявок, присоединённых «🔗 Объединить», — отметки нет (ownDeal);
+ *     бронь с теми же датами день в день — отметка с подсказкой «проверьте, не этот ли клиент», бот молчит.
  * Бронь, занявшая машину, старше суток (например, при первой выкатке) — отметка тихая: без push, группы и бота.
  * Машина снова свободна, заявку забронировали, закрыли или даты прошли — отметка снимается сама.
  * ============================================================================
@@ -63,18 +66,20 @@ const BOT = { email: null, name: 'Бот' };
 const q = {
   open: db.raw.prepare('SELECT * FROM request_snatched WHERE cleared_at IS NULL'),
   get: db.raw.prepare('SELECT * FROM request_snatched WHERE request_id = ?'),
-  put: db.raw.prepare(`INSERT INTO request_snatched (request_id, at, model, date_from, date_to, plate, by_kind, by_no, by_name, by_client, by_at, alts, combo, offer, quiet)
-    VALUES (@request_id, @at, @model, @date_from, @date_to, @plate, @by_kind, @by_no, @by_name, @by_client, @by_at, @alts, @combo, @offer, @quiet)
+  put: db.raw.prepare(`INSERT INTO request_snatched (request_id, at, model, date_from, date_to, plate, by_kind, by_no, by_name, by_client, by_at, alts, combo, offer, quiet, same_trip)
+    VALUES (@request_id, @at, @model, @date_from, @date_to, @plate, @by_kind, @by_no, @by_name, @by_client, @by_at, @alts, @combo, @offer, @quiet, @same_trip)
     ON CONFLICT(request_id) DO UPDATE SET at = excluded.at, model = excluded.model, date_from = excluded.date_from, date_to = excluded.date_to,
       plate = excluded.plate, by_kind = excluded.by_kind, by_no = excluded.by_no, by_name = excluded.by_name, by_client = excluded.by_client,
-      by_at = excluded.by_at, alts = excluded.alts, combo = excluded.combo, offer = excluded.offer, quiet = excluded.quiet,
+      by_at = excluded.by_at, alts = excluded.alts, combo = excluded.combo, offer = excluded.offer, quiet = excluded.quiet, same_trip = excluded.same_trip,
       told_at = NULL, bot_at = NULL, cleared_at = NULL, cleared_why = NULL`),
   told: db.raw.prepare('UPDATE request_snatched SET told_at = ? WHERE request_id = ?'),
   culprit: db.raw.prepare(`UPDATE request_snatched SET plate = @plate, by_kind = @by_kind, by_no = @by_no, by_name = @by_name,
-    by_client = @by_client, by_at = @by_at, quiet = @quiet WHERE request_id = @request_id`),
+    by_client = @by_client, by_at = @by_at, quiet = @quiet, same_trip = @same_trip WHERE request_id = @request_id`),
   opts: db.raw.prepare('UPDATE request_snatched SET alts = ?, combo = ?, offer = ? WHERE request_id = ?'),
   bot: db.raw.prepare('UPDATE request_snatched SET bot_at = ? WHERE request_id = ?'),
   clear: db.raw.prepare('UPDATE request_snatched SET cleared_at = ?, cleared_why = ? WHERE request_id = ? AND cleared_at IS NULL'),
+  joined: db.raw.prepare('SELECT * FROM requests WHERE merged_into = ?'),
+  links: db.raw.prepare("SELECT request_id, plate FROM request_links WHERE state = 'linked' AND plate IS NOT NULL AND date_from <= ? AND COALESCE(date_to, date_from) >= ?"),
   stageOf: db.raw.prepare('SELECT stage_at FROM request_stages WHERE request_id = ?'),
   note: db.raw.prepare('INSERT INTO request_notes (request_id, at, by_email, by_name, kind, text) VALUES (?, ?, ?, ?, ?, ?)')
 };
@@ -87,7 +92,7 @@ const bkkHour = (now) => new Date(now + BKK_MS).getUTCHours();
 const workTime = (now) => { const h = bkkHour(now); return h >= FROM_HOUR && h < TO_HOUR; };
 const culpritRow = (id, c, quiet) => ({
   request_id: id, plate: c.plate, by_kind: c.kind, by_no: c.no ? String(c.no) : null, by_name: c.by || c.clientName || null,
-  by_client: c.clientName || null, by_at: iso(c.at), quiet: quiet ? 1 : 0
+  by_client: c.clientName || null, by_at: iso(c.at), quiet: quiet ? 1 : 0, same_trip: c.sameTrip ? 1 : 0
 });
 const json = (text, fallback) => { try { return JSON.parse(text || ''); } catch { return fallback; } };
 const note = (id, kind, text, at) => q.note.run(Number(id), iso(at), BOT.email, BOT.name, kind, text ? String(text).slice(0, 600) : null);
@@ -103,7 +108,7 @@ export function snatchedView(row) {
   return {
     at: row.at, model: row.model, from: row.date_from, to: row.date_to, plate: row.plate,
     by: { kind: row.by_kind, no: row.by_no ? Number(row.by_no) : null, name: row.by_name || '', client: row.by_client || '', at: row.by_at },
-    alts: json(row.alts, []), combo: json(row.combo, null), offer: row.offer || '', quiet: Boolean(row.quiet),
+    alts: json(row.alts, []), combo: json(row.combo, null), offer: row.offer || '', quiet: Boolean(row.quiet), sameTrip: Boolean(row.same_trip),
     told: row.told_at || null, bot: row.bot_at || null
   };
 }
@@ -131,6 +136,25 @@ export function leaderOf(r) {
 }
 
 /* ---------------------------------------------------------- Что заняло машину */
+
+/** Заявка и всё, что к ней присоединили («🔗 Объединить»): контакты и переписки одного клиента */
+const familyOf = (r) => [r, ...q.joined.all(r.id)];
+
+/**
+ * Занявшая бронь — этого же клиента: сходится телефон, ник или имя у самой заявки или у присоединённых к ней;
+ * либо бронь уже привязана к заявке этого клиента (в брони бывает телефон напарника)
+ */
+function ownDeal(client, deal, r) {
+  const family = familyOf(r);
+  const his = (c) => family.some((x) => { try { return Boolean(matchOf(c, x)); } catch { return false; } });
+  if (his({ phone: tail9(client?.phone) || '', nick: '', name: String(client?.name || '') })) return true;
+  const ids = new Set(family.map((x) => x.id));
+  return q.links.all(deal.to || deal.from, deal.from).filter((l) => plateKey(l.plate) === plateKey(deal.plate)).some((l) => {
+    if (ids.has(l.request_id)) return true;
+    const x = db.getRequest(l.request_id);
+    return Boolean(x) && his({ phone: tail9(x.client_phone) || '', nick: String(x.client_username || '').replace(/^@/, '').toLowerCase(), name: '' });
+  });
+}
 
 /**
  * Бронь или аренда, из-за которой заняли последнюю свободную машину: у каждой машины берём первую запись на даты
@@ -165,14 +189,13 @@ export function culpritOf(plates, r, snap) {
   try { c = cardFor(last.kind, [last.plate], last.from); } catch { c = null; }
   const cl = c?.client || c?.parts?.[0]?.client || (last.client && typeof last.client === 'object' ? last.client : { name: last.client || '' });
   // Бронь того же клиента (телефон, ник, имя) — его же сделка, а не «заняли»
-  let own = null;
-  try { own = matchOf({ phone: tail9(cl?.phone) || '', nick: '', name: String(cl?.name || '') }, r); } catch { own = null; }
-  if (own) return null;
+  if (ownDeal(cl, last, r)) return null;
   // Номер карточки и кто внёс: «Б-0131 (Джеки)» — имя сотрудника, а не почта
   const byRaw = String(c?.parts?.[0]?.by || '');
   let who = byRaw;
   if (byRaw.includes('@')) { try { who = staffByEmail(byRaw)?.name || byRaw; } catch { who = byRaw; } }
-  return { ...last, no: c?.num || null, by: String(who || ''), clientName: String(cl?.name || '') };
+  // Та же машина и те же дни, что в заявке: возможно, это он же, только записан на другой телефон (напарник, жена)
+  return { ...last, no: c?.num || null, by: String(who || ''), clientName: String(cl?.name || ''), sameTrip: last.from === r.date_from && last.to === r.date_to };
 }
 
 /* --------------------------------------------------------------- Альтернативы */
@@ -242,11 +265,12 @@ export function groupText(r, mark, leader, { bot = true } = {}) {
     g('sn.head', { id: r.id, model: cleanModel(mark.model), from: dm(mark.from), to: dm(mark.to) }),
     g(mark.by.kind === 'rent' ? 'sn.by_rent' : 'sn.by', { plate: mark.plate || '', card: by || '—' }),
     leader?.wa ? g('sn.ask', { tag: `@${leader.wa}` }) : leader ? g('sn.ask', { tag: leader.name || '' }) : g('sn.nobody'),
+    mark.sameTrip ? g('sn.same') : '',
     mark.alts.length ? g('sn.free', { list: altsShort(mark.alts) }) : g('sn.nofree')
   ];
   if (mark.combo) lines.push(g('sn.combo', { parts: comboParts(mark.combo) }));
   if (bot) lines.push(g('sn.botlater'));
-  return lines.join('\n');
+  return lines.filter(Boolean).join('\n');
 }
 
 /* ------------------------------------------------------------- Переписка клиента */
@@ -264,11 +288,22 @@ function reachable(chat) {
 const botMay = (r) => !notClient(r) && r.sender !== 'agent' && !['agent', 'partner', 'test'].includes(r.channel) && !directOf(r.id);
 
 /**
- * Бот сам предложит варианты через 2 рабочих часа: можно по заявке, ведёт не агент, и клиент сам писал на номер
- * компании (в переписку, где клиент не писал, бот не пишет — правило проекта). Для подсказок в группе и карточке
+ * Менеджер уже писал клиенту по этой заявке (в любой из его переписок, и до отметки тоже): что происходит с машиной,
+ * он знает лучше бота — «вариант заняли» клиенту не уходит (решение владельца 30.12: ложный отказ по заявке 153)
  */
-export function botWillOffer(r) {
-  if (!r || !botMay(r) || leaderOf(r)?.agent) return false;
+export const humanAnswered = (r) => familyOf(r).some((x) => {
+  let chat = null;
+  try { chat = chatForRequest(x); } catch { chat = null; }
+  return ms(chat?.last_human_at) > Math.min(ms(r.created_at), ms(x.created_at));
+});
+
+/**
+ * Бот сам предложит варианты через 2 рабочих часа: можно по заявке, ведёт не агент, менеджер клиенту ещё не отвечал,
+ * и клиент сам писал на номер компании (в переписку, где клиент не писал, бот не пишет — правило проекта). mark —
+ * отметка: бронь с теми же днями бот клиенту не называет. Для подсказок в группе и карточке
+ */
+export function botWillOffer(r, mark = null) {
+  if (!r || mark?.sameTrip || !botMay(r) || leaderOf(r)?.agent || humanAnswered(r)) return false;
   let chat = null;
   try { chat = chatForRequest(r); } catch { chat = null; }
   return Boolean(chat?.address && clientWrote(chat) && autoAllowed(chat, 'offer'));
@@ -311,7 +346,7 @@ async function tell(r, mark, now) {
   const leader = leaderOf(r);
   if (leader?.email) await pushSnatched(leader.email, r, mark).catch((err) => console.error(`Snatched push #${r.id} failed:`, err.message));
   if (!leader?.agent) {
-    const text = groupText(r, mark, leader, { bot: botWillOffer(r) });
+    const text = groupText(r, mark, leader, { bot: botWillOffer(r, mark) });
     const meta = leader?.wa ? { mentions: [leader.wa] } : {};
     await noteInWaGroup(r, text, meta).catch((err) => console.error(`Snatched: WhatsApp group note #${r.id} failed:`, err.message));
     await noteInTgGroup(r, text.replace(/@\d+/g, leader?.name || '')).catch((err) => console.error(`Snatched: Telegram group note #${r.id} failed:`, err.message));
@@ -331,7 +366,7 @@ function actedSince(r, sinceMs) {
 async function botOffer(r, mark, now) {
   const chat = chatForRequest(r);
   // Заявку ведёт агент — только портал: клиенту агента бот сам не пишет
-  if (!botMay(r) || leaderOf(r)?.agent || !reachable(chat)) return false;
+  if (mark.sameTrip || !botMay(r) || leaderOf(r)?.agent || humanAnswered(r) || !reachable(chat)) return false;
   const lang = langOf(chat, r);
   const text = offerText(lang, mark);
   if (await autoSend(chat.chat_key, 'offer', () => sendToClient(chat, text), now)) return false;
@@ -397,7 +432,7 @@ export async function snatchedTick(now = Date.now(), { force = false, snap = nul
         if (!had.bot_at) {
           const now2 = culpritOf(res.units, r, shot);
           if (!now2) { q.clear.run(iso(now), 'none', r.id); out.cleared += 1; continue; }
-          if (plateKey(now2.plate) !== plateKey(had.plate) || now2.kind !== had.by_kind || String(now2.no || '') !== String(had.by_no || '')) {
+          if (plateKey(now2.plate) !== plateKey(had.plate) || now2.kind !== had.by_kind || String(now2.no || '') !== String(had.by_no || '') || Boolean(now2.sameTrip) !== Boolean(had.same_trip)) {
             // Занявшая бронь старше суток на момент отметки — отметка тихая (повторно не уведомляем)
             q.culprit.run(culpritRow(r.id, now2, had.quiet || ms(had.at) - now2.at > QUIET_AFTER_MS));
             had = q.get.get(r.id);
@@ -411,7 +446,7 @@ export async function snatchedTick(now = Date.now(), { force = false, snap = nul
         }
         // Уже отметили: 2 рабочих часа без действий — бот предлагает сам (только по отметке с уведомлением)
         if (!mark.quiet && mark.told && !mark.bot && (force || workTime(now))
-          && workingMinutes(ms(mark.told), now) >= BOT_AFTER_MIN && !actedSince(r, ms(mark.told)) && botWillOffer(r)) {
+          && workingMinutes(ms(mark.told), now) >= BOT_AFTER_MIN && !actedSince(r, ms(mark.told)) && botWillOffer(r, mark)) {
           try {
             // Варианты — на сейчас: за эти часы их могли забронировать
             const fresh = await optionsFor(r, mark.model, mark.plate, shot, pricing);
@@ -431,7 +466,7 @@ export async function snatchedTick(now = Date.now(), { force = false, snap = nul
         request_id: r.id, at: iso(now), model: base.model, date_from: r.date_from, date_to: r.date_to, plate: culprit.plate,
         by_kind: culprit.kind, by_no: culprit.no ? String(culprit.no) : null, by_name: culprit.by || culprit.clientName || null,
         by_client: culprit.clientName || null, by_at: iso(culprit.at), alts: JSON.stringify(alts), combo: combo ? JSON.stringify(combo) : null,
-        offer: offerText(langOf(chatForRequest(r), r), base), quiet: quiet ? 1 : 0
+        offer: offerText(langOf(chatForRequest(r), r), base), quiet: quiet ? 1 : 0, same_trip: culprit.sameTrip ? 1 : 0
       };
       q.put.run(row);
       out.marked += 1;

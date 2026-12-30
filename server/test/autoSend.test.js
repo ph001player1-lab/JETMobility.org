@@ -120,6 +120,23 @@ test('правило 1: другой вопрос бота уже без отв�
   assert.ok(db.getRequest(old.id).archived_at);
 });
 
+test('один вопрос за разговор: ответил и замолчал — второй раз не спрашиваем, заявку не закрываем; отказался — не спрашиваем', async () => {
+  reset();
+  // Спросили, клиент ответил «ещё выбираю» и снова молчит двое суток (было 27–29.12: один вопрос три раза)
+  const asked = quiet(2011, 50 * HOUR);
+  botSaid(2011, now - 80 * HOUR, { kind: 'followup', delivered: true });
+  // Уже нашёл — написал сам, до всякого вопроса
+  const refused = quiet(2012, 30 * HOUR);
+  run("UPDATE bot_messages SET text = 'Спасибо, уже нашол', at = ? WHERE chat_key = ? AND who = 'client'", iso(now - 30 * HOUR), keyOf(2012));
+  const first = quiet(2013, 30 * HOUR);
+  const res = await tick();
+  assert.equal(res.asked, 1, 'спросили только того, кого ещё не спрашивали');
+  assert.equal(chats.lastAuto(keyOf(2013))?.kind, 'followup');
+  assert.equal(res.archived, 0);
+  for (const r of [asked, refused, first]) assert.equal(db.getRequest(r.id).archived_at, null);
+  assert.equal((await tick(now + 3 * HOUR)).asked, 0);
+});
+
 test('правило 2: клиент молчит больше 3 дней — не пишем и не закрываем', async () => {
   reset();
   const r = quiet(2004, 73 * HOUR);

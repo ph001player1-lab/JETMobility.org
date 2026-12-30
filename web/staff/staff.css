@@ -3130,6 +3130,20 @@ button.cal__label:hover b { color: var(--brand); text-decoration: underline; }
 .req__work { margin-top: 8px; }
 .req-notes { list-style: none; margin: 8px 0 0; padding: 8px 10px; border-radius: 10px; background: var(--chip, rgba(127,127,127,.08)); display: grid; gap: 4px; font-size: 13px; }
 .req-note-form { display: grid; gap: 6px; margin-top: 8px; }
+/* «🔗 Объединить»: обе заявки рядом, отличия — на жёлтом */
+.req-merge { border: 1px solid var(--line); border-radius: 12px; padding: 12px; gap: 10px; }
+.req-merge p { margin: 0; }
+.req-merge__warn { color: var(--warn); font-weight: 600; }
+.req-merge__scroll { overflow-x: auto; }
+.req-merge__t { width: 100%; border-collapse: collapse; font-size: 14px; table-layout: fixed; }
+.req-merge__t th, .req-merge__t td { padding: 6px 8px; text-align: left; vertical-align: top; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
+.req-merge__t thead th, .req-merge__t thead td { border-top: 0; }
+.req-merge__t thead small { display: block; font-weight: 400; color: var(--muted); }
+.req-merge__t tbody th { font-weight: 400; color: var(--muted); overflow-wrap: normal; }
+.req-merge__t tr > :first-child { width: 104px; }
+@media (max-width: 480px) { .req-merge__t { font-size: 13px; } .req-merge__t tr > :first-child { width: 88px; padding-left: 0; } }
+.req-merge__t .is-diff td { background: color-mix(in srgb, var(--warn) 16%, transparent); font-weight: 600; }
+.req-joined { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; }
 /* «🤝 Передать»: предупреждение «вёл с личного номера» и галочка «сообщить клиенту» */
 .req-hand-warn { color: var(--warn); font-weight: 500; }
 .req-hand-tell { display: flex; gap: 8px; align-items: flex-start; font-size: 14px; line-height: 1.35; cursor: pointer; }
@@ -3390,6 +3404,7 @@ button.cal__label:hover b { color: var(--brand); text-decoration: underline; }
 .rq-unlinked { color: var(--warn); }
 .rq-sn { margin-top: 4px; padding: 8px 10px; border-radius: 8px; background: #fef2f2; border-left: 3px solid #dc2626; display: grid; gap: 4px; }
 .rq-sn > b { color: #b91c1c; }
+.rq-sn__same { color: var(--warn); font-weight: 600; margin-top: 4px; }
 .rq-sn__alts { margin: 0; padding-left: 18px; font-size: 13px; }
 .rq-sn .btn { justify-self: start; }
 .rq-stag--sn { background: #fee2e2; color: #b91c1c; }

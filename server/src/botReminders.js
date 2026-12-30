@@ -8,7 +8,8 @@
  *            варианты с ценами или заявку на подтверждение; клиент молчит 3 часа): одно
  *            ненавязчивое «аренда ещё актуальна?»; если бот уже показал варианты с ценами —
  *            «подобрать варианты выгоднее?» (техника продаж). WhatsApp и Telegram (решение
- *            владельца 18.12); открытая заявка у менеджеров — не пишем
+ *            владельца 18.12); открытая заявка у менеджеров (и присоединённая к открытой) — не пишем.
+ *            Один вопрос за разговор; ответил «нет», «уже взял» — 30 дней не спрашиваем (решение владельца 30.12)
  * Брони и аренды — из статусов портала (отчёты группы и события портала):
  * телефон клиента там должен быть. Каждое напоминание — один раз (bot_reminders).
  * Только тем, кто уже писал (всегда, выключить нельзя — запрет владельца, CLAUDE.md):
@@ -35,6 +36,7 @@ import { sendMessage as tgSend } from './telegram/api.js';
 import { guardStops } from './botGuard.js';
 import { samePhone } from './phoneMatch.js';
 import { senderOf } from './staffSender.js';
+import { refusalOf } from './refusalText.js';
 
 const KEY = 'bots.reminders';
 const TICK_MS = 10 * 60000;
@@ -43,6 +45,9 @@ const DAY_MS = 86400000;
 const EVENING_FROM = 18;
 const EVENING_TO = 21;
 const NUDGE_AFTER_MS = 3 * 3600000;
+const TALK_GAP_MS = 7 * DAY_MS;      // клиент молчал неделю и написал снова — это новый разговор
+const REFUSED_MS = 30 * DAY_MS;      // отказался — месяц не спрашиваем
+const REPLY_MS = 3 * DAY_MS;         // «нет» — ответ на вопрос бота, если пришло за 3 дня
 const LOCALES = { en: 'en-GB', ru: 'ru-RU', th: 'th-TH-u-ca-gregory', zh: 'zh-CN' };
 
 const q = {
@@ -53,7 +58,13 @@ const q = {
   recent: db.raw.prepare('SELECT * FROM bot_reminders ORDER BY id DESC LIMIT ?'),
   // Заявка чата у менеджеров (новая или взятая): «ещё актуально?» не нужно — с клиентом уже работают
   openRequest: db.raw.prepare(`SELECT 1 FROM requests WHERE client_chat_id = ? AND status IN ('new', 'taken')
-    AND merged_into IS NULL AND archived_at IS NULL LIMIT 1`)
+    AND merged_into IS NULL AND archived_at IS NULL LIMIT 1`),
+  // Заявку этого чата присоединили к другой: клиента ведут там (requestMerge.js)
+  mergedOf: db.raw.prepare('SELECT merged_into FROM requests WHERE client_chat_id = ? AND merged_into IS NOT NULL ORDER BY id DESC LIMIT 5'),
+  request: db.raw.prepare('SELECT status, merged_into, archived_at FROM requests WHERE id = ?'),
+  // «Ещё актуально?» — и по чату (nudge), и по заявке (followup): для клиента это один вопрос
+  asked: db.raw.prepare("SELECT MAX(at) AS at FROM bot_messages WHERE chat_key = ? AND auto IN ('nudge', 'followup')"),
+  said: db.raw.prepare("SELECT at, who, text, auto FROM bot_messages WHERE chat_key = ? AND at >= ? ORDER BY id")
 };
 
 export function reminderSettings() {
@@ -221,9 +232,44 @@ async function sendTelegramNudge(r, text, now) {
   return true;
 }
 
+/** С клиентом уже работают: его заявка открыта или присоединена к открытой */
+function inWork(address) {
+  if (q.openRequest.get(address)) return true;
+  return q.mergedOf.all(address).some(({ merged_into: first }) => {
+    let r = q.request.get(first);
+    for (let i = 0; r?.merged_into && i < 5; i += 1) r = q.request.get(r.merged_into);
+    return Boolean(r && !r.merged_into && !r.archived_at && ['new', 'taken'].includes(r.status));
+  });
+}
+
+/**
+ * Почему «Аренда ещё актуальна?» больше не спрашиваем (решение владельца 30.12, WhatsApp блокирует за повторы):
+ * 'asked' — в этом разговоре уже спросили, 'refused' — клиент ответил «нет» или «уже взял»; иначе null
+ */
+export function nudgeDone(chatKey, now = Date.now()) {
+  const list = q.said.all(chatKey, new Date(now - REFUSED_MS).toISOString());
+  let ours = null; // последний вопрос бота, на который клиент ещё не ответил
+  for (const m of list) {
+    if (m.who === 'client') {
+      const no = refusalOf(m.text);
+      if (no === 'strong' || (no === 'weak' && ours && Date.parse(m.at) - Date.parse(ours.at) <= REPLY_MS)) return 'refused';
+    } else ours = m.auto ? m : null;
+  }
+  const at = q.asked.get(chatKey)?.at;
+  if (!at) return null;
+  // После вопроса клиент пропадал на неделю и вернулся — разговор новый, спросить можно
+  let last = null;
+  for (const m of q.said.all(chatKey, new Date(Date.parse(at) - TALK_GAP_MS).toISOString())) {
+    if (m.who !== 'client') continue;
+    if (m.at > at && Date.parse(m.at) - Date.parse(last || at) >= TALK_GAP_MS) return null;
+    last = m.at;
+  }
+  return 'asked';
+}
+
 /**
  * Клиент пропал посреди оформления (спросили тип, даты или модель, показали варианты с ценами или заявку
- * на подтверждение), молчит 3 часа — одно напоминание. WhatsApp и Telegram; только в чат, где клиент писал сам
+ * на подтверждение), молчит 3 часа — одно напоминание за разговор. WhatsApp и Telegram; только в чат, где клиент писал сам
  */
 async function nudges(now, force, { wa: waOn = true } = {}) {
   if (!reminderSettings().nudge) return 0;
@@ -236,7 +282,7 @@ async function nudges(now, force, { wa: waOn = true } = {}) {
     const quiet = now - Date.parse(c.last_at);
     if (quiet < NUDGE_AFTER_MS || quiet > DAY_MS) continue;
     const session = db.getSession(c.chat_key);
-    if (!midBooking(session) || heldBy(c.chat_key) || guardStops(c.chat_key) || q.openRequest.get(String(c.address))) continue;
+    if (!midBooking(session) || heldBy(c.chat_key) || guardStops(c.chat_key) || inWork(String(c.address)) || nudgeDone(c.chat_key, now)) continue;
     const phone = c.phone || (/^wa:\d+$/.test(c.chat_key) ? c.chat_key.slice(3) : '');
     if (wa && !allowedPhone(phone)) continue;
     const ref = `nudge:${c.chat_key}:${c.last_client_at}`;

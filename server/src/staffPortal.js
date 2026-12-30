@@ -109,7 +109,7 @@ import { chatForRequest, needsReply, quietOf } from './botChats.js';
 import { isStale } from './autoSend.js';
 import { dealContext, dealOf, dealActions, requestStage, requestDealOptions, requestConfirmPreview, requestConfirm, otherRequestsMap } from './requestDeals.js';
 import { requestLinksRoute, requestLinkSave } from './requestLinks.js';
-import { mergeCandidates, mergeRequests, MergeError } from './requestMerge.js';
+import { mergeCandidates, mergeCompare, mergeRequests, splitRequest, liveMerges, bookingLine, MergeError } from './requestMerge.js';
 import { draftsByRequest } from './siteDrafts.js';
 import { siteCodeLookup, requestFromCode } from './siteCodes.js';
 import { tasksRoute, tasksSave, tasksStage, tasksComment, tasksArchive, tasksDelete, tasksNotifyRoute } from './internalRequests.js';
@@ -156,7 +156,7 @@ import { teamRoute, teamStatusRoute, teamAiRoute, teamRulesRoute, teamJobRoute, 
 import { logisticsRoute } from './logistics.js';
 import { factoryRoute } from './factory.js';
 import { noPlateRoute } from './analystQuestions.js';
-import { analystRoute, analystApplyRoute, analystUndoRoute, analystDecideRoute, analystSettingsRoute, analystRunRoute, analystOn, analystCounts, analystActionRoute, analystQuestionRoute, undoAction } from './analyst.js';
+import { analystRoute, analystApplyRoute, analystUndoRoute, analystDecideRoute, analystSettingsRoute, analystRunRoute, analystOn, analystCounts, analystActionRoute, analystQuestionRoute, undoAction, undoMergeOf } from './analyst.js';
 import { replacedAction } from './moneyReplaced.js';
 import { analystNotes, mergeSameCause } from './analystOverview.js';
 import { dayScore } from './analystAsk.js';
@@ -1011,6 +1011,8 @@ async function requests(req, res) {
   const recent = db.listRecentRequests(100);
   // Другие открытые заявки на ту же модель и даты — подсказка «есть ещё заявка №N (ведёт X)»; машину держит только бронь
   const others = otherRequestsMap(recent);
+  // Что к чему присоединили и можно ли разъединить (есть снимок «как было»)
+  const merges = liveMerges();
   const rows = recent.map((r) => { const chat = chatForRequest(r); return {
     id: r.id,
     createdAt: r.created_at,
@@ -1042,6 +1044,9 @@ async function requests(req, res) {
     archived: Boolean(r.archived_at),
     // Объединена с другой заявкой (дубль) — номер главной
     mergedInto: r.merged_into || null,
+    canSplit: merges.some((m) => m.otherId === r.id),
+    // Присоединённые к этой заявке — с кнопкой «✂ Разъединить»
+    joined: merges.filter((m) => m.mainId === r.id).map((m) => { const x = db.getRequest(m.otherId); return { id: m.otherId, by: m.by, at: m.at, line: x.kind === 'question' ? '' : bookingLine(x) }; }),
     // 'question' — клиент просил связаться с менеджером (не заявка на аренду)
     kind: r.kind || null,
     // Написал сотрудник («👷», не клиент) или агент («🤝»), кто именно — staffSender.js
@@ -1241,18 +1246,19 @@ async function requestFromSiteCode(staff, req, res) {
   }
 }
 
-/** «🔗 Объединить»: другие заявки того же клиента за 30 дней — кандидаты в дубли */
+/** «🔗 Объединить»: другие заявки того же клиента за 30 дней — кандидаты в дубли; с other — обе заявки рядом и чем отличаются */
 async function requestMergeOptions(staff, req, res, url) {
   if (!can(staff, 'requests.view')) throw new HttpError(403, 'no_section_access');
   try {
+    const other = Number(url.searchParams.get('other')) || 0;
+    if (other) return sendJson(res, 200, await mergeCompare(Number(url.searchParams.get('id')), other, { contacts: can(staff, 'clients.view') }));
     sendJson(res, 200, { candidates: await mergeCandidates(Number(url.searchParams.get('id'))) });
   } catch (err) {
-    if (err instanceof MergeError) return sendJson(res, 404, { error: err.code });
+    if (err instanceof MergeError) return sendJson(res, err.code === 'not_found' ? 404 : 409, { error: err.code });
     throw err;
   }
 }
 
-/** Присоединить заявку other к заявке id: дубль — в архив «объединена в #id», его данные и комментарии — в id */
 /**
  * «👷 Это сотрудник» / «🤝 Это агент» / «Это клиент» в заявке: номер запоминается (бот дальше отвечает ему
  * как сотруднику, как агенту — сразу менеджеру — или как клиенту), открытые заявки этого номера получают
@@ -1279,16 +1285,36 @@ async function requestSender(staff, req, res) {
   sendJson(res, 200, { ok: true });
 }
 
+/**
+ * Присоединить заявку other к заявке id: дубль — в архив «объединена в #id», его данные и комментарии — в id.
+ * Клиент, техника или даты разные, а подтверждения (confirm) нет — не объединяем: опечатка в номере (requestMerge.js)
+ */
 async function requestMerge(staff, req, res) {
   if (!can(staff, 'requests.view')) throw new HttpError(403, 'no_section_access');
   const body = await readJson(req);
   try {
+    const both = await mergeCompare(Number(body.id), Number(body.other), { contacts: can(staff, 'clients.view') });
+    if (both.diffs.length && body.confirm !== true) return sendJson(res, 409, { error: 'need_confirm', ...both });
     await mergeRequests(Number(body.id), Number(body.other), staff);
   } catch (err) {
     if (err instanceof MergeError) return sendJson(res, err.code === 'not_found' ? 404 : 409, { error: err.code });
     throw err;
   }
   sendJson(res, 200, { ok: true, notes: notesOf(Number(body.id)) });
+}
+
+/** «✂ Разъединить»: заявка id снова отдельная, её данные и записи — обратно к ней */
+async function requestSplit(staff, req, res) {
+  if (!can(staff, 'requests.view')) throw new HttpError(403, 'no_section_access');
+  const { id } = await readJson(req, 4 * 1024);
+  const mainId = db.getRequest(Number(id))?.merged_into || null;
+  try {
+    if (!mainId || !undoMergeOf(mainId, Number(id), staff)) await splitRequest(Number(id), staff);
+  } catch (err) {
+    if (err instanceof MergeError) return sendJson(res, err.code === 'not_found' ? 404 : 409, { error: err.code });
+    throw err;
+  }
+  sendJson(res, 200, { ok: true, mainId });
 }
 
 /** Админ: заявку в архив (убрать из работы, в статистике остаётся) или обратно */
@@ -2092,6 +2118,7 @@ const ROUTES = {
   'POST /api/staff/requests/link': signedIn(requestLinkSave),
   'GET /api/staff/requests/merge': signedIn(requestMergeOptions),
   'POST /api/staff/requests/merge': signedIn(requestMerge),
+  'POST /api/staff/requests/split': signedIn(requestSplit),
   'POST /api/staff/requests/sender': signedIn(requestSender),
   'GET /api/staff/requests/confirm': signedIn(requestConfirmPreview),
   'POST /api/staff/requests/confirm': signedIn(requestConfirm),
