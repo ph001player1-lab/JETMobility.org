@@ -146,6 +146,7 @@ window.STAFF_TR.en = {
   "Личные (Алексей)": "Personal (Alexey)",
   "Личные": "Personal",
   "Прочее": "Other",
+  "Сдача клиентам": "Change given to clients",
   "клиент": "client",
   "банк / перевод": "bank / transfer",
   "расход": "expense",
@@ -4402,5 +4403,13 @@ window.STAFF_TR.en = {
   "«Аренда ещё актуальна?» — один вопрос за разговор, после «нет» или «уже взял» бот молчит месяц": "“Is the rental still relevant?” is asked once per conversation; after “no” or “already rented” the bot is silent for a month",
   "отказ узнаёт с опечатками на русском, английском, тайском и китайском; если заявку присоединили к открытой, тоже не спрашивает": "recognises a refusal with typos in Russian, English, Thai and Chinese; a request merged into an open one is not asked about either",
   "«Вариант заняли» не уходит клиенту, если машину занял он сам или менеджер ему уже ответил": "“Your option was taken” is not sent if the client took the vehicle or the manager has already replied",
-  "сверяет телефоны и чаты всех его заявок; даты совпали день в день — просит ведущего проверить, не этот ли это клиент": "compares phones and chats of all their requests; if the dates match exactly, it asks the manager to check whether it is the same client"
+  "сверяет телефоны и чаты всех его заявок; даты совпали день в день — просит ведущего проверить, не этот ли это клиент": "compares phones and chats of all their requests; if the dates match exactly, it asks the manager to check whether it is the same client",
+  "Переставлены две цифры в сумме (973 и 937), а машина, дни и залог сошлись: Аналитик сам считает это одной оплатой": "Two digits are swapped in a sum (973 and 937) but the vehicle, days and deposit match: the Analyst counts it as one payment itself",
+  "залога для проверки нет — спросит бухгалтера; склейку можно отменить": "no deposit to check against: it asks the accountant; the link can be undone",
+  "Вопрос бухгалтеру сравнивает аренду с арендой, залог с залогом и в той валюте, в которой платили": "A question to the accountant compares rent with rent and deposit with deposit, in the currency that was paid",
+  "раньше бот сравнивал аренду с арендой вместе с залогом, да ещё в батах, и выбрать было нельзя": "before, the bot compared the rent with rent plus deposit, and in baht, so it was impossible to choose",
+  "Ответ своими словами с верными суммами («rent 973 USD, deposit 500 USD») принимается как ответ": "An answer in own words with the right sums («rent 973 USD, deposit 500 USD») is accepted as the answer",
+  "бот больше не напоминает о таком вопросе; «две оплаты» и чужую сумму правило не принимает": "the bot no longer reminds about such a question; «two payments» or an unknown sum is not accepted by the rule",
+  "Сдача клиенту — не расход: второй раз из прибыли не вычитается": "Change given to a client is not an expense: it is not taken from the profit twice",
+  "слово узнаём с опечатками, по-русски, по-английски и по-тайски; «Change tire» и «Change in company» остаются расходом": "the word is recognised with typos, in Russian, English and Thai; «Change tire» and «Change in company» stay expenses",
 };

@@ -67,6 +67,7 @@ import { recognizeOperation, OP_KINDS, SERVICE_ACTIONS } from './ai/operation.js
 import { EXPENSE_CATEGORIES, PAY_METHODS } from './expenseCategories.js';
 import { joinNote, noteSays, needsNote } from './expenseNote.js';
 import { carFor, NO_CAR_EN } from './expenseCar.js';
+import { changeOfExpense } from './changeGiven.js';
 import { payCategories, payCategoryKeys, payCategoryName } from './payCategories.js';
 import { AiError } from './ai/claude.js';
 import { AI_WAIT_CODES } from './ai/codes.js';
@@ -130,6 +131,8 @@ const CATEGORY_RU = {
   tax: 'Налоги', ads: 'Реклама', it: 'IT и подписки', salary: 'Зарплата', overtime: 'Переработки сотрудников', owners: 'Выплаты владельцам машин', refunds: 'Возвраты за аренду', agents: 'Комиссия агентам', loan: 'Кредит',
   vehicles: 'Покупка машин и взносы', personal: 'Личные', other: 'Прочее'
 };
+// Не статья расхода: её нет в форме, портал ставит сам
+const CHANGE_LABEL = 'Сдача клиентам';
 const CATEGORY_EN = {
   fuel: 'Fuel', repair: 'Repair', wash: 'Wash', delivery: 'Delivery/taxi', office: 'Office', insurance: 'Insurance', tax: 'Tax', ads: 'Ads',
   it: 'IT', salary: 'Salary', overtime: 'Staff overtime', owners: 'Owner payout', refunds: 'Refund', agents: 'Agent commission', loan: 'Loan payment', vehicles: 'Vehicle purchase', personal: 'Personal', other: 'Other'
@@ -1762,18 +1765,21 @@ export async function opDraftAttach(staff, req, res) {
 /* ------------------------------------------------- Расходы из портала */
 
 const expenseView = (r) => ({
-  id: r.id, date: r.date, amount: r.amount, currency: r.currency, thb: r.thb, category: r.category, label: CATEGORY_RU[r.category] || r.category,
+  id: r.id, date: r.date, amount: r.amount, currency: r.currency, thb: r.thb, category: r.category, label: changeOfExpense(r) ? CHANGE_LABEL : CATEGORY_RU[r.category] || r.category,
   plate: r.plate, method: r.method, vendor: r.vendor, note: r.note, receipt: Boolean(r.receipt), by: r.by_name || r.by_email, byEmail: r.by_email, at: r.created_at,
   ownerMoney: Boolean(r.owner_money)
 });
 
-/** Расходы из портала за [fromMs, toMs) — для «Финансов» (по дате чека, полдень по Бангкоку) */
+/**
+ * Расходы из портала за [fromMs, toMs) — для «Финансов» (по дате чека, полдень по Бангкоку).
+ * Сдача клиенту — статья 'change': в прибыль и в расходы машины не входит (changeGiven.js)
+ */
 export function portalExpensesBetween(fromMs, toMs) {
   const day = (ms) => new Date(ms + 7 * 3600000).toISOString().slice(0, 10);
-  return q.between.all(day(fromMs), day(toMs - 1)).map((r) => ({
+  return q.between.all(day(fromMs), day(toMs - 1)).map((r) => ({ r, change: changeOfExpense(r) })).map(({ r, change }) => ({
     id: r.id, note: [r.vendor, r.note].filter(Boolean).join(' — '),
-    at: Date.parse(`${r.date}T05:00:00Z`), thb: r.thb, category: r.category, plate: r.plate, method: r.method, by: r.by_name || r.by_email, email: r.by_email || null,
-    ownerMoney: Boolean(r.owner_money), account: r.account || null, text: [CATEGORY_RU[r.category], r.vendor, r.note].filter(Boolean).join(' — ')
+    at: Date.parse(`${r.date}T05:00:00Z`), thb: r.thb, category: change ? 'change' : r.category, ...(change ? { change } : {}), plate: r.plate, method: r.method, by: r.by_name || r.by_email, email: r.by_email || null,
+    ownerMoney: Boolean(r.owner_money), account: r.account || null, text: [change ? CHANGE_LABEL : CATEGORY_RU[r.category], r.vendor, r.note].filter(Boolean).join(' — ')
   })).filter((e) => e.at >= fromMs && e.at < toMs);
 }
 

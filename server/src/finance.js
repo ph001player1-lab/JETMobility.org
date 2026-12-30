@@ -41,6 +41,7 @@ import { separateIds, separateStamp } from './prepaySeparate.js';
 import { replacedRows } from './moneyReplaced.js';
 import { findDebts, debtAnswers, DEBT_DAYS } from './debts.js';
 import { joinNote } from './expenseNote.js';
+import { changeKind } from './changeGiven.js';
 
 const DAY_MS = 86400000;
 const BANGKOK_MS = 7 * 3600000;
@@ -843,12 +844,14 @@ const CATEGORIES = [
   ['refunds', 'Возвраты за аренду', /refund|возврат за аренду/i],
   ['vehicles', 'Покупка машин и взносы', /vehicle buy|purchase|down ?payment|покупк/i],
   ['personal', 'Личные (Алексей)', /personal|личн/i],
+  // Ставит только правило сдачи (changeGiven.js): по одному слову в сообщении не узнать
+  ['change', 'Сдача клиентам', /(?!)/],
   ['other', 'Прочее', /[\s\S]/]
 ];
 export const CATEGORY_LABEL = Object.fromEntries(CATEGORIES.map(([k, l]) => [k, l]));
 // Не расходы бизнеса (в прибыль не входят): покупка машин — вложения, кредит — возврат долга
 // (в денежном потоке — отдельной строкой), личные — деньги владельца
-const NOT_OPERATING = new Set(['vehicles', 'personal', 'loan']);
+const NOT_OPERATING = new Set(['vehicles', 'personal', 'loan', 'change']);
 // Деньги сотрудникам — не расходы конкретной машины
 const STAFF_PAY = new Set(['salary', 'overtime']);
 // Статьи кассы WS → те же статьи
@@ -903,6 +906,9 @@ function groupCashNotes(rates, from = null, to = null) {
   return notes;
 }
 
+/** Статья сообщения «Expense:»; сдача клиенту — 'change', не расход (changeGiven.js) */
+const noteCategory = (n) => (changeKind({ id: n.id, at: n.at, thb: n.thb, category: n.category, plate: n.plate, note: String(n.text || '').replace(/\[[^\]]*\]/g, ' ') }) ? 'change' : n.category);
+
 /**
  * Расходы за [a, b): из кассы WS там, где она загружена, а вне её — из сообщений
  * «Expense:» в группе (чтобы не задвоить, пока пишут и туда, и туда).
@@ -950,8 +956,9 @@ function expensesFor(a, b, cashMeta, notes) {
   for (const n of notes) {
     if (n.type !== 'expense' || n.at < a || n.at >= b || (hasCash && n.at >= cashA && n.at < cashB)) continue;
     groupReports++;
-    add(n.category, n.thb, 'group');
-    plateCost(n.plate, n.category, n.thb, { at: isoOf(n.at), text: n.text || '', source: 'group' });
+    const category = noteCategory(n);
+    add(category, n.thb, 'group');
+    plateCost(n.plate, category, n.thb, { at: isoOf(n.at), text: n.text || '', source: 'group' });
   }
   // Расходы по чекам из «＋ Операция» — как «Expense:» в группе: где загружена касса WS, там из неё
   let portalExpenses = 0;
@@ -1664,7 +1671,8 @@ export async function financeReport({ from, to }, now = Date.now(), { clientsVis
   // Расходы наличными из «＋ Операция» — тоже потрачено из кассы сотрудника
   for (const e of portalExpensesBetween(0, now)) {
     // Из средств владельца — не из рук того, кто записал
-    if (e.method !== 'cash' || !e.by || isOwner(e.by) || e.ownerMoney) continue;
+    // Сдача, которой в записи прихода уже нет, — и на руках её не вычитаем второй раз
+    if (e.method !== 'cash' || !e.by || isOwner(e.by) || e.ownerMoney || e.change === 'net') continue;
     const h = holder(e.by);
     h.events.push([e.at, -e.thb]);
     if (e.at >= start && e.at < end) h.spent += e.thb;

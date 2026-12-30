@@ -50,6 +50,7 @@ import { twinText } from './plateTwins.js';
 import { portalMoneyRows, earnedPrepaidRows } from './cashMoves.js';
 import { keptPrepaidRows } from './keptPrepay.js';
 import { amountsIn } from './journal/parse.js';
+import { fixLabel, fixWords, unmix } from './journal/words.js';
 // Взаимный импорт с finance.js: функции друг друга вызываются только внутри функций
 import { MONEY_KINDS, COUNTED, withoutRepeats, moneyOf, currentRates } from './finance.js';
 import { saysBooking } from './incomeNature.js';
@@ -464,6 +465,30 @@ function looseTwins({ loose, portal, rows, apart, byPortal, usedOf, add, issues 
   }
 }
 
+// Строка отчёта про одну часть денег: «Rent: 32,110 thb/ 937 usd», «Залог: 500 $», «Total: 1,437 usd». Подпись — и с опечаткой
+const PART_LINES = [['rent', /^(?:rent|аренда)/], ['deposit', /^(?:deposit|залог|депозит)/], ['extension', /^(?:extension|extend|продлен)/], ['total', /^(?:total|итог)/], ['received', /^(?:received|получ)/]];
+const LINE_OF = { rent: 'rent', rent_delivery: 'rent', deposit: 'deposit', extension: 'extension', in: 'total', total: 'total', received: 'received' };
+function partAmounts(g, line) {
+  const re = PART_LINES.find(([k]) => k === line)?.[1];
+  for (const l of re ? String(g.text || '').split('\n') : []) {
+    const label = fixLabel(fixWords(unmix(l.split(':')[0]).toLowerCase().replace(/[^a-zа-яё ]/g, '').trim()));
+    const all = re.test(label) ? amountsIn(l) : [];
+    if (all.length) return all;
+  }
+  return [];
+}
+/** Сколько за эту часть написано в отчёте в этой валюте: { amount, currency } или null */
+export const saidInReport = (g, part, currency) => partAmounts(g, LINE_OF[part]).find((a) => a.currency === currency) || null;
+
+/** Одно число — другое с двумя соседними цифрами местами: 937 и 973. Двузначные — слишком похожи */
+export function swappedDigits(x, y) {
+  const a = String(Math.round(x));
+  const b = String(Math.round(y));
+  if (a.length !== b.length || a.length < 3 || a === b) return false;
+  const i = [...a].findIndex((c, n) => c !== b[n]);
+  return a[i] === b[i + 1] && a[i + 1] === b[i] && a.slice(i + 2) === b.slice(i + 2);
+}
+
 /** В строке залога на выбор («15,000 thb / 500 usd», «9.000 thb (300$)») названа ровно эта сумма этой валюты */
 const CHOICE = /\/|\bor\b|\(\s*[$€₽฿]?\s*\d[\d\s.,]*(?:[$€₽฿]|usdt?|eur|euro|rub|thb|baht)?\s*\)/i;
 const namedChoice = (text, currency, amount) => String(text || '').split('\n').some((l) => /^\s*deposit\b/i.test(l) && CHOICE.test(l)
@@ -872,6 +897,7 @@ const WHOLE_CUR_TOL = 0.15;
 /**
  * Пары, которые правило не склеило, но похожи (для Аналитика): та же машина ±1 день,
  * сумма отличается не больше чем на 15 %, или две записи портала вместе — часть отчёта.
+ * В сумме переставлены две цифры («937 usd» вместо 973), а залог этого отчёта у бухгалтера сошёлся, — одна оплата (решение 30.12).
  * [{ portals: [row], group, part, partThb, diff, conf, rule, why }]
  */
 export function nearTwins(fromMs) {
@@ -879,6 +905,8 @@ export function nearTwins(fromMs) {
   const portal = portalMoneyRows().filter((r) => r.at >= fromMs && r.m.moneyIn > 0 && !r.m.sale && r.m.plates.length && digits(r.m.plates[0].plate)
     && !map.byPortal.has(pmId(r)) && !map.deskByIssue.has(pmId(r)) && !map.issueByDesk.has(pmId(r)));
   if (!portal.length) return [];
+  // Залоги первыми: совпавший залог подтверждает аренду с опечаткой в сумме
+  portal.sort((a, b) => Number(b.m.deposit > 0) - Number(a.m.deposit > 0));
   const apart = new Set(q().decisions.all().filter((d) => d.state === 'apart').map((d) => `${d.portal_id}|${d.group_id}`));
   const raw = new Map(db.raw.prepare(`SELECT id, amount, currency FROM cash_moves WHERE id IN (${portal.map(() => '?').join(',')})`)
     .all(...portal.map((r) => Number(String(r.id).slice(2)))).map((x) => [x.id, x]));
@@ -888,6 +916,12 @@ export function nearTwins(fromMs) {
   const groupsNear = (p) => [...map.groups.values()].filter((g) => g.plates.includes(digits(p.m.plates[0].plate)) && Math.abs(dayNum(g.at) - dayNum(p.at)) <= NEAR_DAYS);
   // Сколько отчёт ещё может подтвердить
   const room = (g) => capOf(g.m) - (map.byGroup.get(String(g.id)) || []).reduce((s, t) => s + t.thb, 0);
+  const depositOk = (g) => (map.byGroup.get(String(g.id)) || []).some((t) => t.cover?.deposit > 0) || out.some((x) => x.group === g && x.part === 'deposit');
+  const typoIn = (p, g) => {
+    const [c] = p.m.inCur || [];
+    const said = c && p.m.rent > 0 && g.m.rent > 0 ? saidInReport(g, 'rent', c.currency) : null;
+    return Boolean(said) && swappedDigits(said.amount, c.amount) && depositOk(g);
+  };
   for (const p of portal) {
     const pid = Number(String(p.id).slice(2));
     const order = ORDER[typeOf(p.m)];
@@ -896,6 +930,10 @@ export function nearTwins(fromMs) {
     for (const g of groupsNear(p)) {
       if (apart.has(`${pid}|${g.id}`) || room(g) < p.m.moneyIn * (1 - 0.15)) continue;
       const parts = partsOf(g.m);
+      if (typoIn(p, g) && !(best?.conf >= 94)) {
+        best = { portals: [p], group: g, part: 'rent', partThb: round(g.m.rent), diff: round(p.m.moneyIn - g.m.rent), conf: 94, rule: 'twin_typo', why: ['swap', ...(dayNum(g.at) === dayNum(p.at) ? ['sameDay'] : [])] };
+        continue;
+      }
       for (const part of order) {
         const v = parts[part];
         if (!(v > 0)) continue;

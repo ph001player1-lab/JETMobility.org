@@ -17,6 +17,7 @@ import { allClients } from './crm.js';
 import { currentRates, moneyByDay, profitByDay, openDebts, CATEGORY_LABEL } from './finance.js';
 import { depositsHeldOn, addDays } from './finClose.js';
 import { bangkokDay } from './util.js';
+import { changeOfExpense } from './changeGiven.js';
 import { writeXlsx } from './xlsxWrite.js';
 
 const MONEY_DAYS = 100;
@@ -104,7 +105,7 @@ export async function dataSheets(now = Date.now()) {
     { name: 'Операции', cols: [c('Когда', 16, 'time'), c('Что', 16), c('Номер', 14), c('Выручка, ฿', 12, 'money'), c('Предоплата, ฿', 12, 'money'), c('Залог взят, ฿', 12, 'money'), c('Выдано, ฿', 12, 'money'), c('Кто записал', 22)],
       rows: days.flatMap((d) => d.ops).sort((a, b) => b.at.localeCompare(a.at)).map((o) => [o.at, OP[o.kind] || o.kind, o.plates.join(', '), o.revenue || null, o.prepaid || null, o.deposit || null, o.out || null, o.author || '']) },
     { name: 'Расходы', cols: [c('День', 12, 'day'), c('Статья', 20), c('Сумма, ฿', 12, 'money'), c('Номер', 10), c('Комментарий', 50), c('Кто внёс', 22)],
-      rows: expenses.map((e) => [e.date, CATEGORY_LABEL[e.category] || e.category, e.thb, e.plate, [e.vendor, e.note].filter(Boolean).join(' · '), e.by_name]) },
+      rows: expenses.map((e) => [e.date, CATEGORY_LABEL[changeOfExpense(e) ? 'change' : e.category] || e.category, e.thb, e.plate, [e.vendor, e.note].filter(Boolean).join(' · '), e.by_name]) },
     { name: 'Залоги', cols: [c('Номер', 9), c('Модель', 26), c('Залог, ฿', 12, 'money'), c('Взят', 16, 'time'), c('Клиент', 26), c('Телефон', 18)],
       rows: [...deposits.values()].map((x) => {
         const r = rented.find((y) => y.x.plate === x.plate);

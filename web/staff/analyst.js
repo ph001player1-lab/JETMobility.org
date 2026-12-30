@@ -191,17 +191,20 @@
     }
     const dShortW = (d) => (d ? `${String(d).slice(8, 10)}.${String(d).slice(5, 7)}` : '…');
     /** Сообщение группы и как его понял ИИ */
+    /** «973 USD (33 085 ฿)»: сначала валюта, в которой платили */
+    const paid = (cur, n) => (cur ? `${num(cur.amount)} ${cur.currency} (${thb(n)})` : thb(n));
     /** Одни и те же деньги: сумма портала, машина, часть отчёта */
     function twinVars(d) {
       const g = d.group || {};
-      const sum = (d.portals || []).reduce((s, p) => s + (Number(p.thb) || 0), 0);
-      return { sum: thb(sum), car: g.plate ? `#${g.plate}` : '—', part: tOr(`an.tw.${d.part}`, d.part || ''), partSum: thb(d.partThb), day: day(g.day) };
+      const list = d.portals || [];
+      const sum = list.reduce((s, p) => s + (Number(p.thb) || 0), 0);
+      return { sum: list.length === 1 ? paid(list[0].cur, sum) : thb(sum), car: [g.model, g.plate ? `#${g.plate}` : ''].filter(Boolean).join(' ') || '—', part: tOr(`an.tw.${d.part}`, d.part || ''), partSum: paid(d.partCur, d.partThb), day: day(g.day) };
     }
     /** Записи бухгалтера в портале и отчёт группы рядом: что с чем сравниваем */
     function twinBlock(x) {
       const g = x.group || {};
-      const li = (x.portals || []).map((p) => `💵 ${t('an.tw.portal')}: ${thb(p.thb)} · ${t(p.method === 'cash' ? 'an.tw.cash' : 'an.tw.transfer')} · ${[p.by, when(p.at)].filter(Boolean).join(' · ')}`);
-      li.push(`💬 ${t('an.tw.group')}: ${[g.author, when(g.at)].filter(Boolean).join(' · ')} — ${t('an.tw.inReport', { part: tOr(`an.tw.${x.part}`, x.part || ''), sum: thb(x.partThb) })}`);
+      const li = (x.portals || []).map((p) => `💵 ${t('an.tw.portal')}: ${paid(p.cur, p.thb)} · ${t(p.method === 'cash' ? 'an.tw.cash' : 'an.tw.transfer')} · ${[p.by, when(p.at)].filter(Boolean).join(' · ')}`);
+      li.push(`💬 ${t('an.tw.group')}: ${[g.author, when(g.at)].filter(Boolean).join(' · ')} — ${t('an.tw.inReport', { part: tOr(`an.tw.${x.part}`, x.part || ''), sum: paid(x.partCur, x.partThb) })}`);
       if (x.diff) li.push(`± ${t('an.tw.diff', { sum: thb(Math.abs(x.diff)) })}`);
       if (x.why?.length) li.push(`🔎 ${whyText(x.why)}`);
       return `<ul class="an-flist">${li.map((l) => `<li>${esc(l)}</li>`).join('')}</ul>${g.text ? `<p class="muted jr-small an-twtext">«${esc(g.text)}»</p>` : ''}`;

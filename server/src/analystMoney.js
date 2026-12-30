@@ -33,6 +33,7 @@
  *  отчёта группы. Остальное — Аналитик: та же машина ±1 день и
  *  - twin_cur   — та же сумма в валюте (курс посчитан по-разному): 96;
  *  - twin_sum   — две записи портала вместе — часть отчёта: 93;
+ *  - twin_typo  — в сумме отчёта переставлены две цифры (937 вместо 973), залог сошёлся: 94;
  *  - twin_near  — разница не больше 1,5 %: 92;  twin_close — до 5 %: 85;  twin_far — до 15 %: 75.
  *  90 и больше — склеивает сам (журнал, «Отменить»); меньше — вопрос «Одни и те же деньги / Разные деньги».
  *  Склейка через неделю без возражений — подтвердилась; человек разделил — «не подтвердилось».
@@ -50,10 +51,10 @@ import { roleOf } from './roles.js';
 import { rentRecon, payExists, rentalExists, payLinkOf, linkPay, unlinkPay } from './rentRecon.js';
 import { reportsBetween, accountantFigures } from './finbot.js';
 import { currentRates } from './finance.js';
-import { listVehicles, getVehicle } from './fleetStore.js';
+import { listVehicles, getVehicle, vehicleByPlate } from './fleetStore.js';
 import { invalidateFleet } from './fleet.js';
 import { isSold } from './sold.js';
-import { nearTwins, twinMap, linkTwin, splitTwin, clearTwin, twinDecision } from './moneyTwins.js';
+import { saidInReport, nearTwins, twinMap, linkTwin, splitTwin, clearTwin, twinDecision } from './moneyTwins.js';
 import { repairSpans, repairsEnded } from './deals.js';
 import { repairCostQuestions, COST_AFTER_DAYS } from './repairCosts.js';
 import { moneyCheckOf, askedBefore, firstReportDay } from './moneyCheck.js';
@@ -72,7 +73,7 @@ export const MONEY_RULES = {
   pay_acc: 96, pay_name: 94, pay_amount: 92,
   exp_text: 97, exp_acc: 96, exp_ledger: 93, exp_service: 85,
   money_check: 60, repair_cost: 60,
-  twin_cur: 96, twin_sum: 93, twin_near: 92, twin_close: 85, twin_far: 75,
+  twin_cur: 96, twin_typo: 94, twin_sum: 93, twin_near: 92, twin_close: 85, twin_far: 75,
   inv_plate: 96, inv_name: 93, inv_ask: 60,
   ...REPLACED_RULES
 };
@@ -459,15 +460,24 @@ export async function moneyProposals(now, props, hyps, ctx = {}) {
 
 /* ------------------------------------------------------------ 4. Одни и те же деньги */
 
-/** Для вопроса и журнала: записи портала, отчёт группы, какая часть и разница */
+/**
+ * Для вопроса и журнала: записи портала, отчёт группы, какая часть и разница.
+ * cur, partCur — сколько заплатили в валюте: по ним спрашиваем (973 $ и 937 $), а не по пересчёту в баты
+ */
 function twinData(c) {
   const g = c.group;
+  const plate = g.m.plates[0]?.plate || '';
+  const v = plate ? vehicleByPlate(plate) : null;
+  const curs = c.portals.map((p) => p.m.inCur?.[0]?.currency || 'THB');
   return {
     portals: c.portals.map((p) => ({ id: Number(String(p.id).slice(2)), at: p.ts, day: bangkokDay(p.at), thb: round(p.m.moneyIn), by: p.author || '',
-      method: p.m.cashLike ? 'cash' : 'transfer', plate: p.m.plates[0]?.plate || '', what: p.m.deposit > 0 ? 'deposit' : p.m.rent > 0 ? 'rent' : 'extras' })),
-    group: { id: String(g.id), at: g.ts, day: bangkokDay(g.at), kind: g.kind, author: g.author_name || g.author || '', plate: g.m.plates[0]?.plate || '',
+      ...(p.m.inCur?.[0] && p.m.inCur[0].currency !== 'THB' ? { cur: p.m.inCur[0] } : {}),
+      method: p.m.cashLike ? 'cash' : 'transfer', plate: p.m.plates[0]?.plate || '', what: p.m.deposit > 0 ? 'deposit' : p.m.prepaid > 0 ? 'prepaid' : p.m.rent > 0 ? 'rent' : 'extras' })),
+    group: { id: String(g.id), at: g.ts, day: bangkokDay(g.at), kind: g.kind, author: g.author_name || g.author || '', plate, model: v ? v.clientModel || `${v.brand} ${v.model}`.trim() : '',
       total: round(g.m.moneyIn), revenue: round(g.m.revenue), deposit: round(g.m.deposit), text: String(g.text || '').slice(0, 700) },
-    part: c.part, partThb: c.partThb, diff: c.diff, why: c.why
+    part: c.part, partThb: c.partThb, diff: c.diff, why: c.why,
+    // Валюта у записей одна — и сумма отчёта в ней же
+    ...(curs[0] !== 'THB' && curs.every((x) => x === curs[0]) ? { partCur: saidInReport(g, c.part, curs[0]) } : {})
   };
 }
 

@@ -102,7 +102,7 @@ export function moneyOfQuestion(row, rates = { THB: 1 }, opTotal = () => null) {
     const sum = round(portals.reduce((s, x) => s + (Number(x.thb) || 0), 0));
     const part = Number(d.partThb) > 0 ? round(d.partThb) : sum;
     const thb = Math.min(sum, part);
-    return thb > 0 ? { thb, reason: 'twin', vars: { portal: sum, group: round(d.group?.total) },
+    return thb > 0 ? { thb, reason: 'twin', vars: { portal: sum, group: Number(d.partThb) > 0 ? round(d.partThb) : round(d.group?.total) },
       keys: [...portals.map((x) => `cm:${x.id}`), d.group?.id ? `msg:${d.group.id}` : null].filter(Boolean) } : null;
   }
   if (row.kind === 'obs') {

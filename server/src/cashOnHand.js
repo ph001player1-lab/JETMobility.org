@@ -22,6 +22,7 @@ import { allStaff } from './access.js';
 import { lidPhones } from './journal/journal.js';
 import { MONEY_KINDS, moneyOf, withoutRepeats, isOwnerName } from './finance.js';
 import { twinMap } from './moneyTwins.js';
+import { changeOfExpense } from './changeGiven.js';
 
 const DAY_MS = 86400000;
 const TZ_MS = 7 * 3600000;
@@ -46,7 +47,7 @@ const q = () => Q || (Q = {
     ORDER BY w.ts`),
   moves: db.raw.prepare('SELECT id, at, dir, kind, category, amount, currency, thb, method, plate, party, note, by_name, by_email FROM cash_moves WHERE deleted_at IS NULL AND at >= ? ORDER BY at, id'),
   // Расходы сотрудников наличными (не деньги владельца) и передача денег владельцу, о которой написали в группе
-  expenses: db.raw.prepare("SELECT id, created_at, thb, by_name, by_email FROM expenses WHERE deleted_at IS NULL AND method = 'cash' AND COALESCE(owner_money, 0) = 0 AND created_at >= ? ORDER BY created_at"),
+  expenses: db.raw.prepare("SELECT id, created_at, date, thb, category, vendor, note, plate, by_name, by_email FROM expenses WHERE deleted_at IS NULL AND method = 'cash' AND COALESCE(owner_money, 0) = 0 AND created_at >= ? ORDER BY created_at"),
   handovers: db.raw.prepare("SELECT ts, author, result FROM fin_ai WHERE status = 'done' AND ts >= ? AND instr(result, '\"handover\"') > 0 ORDER BY ts"),
   asks: db.raw.prepare('SELECT data FROM cash_asks ORDER BY id'),
   waName: db.raw.prepare("SELECT author_name FROM wa_messages WHERE author IN (?, ?) AND author_name IS NOT NULL AND author_name != '' ORDER BY ts DESC LIMIT 1"),
@@ -375,7 +376,8 @@ function build(rates, fromIso) {
   };
   for (const e of q().expenses.all(fromIso)) {
     const p = who.ofEmail(e.by_email, e.by_name);
-    if (p?.type === 'staff' && !isDesk(p)) spend(p.name, Math.round(e.thb || 0), Date.parse(e.created_at), 'expense');
+    // Сдачу клиенту в записи прихода уже вычли — второй раз с рук не снимаем
+    if (p?.type === 'staff' && !isDesk(p) && changeOfExpense(e) !== 'net') spend(p.name, Math.round(e.thb || 0), Date.parse(e.created_at), 'expense');
   }
   for (const h of q().handovers.all(fromIso)) {
     for (const m of parse(h.result).moves || []) {

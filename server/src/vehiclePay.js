@@ -15,6 +15,7 @@ import { moneyOf, currentRates, shareOf } from './finance.js';
 import { plateKey } from './fleet.js';
 import { refundParts, twinMap } from './moneyTwins.js';
 import { joinNote } from './expenseNote.js';
+import { changeOfExpense } from './changeGiven.js';
 
 let groupRows = null;
 const groupStmt = () => groupRows || (groupRows = db.raw.prepare(`SELECT m.id, m.ts, m.kind, m.author, m.author_name, m.text, m.data, p.plate, p.role FROM wa_message_plates p JOIN wa_messages m ON m.id = p.message_id
@@ -53,7 +54,8 @@ export function vehiclePayments(v) {
       ...(paid ? { twin: { portalId: paid[0].portalId, part: 'issue', src: paid[0].src, counted: true } } : {}), ...(via ? { viaIssue: true, dealAt: own?.at || null } : {}) });
   }
   for (const e of expenseStmt().all(v.id, v.plate)) {
-    items.push({ at: e.created_at, day: e.date, src: 'expense', kind: 'expense', category: e.category, thb: -e.thb, method: e.method, who: e.by_name || e.by_email, note: [e.vendor, e.note].filter(Boolean).join(' — '), expenseId: e.id });
+    const change = changeOfExpense(e); // сдача клиенту — не расход машины
+    items.push({ at: e.created_at, day: e.date, src: 'expense', kind: 'expense', category: change ? 'change' : e.category, ...(change ? { change } : {}), thb: -e.thb, method: e.method, who: e.by_name || e.by_email, note: [e.vendor, e.note].filter(Boolean).join(' — '), expenseId: e.id });
   }
   const { rates } = currentRates();
   for (const r of groupStmt().all()) {

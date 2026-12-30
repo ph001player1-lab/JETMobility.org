@@ -41,6 +41,7 @@ import { canCheck, isDayKey, isMonthKey, nextMonth } from './finChecks.js';
 import { todayIso } from './dates.js';
 import { digits } from './util.js';
 import { reportItem } from './incomeNature.js';
+import { changeOfReport } from './changeGiven.js';
 
 const DAY_MS = 86400000;
 const HISTORY_DAYS = 120; // залоги: смотрим отчёты за 4 месяца назад
@@ -120,6 +121,7 @@ function reportFigures(rep, rates) {
   // Личные деньги владельца — не расход компании, а «отдали владельцу» (как в группе и портале)
   for (const x of d.expenses || []) {
     if (!x || x.currency === 'other') continue;
+    if (changeOfReport(x, rep.day, thb(x)) === 'net') continue; // сдача клиенту: приход записан уже без неё
     if (PERSONAL_RE.test(x.category || '')) f.ownerOut += thb(x);
     else f.expense += thb(x);
   }
@@ -197,8 +199,8 @@ function expenseFigures(a, b, rates) {
     if (!n.inCash && TRANSFER_RE.test(n.text || '')) g.trOut += n.thb;
   }
   for (const e of portalExpensesBetween(a, b)) {
-    // Со счёта Алексея («🏦 Счета») — бухгалтер этих денег не видит
-    if (offDesk(e)) continue;
+    // Со счёта Алексея («🏦 Счета») — бухгалтер этих денег не видит; сдача клиенту — не расход
+    if (offDesk(e) || e.change === 'net') continue;
     if (e.category === 'personal') { owner.p += e.thb; owner.items.push({ src: 'p', at: new Date(e.at).toISOString(), thb: e.thb, text: e.text }); continue; }
     p.total += e.thb;
     p.n++;

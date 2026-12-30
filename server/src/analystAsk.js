@@ -14,6 +14,8 @@ import { activeStaff } from './access.js';
 import { todayIso } from './dates.js';
 import { onlyMissing } from './reportProof.js';
 import { hasDate, spanSaid } from './reportDates.js';
+import { amountsIn } from './journal/parse.js';
+import { nearest } from './journal/words.js';
 
 // Денежные догадки — бухгалтеру (финансовая группа), остальные — в рабочую группу
 export const ACC_KINDS = new Set(['pay', 'expense', 'money', 'twin', 'cash', 'invpay']);
@@ -195,8 +197,9 @@ export function ruleAnswer(h, opts, text) {
     const hit = spans.map((x, i) => (x.from && spanSaid(x, t) ? i : -1)).filter((i) => i >= 0);
     return hit.length === 1 ? { key: hit[0] ? `alt${hit[0]}` : 'fix', pct: 95, how: 'dates' } : null;
   }
-  if (t.length > 60) return valueAnswer(opts, t);
-  const m = t.match(/^(?:#|№\s*|no\.?\s*|option\s*|вариант\s*|ข้อ\s*)?(\d{1,2})(?:\s*[.)!]?)(?:\s*$|\s*[-–—,:]\s*|\s+\D)/i);
+  if (t.length > 60) return sumAnswer(h, opts, t) || valueAnswer(opts, t);
+  // «2,049 THB» — сумма, а не вариант 2
+  const m = t.match(/^(?:#|№\s*|no\.?\s*|option\s*|вариант\s*|ข้อ\s*)?(\d{1,2})(?![.,]\d{3})(?:\s*[.)!]?)(?:\s*$|\s*[-–—,:]\s*|\s+\D)/i);
   if (m) {
     const i = Number(m[1]) - 1;
     return opts[i] ? { key: opts[i].key, pct: 97, how: 'number' } : null;
@@ -204,9 +207,61 @@ export function ruleAnswer(h, opts, text) {
   const yn = yesNoKeys(h, opts);
   if (yn && t.length <= 25) {
     if (YES.test(t)) return { key: yn.yes, pct: 95, how: 'yes' };
-    if (NO.test(t)) return { key: yn.no, pct: 95, how: 'no' };
+    // «No, 973 USD» — может быть и «не 937, а 973»: решает не правило
+    if (NO.test(t)) return h.kind === 'twin' && sumsIn(t).length ? null : { key: yn.no, pct: 95, how: 'no' };
   }
-  return valueAnswer(opts, t);
+  return sumAnswer(h, opts, t) || valueAnswer(opts, t);
+}
+
+/* Ответ суммами (решение 30.12): «I received rent 973 USD and deposit 500 USD» вместо номера варианта */
+
+// «Это другие деньги» и «не знаю» — не правилом: пусть прочитает ИИ
+const OTHER_MONEY = /(?<!\p{L})(?:two|both|other|not|isn'?t|wasn'?t|didn'?t|never|twice|разн\p{L}*|друг\p{L}*|дв[ае]|об[ае]|отдельн\p{L}*|втор\p{L}*|не|нет)(?!\p{L})|คนละ|อีก|สอง|ไม่|ยัง/iu;
+const OTHER_WORDS = ['another', 'different', 'separate', 'second', 'maybe', 'unsure'];
+// «I don't understand», «не понимаю» — о самом вопросе, а не о деньгах
+const ABOUT_QUESTION = /(?:do(?:es)?\s*n['’]?o?t|can\s*n?['’]?o?t|not)\s+(?:really\s+|clearly\s+)?(?:under\s*stand|undestand|clear|get)|не\s*(?:понял\p{L}*|понимаю|понятн\p{L}*|ясн\p{L}*)|ไม่(?:ค่อย)?เข้าใจ/giu;
+const CUR_WORD = /^\s*(?:thb|baht|bath|usdt?|eur|euro|rub|[฿$€₽]|бат|доллар|евро|руб|บาท|ดอลลาร์|ยูโร)/i;
+
+/** Суммы в ответе: без дат, времени, номеров машин и телефонов; числа до 31 — только с валютой */
+function sumsIn(text, plate = '') {
+  const s = String(text || '').replace(/[@+]?\d{8,}/g, ' ').replace(/#\s?\d+/g, ' ').replace(/(?<!\d)\d{1,2}(?:[:./]\d{1,2}){1,2}(?:[./]\d{2,4})?(?!\d)(?!\s*(?:usd|eur|thb|\$|€))/gi, ' ');
+  return [...s.matchAll(/(?<![\d.,])(?:\d{1,3}(?:[ ,.]\d{3})+|\d+(?:[.,]\d{1,2})?)(?!\d)/g)]
+    .filter((m) => m[0] !== String(plate))
+    .map((m) => ({ n: /[ ,.]\d{3}/.test(m[0]) ? Number(m[0].replace(/[ ,.]/g, '')) : Number(m[0].replace(',', '.')), cur: CUR_WORD.test(s.slice(m.index + m[0].length)) || /[฿$€₽]\s*$/.test(s.slice(0, m.index)) }))
+    .filter((x) => x.n > 31 || (x.cur && x.n > 0)).map((x) => x.n);
+}
+
+/**
+ * В ответе названы суммы, и они подходят ровно к одному варианту:
+ *  - «одни и те же деньги?» — названа её запись, а остальные суммы — из того же отчёта (залог, итог): одна оплата;
+ *  - «какая сумма верна?» — названа сумма одного варианта, других нет.
+ * Чужая сумма, «two payments», «другие деньги», «не знаю» — null: читает ИИ.
+ */
+export function sumAnswer(h, opts, text) {
+  if (!['twin', 'money'].includes(h.kind)) return null;
+  const d = h.data || {};
+  const t = String(text || '').replace(ABOUT_QUESTION, ' ');
+  if (OTHER_MONEY.test(t) || (t.toLowerCase().match(/[a-z]{5,}/g) || []).some((w) => nearest(w, OTHER_WORDS))) return null;
+  const said = sumsIn(t, h.kind === 'twin' ? d.group?.plate : d.rental?.plate);
+  if (!said.length) return null;
+  const has = (list, n) => list.some((x) => x > 0 && Math.abs(x - n) <= 1);
+  if (h.kind === 'money') {
+    const sum = (k) => Number(d[k === 'portal' ? 'received' : k]) || 0;
+    const hits = opts.filter((o) => sum(o.key) > 0 && said.every((n) => has([sum(o.key)], n)));
+    return hits.length ? { key: hits[0].key, pct: 93, how: 'sums' } : null;
+  }
+  const list = d.portals || [];
+  const all = (f) => list.reduce((s, p) => s + (Number(f(p)) || 0), 0);
+  const whole = [all((p) => p.cur?.amount), all((p) => p.thb)];
+  const each = list.map((p) => [Number(p.cur?.amount) || 0, Number(p.thb) || 0]);
+  // Названа каждая её запись (или их сумма); сумма отчёта, которой у неё нет, — уже не «одни деньги»
+  if (!said.some((n) => has(whole, n)) && !each.every((x) => said.some((n) => has(x, n)))) return null;
+  const mine = [...whole, ...each.flat()];
+  const deposits = String(d.group?.text || '').split('\n').filter((l) => /^\W*(?:depos|залог|депозит)/i.test(l)).flatMap((l) => amountsIn(l)).map((a) => a.amount);
+  const report = String(d.group?.text || '').split('\n').flatMap((l) => amountsIn(l)).map((a) => a.amount);
+  const theirs = [Number(d.partCur?.amount) || 0, Number(d.partThb) || 0].filter((n) => !has(mine, n));
+  const known = [...mine, ...report, ...mine.flatMap((x) => (x > 0 ? deposits.map((y) => x + y) : []))].filter((n) => !has(theirs, n));
+  return said.every((n) => has(known, n)) ? { key: 'same', pct: 95, how: 'sums' } : null;
 }
 
 /**
@@ -214,6 +269,7 @@ export function ruleAnswer(h, opts, text) {
  * «The plate says VINAAA111» → тот вариант (93%)
  */
 function valueAnswer(opts, t) {
+  if (!opts.length) return null;
   const low = t.toLowerCase().replace(/\s+/g, '');
   const code = (k) => /^(?=.*\d)[a-z0-9-]{4,}$/i.test(String(k)) ? String(k).toLowerCase().replace(/\s+/g, '') : null;
   const hits = opts.filter((o) => code(o.key) && low.includes(code(o.key)));
@@ -335,7 +391,7 @@ export function accQuestionThai(h) {
   if (h.kind === 'twin') {
     const g = d.group || {};
     const p = (d.portals || [])[0] || {};
-    return `${g.plate ? `#${g.plate}` : ''} วันที่ ${dm(g.day || p.day)}: เงิน ${thb(p.thb)} บาท ในพอร์ทัล และ ${thb(g.total)} บาท ในรายงานกลุ่มงาน — เป็นเงินก้อนเดียวกันไหมคะ?`.trim();
+    return twinThai(d, g, p) || `${g.plate ? `#${g.plate}` : ''} วันที่ ${dm(g.day || p.day)}: เงิน ${thb(p.thb)} บาท ในพอร์ทัล และ ${thb(g.total)} บาท ในรายงานกลุ่มงาน — เป็นเงินก้อนเดียวกันไหมคะ?`.trim();
   }
   if (h.kind === 'invpay') {
     const p = d.pay || {};
@@ -350,6 +406,32 @@ export function accQuestionThai(h) {
     return `ข้อความในกลุ่มงาน: ${what} ${thb(d.amount)} ${d.currency || 'THB'}${cat ? ` (${cat})` : ''}${d.own ? `, พนักงาน${d.author ? ` ${clip(d.author, 30)}` : ''} จ่ายด้วยเงินส่วนตัว` : ''}${d.plate ? ` #${d.plate}` : ''} วันที่ ${dm(d.day)} — ต้องลงในระบบไหมคะ?`;
   }
   return 'ช่วยตรวจสอบรายการนี้หน่อยค่ะ';
+}
+
+// Части отчёта — по-тайски: в вопросе аренда сравнивается с арендой, залог с залогом
+const PART_THAI = {
+  rent: 'ค่าเช่า', deposit: 'เงินมัดจำ', left_deposit: 'เงินมัดจำ', prepaid: 'เงินจอง', booking_received: 'เงินจอง', extension: 'ค่าต่อเวลาเช่า', rent_delivery: 'ค่าเช่ารวมค่าส่ง', revenue: 'ค่าเช่าและบริการ',
+  extras: 'ค่าบริการเสริม', delivery: 'ค่าส่งรถ', pickup_fee: 'ค่ารับรถ', helmet_fee: 'ค่าหมวกกันน็อก', box: 'ค่ากล่อง', child_seat: 'ค่าเบาะเด็ก', overtime: 'ค่าล่วงเวลา', fuel_fee: 'ค่าน้ำมัน',
+  left: 'ยอดที่เหลือ', rest: 'ยอดที่เหลือ', rest_rent: 'ค่าเช่าที่เหลือ', extra_received: 'เงินที่จ่ายเพิ่ม', net: 'ยอดไม่รวมมัดจำ', in: 'ยอดรวม', total: 'ยอดรวม', received: 'ยอดที่ได้รับ', other: 'ยอดอื่นๆ'
+};
+// Общие суммы отчёта: рядом пишем, из чего они сложились
+const WHOLE_PARTS = new Set(['in', 'total', 'received']);
+
+/**
+ * «Одни и те же деньги?» бухгалтеру: та же часть с той же частью и в той валюте, в которой платили (решение 30.12):
+ * «ค่าเช่า 973 USD» и «ค่าเช่า 937 USD», а не 33,085 ฿ аренды и 49,244 ฿ вместе с залогом. Старые данные — ''
+ */
+function twinThai(d, g, p) {
+  if (!p.what || !d.part) return '';
+  const list = d.portals;
+  const same = d.partCur && list.every((x) => x.cur?.currency === d.partCur.currency);
+  const sumOf = (x) => (x.cur ? `${thb(x.cur.amount)} ${x.cur.currency}${same ? '' : ` (${thb(x.thb)} บาท)`}` : `${thb(x.thb)} บาท`);
+  const mine = list.length > 1
+    ? `${list.map(sumOf).join(' + ')} = ${same ? `${thb(list.reduce((s, x) => s + x.cur.amount, 0))} ${d.partCur.currency}` : `${thb(list.reduce((s, x) => s + x.thb, 0))} บาท`}` : sumOf(p);
+  const theirs = same ? `${thb(d.partCur.amount)} ${d.partCur.currency}` : `${thb(d.partThb)} บาท`;
+  const inside = WHOLE_PARTS.has(d.part) && g.deposit > 0 && g.revenue > 0 ? ` (ค่าเช่าและบริการ ${thb(g.revenue)} + เงินมัดจำ ${thb(g.deposit)} บาท)` : '';
+  const who = /\p{L}{2,}/u.test(g.author || '') ? `รายงานของ ${clip(g.author, 30)}` : 'รายงานกลุ่มงาน';
+  return `${car(g)} วันที่ ${dm(p.day)}: ในพอร์ทัลลง${PART_THAI[p.what]} ${mine} ส่วน${who}${g.day && g.day !== p.day ? ` วันที่ ${dm(g.day)}` : ''} เขียน${PART_THAI[d.part] || 'ยอดเงิน'} ${theirs}${inside} — เป็นเงินก้อนเดียวกันไหมคะ?`;
 }
 
 /** Подписи вариантов для бухгалтера — по-тайски, где можно (суммы, госномера и даты — как есть) */

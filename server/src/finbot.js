@@ -631,7 +631,7 @@ export function reportOfDay(day) {
   if (!r) return null;
   let data = {};
   try { data = JSON.parse(r.data || '{}') || {}; } catch { /* битый разбор */ }
-  return { id: r.id, at: r.ts, author: r.author_name || (r.author ? `+${r.author}` : null) || r.by, data };
+  return { id: r.id, day: r.day, at: r.ts, author: r.author_name || (r.author ? `+${r.author}` : null) || r.by, data };
 }
 
 /** Отчёты бухгалтера по дням [from, to] — последний за день: [{ day, data }] (залоги для «Закрытия дня») */

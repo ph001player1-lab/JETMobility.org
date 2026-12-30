@@ -39,6 +39,7 @@ import { aiLedgerTaskAllowed } from './access.js';
 import { readGroupFinance, readGroupFinanceBatch } from './ai/groupFinance.js';
 import { RENT_CATEGORIES } from './payCategories.js';
 import { incomeNature } from './incomeNature.js';
+import { changeOfExpense } from './changeGiven.js';
 import { cashOnHand, cashBook, cashSince, itemView, invalidateCash, dayIso } from './cashOnHand.js';
 import { cashAsOf } from './finDaily.js';
 import { depositsHeldOn } from './finClose.js';
@@ -329,6 +330,7 @@ function allMoves(staffNames, rates) {
     }
   }
   for (const e of q.expenses.all(since())) {
+    if (changeOfExpense(e) === 'net') continue; // сдача: в записи прихода её уже нет
     const who = { type: 'staff', name: canonicalName(e.by_name, staffNames) || e.by_name || e.by_email };
     items.push({ at: e.created_at, src: `ex${e.id}`, portal: true, from: e.method === 'cash' ? who : { type: 'bank', name: null }, to: { type: 'expense', name: null },
       thb: Math.round(e.thb || 0), purpose: 'expense', method: e.method, category: e.category, note: [e.vendor, e.note].filter(Boolean).join(' — ') });

@@ -293,7 +293,7 @@ function readEvents(key) {
     cost(n.at, n.category, n.thb, n.text, 'group', `note:${n.id}`);
   }
   for (const e of portalExpensesBetween(startOf('2020-01-01'), Date.now() + 400 * DAY_MS)) {
-    if (inWs(e.at) || !e.plate || canonKey(e.plate) !== key) continue;
+    if (inWs(e.at) || !e.plate || canonKey(e.plate) !== key || e.change) continue;
     cost(e.at, e.category, e.thb, e.note, 'portal', `expense:${e.id}`);
   }
 
