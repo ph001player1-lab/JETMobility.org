@@ -9,6 +9,9 @@
  * возвращает дни сама, а сверенные месяцы (investorLedger.js) не пересчитываются.
  *
  * «Комбо» — аренда, где дни машин известны заранее, — уже поделена в отчёте: у каждой части свои даты.
+ *
+ * О пересадке могут и не написать: клиент просто вернул машину, которую ему не выдавали. Такую пересадку находит
+ * quietSwaps() (решение владельца 31.12: за чужие дни инвестору не начисляем).
  * ============================================================================
  */
 
@@ -48,6 +51,45 @@ export function swapMoves(key, cards, eventsOf) {
     }
   }
   return out.sort((a, b) => a.day.localeCompare(b.day));
+}
+
+/** Номера отличаются одной цифрой — в отчёте опечатка, а не другая машина */
+const typo = (a, b) => a.length === b.length && [...a].filter((c, i) => c !== b[i]).length === 1;
+
+/**
+ * Пересадки без отчёта: клиент вернул машину key, а выдавали ему other, и её он не возвращал.
+ * cards: [{ id, phone, segments }], returns: [{ id, key, phone, day }] → [{ card, key, other, day, back, ref }].
+ * day — когда key освободил прежний клиент: раньше её отдать не могли. Стояла свободной — день неизвестен (null).
+ */
+export function quietSwaps(cards, returns) {
+  const mineOf = new Map();
+  for (const c of cards) if (c.phone) mineOf.set(c.phone, [...(mineOf.get(c.phone) || []), c]);
+  const out = new Map();
+  for (const r of returns) {
+    const mine = mineOf.get(r.phone);
+    // Машину, которая числится у клиента, вернули как обычно; повтор отчёта о возврате — тоже не пересадка
+    if (!mine || mine.some((c) => c.segments.some((s) => s.key === r.key && near(s.to, 7) >= r.day))) continue;
+    const own = mine.filter((c) => c.segments.at(-1).from <= r.day && c.segments.at(-1).to >= near(r.day, -1));
+    if (own.length !== 1) continue;
+    const last = own[0].segments.at(-1);
+    if (last.key === r.key || typo(last.key, r.key) || returns.some((x) => x.key === last.key && x.phone === r.phone && x.day >= last.from)) continue;
+    const before = cards.flatMap((c) => c.segments.filter((s) => s.key === r.key && s.from <= r.day)).map((s) => s.to).sort().at(-1) || '';
+    // Машина в этот день числится за другим клиентом: это его возврат, а телефон в отчёте — общий
+    if (before >= r.day) continue;
+    out.set(own[0].id, { card: own[0].id, key: r.key, other: last.key, day: before > last.from ? before : null, back: r.day, ref: r.id });
+  }
+  return [...out.values()];
+}
+
+/** Аренды с пересадками без отчёта: последний отрезок делится на «до» и «после» */
+export function withQuiet(cards, list) {
+  const by = new Map(list.filter((x) => x.day).map((x) => [x.card, x]));
+  return by.size ? cards.map((c) => {
+    const x = by.get(c.id);
+    if (!x) return c;
+    const last = c.segments.at(-1);
+    return { ...c, segments: [...c.segments.slice(0, -1), { ...last, to: near(x.day, -1) }, { key: x.key, from: x.day, to: x.back }] };
+  }) : cards;
 }
 
 /** Эту оплату точнее объясняет другая аренда той же машины: она началась ближе к первому дню оплаты */

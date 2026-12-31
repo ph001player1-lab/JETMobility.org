@@ -16,6 +16,8 @@
  *  - money_day   у бухгалтера и в группе по одной машине за день разные суммы;
  *  - money_twice в сверке одни и те же деньги посчитаны дважды (сумма портала ровно вдвое больше, чем у бухгалтера);
  *  - money_cur   бухгалтер и отчёт группы называют одну и ту же сумму в рублях, долларах или евро, а записи не склеены;
+ *  - swap_quiet  клиент вернул не ту машину, что числится в его аренде, а отчёта о замене нет;
+ *  - rent_over   за аренду машины инвестора записано больше, чем она стоит по отчёту: в неё попал залог или доставка;
  *  - double      два одинаковых отчёта стали двумя карточками: та же машина, те же даты и сумма.
  * Находки — в журнале ошибок (area 'sanity'): каждая один раз, исчезла причина — закрывается сама. В группу и людям
  * ничего не отправляется (владелец 25.12: «такие простыни не выкатывают»).
@@ -30,6 +32,7 @@ import { listVehicles, keyOf } from './fleetStore.js';
 import { canonKey } from './plateAlias.js';
 import { reconcile } from './finbot.js';
 import { currencyRepeats } from './moneyTwins.js';
+import { moneyEvents, unclearSwaps } from './investorLedger.js';
 
 const DAYS_BACK = 60;
 const MONEY_DAYS = 14;
@@ -220,6 +223,29 @@ function moneyFindings(now, add) {
   }
 }
 
+/** Доля инвестора считается с аренды — лишнее в ней стоит компании денег: чужие дни, залог или доставка в строке аренды */
+function investorFindings(rows, now, add) {
+  const since = addDaysIso(bangkokDay(now), -DAYS_BACK);
+  for (const x of unclearSwaps(since)) add({ key: `swap_quiet:${x.ref}`, type: 'swap_quiet', ts: `${x.back}T12:00:00.000Z`, plate: x.key, messageId: x.ref, vars: { other: x.other } });
+  const close = (a, b) => Boolean(a && b) && Math.abs(daysBetween(a, b)) <= 1;
+  const reports = rows.map((row) => recordOf(row)).filter((r) => r.dFrom && r.dTo && r.rent?.currency === 'THB');
+  for (const v of listVehicles()) {
+    if (!v.investorId) continue;
+    const key = canonKey(v.plate);
+    const paid = new Map();
+    for (const e of moneyEvents(v.plate).income) {
+      if (e.type !== 'rent' || !e.from || !e.to || e.day < since) continue;
+      const k = `${e.from}|${e.to}`;
+      paid.set(k, (paid.get(k) || 0) + e.thb);
+    }
+    for (const [k, sum] of paid) {
+      const [from, to] = k.split('|');
+      const cost = Math.max(0, ...reports.filter((r) => [...r.main, r.to].some((p) => p && canonKey(p) === key) && close(r.dFrom, from) && close(r.dTo, to)).map((r) => r.rent.amount));
+      if (cost && sum > cost * 1.05 + 100) add({ key: `rent_over:${key}:${from}`, type: 'rent_over', ts: `${from}T12:00:00.000Z`, plate: v.plate, vars: { from, to, sum: Math.round(sum), cost } });
+    }
+  }
+}
+
 /* ------------------------------------------------------------ Проход */
 
 /** Все находки сейчас, без записи: [{ key, type, ts, plate, messageId, vars }] */
@@ -237,6 +263,7 @@ export function findOddities(now = Date.now()) {
   step('rents', () => rentFindings(cards, now, add));
   step('deposits', () => depositFindings(cards, rows, add));
   step('money', () => moneyFindings(now, add));
+  step('investors', () => investorFindings(rows, now, add));
   return [...out.values()];
 }
 

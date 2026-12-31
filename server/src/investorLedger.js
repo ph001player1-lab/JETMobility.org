@@ -9,7 +9,7 @@
  * инвестора и кредиты — только из таблицы; допы и наши расходы (мойка, топливо, такси) — как обычно. После to —
  * сами, по записям портала и группы (vehicleMoney.js), а пересадки — по дням (swapShares.js). Поэтому поправка старого отчёта сверенный месяц не меняет.
  *
- * skipped — записи бухгалтера о ремонте, страховке и кредите, которые в расчёт не вошли: [{ plate, day, cat, thb, text,
+ * skipped — записи бухгалтера об аренде, ремонте, страховке и кредите, которые в расчёт не вошли: [{ plate, day, cat, thb, text,
  * why }]; вместе с origin и was строк они дают лист «Сравнение с бухгалтером» (investorBook.js).
  *
  * Строк и условий в коде нет: репозиторий открытый. Их передаёт разовая правка, зашифрованными ключом сервера.
@@ -19,13 +19,15 @@
 import * as db from './db.js';
 import { canonKey } from './plateAlias.js';
 import { vehicleEvents, startOf, dayOf } from './vehicleMoney.js';
-import { swapMoves } from './swapShares.js';
+import { swapMoves, quietSwaps, withQuiet } from './swapShares.js';
 import { bankCosts, loanPlan, planPayments } from './loanPlan.js';
 
 const NOON = 12 * 3600000;
 const TYPES = new Set(['rent', 'cost', 'loan']);
 // Строка вида loan — запись кассы для сверки, в расчёт не входит; платёж по кредиту, который вычитаем, — расход cost/loan
 const CATS = new Set(['repair', 'insurance', 'tax', 'loan']);
+// В «не вошло в расчёт» бывает и аренда: залог, который в кассе записали арендой
+const SKIP_CATS = new Set([...CATS, 'rent']);
 // Известен только месяц платежа («день в списке не указан»): в отчётах — «11.2025», а не выдуманное 1-е число (вопрос владельца 29.12)
 const NO_DAY = /день[^·.]* не указан/i;
 const ORIGINS = new Set(['acc', 'own', 'group']);
@@ -34,6 +36,10 @@ const isIso = (v) => /^\d{4}-\d{2}-\d{2}$/.test(String(v || ''));
 const q = {
   rows: db.raw.prepare('SELECT * FROM investor_ledger WHERE plate_key = ? ORDER BY day, id'),
   all: db.raw.prepare('SELECT * FROM investor_ledger ORDER BY day, id'),
+  changes: db.raw.prepare('SELECT total_changes() AS n'),
+  returns: db.raw.prepare(`SELECT m.id, m.ts, p.plate, CASE WHEN json_valid(m.data) THEN json_extract(m.data, '$.fields.contact') END contact FROM wa_messages m
+    JOIN wa_message_plates p ON p.message_id = m.id AND p.role = 'main'
+    WHERE m.kind = 'return' AND m.repeat_of IS NULL AND m.status != 'ignored' AND instr(COALESCE(m.text, ''), '[portal ') = 0 ORDER BY m.ts`),
   clear: db.raw.prepare('DELETE FROM investor_ledger'),
   add: db.raw.prepare('INSERT INTO investor_ledger (plate_key, day, type, cat, thb, date_from, date_to, text, note, mark, origin, was) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
 };
@@ -51,15 +57,17 @@ export const reportStart = () => ledgerInfo()?.from || null;
 
 /**
  * Записать сверенный расчёт целиком (прежний заменяется). Строка с неизвестным видом, датой вне периода или без
- * суммы — ошибка: лучше не записать ничего, чем записать часть. rows: [{ plate, day, type, cat, thb, from, to, text, note, mark, origin, was }]
+ * суммы, аренда без даты начала — ошибка: лучше не записать ничего, чем записать часть. rows: [{ plate, day, type, cat, thb, from, to, text, note, mark, origin, was }]
  */
 export function saveLedger({ from, to, rows, questions = [], skipped = [], by = '' }) {
   if (!isIso(from) || !isIso(to) || from > to || !rows?.length) throw new Error('bad ledger period');
   for (const r of rows) {
     const ok = canonKey(r.plate) && isIso(r.day) && r.day >= from && r.day <= to && TYPES.has(r.type) && Number.isFinite(r.thb) && r.thb !== 0 && (r.type !== 'cost' || CATS.has(r.cat)) && (!r.origin || ORIGINS.has(r.origin)) && (r.was === null || r.was === undefined || Number.isFinite(r.was));
     if (!ok) throw new Error(`bad ledger row: ${r.day} ${r.type} ${r.cat || ''}`);
+    // Аренда без даты начала — деньги, для которых не нашлось самой аренды: так в неё попал залог (31.12)
+    if (r.type === 'rent' && !(isIso(r.from) && (!r.to || (isIso(r.to) && r.to >= r.from)))) throw new Error(`bad ledger rent dates: ${r.day}`);
   }
-  for (const r of skipped) if (!(canonKey(r.plate) && isIso(r.day) && r.day >= from && r.day <= to && CATS.has(r.cat) && r.thb > 0)) throw new Error(`bad ledger skipped row: ${r.day}`);
+  for (const r of skipped) if (!(canonKey(r.plate) && isIso(r.day) && r.day >= from && r.day <= to && SKIP_CATS.has(r.cat) && r.thb > 0)) throw new Error(`bad ledger skipped row: ${r.day}`);
   const plates = [...new Set(rows.map((r) => canonKey(r.plate)))];
   db.raw.exec('BEGIN');
   try {
@@ -77,20 +85,41 @@ const merged = new WeakMap();
 let rentCards = null;
 export const setRentCards = (fn) => { rentCards = fn; };
 
-/** Аренды машины отрезками по дням: [{ id, segments: [{ key, from, to }] }] */
-function cardsOf(key) {
+const phoneTail = (s) => { const d = String(s || '').replace(/\D/g, ''); return d.length >= 7 ? d.slice(-9) : ''; };
+/** Возвраты по отчётам группы: какую машину, какой клиент и когда вернул */
+const returnsNow = () => q.returns.all().map((r) => ({ id: r.id, key: canonKey(r.plate), phone: phoneTail(r.contact), day: dayOf(Date.parse(r.ts)) })).filter((r) => r.phone);
+
+/** Все аренды отрезками по дням: [{ id, phone, segments: [{ key, from, to }] }] */
+function allCards() {
   if (!rentCards) return [];
+  return rentCards(0, Date.now() + 400 * 86400000).map((c) => {
+    const segments = [];
+    for (const p of c.parts) {
+      const k = canonKey(p.v.plate);
+      const [from, to] = [dayOf(p.span.from), dayOf(Math.max(p.span.from, p.span.to - 1))];
+      const prev = segments[segments.length - 1];
+      if (prev?.key === k) { if (to > prev.to) prev.to = to; } else segments.push({ key: k, from, to });
+    }
+    return { id: c.id, phone: phoneTail(c.client?.phone), segments };
+  });
+}
+
+/** Пересадки без отчёта, у которых день неизвестен: поделить аренду нельзя — это видит ночная проверка */
+export const unclearSwaps = (since) => quietSwaps(allCards(), returnsNow()).filter((x) => !x.day && x.back >= since);
+
+// Пока в базу ничего не записали, аренды те же: отчёт по всем машинам не собирает их заново для каждой
+let cards = null;
+const CARDS_MS = 60 * 1000;
+
+/** Аренды, где была эта машина, — вместе с пересадками, о которых отчёта не было */
+function cardsOf(key) {
   try {
-    return rentCards(0, Date.now() + 400 * 86400000).map((c) => {
-      const segments = [];
-      for (const p of c.parts) {
-        const k = canonKey(p.v.plate);
-        const [from, to] = [dayOf(p.span.from), dayOf(Math.max(p.span.from, p.span.to - 1))];
-        const prev = segments[segments.length - 1];
-        if (prev?.key === k) { if (to > prev.to) prev.to = to; } else segments.push({ key: k, from, to });
-      }
-      return { id: c.id, segments };
-    }).filter((c) => c.segments.some((s) => s.key === key));
+    const n = q.changes.get().n;
+    if (!cards || cards.n !== n || cards.fn !== rentCards || Date.now() - cards.at > CARDS_MS) {
+      const all = allCards();
+      cards = { n: q.changes.get().n, fn: rentCards, at: Date.now(), list: withQuiet(all, quietSwaps(all, returnsNow())) };
+    }
+    return cards.list.filter((c) => c.segments.some((s) => s.key === key));
   } catch (err) { console.error('Swap shares failed:', err.message); return []; }
 }
 

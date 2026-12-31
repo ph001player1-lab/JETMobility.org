@@ -48,7 +48,7 @@ const dm = (iso) => `${iso.slice(8, 10)}.${iso.slice(5, 7)}`;
 /* ------------------------------------------------------------------ Данные */
 
 const COST_KIND = { insurance: 'Страховка', tax: 'Налог', loan: 'Кредит за машину', clean: 'Химчистка' };
-const kindOf = (cat) => COST_KIND[cat] || 'Ремонт и запчасти';
+const kindOf = (cat) => (cat === 'rent' ? 'Аренда' : COST_KIND[cat] || 'Ремонт и запчасти');
 const MARKS = { fix: 'Исправлено', split: 'Поделено', swap: 'Пересадка' };
 const SOURCES = { plan: 'Платёж по плану', ledger: 'Сверено', ws: 'Касса', group: 'Рабочая группа', portal: 'Портал' };
 const ORIGINS = { acc: 'Отчёт бухгалтера', own: 'Список владельца', group: 'Рабочая группа' };

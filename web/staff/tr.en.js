@@ -4540,5 +4540,11 @@ window.STAFF_TR.en = {
   "Охранник не останавливает бота из-за «Спасибо» и длинного вопроса; остановил по счёту – клиент без ответа не остаётся": "The guard does not stop the bot over «Thank you» or a long question; if it stops by count, the client is not left without an answer",
   "«Пропустить» – бот сам отвечает на пропущенное; решения нет 15 минут – вопрос у менеджера и на табло; остановка проверяется прямо перед отправкой": "«Let through» – the bot answers what it missed; no decision in 15 minutes – the question is with the manager and on the board; the stop is checked right before sending",
   "Бот читает новые сообщения клиента целиком, до 6 000 знаков": "The bot reads new client messages in full, up to 6,000 characters",
-  "раньше ИИ видел только первые 700 и отвечал на половину вопроса": "before, the AI saw only the first 700 and answered half of the question"
+  "раньше ИИ видел только первые 700 и отвечал на половину вопроса": "before, the AI saw only the first 700 and answered half of the question",
+  "Инвестору – только дни его машины: клиент пересел на другую без отчёта, и сервер видит это по возврату": "An investor is paid only for the days of their own vehicle: the client moved to another one without a report, and the server sees it from the return",
+  "день пересадки неизвестен или за аренду записано больше, чем она стоит (в неё попал залог), – показывает ночная проверка": "if the day of the change is unknown, or the rent recorded is more than it costs (a deposit got into it), the nightly check shows it",
+  "Клиент вернул другую машину, а отчёта о замене нет": "The client returned another vehicle, but there is no swap report",
+  "За аренду машины инвестора записано больше, чем она стоит": "More is recorded for the rent of an investor's vehicle than it costs",
+  "в аренде у него": "rented to them:",
+  "записано {a}, по отчёту {b}": "recorded {a}, by the report {b}"
 };
