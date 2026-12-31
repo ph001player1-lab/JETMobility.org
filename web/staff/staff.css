@@ -2152,6 +2152,7 @@ button.fd-u:hover .fd-band { background: color-mix(in srgb, var(--free) 65%, tra
 .inv { display: grid; gap: 14px; min-width: 0; }
 .iv-head h2 { margin: 0; font-size: 22px; overflow-wrap: anywhere; }
 .iv-head p { margin: 2px 0 0; }
+.iv-head .iv-files { margin-top: 10px; }
 .iv-fin { display: grid; gap: 12px; padding: 16px 18px; margin: 0 0 14px; border-radius: 14px; background: var(--surface); box-shadow: var(--shadow); scroll-margin-top: 120px; min-width: 0; }
 @media (max-width: 640px) { .iv-fin { padding: 14px 12px; } }
 .iv-fin > h2 { margin: 0; font-size: 18px; }

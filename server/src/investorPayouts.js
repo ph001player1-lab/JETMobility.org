@@ -157,9 +157,12 @@ export function invPayProposals(now, props, push) {
   const ids = new Set([...cars.values()].map((c) => c.id));
   const people = investors().filter((p) => ids.has(p.id));
   // Старые «выплаты владельцу» за сверенные месяцы — взносы за машину, а не доля: ищем с дня, когда долг пошёл в баланс
-  const sinceMonth = (p) => (p?.investorDebtFrom || p?.investorSince)?.slice(0, 7);
+  const sinceMonth = (p) => (p?.investorDebtFrom || p?.investorCheckedOn || p?.investorSince)?.slice(0, 7);
   const since = people.map(sinceMonth).filter(Boolean).sort()[0] || bangkokDay(now).slice(0, 7);
   const sinceFor = (who) => (who.size === 1 && sinceMonth(people.find((p) => who.has(p.id)))) || since;
+  // Была сверка: запись о выплате по этот день включительно — уже в её остатке, позже — выплата, за какой бы месяц ни была
+  const checkedOf = (who) => { const days = [...who].map((id) => { const p = people.find((x) => x.id === id); return p?.investorDebtFrom ? null : p?.investorCheckedOn; }); return days.length && days.every(Boolean) ? days.sort()[0] : null; };
+  const early = (row, who) => { const day = checkedOf(who); return day ? row.day <= day : beforeStart(row, sinceFor(who)); };
   const rows = payRows(`${since.slice(0, 7)}-01`);
   const present = new Set(rows.map((r) => r.src));
   const no = (src) => db.getSetting(`inv_pay_no:${src}`);
@@ -179,7 +182,7 @@ export function invPayProposals(now, props, push) {
     const k = twin(row, who);
     // «2» — связь с выплатой отменили: больше не связываем
     if (k?.id && no(row.src) !== '2' && (k.srcs.length || who.size !== 1 || no(row.src))) { linkSource(k.id, row.src); k.srcs.push(row.src); continue; }
-    if (no(row.src) || (k && !(k.id && !k.srcs.length)) || beforeStart(row, sinceFor(who))) continue;
+    if (no(row.src) || (k && !(k.id && !k.srcs.length)) || early(row, who)) continue;
     const pay = { src: row.src, day: row.day, thb: row.thb, plate: row.plate || '', text: clip(row.text, 200) };
     const list = people.map((p) => ({ id: p.id, name: p.name, plates: [...cars].filter(([, c]) => c.id === p.id).map(([n]) => n) }));
     const base = { key: `invpay:${row.src}`, kind: 'invpay', target: `invpay:${row.src}` };

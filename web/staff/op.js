@@ -1316,7 +1316,7 @@
           ${fld(t('cr.other'), inp('worksOther', f.worksOther, 'maxlength="120"'))}
           <p class="muted jr-small">${esc(t('cr.opTip'))}</p></div>` : '';
       // В ремонт — обязательно до какого дня (календарь, сайт и боты)
-      const untilBox = f.action === 'to_repair' ? `<div class="dc-grid">${fld(`${t('fs.repairUntil')} *`, `<input class="search${st.repairTried && !f.repairUntil ? ' op-missing' : ''}" type="date" data-op-f="repairUntil" data-op-until min="${ctx.today()}" value="${esc(f.repairUntil || '')}" required>`)}
+      const untilBox = f.action === 'to_repair' ? `<div class="dc-grid">${fld(`${t('fs.repairUntil')} *`, `<input class="search${st.repairTried && !f.repairUntil ? ' op-missing' : ''}" type="date" data-op-f="repairUntil" data-op-until min="${bkkToday()}" value="${esc(f.repairUntil || '')}" required>`)}
           <p class="muted jr-small dc-span2">${esc(t('fs.repairUntilTip'))}</p></div>` : '';
       return `<div class="op-sub"><b>${esc(t('op.whatDone'))}</b>${radios}</div>${worksBox}${untilBox}
         <div class="dc-grid">${fld(t('dc.mileage'), inp('mileage', f.mileage, 'inputmode="numeric"', unsure('mileage')))}${fld(t('op.serviceNote'), inp('note', f.note), 'dc-span2')}</div>

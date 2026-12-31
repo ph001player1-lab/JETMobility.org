@@ -150,16 +150,22 @@ const activeInvestors = () => investors().filter((p) => vehiclesOf(p.id).length 
 const startDayOf = (person, now) => (isIso(person.investorSince) ? person.investorSince : `${isMonth(person.investorSince) ? person.investorSince : today(now).slice(0, 7)}-01`);
 const sinceOf = (person, now) => startDayOf(person, now).slice(0, 7);
 /**
- * Известен остаток на первый день расчётов — всё, что было раньше, уже в нём: аренду и расходы до этого дня нигде не
- * показываем и не складываем, иначе они посчитались бы дважды. Первый день или null (остатка нет — раньше «для сравнения»)
+ * День последней сверки: остаток на него известен (и ноль — тоже остаток), всё, что было раньше, уже в нём. Аренду и расходы
+ * до этого дня нигде не показываем и не складываем, иначе они посчитались бы дважды. null — сверки не было, раньше — «для сравнения»
  */
-const closedDay = (person, now) => (Number(person.investorOpening) ? startDayOf(person, now) : null);
+const closedDay = (person, now) => {
+  const start = startDayOf(person, now);
+  if (isIso(person.investorCheckedOn)) return person.investorCheckedOn > start ? person.investorCheckedOn : start;
+  return Number(person.investorOpening) ? start : null;
+};
+/** С какого дня идёт счёт инвестора: последняя сверка, не было — начало расчётов. Из прибыли доля вычитается с начала расчётов (debtStartOf) */
+const accountDay = (person, now) => closedDay(person, now) || startDayOf(person, now);
 /** Расчёты ещё не начались: первый день — впереди */
 const isUpcoming = (person, now) => startDayOf(person, now) > today(now);
 /** С какого дня долг и доля инвестора идут в баланс и прибыль компании; раньше — только в отчёте инвесторов */
 const debtStartOf = (person, now) => { const d = startDayOf(person, now); const own = person.investorDebtFrom; return isIso(own) && own > d ? own : d; };
 /** Долг за прошлое виден, но в балансе его пока нет (владелец сказал «ставить в баланс» — investor_in_balance) */
-const offBalance = (person, now) => !person.investorInBalance && debtStartOf(person, now) > startDayOf(person, now);
+const offBalance = (person, now) => !person.investorInBalance && debtStartOf(person, now) > accountDay(person, now);
 /** Инвестора завели раньше, чем начались расчёты, — до начала его машины были нашими */
 const oursBefore = (person, now) => Boolean(person.createdAt) && dayOf(Date.parse(person.createdAt)) < startDayOf(person, now);
 /** С какого дня месяца считать: первый месяц может быть неполным */
@@ -335,15 +341,16 @@ const monthNet = (person, month, start = `${month}-01`) => {
 const monthOut = (m) => ({ month: m.month, amount: round(m.amount), left: m.left, status: m.status, ...(m.sale ? { sale: round(m.sale) } : {}), ...(m.offset ? { offset: m.offset } : {}) });
 
 /**
- * Счёт инвестора: месяцы с начала (since), выплаты гасят их по порядку, минус месяца уменьшает следующие.
- * { since, start, compare, current, months: [{ month, rent, share, costs, amount, left, offset, status }], debt, openingLeft, advance, expected, paid, balance }
+ * Счёт инвестора: месяцы с последней сверки (не было — с начала), выплаты гасят их по порядку, минус месяца уменьшает следующие.
+ * { since, start, checked, compare, current, months: [{ month, rent, share, costs, amount, left, offset, status }], debt, openingLeft, advance, expected, paid, balance }
  * openingLeft — сколько ещё не отдали из того, что были должны инвестору на первый день (входит в debt); его выплаты гасят первым
  * offset — сколько из месяца ушло в счёт долга инвестора, а не выплачено деньгами
  * status: compare (до начала — для сравнения) | debt | paid | minus | open (месяц идёт)
  */
 export function investorAccount(person, now = Date.now()) {
   const current = today(now).slice(0, 7);
-  const start = startDayOf(person, now);
+  const checked = closedDay(person, now);
+  const start = checked || startDayOf(person, now);
   const since = start.slice(0, 7);
   const payouts = q.payouts.all(person.id);
   // Выплаты до начала расчётов в долг не идут
@@ -371,9 +378,9 @@ export function investorAccount(person, now = Date.now()) {
   const debt = round(sum(months, (m) => m.left) + openingLeft);
   const open = months.find((m) => m.status === 'open');
   // Месяц перед началом — для сравнения; есть остаток на начало — он уже в нём
-  const compare = closedDay(person, now) ? null : shiftMonth(since, -1);
+  const compare = checked ? null : shiftMonth(since, -1);
   return {
-    since, start, compare, current, months: [...(compare ? [{ month: compare, ...monthNet(person, compare), left: 0, status: 'compare' }] : []), ...months],
+    since, start, checked, compare, current, months: [...(compare ? [{ month: compare, ...monthNet(person, compare), left: 0, status: 'compare' }] : []), ...months],
     // Осталось после закрытых месяцев: переплата или минус — уменьшит текущий месяц
     debt, openingLeft: round(openingLeft), advance: round(credit), minus: round(minus), paid: round(paid), opening,
     // Долг за месяцы до этого дня в баланс компании не входит (null — входит весь)
@@ -578,9 +585,11 @@ export async function investorCabinetData(staff, url, now = Date.now()) {
   });
   const months = acc.months.filter((m) => m.status !== 'compare')
     .map((m) => monthOut(m)).reverse();
+  // Его Google-таблица (investorBook.js сам берёт расчёт отсюда — поэтому подключаем здесь)
+  const { investorSheetInfo } = await import('./investorBook.js');
   return {
-    preview, upcoming,
-    investor: { id: person.id, name: person.name, percent: person.investorPercent, negative: person.investorNegative, since: acc.since, start: acc.start },
+    preview, upcoming, sheet: upcoming ? null : investorSheetInfo(person.id).link,
+    investor: { id: person.id, name: person.name, percent: person.investorPercent, negative: person.investorNegative, since: acc.since, start: acc.start, checked: acc.checked },
     period, first, current: acc.current,
     fleet, rows, totals: totalsOf(rows),
     money: { debt: acc.debt, advance: acc.advance, paid: acc.paid, opening: acc.opening, balance: acc.balance, expected: acc.expected, openAmount: acc.openAmount },
@@ -600,7 +609,7 @@ export function investorBrief(id, now = Date.now()) {
   const upcoming = isUpcoming(person, now);
   const shown = acc.months.find((m) => m.month === acc.current);
   return {
-    id: person.id, name: person.name, percent: person.investorPercent, start: acc.start, upcoming, month: acc.current,
+    id: person.id, name: person.name, percent: person.investorPercent, start: acc.start, checked: acc.checked, upcoming, month: acc.current,
     rent: round(shown?.rent), expected: acc.expected, debt: acc.debt, debtFrom: acc.debtFrom, advance: acc.advance
   };
 }
@@ -628,7 +637,7 @@ export async function investorsSummary(staff, req, res, url, now = Date.now()) {
   for (const { p, acc } of accounts) {
     const rows = await periodRows(p, period.from, period.to, { calendars, now, lang });
     list.push({
-      id: p.id, name: p.name, percent: p.investorPercent, since: acc.since, start: acc.start, upcoming: isUpcoming(p, now), rows, totals: totalsOf(rows),
+      id: p.id, name: p.name, percent: p.investorPercent, since: acc.since, start: acc.start, checked: acc.checked, upcoming: isUpcoming(p, now), rows, totals: totalsOf(rows),
       debt: acc.debt, debtFrom: acc.debtFrom, advance: acc.advance, minus: acc.minus, opening: acc.opening, openingLeft: acc.openingLeft, paid: acc.paid, expected: acc.expected, openAmount: acc.openAmount, balance: acc.balance,
       months: acc.months.map((m) => monthOut(m)).reverse(),
       payouts: q.payouts.all(p.id).map((x) => payoutView(x, true))
@@ -666,7 +675,7 @@ export function investorsDebt(now = Date.now()) {
 
 // Для книги Excel и Google-таблицы (investorBook.js)
 export const reportPeople = () => activeInvestors();
-export { termsOf, carPart, startDayOf, closedDay, debtStartOf, periodOf, monthsBetween, need as needBoss, nameOf, exitsOf };
+export { termsOf, carPart, accountDay, closedDay, debtStartOf, periodOf, monthsBetween, need as needBoss, nameOf, exitsOf };
 
 const EXPENSE_PAYERS = ['us', 'investor', 'logistic'];
 

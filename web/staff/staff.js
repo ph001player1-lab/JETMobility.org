@@ -2137,7 +2137,7 @@
   });
 
   const investor = window.STAFF_INVESTOR.create({
-    api, t, esc, money, dateTime,
+    api, t, esc, money, dateTime, openFile: (path) => openFile(path),
     lang: () => lang,
     locale: () => LOCALES[lang],
     statusName: (status) => STATUS[status] || status,

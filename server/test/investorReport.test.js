@@ -418,7 +418,7 @@ test('Остаток на начало: отчёт везде с первого 
   assert.ok(ops.length && !/4000|7000/.test(JSON.stringify(ops)), JSON.stringify(ops));
   const row = flat(sheets.find((s) => s.name === 'Итог')).find((r) => r[0] === 'Test Inna');
   assert.deepEqual(row.slice(-5), [dec, 1000, 0, dec + 1000, 0], 'к выплате, остаток, выплачено, мы должны, должен нам');
-  assert.match(text(sheets.find((s) => s.name === 'Итог')), /Test Inna: до 13\.11\.2026 компания была должна инвестору 1.000 ฿\. Аренда и расходы до этого дня уже в остатке/);
+  assert.match(text(sheets.find((s) => s.name === 'Итог')), /Test Inna: последняя сверка – 13\.11\.2026, остаток 1.000 ฿ в пользу инвестора\. Аренда и расходы до этого дня в неё вошли/);
   assert.match(text(sheets.find((s) => s.name === 'Сравнение с бухгалтером')), /Test Inna – с 13\.11\.2026/);
   const year = sheets.find((s) => s.name === '2026');
   const head = year.grid.findIndex((r) => r?.[0]?.v === 'Инвестор');
@@ -434,7 +434,7 @@ test('Остаток на начало: отчёт везде с первого 
   assert.equal(total.find((r) => r[0] === 'Компания должна инвестору')[1], dec + 1000);
   // Период целиком раньше — файл открывается и говорит, с какого дня расчёт
   const early = await book.bookSheets(book.parseBookId(`${inna.id}.2026-10-01.2026-10-31`, NOW), NOW);
-  assert.match(text(early), /Расчёт с инвестором – с 13\.11\.2026\. До 13\.11\.2026 компания была должна инвестору 1.000 ฿/);
+  assert.match(text(early), /Последняя сверка – 13\.11\.2026, отчёт – с этого дня\. До 13\.11\.2026 компания была должна инвестору 1.000 ฿/);
   // Блок «Инвесторы»: аренды до начала нет, хотя период шире
   const summary = async (q) => {
     let out = '';
@@ -594,11 +594,13 @@ const sheet = async (staff, body = {}) => {
   return JSON.parse(res.body);
 };
 
-test('Скачать и обновить таблицу может только владелец и админ', async () => {
+test('Общий отчёт скачивает и обновляет таблицы только владелец и админ; инвестор — только свой отчёт', async () => {
   for (const role of ['manager', 'finance', 'investor', 'agent', 'guest', 'service', 'courier']) {
     const s = { staffId: petr.id, role, email: 'x@test.dev', investorPercent: role === 'investor' ? 65 : null };
     await assert.rejects(call(s, 'all.2025-06-10.2026-12-31'), { status: 403 }, role);
-    await assert.rejects(call(s, `${petr.id}.2025-06-10.2026-12-31`), { status: 403 }, role);
+    // Свой отчёт инвестор скачивает сам, чужой — нет
+    if (role === 'investor') { assert.equal((await call(s, `${petr.id}.2025-06-10.2026-12-31`)).status, 200); await assert.rejects(call(s, `${inna.id}.2025-06-10.2026-12-31`), { status: 403 }); }
+    else await assert.rejects(call(s, `${petr.id}.2025-06-10.2026-12-31`), { status: 403 }, role);
     await assert.rejects(sheet(s), { status: 403 }, role);
   }
   const res = await call(OWNER, `${petr.id}.2025-01-01.2026-12-31`);
@@ -606,6 +608,54 @@ test('Скачать и обновить таблицу может только 
   assert.match(decodeURIComponent(res.head['Content-Disposition']), /Test Petr – 06\.2025–12\.2026\.xlsx/);
   for (const bad of ['', 'all', 'all.2026-13-01.2026-12-31', 'all.2026-12-31.2026-01-01', '0.2026-01-01.2026-12-31', '../x.2026-01-01.2026-12-31']) await assert.rejects(call(OWNER, bad), { status: 400 }, bad);
   await assert.rejects(call(OWNER, '99999.2026-01-01.2026-12-31'), { status: 404 });
+});
+
+test('Последняя сверка: отчёт и счёт — с неё, ноль — тоже остаток; доля за прошлые дни по-прежнему не в прибыли компании', async () => {
+  issue('8103', '2026-12-09T05:00:00.000Z', 5000, '2026-12-09', '2026-12-17');
+  const acc = () => inv.investorAccount(staffById(inna.id), NOW);
+  const shares = () => [...inv.investorShareByDay('2026-11-01', '2026-12-31', NOW)].filter(([, v]) => v).map(([d, v]) => [d, typeof v === 'number' ? v : { ...v }]);
+  const [before, was] = [acc(), JSON.stringify(shares())];
+  assert.equal(before.checked, null);
+  run("UPDATE access_staff SET investor_checked_on = '2026-12-10', investor_opening = 0 WHERE id = ?", inna.id);
+  assert.deepEqual([acc().checked, acc().start, acc().compare, acc().months.map((m) => m.month)], ['2026-12-10', '2026-12-10', null, ['2026-12']]);
+  assert.equal(before.openAmount - acc().openAmount, 9000, 'обе аренды, оплаченные до сверки (10 000 и 5 000), — уже в остатке');
+  assert.equal(JSON.stringify(shares()), was, 'сверка прибыль компании за прошлые дни не меняет');
+  const own = book.parseBookId(`${inna.id}.2000-01-01.2026-12-31`, NOW);
+  assert.deepEqual(own, { id: inna.id, from: '2026-12-10', to: '2026-12-31' });
+  const sheets = await book.bookSheets(own, NOW);
+  const total = flat(sheets.find((s) => s.name === 'Итог'));
+  assert.match(total[1][0], /^С 10\.12\.2026 по 31\.12\.2026\. Последняя сверка – 10\.12\.2026/);
+  assert.equal(total.find((r) => r[0] === 'Остаток на 10.12.2026, по сверке')[1], 0);
+  // Оплатили до сверки, ездят после — сказано, почему суммы нет
+  assert.match(text(sheets), /аренда 09\.12–17\.12\.2026, 5.000 ฿, оплачена 09\.12\.2026, до сверки, и в неё вошла/);
+  assert.doesNotMatch(text(sheets), /Test Client|Test Petr|8101/);
+  // Кабинет: с того же дня
+  const cab = await inv.investorCabinetData({ staffId: inna.id, role: 'investor', investorPercent: 60 }, new URL('http://x/?month=2026-12'), NOW);
+  assert.deepEqual([cab.investor.checked, cab.investor.start, cab.rows[0].from], ['2026-12-10', '2026-12-10', '2026-12-10']);
+  run('UPDATE access_staff SET investor_checked_on = NULL, investor_opening = NULL WHERE id = ?', inna.id);
+  run("DELETE FROM wa_messages WHERE ts = '2026-12-09T05:00:00.000Z'");
+});
+
+test('Сверка с выплатой в тот же день: никто никому не должен; движений после нет — отчёт с нулями, а не ошибка', async () => {
+  run("UPDATE access_staff SET investor_checked_on = '2026-12-19', investor_opening = 1500 WHERE id = ?", inna.id);
+  run("INSERT INTO investor_payouts (staff_id, amount, paid_on, method, created_at, found) VALUES (?, 1500, '2026-12-19', '', '2026-12-19T05:00:00Z', 0)", inna.id);
+  const acc = inv.investorAccount(staffById(inna.id), NOW);
+  assert.deepEqual([acc.debt, acc.openingLeft, acc.advance, acc.balance], [0, 0, 0, 0]);
+  const sheets = await book.bookSheets(book.parseBookId(`${inna.id}.2000-01-01.2026-12-31`, NOW), NOW);
+  const total = flat(sheets.find((s) => s.name === 'Итог'));
+  assert.deepEqual([total.find((r) => r[0] === 'Выплачено')[1], total.find((r) => r[0] === 'Никто никому не должен')[1]], [-1500, 0]);
+  assert.match(text(sheets), /остаток 1.500 ฿ в пользу инвестора, в тот же день выплачено 1.500 ฿/);
+  assert.ok(total.some((r) => /8103/.test(r[0] || '') && r[1] === 0), 'машина — строкой с нулём');
+  assert.ok(sheets.some((s) => s.name === 'Выплаты'));
+  assert.ok((await writeBook(sheets, NOW)).length > 1000);
+  run('DELETE FROM investor_payouts WHERE staff_id = ?', inna.id);
+  run('UPDATE access_staff SET investor_checked_on = NULL, investor_opening = NULL WHERE id = ?', inna.id);
+});
+
+test('Кабинет инвестора: ссылка на его Google-таблицу — только своя; пока таблицы нет — ссылки нет', async () => {
+  const cab = (p) => inv.investorCabinetData({ staffId: p.id, role: 'investor', investorPercent: 60 }, new URL('http://x/'), NOW);
+  assert.equal((await cab(inna)).sheet, null);
+  assert.equal((await cab(petr)).sheet, null);
 });
 
 test('Формула — под язык таблицы: «;» вместо «,», имя листа и текст не трогаем', () => {
@@ -701,6 +751,10 @@ test('Своя таблица инвестора: только его машин
   const text = JSON.stringify(P.calls);
   assert.match(text, /8101/);
   for (const alien of ['8103', 'Test Inna', 'Сверка', 'Сравнение с бухгалтером', 'Кредиты в кассе', 'Мойка']) assert.ok(!text.includes(alien), `в файле инвестора – «${alien}»`);
+  // Инвестор видит ссылку на свою таблицу в кабинете; у кого своей нет — кнопки нет, чужую не отдаём
+  const cab = (p) => inv.investorCabinetData({ staffId: p.id, role: 'investor', investorPercent: 60 }, new URL('http://x/'), NOW);
+  assert.match((await cab(petr)).sheet, /docs\.google\.com/);
+  assert.ok(!JSON.stringify(await cab(inna)).includes((await cab(petr)).sheet));
   // Занятый файл не берём ни для кого: данные смешались бы
   await assert.rejects(sheet(OWNER, { link: link('petr'), id: inna.id }), { status: 400, code: 'sheet_taken' });
   await assert.rejects(sheet(OWNER, { link: link('petr') }), { status: 400, code: 'sheet_taken' });

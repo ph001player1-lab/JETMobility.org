@@ -545,6 +545,17 @@ test('Счёт с середины месяца: деньги и расходы 
 let pavel = null;
 const JAN = Date.parse('2027-01-20T05:00:00.000Z');
 
+test('Запись бухгалтера о выплате по день сверки включительно — уже в остатке: второй раз выплатой не считается', () => {
+  run("UPDATE access_staff SET investor_checked_on = '2026-12-19' WHERE id = ?", igor.id);
+  const old = expense('2026-12-19', 2345, 'owners', '7001');
+  assert.deepEqual(scan().props.filter((p) => p.data.pay.src === `expense:${old}`), []);
+  // После сверки — выплата, даже в том же месяце и за прошлый
+  const fresh = expense('2026-12-20', 2346, 'owners', '7001', null, 'November');
+  assert.deepEqual(scan().props.filter((p) => p.data.staffId === igor.id).map((p) => p.data.pay.src), [`expense:${fresh}`]);
+  run('DELETE FROM expenses WHERE id IN (?, ?)', old, fresh);
+  run('UPDATE access_staff SET investor_checked_on = NULL WHERE id = ?', igor.id);
+});
+
 test('Начало впереди: до него машина наша — доли, долга и вычета из прибыли нет, в кабинете только машины и дата', async () => {
   pavel = investor('Test Pavel', 65);
   run("UPDATE access_staff SET investor_since = '2027-01', created_at = '2026-12-18T05:00:00.000Z' WHERE id = ?", pavel.id);
@@ -554,7 +565,7 @@ test('Начало впереди: до него машина наша — до�
   invalidateDeals(); invalidateStatuses();
   const p = staffById(pavel.id);
   assert.equal(p.createdAt, '2026-12-18T05:00:00.000Z');
-  assert.deepEqual(inv.investorBrief(p.id, NOW), { id: p.id, name: 'Test Pavel', percent: 65, start: '2027-01-01', upcoming: true, month: '2026-12', rent: 10000, expected: 0, debt: 0, debtFrom: null, advance: 0 });
+  assert.deepEqual(inv.investorBrief(p.id, NOW), { id: p.id, name: 'Test Pavel', percent: 65, start: '2027-01-01', checked: null, upcoming: true, month: '2026-12', rent: 10000, expected: 0, debt: 0, debtFrom: null, advance: 0 });
   const d = await inv.investorCabinetData({ staffId: p.id, role: 'investor', investorPercent: 65 }, new URL('http://x/'), NOW);
   assert.deepEqual([d.upcoming, d.rows.length, d.fleet.map((x) => x.plate), d.totals.rent], [true, 0, ['7020'], 0]);
   const shares = inv.investorShareByDay('2026-12-10', '2026-12-10', NOW);
