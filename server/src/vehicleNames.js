@@ -72,6 +72,8 @@ const BRANDS = {
   cfmoto: ['cfmoto'], mitsubishi: ['mitsubishi', 'митсубиси', 'мицубиси'], mazda: ['mazda', 'мазда'], bmw: ['bmw', 'бмв'], vespa: ['vespa', 'веспа'], ktm: ['ktm', 'ктм']
 };
 const BRAND_OF = new Map(Object.entries(BRANDS).flatMap(([b, list]) => list.map((w) => [w, b])));
+/** Марка по слову: «форд», «Ford» → 'ford'; не марка — null */
+export const brandOf = (w) => BRAND_OF.get(String(w || '').toLowerCase()) || null;
 
 // Не различают модели: комплектация, вид, объём
 const TRIMS = new Set(['new', 'cc', 'bike', 'scooter', 'car', 'moto', 'motorbike', 'motorcycle', 'pcs', 'unit', 'units', 'the', 'and', 'all', 'grand', 'pro', 'max',

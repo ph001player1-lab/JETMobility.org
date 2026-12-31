@@ -14,7 +14,7 @@
     discount: ['Скидки', 'Бот узнаёт, какую скидку хотят, решаете вы одной кнопкой'],
     staff: ['Ответы сотрудникам и агентам', 'Что свободно, кому выдача, сколько взять'],
     alerts: ['Тревоги в Telegram', 'Красное сразу приходит вам в Telegram, с кнопками'],
-    receipts: ['Расходы по чекам', 'Фото чека в чате становится расходом'],
+    receipts: ['Расходы и деньги на руках', 'Чек становится расходом, видно, кто кому передал деньги'],
     contract: ['Договор PDF', 'Договор уходит клиенту в чат сразу после брони'],
     couriers: ['Курьеры', 'Бот ставит задания в группе и ждёт подтверждения'],
     phone: ['Рабочий телефон', 'Бот отвечает на втором номере и в группах'],
@@ -93,8 +93,22 @@
         const cls = m.working ? 'on' : m.missing.length ? 'wait' : 'man';
         return `<article class="pl-mod is-${cls}"><b>${esc(tr(name))}</b><p>${esc(tr(what))}</p><span class="pl-lamp">${esc(state)}</span>
           <div class="pl-modb"><button type="button" role="switch" aria-checked="${m.on}" data-pl-mod="${m.key}"${(!m.on && m.missing.length) || st.busy ? ' disabled' : ''} aria-label="${esc(`${tr('Автопилот')}: ${tr(name)}`)}"><i></i>${esc(tr('Автопилот'))}</button>
-          ${m.key === 'pay' ? btn('data-pl-form="pay"', tr('Реквизиты')) : ''}${m.key === 'alerts' ? btn('data-pl-form="who"', tr('Кому')) : ''}</div></article>`;
+          ${m.key === 'pay' ? btn('data-pl-form="pay"', tr('Реквизиты')) : ''}${m.key === 'alerts' ? btn('data-pl-form="who"', tr('Кому')) : ''}${m.key === 'staff' ? btn('data-pl-form="people"', tr('Языки')) : ''}</div></article>`;
       }).join('')}</div>${form()}`;
+    }
+
+    /** Сотрудники: на каком языке с кем говорит бот, сколько писал сегодня, кто отказывается или не понимает */
+    const LANG = { th: 'ไทย', en: 'English', ru: 'Русский' };
+    const HOW = { set: 'выбран здесь', said: 'сам так сказал', auto: 'видно по переписке', default: 'ещё не знаем, спросим один раз' };
+    function people() {
+      const row = (p) => {
+        const facts = [tr('сегодня {n}', { n: p.today }), p.no ? tr('отказов {n}', { n: p.no }) : '', p.unclear ? tr('не понял {n}', { n: p.unclear }) : ''].filter(Boolean).join(' · ');
+        return `<article class="pl-man pl-lang${p.no + p.unclear > 2 ? ' is-off' : ''}"><b>${esc(p.name || tr('Имя не записано'))}<i>${esc(p.role)}</i></b>
+          <div class="pl-seg">${Object.entries(LANG).map(([k, t]) => `<button type="button" data-pl-lang="${esc(p.key)}:${k}" aria-pressed="${p.lang === k}">${t}</button>`).join('')}</div>
+          <small>${esc(tr(HOW[p.how] || ''))}</small><small>${esc(`${tr('Бот написал')}: ${facts}`)}</small></article>`;
+      };
+      return `<div class="pl-form"><h4>${esc(tr('На каком языке бот пишет сотрудникам'))}</h4><div class="pl-men">${st.d.autopilot.staff.map(row).join('') || `<p class="pl-dim">${esc(tr('У сотрудников в «Доступах» нет номеров WhatsApp.'))}</p>`}</div>
+        <p class="pl-dim">${esc(tr('Первым бот пишет одному человеку не больше {n} раз в день, ночью молчит. Отказы и «не понял» – за неделю.', { n: st.d.autopilot.dayLimit }))}</p></div>`;
     }
 
     /** Реквизиты и получатели тревог: форма раскрывается под модулями */
@@ -104,6 +118,7 @@
         return `<div class="pl-form"><h4>${esc(tr('Кто получает тревоги и решения'))}</h4><div class="pl-seg">${a.people.map((p) => `<button type="button" data-pl-who="${esc(p.id)}" aria-pressed="${a.recipients.includes(p.id)}"${p.telegram ? '' : ' disabled'}>${esc(p.name)}${p.telegram ? '' : ` · ${esc(tr('нет Telegram'))}`}</button>`).join('')}</div>
           <p class="pl-dim">${esc(tr('Telegram привязывается в «Настройки» → «Отчёты».'))}</p></div>`;
       }
+      if (st.form === 'people') return people();
       if (st.form !== 'pay') return '';
       const r = st.d.autopilot.requisites;
       const val = (way, k) => esc(st.draft[way]?.[k] ?? r[way]?.[k] ?? '');
@@ -240,12 +255,14 @@
         return `<article class="pl-al"><b>${esc(e.title)}</b><p>${esc(e.text)}</p>${said?.wait === 'client' && said.text ? `<p class="pl-quote">«${esc(said.text.slice(0, 220))}»</p>` : ''}<div class="pl-acts">${alt.length && e.kind === 'clash' ? btn(`data-pl-car="${esc(e.plate)}"`, tr('Открыть технику'), 'pl-go') : ''}${e.chat ? btn(`data-pl-chat="${esc(e.chat)}"`, tr('Переписка'), 'pl-go') : ''}${e.request ? btn(`data-pl-req-open="${e.request}"`, tr('Заявка {n}', { n: e.request })) : ''}${decide(e)}${e.data?.acts ? '' : btn(`data-pl-done="r:${i}"`, tr('Принял'))}</div>${e.data?.own ? ownForm(e) : ''}</article>`;
       };
       const reds = st.d.reds.map(card).join('') || `<p class="pl-none">${esc(tr('Красного нет.'))}</p>`;
-      const yel = st.d.yellow.map((g, i) => `<article class="pl-al is-y"><b>${esc(g.items.length > 1 ? `${g.title}: ${g.items.length}` : g.title)}</b><p>${esc(g.items.map((e) => (['today', 'group', 'receipt'].includes(e.kind) ? `${e.title}. ${e.text}` : e.name)).join(', '))}</p><div class="pl-acts">${btn(`data-pl-done="y:${i}"`, tr('Принял'))}</div></article>`).join('');
+      // Вопрос сотрудника, на который бот не знает ответа, и деньги, которые не сошлись: решаем прямо здесь
+      const asks = st.d.yellow.flatMap((g) => g.items).filter((e) => ['staff_ask', 'cash'].includes(e.kind)).map((e) => card(e, 0).replace('class="pl-al"', 'class="pl-al is-y"')).join('');
+      const yel = asks + st.d.yellow.map((g, i) => (['staff_ask', 'cash'].includes(g.kind) ? '' : `<article class="pl-al is-y"><b>${esc(g.items.length > 1 ? `${g.title}: ${g.items.length}` : g.title)}</b><p>${esc(g.items.map((e) => (['today', 'group', 'receipt'].includes(e.kind) ? `${e.title}. ${e.text}` : e.name)).join(', '))}</p><div class="pl-acts">${btn(`data-pl-done="y:${i}"`, tr('Принял'))}</div></article>`)).join('');
       return `<h3>${esc(tr('Нужны вы'))}</h3>${reds}${yel ? `<h3>${esc(tr('Подождёт'))}</h3>${yel}` : ''}`;
     }
     // Решение – там же, где вопрос: те же кнопки, что в Telegram
-    const decide = (e) => (e.data?.acts || []).map((a) => btn(`data-pl-act="${e.id}:${esc(a.act)}:${esc(String(a.value))}"`, a.label, a.main ? 'pl-go' : '')).join('');
-    const ownForm = (e) => `<form class="pl-own" data-pl-own="${e.id}" data-nodraft><input name="v" autocomplete="off" inputmode="decimal" placeholder="${esc(tr('Своя цифра: 12 % или 9 500'))}" aria-label="${esc(tr('Своя цифра'))}"><button type="submit">${esc(tr('Дать'))}</button></form>`;
+    const decide = (e) => (e.data?.acts || []).map((a) => btn(`data-pl-act="${e.id}:${esc(a.act)}:${esc(String(a.value))}"`, tr(a.label), a.main ? 'pl-go' : '')).join('');
+    const ownForm = (e) => `<form class="pl-own" data-pl-own="${e.id}" data-nodraft><input name="v" autocomplete="off" inputmode="${e.data.ownHint ? 'text' : 'decimal'}" placeholder="${esc(tr(e.data.ownHint || 'Своя цифра: 12 % или 9 500'))}" aria-label="${esc(tr(e.data.ownHint || 'Своя цифра'))}"><button type="submit">${esc(tr(e.data.ownGo || 'Дать'))}</button></form>`;
 
     /* ------------------------------------------------------------ Движение */
 
@@ -312,7 +329,8 @@
       const t = st.d.today;
       const li = (n, a, b) => `<div><b>${n}</b><span>${esc(a)}</span><span class="pl-dim">${esc(b)}</span></div>`;
       return li(t.pickups, tr('выдач впереди'), tr('уже выдали {n}', { n: t.done })) + li(t.returns, tr('возвратов впереди'), t.late ? tr('опаздывают {n}', { n: t.late }) : '')
-        + li(t.receipts, tr('чеков от клиентов'), t.unchecked ? tr('ждут проверки {n}', { n: t.unchecked }) : t.receiptsThb ? money(t.receiptsThb) : '') + li(t.talks, tr('разговоров провёл бот'), tr('человеку отдал {n}', { n: t.handed }));
+        + li(t.receipts, tr('чеков от клиентов'), t.unchecked ? tr('ждут проверки {n}', { n: t.unchecked }) : t.receiptsThb ? money(t.receiptsThb) : '') + li(t.talks, tr('разговоров провёл бот'), tr('человеку отдал {n}', { n: t.handed }))
+        + (t.cash ? `<div class="is-cash"><b>${esc(money(t.cash.total))}</b><span>${esc(tr('на руках у сотрудников'))}</span><span class="pl-dim">${esc(t.cash.people.map((p) => `${tr(p.name)} ${money(p.thb)}`).join(', '))}</span></div>` : '');
     }
     const log = () => st.d.log.filter((e) => e.level !== 'yellow' || e.by).slice(0, 40).map((e) => `<div><time>${esc(hm(Date.parse(e.at)))}</time><span>${esc(e.title)}${e.by ? `<small>${esc(e.by)}</small>` : ''}</span></div>`).join('') || `<p class="pl-dim">${esc(tr('Записей пока нет.'))}</p>`;
 
@@ -442,6 +460,7 @@
       if ('plStop' in x) post({ stop: !st.d.autopilot.stopped });
       else if (x.plMod) post({ module: x.plMod, on: b.getAttribute('aria-checked') !== 'true' });
       else if (x.plForm) { st.form = st.form === x.plForm ? null : x.plForm; st.drawn.modules = ''; paint(); }
+      else if (x.plLang) { const [key, lang] = x.plLang.split(':'); post({ person: key, lang }); }
       else if (x.plWho) { const r = st.d.autopilot.recipients; post({ recipients: r.includes(x.plWho) ? r.filter((i) => i !== x.plWho) : [...r, x.plWho] }); }
       else if (x.plFly) { st.fly = Number(x.plFly); paint(); }
       else if (x.plItem) {
@@ -481,7 +500,7 @@
         if (text && st.sel && !st.order) { order(st.sel, { text }, text); f.reset(); }
       } else if (f.dataset.plOwn) {
         const v = f.elements.v.value.trim();
-        const e = st.d.reds.find((r) => r.id === Number(f.dataset.plOwn));
+        const e = [...st.d.reds, ...st.d.yellow.flatMap((g) => g.items)].find((r) => r.id === Number(f.dataset.plOwn));
         if (v && e) { f.elements.v.blur(); decided(e.id, e.data.own, `own:${v}`); }
       }
       return true;

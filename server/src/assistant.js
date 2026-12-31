@@ -435,15 +435,24 @@ async function ask(person, { text, files = [], tab }) {
   content.push({ type: 'text', text: `${now}\n${names}${text || (files.length ? '(see the attachment)' : '')}` });
   messages.push({ role: 'user', content });
 
-  // Модель, «глубина» и сколько шагов за вопрос — карточка «Наставник» во вкладке «Персонал»
+  const { text: said } = await runAssistant({ system: systemFor(staff), messages, tools: toolsFor(staff, ctx), by: staff.email });
+  const reply = said || (ctx.done.length ? '✓' : '');
+  if (!reply) throw new HttpError(502, 'ai_failed');
+  return { reply, done: ctx.done };
+}
+
+/**
+ * Один разговор с инструментами: портал («Помощник») и рабочие чаты WhatsApp (apStaff.js).
+ * Модель, «глубина» и сколько шагов за вопрос — карточка «Наставник» во вкладке «Персонал»
+ */
+export async function runAssistant({ system, messages, tools, by = null, purpose = 'assistant' }) {
   const bot = aiBotSettings('assistant');
   const model = aiBotModel('assistant');
-  const tools = toolsFor(staff, ctx);
   const params = {
     model,
     // Глубже думает — длиннее ответ (без потока: больше 16000 SDK не примет без stream)
     max_tokens: { low: 8000, medium: 12000, high: 16000 }[bot.effort] || 8000,
-    system: [{ type: 'text', text: systemFor(staff), cache_control: { type: 'ephemeral' } }],
+    system: [{ type: 'text', text: system, cache_control: { type: 'ephemeral' } }],
     tools,
     messages,
     max_iterations: bot.steps || MAX_ITER,
@@ -470,18 +479,15 @@ async function ask(person, { text, files = [], tab }) {
   } catch (err) {
     done(false, err);
     // Шаги до ошибки уже стоили денег — учитываем их в лимите бота
-    if (inTok || outTok) recordAiUsage({ model, inputTokens: inTok, outputTokens: outTok, purpose: 'assistant', by: staff.email });
+    if (inTok || outTok) recordAiUsage({ model, inputTokens: inTok, outputTokens: outTok, purpose, by });
     if (outOfCredit(err)) noteNoCredit('assistant', err.message);
     throw err;
   }
   done(Boolean(last) && last.stop_reason !== 'refusal', !last ? 'ai_failed' : last.stop_reason === 'refusal' ? 'ai_refused' : null);
-  recordAiUsage({ model, inputTokens: inTok, outputTokens: outTok, purpose: 'assistant', by: staff.email });
+  recordAiUsage({ model, inputTokens: inTok, outputTokens: outTok, purpose, by });
   if (!last) throw new HttpError(502, 'ai_failed');
   if (last.stop_reason === 'refusal') throw new HttpError(502, 'ai_refused');
-  const reply = last.content.filter((b) => b.type === 'text').map((b) => b.text).join('\n').trim()
-    || (ctx.done.length ? '✓' : '');
-  if (!reply) throw new HttpError(502, 'ai_failed');
-  return { reply, done: ctx.done };
+  return { text: last.content.filter((b) => b.type === 'text').map((b) => b.text).join('\n').trim() };
 }
 
 /* ------------------------------------------------------------------ API */

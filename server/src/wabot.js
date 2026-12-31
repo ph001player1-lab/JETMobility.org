@@ -41,7 +41,8 @@ import { wabotUi, pickChoice, clearChoices } from './channels/wabot.js';
 import { formatStaffRequest, formatShortDate, escapeHtml } from './format.js';
 import { t, normalizeLanguage } from './i18n.js';
 import { g, useRequestsLang } from './groupTexts.js';
-import { logClientIn, logOut, heldBy, waKey, noteTranscript, attachImageLater, botPhotoCaption, markDelivered } from './botChats.js';
+import { logClientIn, logOut, heldBy, waKey, noteTranscript, attachImageLater, botPhotoCaption, markDelivered, messagesOf } from './botChats.js';
+import { staffDirect } from './apStaff.js';
 import { guardIntake, guardStops, guardTranscript } from './botGuard.js';
 import { sttConfigured, transcribe } from './stt.js';
 import { staffPhones } from './staffUsers.js';
@@ -348,6 +349,16 @@ export function syncWatch(current = null) {
     .finally(() => { watchSyncing = false; });
 }
 
+/** Реакция на сообщение рабочей группы — вместо ещё одного сообщения (apDraft.js) */
+export async function wabotReact(id, author, emoji = '👌') {
+  const participant = String(author).startsWith('lid:') ? `${String(author).slice(4)}@lid` : `${digits(author)}@s.whatsapp.net`;
+  return wabotCall('POST', '/react', { jid: wabotSettings().eventsGroup, id, participant, emoji });
+}
+/** Фото в группу одной плиткой */
+export const wabotGroupPhotos = (group, images) => sendImagesTo(group, images);
+/** Связь для ответов сотрудникам (apStaff.js): на связи ли, какая группа рабочая, номер бота */
+export const staffLink = () => { const w = wabotStatus(); return { connected: w.connected, group: wabotSettings().eventsGroup, me: w.me }; };
+
 /** Бот вступает в группу по ссылке-приглашению → { id, subject } */
 export async function wabotJoinGroup(invite) {
   return wabotCall('POST', '/join', { invite: String(invite || '').slice(0, 200) });
@@ -513,7 +524,7 @@ export async function wabotSendFiles(to, { images = [], files = [], caption = ''
 }
 
 /** Вложение сообщения (фото) из WhatsApp-бота: Buffer или null */
-async function waMedia(id) {
+export async function waMedia(id) {
   const media = await wabotCall('POST', '/media', { id });
   return media?.data ? Buffer.from(String(media.data), 'base64') : null;
 }
@@ -980,6 +991,10 @@ const agentOf = (c) => { const who = writerOf(c); return who?.kind === 'agent' ?
 async function staffInbound(c, ui, body, who) {
   const text = String(body.text || '').trim();
   const agent = who.kind === 'agent';
+  // Автопилот «Ответы сотрудникам и агентам»: отвечает сам; не знает — прежний путь, заявка команде
+  try {
+    if (await staffDirect({ key: c.key, jid: c.jid, phone: c.phone, name: c.name }, body, who, { reply: (t) => wabotSend(c.jid, t), past: messagesOf(c.key, 12) })) return undefined;
+  } catch (err) { console.error(`Autopilot staff: ${c.key} not answered:`, err.code || err.message); }
   // Только цифра или ответ на старое меню клиента — не вопрос команде: подсказка «напишите «тест»»,
   // заявку не создаём и в группу не шлём (агенту подсказки про «тест» нет — его цифра идёт менеджеру)
   if (!agent && !body.media && text && (isBareNumber(text) || pickChoice(c.key, text))) {

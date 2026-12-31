@@ -8,7 +8,9 @@
  *     отчётом менеджера — «не указано, кто принял» (он пишет за всех);
  *   • бухгалтер внесла эти деньги в портал — у сотрудника они сданы и лежат в кассе (второй раз не считаем);
  *   • задачи «забрать / привезти», «left amount», «to receive» и повтор того же отчёта — не деньги;
- *   • «cash in office» — сразу касса.
+ *   • «cash in office» — сразу касса;
+ *   • сотрудник сказал словами «принял», «отдал Джеки», «сдал в кассу» — верим (модуль автопилота «Расходы и касса», apCash.js):
+ *     деньги переходят к тому, кому отдали.
  * Считаем с первого дня, когда бухгалтер ведёт отчёт в портале (до него она вела свою таблицу —
  * эти деньги уже в её остатке кассы).
  *
@@ -23,6 +25,7 @@ import { lidPhones } from './journal/journal.js';
 import { MONEY_KINDS, moneyOf, withoutRepeats, isOwnerName } from './finance.js';
 import { twinMap } from './moneyTwins.js';
 import { changeOfExpense } from './changeGiven.js';
+import { cashHooks } from './apRegistry.js';
 
 const DAY_MS = 86400000;
 const TZ_MS = 7 * 3600000;
@@ -48,7 +51,7 @@ const q = () => Q || (Q = {
   moves: db.raw.prepare('SELECT id, at, dir, kind, category, amount, currency, thb, method, plate, party, note, by_name, by_email FROM cash_moves WHERE deleted_at IS NULL AND at >= ? ORDER BY at, id'),
   // Расходы сотрудников наличными (не деньги владельца) и передача денег владельцу, о которой написали в группе
   expenses: db.raw.prepare("SELECT id, created_at, date, thb, category, vendor, note, plate, by_name, by_email FROM expenses WHERE deleted_at IS NULL AND method = 'cash' AND COALESCE(owner_money, 0) = 0 AND created_at >= ? ORDER BY created_at"),
-  handovers: db.raw.prepare("SELECT ts, author, result FROM fin_ai WHERE status = 'done' AND ts >= ? AND instr(result, '\"handover\"') > 0 ORDER BY ts"),
+  handovers: db.raw.prepare("SELECT message_id, ts, author, result FROM fin_ai WHERE status = 'done' AND ts >= ? AND instr(result, '\"handover\"') > 0 ORDER BY ts"),
   asks: db.raw.prepare('SELECT data FROM cash_asks ORDER BY id'),
   waName: db.raw.prepare("SELECT author_name FROM wa_messages WHERE author IN (?, ?) AND author_name IS NOT NULL AND author_name != '' ORDER BY ts DESC LIMIT 1"),
   days: db.raw.prepare('SELECT day, data FROM fin_daily ORDER BY day')
@@ -331,6 +334,17 @@ function build(rates, fromIso) {
     if (m.dir === 'in') { if (!byPortal.has(m.id) && !sameReport(row, receipts)) receipts.push(row); }
     else if (['deposit_refund', 'booking_refund'].includes(m.kind) && !sameReport(row, payouts)) payouts.push(row);
   }
+  // Слова сотрудников: «принял 12 500 от клиента 744», «взял из кассы 2 000» — если отчёта о тех же деньгах нет
+  const words = cashHooks.words(fromIso).filter((w) => w.state !== 'off' && w.thb > 0);
+  const byWord = (w, name, thb) => ({ id: `ap${w.id}`, src: 'word', at: w.at, start: w.at, ts: w.ts, kind: w.kind === 'got' ? 'payment' : 'handover', who: who.fromName(name), named: true, author: who.fromName(name), rent: 0,
+    plates: [plateNum(w.data?.plate)].filter(Boolean), plate: w.data?.plate || null, model: '', text: w.note || '', thb, dep: w.data?.dep ? thb : 0, left: thb, conf: [] });
+  const twinned = new Set();
+  for (const w of words.filter((x) => x.kind === 'got' && x.to)) {
+    const row = byWord(w, w.to, w.thb);
+    const same = !w.data?.source && receipts.find((r) => !twinned.has(r.id) && Math.abs(r.at - row.at) <= DAY_MS && Math.abs(r.thb - row.thb) <= tolerance(row.thb)
+      && (row.plates.length ? r.plates.some((p) => row.plates.includes(p)) : low(r.who.name) === low(row.who.name)));
+    if (same) twinned.add(same.id); else if (!w.data?.source && row.plates.length && sameReport(row, receipts)) continue; else receipts.push(row);
+  }
   receipts.sort((a, b) => a.at - b.at);
   payouts.sort((a, b) => a.at - b.at);
   // Выдачу, бронь или продление оформили в портале, бухгалтер внесла те же деньги — уже сопоставлено (issueTwins)
@@ -374,20 +388,40 @@ function build(rates, fromIso) {
       r.left -= x; rest -= x;
     }
   };
+  // Каждая трата, передача и поправка — событие по времени: отданное Джеки он тратит уже из своих
+  const events = [];
   for (const e of q().expenses.all(fromIso)) {
     const p = who.ofEmail(e.by_email, e.by_name);
     // Сдачу клиенту в записи прихода уже вычли — второй раз с рук не снимаем
-    if (p?.type === 'staff' && !isDesk(p) && changeOfExpense(e) !== 'net') spend(p.name, Math.round(e.thb || 0), Date.parse(e.created_at), 'expense');
+    if (p?.type === 'staff' && !isDesk(p) && changeOfExpense(e) !== 'net') events.push({ at: Date.parse(e.created_at), run: (at) => spend(p.name, Math.round(e.thb || 0), at, 'expense') });
   }
+  const worded = new Set(words.concat(cashHooks.words(fromIso).filter((w) => w.state === 'off')).filter((w) => w.kind === 'handover').map((w) => w.message));
   for (const h of q().handovers.all(fromIso)) {
+    // Передачу уже разобрал модуль «Расходы и касса» — ниже
+    if (worded.has(h.message_id)) continue;
     for (const m of parse(h.result).moves || []) {
       if (m.purpose !== 'handover' || m.from !== 'staff' || m.to !== 'owner') continue;
       const p = m.fromName ? who.fromName(m.fromName) : who.fromPhone(h.author);
       const cur = String(m.currency || 'THB').toUpperCase();
       const thb = (Number(String(m.amount || '').replace(/[^\d.]/g, '')) || 0) * (cur === 'THB' ? 1 : Number(rates[cur]) || 0);
-      if (p?.type === 'staff' && !isDesk(p) && thb > 0) spend(p.name, thb, Date.parse(h.ts), 'handover');
+      if (p?.type === 'staff' && !isDesk(p) && thb > 0) events.push({ at: Date.parse(h.ts), run: (at) => spend(p.name, thb, at, 'handover') });
     }
   }
+  for (const w of words.filter((x) => x.kind === 'handover' || x.kind === 'fix')) {
+    events.push({ at: w.at, run: (at) => {
+      let thb = w.thb;
+      // «Сдал в кассу», а бухгалтер эти деньги уже внесла: второй раз не снимаем
+      if (w.from && ['op', 'dep', 'bank'].includes(w.data?.to)) {
+        for (const r of receipts) for (const c of r.conf) if (thb > 0 && c.entryId && !c.said && low(r.who.name) === low(w.from) && Math.abs(c.at - at) <= 3 * DAY_MS) { c.said = true; thb -= c.thb; }
+        if (thb <= tolerance(w.thb)) return;
+      }
+      if (w.from) spend(w.from, thb, at, w.kind);
+      if (w.to && w.data?.to !== 'owner') { receipts.push(byWord(w, w.to, w.thb)); receipts.sort((a, b) => a.at - b.at); }
+    } });
+  }
+  // Без слов порядок прежний: сначала расходы, потом передачи владельцу
+  if (words.length) events.sort((a, b) => a.at - b.at);
+  for (const e of events) e.run(e.at);
   return { since: fromIso, receipts, payouts, desk, skipped };
 }
 

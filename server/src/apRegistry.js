@@ -13,6 +13,18 @@ export function registerModule(key, check = () => []) {
   checks.set(key, check);
 }
 
+/** Связь с WhatsApp: () → { connected, group — рабочая группа, me — номер бота }; ставит index.js, чтобы модули не тянули wabot.js */
+export const wa = { link: () => ({ connected: false, group: null, me: null }) };
+export const setLink = (fn) => { wa.link = fn; };
+/** Чего не хватает модулю, который пишет в рабочую группу (коды — web/staff/pult.js, MISSING) */
+export const groupMissing = () => { const { connected, group } = wa.link(); return [...(connected ? [] : ['whatsapp']), ...(group ? [] : ['group'])]; };
+
+/**
+ * Деньги словами (apCash.js) для расчёта «на руках» (cashOnHand.js) и вечернего вопроса о деньгах (apMoney.js):
+ *   words(fromIso) → [{ id, message, kind, state, at, from, to, thb, data }]; evening(now) → { items, foot } | null; settle(id, ok, by)
+ */
+export const cashHooks = { words: () => [], evening: () => null, waiting: () => false, settle: () => false };
+
 /** Кнопка решения: ap:<name>:<id>:<value> → fn({ event, value, who }) → текст ответа или { text, keep: true } — кнопки остаются */
 export const actions = new Map();
 export function onAction(key, fn) { actions.set(key, fn); }

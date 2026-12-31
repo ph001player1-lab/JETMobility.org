@@ -1934,7 +1934,8 @@ export const MIGRATIONS = [
   { version: 101, name: '📚 Правила компании: оплата, шлемы, детское кресло, поездки на острова', up: (db) => addRules(db, CLIENT_ANSWERS_RULES, 0) },
   { version: 102, name: 'Выкуп машины у инвестора: до какого дня его аренда и расходы, за сколько', up: investorExitsTable },
   { version: 103, name: 'Инвесторы: день последней сверки – отчёт начинается с него', up: (db) => addColumns(db, 'access_staff', [['investor_checked_on', 'TEXT']]) },
-  { version: 104, name: 'Автопилот: события пульта, оплаты по чекам и скидки', up: autopilotTables }
+  { version: 104, name: 'Автопилот: события пульта, оплаты по чекам и скидки', up: autopilotTables },
+  { version: 105, name: 'Автопилот: разговор с сотрудниками, черновики отчётов и деньги на руках', up: autopilotStaffTables }
 ];
 
 /**
@@ -3676,5 +3677,68 @@ function autopilotTables(db) {
       updated_at  TEXT NOT NULL
     );
     CREATE INDEX IF NOT EXISTS ap_discounts_chat ON ap_discounts (chat_key, state);
+  `);
+}
+
+/**
+ * Автопилот, часть 2 (решение владельца 01.01.2027).
+ * ap_says — что бот написал сотруднику: сколько сообщений в день, понял ли, отказался ли (state: sent | ok | no | unclear)
+ * ap_drafts — отчёт, который бот составил за сотрудника: state ask (не хватает данных) | ready (ждём «ок») | done | off
+ * ap_cash — деньги на руках словами: кто принял, у кого сколько, кому передал и подтвердил ли тот (state said | ok | differs | off)
+ */
+function autopilotStaffTables(db) {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS ap_says (
+      id         INTEGER PRIMARY KEY AUTOINCREMENT,
+      at         TEXT NOT NULL,
+      person     TEXT NOT NULL,
+      place      TEXT NOT NULL,
+      kind       TEXT NOT NULL,
+      text       TEXT,
+      message_id TEXT,
+      state      TEXT NOT NULL DEFAULT 'sent',
+      state_at   TEXT
+    );
+    CREATE INDEX IF NOT EXISTS ap_says_person ON ap_says (person, at);
+    CREATE INDEX IF NOT EXISTS ap_says_message ON ap_says (message_id);
+
+    CREATE TABLE IF NOT EXISTS ap_drafts (
+      id         INTEGER PRIMARY KEY AUTOINCREMENT,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      person     TEXT NOT NULL,
+      place      TEXT NOT NULL,
+      kind       TEXT NOT NULL,
+      plate      TEXT,
+      data       TEXT,
+      state      TEXT NOT NULL,
+      source_id  TEXT,
+      message_id TEXT,
+      stored_id  TEXT
+    );
+    CREATE INDEX IF NOT EXISTS ap_drafts_person ON ap_drafts (person, state);
+
+    CREATE TABLE IF NOT EXISTS ap_cash (
+      id         INTEGER PRIMARY KEY AUTOINCREMENT,
+      message_id TEXT NOT NULL,
+      n          INTEGER NOT NULL DEFAULT 0,
+      ts         TEXT NOT NULL,
+      kind       TEXT NOT NULL,
+      from_name  TEXT,
+      to_name    TEXT,
+      amount     REAL,
+      currency   TEXT,
+      thb        INTEGER,
+      state      TEXT NOT NULL,
+      asked_id   TEXT,
+      asked_at   TEXT,
+      done_at    TEXT,
+      done_by    TEXT,
+      ref        TEXT,
+      note       TEXT,
+      data       TEXT,
+      UNIQUE (message_id, n)
+    );
+    CREATE INDEX IF NOT EXISTS ap_cash_state ON ap_cash (state, ts);
   `);
 }

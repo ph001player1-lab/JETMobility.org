@@ -478,7 +478,7 @@ export const AI_BOTS = [
   // ⑦ Аналитик: сверка портала, группы и Автопроката — правилами; ИИ читает ответы в рабочей группе
   { id: 'analyst', keyName: 'ANTHROPIC_API_KEY_ANALYST', purposes: ['analyst_answer', 'analyst_reason', 'analyst_doc', 'analyst_observer', 'analyst_photo_sort', 'analyst_photo_read', 'analyst_ws_booking', 'inventory_plate', 'inventory_clue'],
     store: { on: 'ai.bot.analyst.on', model: 'ai.bot.analyst.model', budget: 'ai.bot.analyst.budget_usd', depth: 'ai.bot.analyst.depth' }, onDefault: true, budgetDefault: 0 },
-  { id: 'assistant', keyName: 'ANTHROPIC_API_KEY_ASSISTANT', purposes: ['assistant'],
+  { id: 'assistant', keyName: 'ANTHROPIC_API_KEY_ASSISTANT', purposes: ['assistant', 'staff_chat', 'staff_photo'],
     store: { on: 'ai.bot.assistant.on', model: 'ai.bot.assistant.model', budget: 'ai.bot.assistant.budget_usd', effort: 'ai.bot.assistant.effort', steps: 'ai.bot.assistant.steps' },
     onDefault: true, budgetDefault: 0 },
   // ИИ-агенты отделов (бывшие «помощники»): отвечают владельцу и админу в «🏛 Совете ИИ-агентов» (council.js).

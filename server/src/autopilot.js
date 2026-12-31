@@ -13,6 +13,7 @@
  * Реквизиты вносят владелец или админ в портале. В коде, журнале и сообщениях — только последние 4 знака.
  */
 
+import { peopleNow, setLang, DAY_LIMIT } from './apPeople.js';
 import * as db from './db.js';
 import { nowIso, digits } from './util.js';
 import { HttpError, readJson, sendJson } from './http.js';
@@ -85,7 +86,7 @@ export function setModule(key, on, staff) {
 }
 
 export const MODULE_NAMES = {
-  pay: 'Оплата и бронь', discount: 'Скидки', staff: 'Ответы сотрудникам и агентам', alerts: 'Тревоги в Telegram', receipts: 'Расходы по чекам',
+  pay: 'Оплата и бронь', discount: 'Скидки', staff: 'Ответы сотрудникам и агентам', alerts: 'Тревоги в Telegram', receipts: 'Расходы и деньги на руках',
   contract: 'Договор PDF', couriers: 'Курьеры', phone: 'Рабочий телефон', print: 'Печать договоров'
 };
 
@@ -222,13 +223,13 @@ export function autopilotView(staff) {
     modules, stopped: s.stopped || null, working: modules.filter((m) => m.working).length,
     recipients: recipients().map((c) => c.id),
     people: candidates().map((c) => ({ id: c.id, name: c.name, telegram: Boolean(c.telegramId) })),
-    requisites: requisites(), networks: Object.keys(NETWORKS)
+    requisites: requisites(), networks: Object.keys(NETWORKS), staff: peopleNow(), dayLimit: DAY_LIMIT
   };
 }
 
 const boss = (staff) => { if (!isOwnerOrAdmin(staff)) throw new HttpError(403, 'forbidden'); };
 
-/** GET — состояние; POST { module, on } | { stop } | { recipients } | { way, requisites } */
+/** GET — состояние; POST { module, on } | { stop } | { recipients } | { person, lang } | { way, requisites } */
 export async function autopilotRoute(staff, req, res) {
   boss(staff);
   if (req.method === 'POST') {
@@ -236,6 +237,7 @@ export async function autopilotRoute(staff, req, res) {
     if (typeof body.stop === 'boolean') setStopped(body.stop, staff);
     else if (body.module) setModule(String(body.module), body.on === true, staff);
     else if (body.recipients) setRecipients(body.recipients, staff);
+    else if (body.person) setLang(String(body.person), body.lang ? String(body.lang) : null, { by: staff.name || staff.email });
     else if (body.way) {
       const change = saveRequisites(String(body.way), body.requisites, staff);
       if (change) tellRequisites(change).catch((err) => console.error('Autopilot: requisites notice failed:', err.message));

@@ -78,6 +78,9 @@ const MONEY_LABELS = [
 const ANALYST_ASK = /\[portal #an\d+\]\s*$/;
 // Сообщение отправил сам портал («Cancelled … [portal #bc4 · Имя]»): он уже знает об этом
 const OWN = /\[portal #/i;
+/** Невидимый знак в конце разговорных сообщений автопилота (apStaff.js, apDraft.js): в журнале они не отчёт — «готов записать
+ * возврат #7032?» не должно стать возвратом */
+export const BOT_TALK = '\u2063';
 // Метка сообщений, которые портал отправил сам: «[portal #51 · JM-… · Имя]». 51 — номер операции, а не машины
 export const PORTAL_TAG = /\[portal #(?:op)?\d+[^\]\n]*\]/gi;
 

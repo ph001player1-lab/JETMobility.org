@@ -21,7 +21,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { config } from '../config.js';
 import * as db from '../db.js';
-import { parseMessage as parseRaw, parseAmended as parseAmendedRaw, contactIn, fillParts } from './parse.js';
+import { parseMessage as parseRaw, parseAmended as parseAmendedRaw, contactIn, fillParts, BOT_TALK } from './parse.js';
 import { canonParsed, canonKey } from '../plateAlias.js';
 import { withTwins } from '../plateTwins.js';
 import { parseExport } from './exportImport.js';
@@ -285,6 +285,13 @@ export function glueOldRepeats(since) {
  * mediaCount, quotedId, albumId }. Возвращает разбор или null, если уже было.
  */
 export function storeMessage(msg) {
+  // Бот разговаривает с сотрудником: в журнале видно, но это не отчёт и его не читают ни ИИ, ни «Финансы»
+  if (String(msg.text || '').includes(BOT_TALK)) {
+    const said = `${String(msg.text).replaceAll(BOT_TALK, '').trim()}\n[portal #0 · Автопилот]`;
+    const r = q.insert.run(msg.id, msg.source, msg.ts, String(msg.author || ''), msg.authorName || null, said, msg.mediaCount || 0, msg.quotedId || null,
+      msg.albumId || null, 'note', 'ignored', JSON.stringify({ plates: [], fields: {} }), PARSER_VERSION);
+    return r.changes ? { kind: 'note', status: 'ignored', plates: [], fields: {}, botTalk: true } : null;
+  }
   const parsed = parseMessage(msg.text, new Date(msg.ts));
   // Живое сообщение главнее копии из выгрузки (у живого есть фото): копию убираем
   if (msg.source === 'live' && msg.text) {

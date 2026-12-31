@@ -1498,7 +1498,10 @@ export async function botBooking(f, staff, { prepaid = 0, method = 'transfer' } 
   if (!phone) throw new HttpError(400, 'phone_required');
   if (!total) throw new HttpError(400, 'total_required');
   if (await vehicleFree(vehicle.id, from, to) !== true) throw new HttpError(409, 'booking_busy');
-  const form = { ...f, kind: 'booking', paid: '0', clientName: name, clientPhone: phone };
+  // Агент попросил в чате (apStaff.js): условия те же, что у его брони в портале — заявка с его меткой, комиссия, кабинет
+  const agent = isExternal(staff);
+  const terms = await agentBookingCheck(staff, vehicle, from, to, { ...f, total });
+  const form = { ...f, kind: 'booking', paid: '0', clientName: name, clientPhone: phone, ...(terms?.base ? { priceBase: terms.base } : {}) };
   const plan = await bookingPrepay({ clientId: f.clientId, phone }, from, to, total);
   form.prepay = { required: plan.required, why: plan.why, season: plan.season?.name || null, level: plan.level, standard: plan.standard, floor: plan.floor,
     paid: prepaid, below: false, under: false, reason: null, comment: null, onsite: !prepaid };
@@ -1512,7 +1515,7 @@ export async function botBooking(f, staff, { prepaid = 0, method = 'transfer' } 
   try {
     const calc = bookingCalc({ form, from, to, quote: form.priceSnap, prepaid, prepaidMethod: prepaid ? method : null });
     const report = bookingReport({ vehicle: vehicle.clientModel || vehicleName(vehicle), plate: vehicle.plate, from, to, form, prepaid, prepaidMethod: prepaid ? method : null,
-      clientName: name, clientPhone: phone, manager: staff.name || staff.email, agent: false, prepay: form.prepay, calc, combo: null });
+      clientName: name, clientPhone: phone, manager: staff.name || staff.email, agent, prepay: form.prepay, calc, combo: null });
     const note = [`Total: ${moneyText(calc.total, 'THB')}`, prepaid ? `Receipt: ${moneyText(prepaid, 'THB')} (${PAY_EN[method]})` : '',
       `To collect: ${moneyText(calc.collect, 'THB')}${calc.collectForeign ? ` + ${calc.collectForeign.amount} ${calc.collectForeign.cur}` : ''}`, text(f.note, 200)].filter(Boolean).join(' · ');
     done = await opScope.run({ opId, docs }, async () => [await setStatus(vehicle, { kind: 'reserve', from, to, clientName: name, clientPhone: phone, note }, staff, [], [], report)]);
@@ -1528,7 +1531,11 @@ export async function botBooking(f, staff, { prepaid = 0, method = 'transfer' } 
     if (known?.id) form.clientId = known.id;
     else { const added = await newClient(form, staff); if (added) { form.clientId = added.id; done.push(added); } }
   } catch (err) { console.error(`Booking #${opId}: client not linked:`, err.message); }
-  try {
+  if (agent) {
+    agentBookingAfter(opId, form, staff, done);
+    // По правилам нужна предоплата, а агент её не передал — владельцу и админу в список, как из портала
+    if (plan.required && !prepaid) { Object.assign(form.prepay, { onsite: false, below: true, under: true, comment: 'Бронь агента в WhatsApp' }); prepayAfter(opId, form, staff, done); }
+  } else try {
     const base = form.priceSnap?.total || 0;
     if (base && total < base * 0.98) {
       const d = recordBookingDiscount({ opId, plate: vehicle.plate, model: vehicle.clientModel || vehicleName(vehicle), client: name, base, final: total,

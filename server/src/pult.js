@@ -93,7 +93,7 @@ export function daysAhead(rows, now) {
 let cache = { at: 0, view: null };
 async function facts(now) {
   if (cache.view && now - cache.at < 8000) return cache.view;
-  const [rows, board, photoOf, cars] = await Promise.all([fleetRows(now), staffBoard(now), photosNow(), fleetNow()]);
+  const [rows, board, photoOf, cars, { cashNow }] = await Promise.all([fleetRows(now), staffBoard(now), photosNow(), fleetNow(), import('./apCash.js')]);
   const ctx = talkContext(now);
   const dayStart = new Date(Date.parse(`${bangkokDay(now)}T00:00:00+07:00`)).toISOString();
   const handed = handoffStats(dayStart);
@@ -106,7 +106,7 @@ async function facts(now) {
       clash: r.clash.length > 0, segs: r.segs.map((s) => ({ k: s.k, a: s.a, b: s.b, x: r.clash.some((c) => c.second === s) })) })),
     photos, radar: blips(rows), days: daysAhead(rows, now), talks: talksNow(ctx, now), moves: movement(rows, ctx, now), couriers: await couriersNow(cars, now),
     today: { receipts: rec.n, receiptsThb: rec.thb, unchecked: q().unpaid.get().n, done: board.done, pickups: board.pickups.length, returns: board.returns.length, late: board.returns.filter((c) => c.level >= 2).length,
-      talks: q().talked.get(dayStart).n, handed: handed.now + handed.accepted },
+      talks: q().talked.get(dayStart).n, handed: handed.now + handed.accepted, cash: cashNow() },
     decided: q().decided.get(new Date(now - 7 * DAY_MS).toISOString()).n
   };
   cache = { at: now, view };

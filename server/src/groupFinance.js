@@ -168,7 +168,7 @@ export function photosFor(row) {
   return out;
 }
 
-function loadPhotos(list) {
+export function loadPhotos(list) {
   const images = [];
   for (const p of list) {
     const file = mediaFile(p.id);

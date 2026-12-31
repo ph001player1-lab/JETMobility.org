@@ -150,7 +150,7 @@ async function handleInternal(req, res) {
     });
     status.lastMessageAt = new Date().toISOString();
     // Первым отчёт читает ИИ — сразу (решение владельца 24.12); запись кода выше — черновик на эти секунды
-    if (stored && stored.kind !== 'media' && !stored.repeatOf) readSoon(String(body.id));
+    if (stored && stored.kind !== 'media' && !stored.repeatOf && !stored.botTalk) readSoon(String(body.id));
     // Отмена брони: код снимает её сам, не дожидаясь ИИ (cancelReport.js)
     if (stored && (stored.kind === 'cancel' || stored.fields?.cancel)) cancelSoon();
     return sendJson(res, 200, { ok: true });

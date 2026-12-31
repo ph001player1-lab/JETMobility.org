@@ -115,6 +115,13 @@ async function translateParts(texts, lang, staff) {
   }
 }
 
+/** Перевести один текст и дождаться: бот пишет сотруднику на его языке (apPeople.js). Перевода нет — исходный текст */
+export async function translateTo(text, lang) {
+  if (!NAME[lang] || !needs(text, lang)) return text;
+  if (cached(text, lang) === undefined && aiAllowed('chat_translate').ok) await translateParts([text], lang, null);
+  return cached(text, lang) || text;
+}
+
 /**
  * Переводы последних сообщений чата на язык сотрудника: { [id]: перевод }, сколько ещё
  * переводится и почему перевода нет (ai_no_key, ai_limit…). Чего нет в базе — переводим в фоне.
