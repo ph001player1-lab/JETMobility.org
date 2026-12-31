@@ -9,6 +9,8 @@
  *   одному инвестору: лист на каждую его машину; ни других инвесторов, ни допов, ни наших расходов, ни имён клиентов.
  * Любая сумма раскрывается: в примечании — из чего она сложилась, по нажатию — её строки в «Все операции». Поэтому
  * операции стоят по порядку «инвестор — машина — статья — дата»: строки одной суммы идут подряд (detail()).
+ * У каждой аренды — с какого по какое число (решение владельца 31.12): колонки «Начало аренды» и «Конец аренды» и примечания
+ * сумм; несколько оплат одной аренды показывают одни и те же даты. Откуда даты — rentalOf().
  * В примечаниях — только дата, сумма и за что: имён клиентов и пометок для владельца там нет, лист можно показать инвестору.
  * Лист целиком виден на экране ноутбука при 100 % (решение владельца 31.12): колонки узкие, «฿» — в пояснении, а не в
  * каждой шапке; инвестору «Итог» — столбиком, последняя строка словами говорит, кто кому должен. Ширину листов проверяет тест.
@@ -102,9 +104,8 @@ export async function bookData({ from, to, id = null }, now = Date.now()) {
     if (sale) lines.push({ ...base, group: 'sale', day: exit.day, kind: 'Выкуп машины', rent: null, share: null, cost: null, net: sale, text: `Компания выкупила машину. Аренда инвестора – по ${dmy(exit.rent_to)}, его расходы – по ${dmy(exit.costs_to)}`, note: '', mark: '', src: '', origin: '' });
     for (const r of x.rents) {
       const when = rentalOf(r, spans);
-      const dates = when.from ? `, ${dm(when.from)}${when.to ? `–${dm(when.to)}` : ''}` : '';
-      const text = r.swap ? `${r.thb < 0 ? 'Пересадка клиента на другую машину' : 'Клиент пересел с другой машины'}: ${r.swap.days} из ${r.swap.all} дн.` : r.src === 'ledger' && r.text ? r.text : `${r.thb < 0 ? 'Возврат за аренду' : 'Аренда'}${dates}`;
-      lines.push({ ...base, group: 'rent', day: r.day, kind: r.swap ? 'Пересадка' : r.thb < 0 ? 'Возврат аренды' : 'Аренда', rent: r.thb, share: cents((r.thb * term.percent) / 100), cost: null, net: cents((r.thb * term.percent) / 100), text, note: r.note || '', mark: r.mark || '', src: r.src, origin: r.origin, was: r.was });
+      const text = r.swap ? `${r.thb < 0 ? 'Пересадка клиента на другую машину' : 'Клиент пересел с другой машины'}: ${r.swap.days} из ${r.swap.all} дн.` : r.src === 'ledger' && r.text ? r.text : r.thb < 0 ? 'Возврат за аренду' : 'Аренда';
+      lines.push({ ...base, group: 'rent', day: r.day, start: when.from, end: when.to, kind: r.swap ? 'Пересадка' : r.thb < 0 ? 'Возврат аренды' : 'Аренда', rent: r.thb, share: cents((r.thb * term.percent) / 100), cost: null, net: cents((r.thb * term.percent) / 100), text, note: r.note || '', mark: r.mark || '', src: r.src, origin: r.origin, was: r.was });
     }
     for (const c of x.mine) {
       const thb = cents(c.thb - c.covered);
@@ -161,6 +162,12 @@ const FILTERED = 'Суммы в батах. Строка «Итого» счит
 /* ------------------------------------------- Расшифровка: что стоит за суммой */
 
 const OPS = 'ops'; // лист «Все операции»
+/** Колонки «Все операции»: [поле, шапка, ширина]. В файле инвестора его имя не повторяем. Букву колонки берём отсюда же */
+const opsCols = (data, full) => [['day', 'Дата оплаты', 10.5], ['year', 'Год', 6], ['month', 'Месяц', 8.5], ...(full ? [['person', 'Инвестор', wideOf(data).person]] : []), ['car', 'Машина', wideOf(data).car], ['kind', 'Вид', 17],
+  ['start', 'Начало аренды', 10.5], ['end', 'Конец аренды', 10.5], ['rent', N('Аренда'), 10], ['share', N('Доля инвестора'), 10.5], ['cost', N('Расход'), 9.5], ['net', N('К выплате'), 10.5], ['text', S('Описание', 'headText'), 28],
+  ...(full ? [['note', 'Пояснение', 50], ['source', 'Откуда', 16], ['mark', 'Отметка', 13]] : [])];
+const opsLetter = (data, key) => col(data.ops.findIndex(([k]) => k === key));
+const PLANNED = 'У аренды, которая ещё идёт, конец – по договору.';
 const LINKED = { text: 'textLink', money: 'moneyLink', totalMoney: 'totalMoneyLink' };
 const MAX_NOTE = 20;
 const money = (n) => cents(n).toLocaleString('ru-RU');
@@ -168,7 +175,10 @@ const valueOf = (x) => x.cost ?? x.rent ?? x.net;
 
 /** Дата операции в ячейке; известен только месяц — месяц и год */
 const dayCell = (x) => S(x.day, x.monthly ? 'month' : 'day');
+const dateCell = (iso) => (iso ? S(iso, 'day') : '');
 const whenOf = (x) => (x.monthly ? dmy(x.day).slice(3) : dmy(x.day));
+/** С какого по какое число аренда: « 03.08–12.08.2026»; конец неизвестен — « с 03.08.2026» */
+const periodOf = (x) => (!x.start ? '' : !x.end ? ` с ${dmy(x.start)}` : ` ${x.start.slice(0, 4) === x.end.slice(0, 4) ? dm(x.start) : dmy(x.start)}–${dmy(x.end)}`);
 
 /** Текст примечания: каждая операция — дата, сумма и за что; длинный список по нескольким машинам — итогом на машину */
 function noteOf(list) {
@@ -176,7 +186,7 @@ function noteOf(list) {
   if (cars.length > 1 && list.length > MAX_NOTE) return cars.map((car) => `${car} – ${money(sum(list.filter((x) => x.car === car), valueOf))} ฿`).join('\n');
   const shown = list.length > MAX_NOTE ? new Set([...list].sort((a, b) => Math.abs(valueOf(b)) - Math.abs(valueOf(a))).slice(0, MAX_NOTE)) : new Set(list);
   const rest = list.filter((x) => !shown.has(x));
-  return [...list.filter((x) => shown.has(x)).sort((a, b) => a.day.localeCompare(b.day)).map((x) => `${whenOf(x)} – ${money(valueOf(x))} ฿ – ${x.text || x.kind}${cars.length > 1 ? ` – ${x.car}` : ''}`),
+  return [...list.filter((x) => shown.has(x)).sort((a, b) => a.day.localeCompare(b.day)).map((x) => `${whenOf(x)} – ${money(valueOf(x))} ฿ – ${x.text || x.kind}${periodOf(x)}${cars.length > 1 ? ` – ${x.car}` : ''}`),
     ...(rest.length ? [`…и ещё ${rest.length} на ${money(sum(rest, valueOf))} ฿`] : [])].join('\n');
 }
 
@@ -258,7 +268,7 @@ function leftOf(data, p, ref, parts) {
   const made = whole ? sum(rows.filter((r) => `${r.month}-01` >= day), (r) => r.amount) : sum(data.lines.filter((x) => x.person === p.name && x.day >= day), (x) => x.net);
   return {
     v: cents(made + opening - sum(given, (x) => x.amount)), since: day,
-    f: `${whole ? sumFrom(M, data.rows.length, letterOf(data, 'amount'), 'A', 'C') : sumFrom('Все операции', data.lines.length, 'J', 'D', 'A')}${opening ? `+(${opening})` : ''}${given.length ? `-${sumFrom(PAID, paidLines(data).length, 'C', 'B', 'A')}` : ''}`
+    f: `${whole ? sumFrom(M, data.rows.length, letterOf(data, 'amount'), 'A', 'C') : sumFrom('Все операции', data.lines.length, opsLetter(data, 'net'), ref ? opsLetter(data, 'person') : '', opsLetter(data, 'day'))}${opening ? `+(${opening})` : ''}${given.length ? `-${sumFrom(PAID, paidLines(data).length, 'C', 'B', 'A')}` : ''}`
   };
 }
 const leftNote = (data, amount, p) => (onlyCalc(data, p) ? `Расчёты – с ${dmy(p.debtFrom)}. Раньше – только расчёт: выплаты за те месяцы не внесены.` : fullNote(amount, p));
@@ -422,17 +432,17 @@ function yearSheet(data, year, full) {
 
 function linesSheet(data, full) {
   const last = FIRST + data.lines.length - 1;
-  const letters = [['G', 'rent'], ['H', 'share'], ['I', 'cost'], ['J', 'net']];
+  const sums = ['rent', 'share', 'cost', 'net'];
+  const lead = data.ops.findIndex(([k]) => k === sums[0]);
   const grid = [[S('Все операции', 'title')],
-    [S(FILTERED, 'note')],
-    [S('Итого', 'total'), ...Array.from({ length: 5 }, () => S('', 'total')), ...letters.map(([c, k]) => S(cents(sum(data.lines, (r) => r[k])), 'totalMoney', `SUBTOTAL(109,${c}${FIRST}:${c}${last})`))],
-    heads(['Дата', 'Год', 'Месяц', 'Инвестор', 'Машина', 'Вид', N('Аренда'), N('Доля инвестора'), N('Расход'), N('К выплате'), S('Описание', 'headText'), ...(full ? ['Пояснение', 'Откуда', 'Отметка'] : [])])];
+    [S(`${FILTERED} ${PLANNED}`, 'note')],
+    [S('Итого', 'total'), ...Array.from({ length: lead - 1 }, () => S('', 'total')), ...sums.map((k) => { const c = opsLetter(data, k); return S(cents(sum(data.lines, (r) => r[k])), 'totalMoney', `SUBTOTAL(109,${c}${FIRST}:${c}${last})`); })],
+    heads(data.ops.map(([, head]) => head))];
   for (const x of data.lines) {
-    grid.push([dayCell(x), S(Number(x.day.slice(0, 4)), 'year'), S(`${x.day.slice(0, 7)}-01`, 'month'), x.person, x.car, x.kind, S(x.rent, 'money'), S(x.share, 'money'), S(x.cost, 'money'), S(x.net, 'money'), S(x.text, 'desc'),
+    grid.push([dayCell(x), S(Number(x.day.slice(0, 4)), 'year'), S(`${x.day.slice(0, 7)}-01`, 'month'), ...(full ? [x.person] : []), x.car, x.kind, dateCell(x.start), dateCell(x.end), ...sums.map((k) => S(x[k], 'money')), S(x.text, full ? 'why' : 'desc'),
       ...(full ? [x.note, sourceOf(x), x.mark ? S(MARKS[x.mark] || x.mark, 'mark') : ''] : [])]);
   }
-  const wide = wideOf(data);
-  return { key: OPS, name: 'Все операции', widths: [10.5, 6, 8.5, wide.person, wide.car, 17, 10, 10.5, 9.5, 10.5, 36, ...(full ? [50, 16, 13] : [])], grid, freeze: 4, filter: { row: 4, cols: full ? 14 : 11, last } };
+  return { key: OPS, name: 'Все операции', widths: data.ops.map(([, , width]) => width), grid, freeze: 4, filter: { row: 4, cols: data.ops.length, last } };
 }
 
 /** Таблица одной машины по месяцам: на листе инвестора — одна под другой (имя инвестора — в A1), в файле инвестору — отдельным листом */
@@ -489,13 +499,13 @@ function carSheet(data, car) {
   const grid = [];
   // Операции — на этом же листе, под таблицей: название, шапка, месяцы, «Всего», пусто, пояснение, «Операции», шапка
   const sold = lines.some((x) => x.group === 'sale');
-  const place = { key: `car:${car}`, row: months + 8, last: sold ? 'G' : 'F', lines };
+  const place = { key: `car:${car}`, row: months + 8, last: sold ? 'I' : 'H', lines };
   carBlock(data, grid, lines[0].person, car, { style: 'title', shared: false, place });
-  grid.push([S(HINT, 'note')], [S('Операции', 'sub')], heads(['Дата', 'Вид', N('Аренда'), N('Доля'), N('Расход'), ...(sold ? [N('Выкуп')] : []), S('Описание', 'headText')]));
+  grid.push([S(HINT, 'note')], [S('Операции', 'sub'), '', S(PLANNED, 'note')], heads(['Дата оплаты', 'Вид', 'Начало аренды', 'Конец аренды', N('Аренда'), N('Доля'), N('Расход'), ...(sold ? [N('Выкуп')] : []), S('Описание', 'headText')]));
   if (grid.length + 1 !== place.row) throw new Error('investorBook: car sheet layout');
-  for (const x of lines) grid.push([dayCell(x), x.kind, S(x.rent, 'money'), S(x.share, 'money'), S(x.cost, 'money'), ...(sold ? [S(x.group === 'sale' ? x.net : null, 'money')] : []), S(x.text, 'desc')]);
+  for (const x of lines) grid.push([dayCell(x), x.kind, dateCell(x.start), dateCell(x.end), S(x.rent, 'money'), S(x.share, 'money'), S(x.cost, 'money'), ...(sold ? [S(x.group === 'sale' ? x.net : null, 'money')] : []), S(x.text, 'desc')]);
   // Описание длиннее колонки: справа от него пусто, текст виден целиком
-  return { key: place.key, name: car, widths: [11, 17, ...data.cols.slice(1).map((c) => c.width)], grid, freeze: 0 };
+  return { key: place.key, name: car, widths: [11, 17, ...data.cols.slice(1).map((c) => Math.max(c.width, 9.5))], grid, freeze: 0 };
 }
 
 /** «Выплаты»: когда и сколько отдали инвестору, начиная с остатка до начала расчёта; владельцу и админу — откуда запись */
@@ -572,15 +582,15 @@ function compareSheet(data) {
     const diff = (rent) => cents(sum(mine.filter((x) => (x.kind === 'Аренда') === rent), (x) => x.calc - x.acc));
     const pair = (rent, [a, b, k], letter) => [S(cents(calc(rent) - diff(rent)), 'money', `${k}${n}-${b}${n}`),
       S(diff(rent), 'money', `SUMIFS($G$${from}:$G$${last},$A$${from}:$A$${last},$A${n},$D$${from}:$D$${last},"${rent ? '' : '<>'}Аренда")`),
-      S(calc(rent), 'money', `SUMIFS(${ops(letter)},${ops('D')},$B${n},${ops('E')},$A${n},${ops('A')},${upTo})`)];
-    return [mine.length ? { ...S(c.car, 'textLink'), to: { key: 'compare', ref: `A${from + list.indexOf(mine[0])}:I${from + list.indexOf(mine[mine.length - 1])}` } } : c.car, c.person, ...pair(true, ['C', 'D', 'E'], 'G'), ...pair(false, ['F', 'G', 'H'], 'I')];
+      S(calc(rent), 'money', `SUMIFS(${ops(letter)},${ops(opsLetter(data, 'person'))},$B${n},${ops(opsLetter(data, 'car'))},$A${n},${ops(opsLetter(data, 'day'))},${upTo})`)];
+    return [mine.length ? { ...S(c.car, 'textLink'), to: { key: 'compare', ref: `A${from + list.indexOf(mine[0])}:I${from + list.indexOf(mine[mine.length - 1])}` } } : c.car, c.person, ...pair(true, ['C', 'D', 'E'], opsLetter(data, 'rent')), ...pair(false, ['F', 'G', 'H'], opsLetter(data, 'cost'))];
   });
   grid.push(...made, totalRow('Всего', 1, made, first, first + made.length - 1, [2, 3, 4, 5, 6, 7]), [],
     [S('Что отличается', 'sub')], heads(['Машина', 'Что', 'Дата', 'Статья', 'Откуда', N('У бухгалтера'), N('Разница'), N('В расчёте'), S('Почему', 'headText')]));
   if (grid.length + 1 !== from) throw new Error('investorBook: compare sheet layout');
   list.forEach((x, i) => grid.push([x.car, S(x.what, 'wrap'), x.when ? x.when : dayCell(x), x.kind, x.from, S(x.acc, 'money'), S(cents(x.calc - x.acc), 'money', `H${from + i}-F${from + i}`), S(x.calc, 'money'), S(x.why, 'why')]));
   if (!list.length) grid.push([S('Отличий нет.', 'note')]);
-  return { key: 'compare', name: 'Сравнение с бухгалтером', widths: [wideOf(data).car, 26, 15, 17, 16, 12, 10, 11, 46], grid, freeze: 0 };
+  return { key: 'compare', name: 'Сравнение с бухгалтером', widths: [wideOf(data).car, 26, 15, 17, 16, 12, 10, 11, 45], grid, freeze: 0 };
 }
 
 /** «Сверка»: строки, которых в кассе нет в таком виде, и то, что ещё нужно выяснить */
@@ -613,7 +623,8 @@ export async function bookSheets({ from, to, id = null }, now = Date.now()) {
   }
   const years = [...new Set(data.rows.map((r) => r.month.slice(0, 4)))].sort();
   const taken = new Set();
-  data.place = { key: OPS, row: FIRST, last: full ? 'N' : 'K', lines: data.lines };
+  data.ops = opsCols(data, full);
+  data.place = { key: OPS, row: FIRST, last: col(data.ops.length - 1), lines: data.lines };
   const sheets = [
     totalSheet(data, full, full ? 'Инвесторы: расчёт' : `Отчёт инвестора: ${data.people[0].name}`),
     ...(full ? data.people.filter((p) => data.rows.some((r) => r.person === p.name)).map((p) => personSheet(data, p)) : [...new Set(data.lines.map((x) => x.car))].map((c) => carSheet(data, c))),

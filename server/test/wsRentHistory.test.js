@@ -73,3 +73,28 @@ test('аренда через начало свежего снимка — од�
   assert.equal(list[0].from, at('2026-11-15'));
   assert.equal(list[0].to, at('2026-11-27'), 'продлили в Автопрокате — конец из снимка');
 });
+
+test('Аренды старше года остаются: ночное обновление меняет только то, что видно в окне запроса', async () => {
+  const add = (from, to) => db.raw.prepare("INSERT OR REPLACE INTO ws_rent_history (car_id, plate_key, plate, seg_from, seg_to) VALUES ('c1', '8201', '8201', ?, ?)").run(iso(at(from)), iso(at(to)));
+  const mine = () => hist.historyRentsBetween(0, NOW).filter((r) => r.carId === 'c1').map((r) => [r.from, r.to].map((x) => new Date(x + 7 * 3600000).toISOString().slice(0, 10)).join('…'));
+  // Год назад закончилась одна аренда, другая шла через начало окна, третью в Автопрокате с тех пор убрали
+  add('2025-08-01', '2025-08-11');
+  add('2025-12-01', '2025-12-15');
+  add('2026-02-01', '2026-02-05');
+  RENTS.c1.push([at('2025-12-01'), at('2025-12-15')]);
+  await hist.refreshWsRentHistory({ now: NOW, api, segmentsOf });
+  assert.deepEqual(mine(), ['2025-08-01…2025-08-11', '2025-12-01…2025-12-15', '2026-05-01…2026-05-20', '2026-11-15…2026-11-25'], 'начало аренды через край окна — прежнее, а не день запроса');
+});
+
+test('Аренды раньше года — один раз: только нужные машины, край года склеен с тем, что уже есть', async () => {
+  db.raw.exec("DELETE FROM ws_rent_history WHERE car_id = 'c1'");
+  await hist.refreshWsRentHistory({ now: NOW, api, segmentsOf });
+  RENTS.c1.push([at('2025-06-03'), at('2025-06-20')], [at('2025-09-01'), at('2025-11-25')]);
+  const r = await hist.loadOlderRents({ mine: (n) => n === '8201', from: at('2025-05-01'), now: NOW, api, segmentsOf });
+  assert.deepEqual(r, { cars: 1, rents: 3, failed: 0 });
+  const mine = hist.historyRentsBetween(0, NOW).filter((x) => x.carId === 'c1').map((x) => [x.from, x.to]);
+  assert.deepEqual(mine, [[at('2025-06-03'), at('2025-06-20')], [at('2025-09-01'), at('2025-11-25')], [at('2025-12-01'), at('2025-12-15')], [at('2026-05-01'), at('2026-05-20')], [at('2026-11-15'), at('2026-11-25')]]);
+  // Второй раз — то же самое; не ответил Автопрокат — говорим, сколько машин осталось
+  assert.equal((await hist.loadOlderRents({ mine: () => true, from: at('2025-05-01'), now: NOW, api, segmentsOf })).failed, 1);
+  assert.equal(hist.historyRentsBetween(0, NOW).filter((x) => x.carId === 'c1').length, 5);
+});

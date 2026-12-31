@@ -127,10 +127,11 @@ test('Excel: колонка «Выкуп машины», формулы и ср�
     assert.deepEqual([november[12].v, november[13].v], [100000, 97000]);
     assert.match(november[13].f, /^G\d+-L\d+\+M\d+$/);
     assert.equal(flat(months).slice(4).reduce((s, r) => s + r[13], 0), 104100);
+    const at = (h) => flat(by('Все операции'))[3].indexOf(h);
     const ops = flat(by('Все операции')).slice(4);
-    assert.equal(ops.reduce((s, r) => s + r[9], 0), 104100, 'строки операций дают ту же сумму');
-    assert.ok(ops.some((r) => r[5] === 'Выкуп машины' && r[8] === null));
-    assert.ok(!ops.some((r) => /8201/.test(r[4]) && r[0] > '2026-10-28' && r[5] === 'Аренда'));
+    assert.equal(ops.reduce((s, r) => s + r[at('К выплате')], 0), 104100, 'строки операций дают ту же сумму');
+    assert.ok(ops.some((r) => r[at('Вид')] === 'Выкуп машины' && r[at('Расход')] === null));
+    assert.ok(!ops.some((r) => /8201/.test(r[at('Машина')]) && r[0] > '2026-10-28' && r[at('Вид')] === 'Аренда'));
     if (id) { assert.doesNotMatch(JSON.stringify(sheets), /бухгалтер|29\.10|выкупили: /i); continue; }
     const cmp = flat(by('Сравнение с бухгалтером'));
     // Аренда у бухгалтера 24 000, в расчёте 10 000; расходы 6 000 и 5 000: выкуп — не расход

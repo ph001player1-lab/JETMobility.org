@@ -3676,6 +3676,8 @@ window.STAFF_TR.en = {
   "за время до {date}": "for the time before {date}",
   "Расчёт с инвестором начат с остатка: аренда и расходы до первого дня второй раз не считаются": "Investor account starts from an opening balance: rent and costs before the first day are not counted twice",
   "отчёт в портале, Excel и Google начинается с этого дня, остаток – отдельной строкой": "the report in the portal, Excel and Google starts from that day, the balance is a separate line",
+  "Календарь машины помнит аренды старше года, у каждой аренды в отчёте инвестора – дата начала и конца": "The vehicle calendar keeps rentals older than a year; every rental in the investor report has a start and an end date",
+  "раньше ночное обновление стирало всё, что старше года; дату возврата не записали – отчёт её не выдумывает": "the nightly update used to erase everything older than a year; if the return date was not recorded, the report does not invent it",
   "до начала расчёта": "before settlement starts",
   "Долг компании инвестору до {date}": "Company owed the investor before {date}",
   "и {sum} за прошлое, в баланс не входит": "and {sum} for the past, not in the balance",

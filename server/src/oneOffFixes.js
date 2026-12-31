@@ -2196,6 +2196,25 @@ export async function investorLedger716(file = new URL('./sealed/investors716.tx
 }
 
 /**
+ * Даты аренд за прошлый год (решение владельца 31.12: в отчёте инвестора у каждой аренды — с какого по какое число).
+ * В кассе за то время виден только день выдачи, возврат знает Автопрокат: один раз берём у него аренды машин из
+ * сверенного расчёта и дальше храним у себя. Не ответил по какой-то машине — повторим при следующем запуске
+ */
+export async function olderRents828(opts = {}) {
+  const FLAG = 'fix:older-rents-828';
+  if (db.getSetting(FLAG)) return;
+  const info = (await import('./investorLedger.js')).ledgerInfo();
+  const { canonKey } = await import('./plateAlias.js');
+  const { wsEnabled } = await import('./ws/api.js');
+  if (!info || !(opts.api || wsEnabled)) return;
+  const { loadOlderRents } = await import('./ws/rentHistory.js');
+  // С запасом в месяц: аренда могла начаться до первого дня расчёта
+  const r = await loadOlderRents({ mine: (plate) => info.plates.has(canonKey(plate)), from: Date.parse(`${info.from}T00:00:00+07:00`) - 31 * 86400000, ...opts });
+  console.log(`One-off: older rentals — ${r.rents} of ${r.cars} vehicles${r.failed ? `, ${r.failed} did not answer, will repeat after a restart` : ''}`);
+  if (!r.failed) db.setSetting(FLAG, `done ${new Date().toISOString()}: ${r.rents} rentals of ${r.cars} vehicles`);
+}
+
+/**
  * Своя Google-таблица у каждого инвестора (просьба владельца 29.12). Файлы созданы на аккаунте владельца; какой чей —
  * только в зашифрованном файле: [{ plate, sheet }], инвестора находим по его машине. Уже подключённую не меняем.
  */
@@ -2376,7 +2395,7 @@ export function closeIdea799() {
 
 const FIXES = [fixRequest47, mergeRequests48to50, presetAvatars, markRequest83Staff, glueRepeats, fixAnalystIssued, closeTestRequest82, fixPlate9534,
   fixBooking4039Parts, fixJolionPeak, rereadMultiBlockReports, adsAgentSource, agentCommission10, markRent198Agent, mergeAgentDuplicates75,
-  fixAgentAdvance5257, markPartners434, linkAgentMarks437, reapplyBookingAnswers440, fixBooking3961Moved, restoreContacts475, fixTwoOrders479, fixOldTwoOrders483, archiveMoneyRequests484, fixSwap486, rereadReports488, forgetBotQuestions489, provenReports494, delivery1367Euro499, rental3961ToRequest107, reportQuestions514, aiLimit100, booking1788Note519, rent744November525, splitRent276On527, returnFiveRents528, inventoryQuestion550, stockCheck554, swapBookings558, portalTagPlates568, linkMoney575, rent4198Zero581, dupExpense3954, fixMileageScore616, fixMileage3652, askDebt3782, askCost188, returnExpenseNotes735, withdrawCostAsk188, cancelBooking9546On636, rent4198Reread643, wsStatusesToPortal643, correctionQuestions647, swap3954To284On654, twoCarsOrder660, requestSources663, catalogSpecs670, deposit9321Reread715, twin1455712, investorLedger716, investorSheets747, swapPlan752, taxDates753, splitRequest756, cashHistory778, closeIdea799, investorBuyout806, batteryVehicle817];
+  fixAgentAdvance5257, markPartners434, linkAgentMarks437, reapplyBookingAnswers440, fixBooking3961Moved, restoreContacts475, fixTwoOrders479, fixOldTwoOrders483, archiveMoneyRequests484, fixSwap486, rereadReports488, forgetBotQuestions489, provenReports494, delivery1367Euro499, rental3961ToRequest107, reportQuestions514, aiLimit100, booking1788Note519, rent744November525, splitRent276On527, returnFiveRents528, inventoryQuestion550, stockCheck554, swapBookings558, portalTagPlates568, linkMoney575, rent4198Zero581, dupExpense3954, fixMileageScore616, fixMileage3652, askDebt3782, askCost188, returnExpenseNotes735, withdrawCostAsk188, cancelBooking9546On636, rent4198Reread643, wsStatusesToPortal643, correctionQuestions647, swap3954To284On654, twoCarsOrder660, requestSources663, catalogSpecs670, deposit9321Reread715, twin1455712, investorLedger716, olderRents828, investorSheets747, swapPlan752, taxDates753, splitRequest756, cashHistory778, closeIdea799, investorBuyout806, batteryVehicle817];
 export const _oneOffFixes = FIXES;
 
 /** after — что сделать, когда все правки внесены (таблицы инвесторов берут уже исправленные данные) */

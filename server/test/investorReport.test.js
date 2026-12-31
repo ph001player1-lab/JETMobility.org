@@ -328,8 +328,8 @@ test('Любая сумма раскрывается: переход откры�
       const where = `${sheet.name}: ${cell.v} → ${cell.to.sheet}!${cell.to.ref}`;
       assert.ok(target && Number(b || a) <= target.grid.length, where);
       if (typeof cell.v !== 'number' || !cell.to.exact || target.name === 'Выплаты') continue;
-      // «Все операции»: аренда — G, расход — I; лист машины в файле инвестору: C и E
-      const [rent, cost] = target.name === 'Все операции' ? [6, 8] : [2, 4];
+      // Где «Аренда» и «Расход» — по шапке над строками
+      const [rent, cost] = ['Аренда', 'Расход'].map((h) => flat(target).slice(0, a - 1).findLast((r) => r[0] === 'Дата оплаты').indexOf(h));
       const rows = flat({ grid: target.grid.slice(a - 1, b) });
       assert.equal(Math.round(rows.reduce((s, r) => s + (r[rent] || 0) + (r[cost] || 0), 0) * 100) / 100, cell.v, where);
       exact += 1;
@@ -473,10 +473,60 @@ test('Листы помещаются на экран при 100 %: вправо
   for (const s of await book.bookSheets({ ...FULL, id: petr.id }, NOW)) assert.ok(wide(s) <= 1260, `${s.name}: ${wide(s)}`);
   for (const s of await book.bookSheets(FULL, NOW)) {
     // У нас в «Все операции» правее описания — ещё пояснение, откуда и отметка
-    const main = s.name === 'Все операции' ? { widths: s.widths.slice(0, 11) } : s;
+    const main = s.name === 'Все операции' ? { widths: s.widths.slice(0, 13) } : s;
     assert.ok(wide(main) <= 1420, `${s.name}: ${wide(main)}`);
   }
   run('UPDATE access_staff SET investor_opening = NULL WHERE id = ?', petr.id);
+});
+
+test('У каждой аренды — с какого по какое число: колонки, примечания; у прошлогодней конец — из истории аренд', async () => {
+  const rows = [...ROWS,
+    // Две оплаты одной аренды; в кассе виден только день выдачи — конец в истории аренд
+    { plate: '8102', day: '2025-08-02', type: 'rent', thb: 3000, from: '2025-08-02', text: 'Аренда' },
+    { plate: '8102', day: '2025-08-09', type: 'rent', thb: 2000, from: '2025-08-02', text: 'Аренда' },
+    // Рядом с этим днём аренды в истории нет — конец не выдумываем
+    { plate: '8102', day: '2025-10-05', type: 'rent', thb: 1500, from: '2025-10-05', text: 'Аренда' },
+    { plate: '8102', day: '2025-12-30', type: 'rent', thb: 1700, from: '2025-12-30', to: '2026-01-03', text: 'Аренда' }];
+  saveLedger({ from: '2025-06-10', to: '2026-12-15', rows, by: 'тест' });
+  const older = await import('../src/oneOffFixes.js');
+  const at = (day) => Date.parse(`${day}T10:00:00+07:00`);
+  const RENTS = [[at('2025-08-03'), at('2025-08-14')], [at('2025-10-20'), at('2025-10-25')]];
+  let asked = [];
+  const opts = { now: NOW, api: { getCars: async () => [{ car_id: 'w1', number: '8102' }, { car_id: 'w2', number: '9999' }] },
+    segmentsOf: async (id, a, b) => { asked.push(id); if (opts.down) throw new Error('timeout'); return RENTS.filter(([x, y]) => x < b && y > a).map(([x, y]) => ({ kind: 'rent', from: Math.max(x, a), to: Math.min(y, b) })); }, down: true };
+  // Автопрокат не ответил — спросим при следующем запуске; ответил — больше не спрашиваем
+  await older.olderRents828(opts);
+  assert.equal(db.getSetting('fix:older-rents-828') || null, null);
+  opts.down = false;
+  await older.olderRents828(opts);
+  assert.ok(db.getSetting('fix:older-rents-828') && asked.every((x) => x === 'w1'), 'только машины из сверенного расчёта');
+  asked = [];
+  await older.olderRents828(opts);
+  assert.equal(asked.length, 0);
+  // Выданная машина, дату возврата не назвали: конца нет, сегодняшний день за него не выдаём
+  issue('8102', '2026-12-18T05:00:00.000Z', 900, '2026-12-18', null);
+  (await import('../src/deals.js')).invalidateDeals();
+  const want = [['2025-08-02', '2025-08-03', '2025-08-14', 3000], ['2025-08-09', '2025-08-03', '2025-08-14', 2000], ['2025-10-05', '2025-10-05', '', 1500], ['2025-12-30', '2025-12-30', '2026-01-03', 1700], ['2026-01-10', '2026-01-10', '2026-01-12', 4000], ['2026-12-18', '2026-12-18', '', 900]];
+  for (const id of [null, petr.id]) {
+    const sheets = await book.bookSheets({ ...FULL, id }, NOW);
+    for (const name of ['Все операции', ...(id ? sheets.map((s) => s.name).filter((x) => /8102/.test(x)) : [])]) {
+      const all = flat(sheets.find((s) => s.name === name));
+      const top = all.findIndex((r) => r[0] === 'Дата оплаты');
+      const k = (h) => all[top].indexOf(h);
+      const got = all.slice(top + 1).filter((r) => (name !== 'Все операции' || /8102/.test(r[k('Машина')])) && r[k('Вид')] === 'Аренда');
+      assert.deepEqual(got.map((r) => [r[0], r[k('Начало аренды')], r[k('Конец аренды')], r[k('Аренда')]]), want, name);
+      const cost = all.slice(top + 1).find((r) => r[k('Вид')] === 'Страховка');
+      assert.deepEqual([cost[k('Начало аренды')], cost[k('Конец аренды')]], ['', ''], 'у расходов дат аренды нет');
+    }
+    const notes = sheets.flatMap((s) => s.grid.flat()).map((c) => c?.note || '').join('\n');
+    assert.match(notes, /^09\.08\.2025 – 2.000 ฿ – Аренда 03\.08–14\.08\.2025/m);
+    assert.match(notes, /^30\.12\.2025 – 1.700 ฿ – Аренда 30\.12\.2025–03\.01\.2026/m);
+    assert.match(notes, /^05\.10\.2025 – 1.500 ฿ – Аренда с 05\.10\.2025/m);
+  }
+  run("DELETE FROM wa_messages WHERE ts = '2026-12-18T05:00:00.000Z'");
+  run("DELETE FROM ws_rent_history WHERE plate_key = '8102'");
+  (await import('../src/deals.js')).invalidateDeals();
+  saveLedger({ from: '2025-06-10', to: '2026-12-15', rows: ROWS, questions: ['Проверить страховку'], skipped: SKIPPED, by: 'тест' });
 });
 
 test('Сравнение с бухгалтером: что исправлено, добавлено и не вошло; суммы сходятся с расчётом', async () => {
@@ -529,7 +579,7 @@ test('Excel открывается: листы, числа и формулы н�
   assert.ok(seen.number > 20 && seen.text > 2, JSON.stringify(seen));
   const ids = [...parts.keys()].filter((k) => k.endsWith('.vml')).flatMap((k) => xml(k).match(/_x0000_s\d+/g));
   assert.equal(new Set(ids).size, ids.length, 'номера рамок не повторяются');
-  assert.match(xml('xl/worksheets/sheet1.xml'), /location="'Все операции'!A\d+:N\d+"/);
+  assert.match(xml('xl/worksheets/sheet1.xml'), /location="'Все операции'!A\d+:P\d+"/);
 });
 
 const call = async (staff, id) => {
@@ -786,8 +836,8 @@ test('Кредит, у которого известен только месяц
     { plate: '8101', day: '2026-12-01', type: 'cost', cat: 'loan', thb: 2600, text: 'Кредит за машину', note: 'Чек от 01.12.2026' }] });
   const x = await inv.vehicleReport('8101', '2026-11-01', '2026-12-31', NOW);
   assert.deepEqual(x.costs.find((c) => c.cat === 'loan').items.map((i) => [i.thb, Boolean(i.monthly)]), [[2500, true], [2600, false]]);
-  const ops = (await book.bookSheets(FULL, NOW)).find((s) => s.name === 'Все операции').grid.filter((r) => [2500, 2600].includes(r[8]?.v));
-  assert.deepEqual(ops.map((r) => [r[0].s, r[8].v]), [['month', 2500], ['day', 2600]]);
+  const ops = (await book.bookSheets(FULL, NOW)).find((s) => s.name === 'Все операции').grid.filter((r) => [2500, 2600].includes(r[10]?.v));
+  assert.deepEqual(ops.map((r) => [r[0].s, r[10].v]), [['month', 2500], ['day', 2600]]);
   const notes = (await book.bookSheets(FULL, NOW)).flatMap((s) => s.grid.flat()).map((c) => c?.note || '').join('\n');
   assert.match(notes, /^11\.2026 – 2.500 ฿/m);
   assert.match(notes, /^01\.12\.2026 – 2.600 ฿/m);

@@ -847,8 +847,8 @@ export function allDeals(now = Date.now()) {
 /**
  * Чем занята техника по дням — для календаря инвестора и «📊 Отчёта по машине» (investor.js): аренды, брони, ремонты,
  * как на ленте в её карточке (выданная бронь — внутри аренды; отменённые и невыданные не показываем).
- * [{ id, kind, from, to, active, overdue, noReturn }] — дни по Бангкоку включительно, без клиентов; null — карточек у техники
- * нет (продана). noReturn — день возврата никто не отметил.
+ * [{ id, kind, from, to, active, overdue, noReturn, open? }] — дни по Бангкоку включительно, без клиентов; null — карточек у
+ * техники нет (продана). noReturn — день возврата никто не отметил; open — аренда идёт, даты возврата нет (to — сегодня).
  */
 export function vehicleSpans(vehicleId, now = Date.now()) {
   const v = getVehicle(vehicleId);
@@ -870,7 +870,7 @@ export function vehicleSpans(vehicleId, now = Date.now()) {
       const by = c.parts[c.parts.length - 1].closedBy;
       const noReturn = c.kind === 'rent' && last && !c.open && (c.noReturn || (by?.kind === 'changed' && by.role === 'to') || (by?.kind === 'p_free' && /^Верно: Автопрокат/.test(by.note || '')));
       if (noReturn && c.until && c.until >= from && c.until < to) to = c.until;
-      out.push({ id: c.id, kind: c.kind, from, to, active, overdue: active && c.overdueDays > 0, noReturn: Boolean(noReturn) });
+      out.push({ id: c.id, kind: c.kind, from, to, active, overdue: active && c.overdueDays > 0, noReturn: Boolean(noReturn), ...(active && c.kind === 'rent' && !c.until ? { open: true } : {}) });
     }
   }
   return out.sort((a, b) => a.from.localeCompare(b.from) || a.to.localeCompare(b.to));

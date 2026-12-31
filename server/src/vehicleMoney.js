@@ -376,7 +376,7 @@ export async function vehicleCalendars(now = Date.now()) {
         try { for (const [plate, rents] of await rentalsByPlate(now)) { const k = canonKey(plate); if (k) crm.set(k, [...(crm.get(k) || []), ...rents]); } } catch (err) { console.error('Vehicle rentals failed:', err.message); }
       }
       // Аренда без даты возврата: идёт — до сегодня, закрыта — один день
-      const rents = (crm.get(key) || []).filter((r) => r.from).map((r) => ({ id: null, kind: 'rent', from: r.from, to: r.to || (r.active ? dayOf(now) : r.from), active: Boolean(r.active), overdue: false }));
+      const rents = (crm.get(key) || []).filter((r) => r.from).map((r) => ({ id: null, kind: 'rent', from: r.from, to: r.to || (r.active ? dayOf(now) : r.from), active: Boolean(r.active), overdue: false, ...(r.active && !r.to ? { open: true } : {}) }));
       list = [...rents, ...past];
     }
     list.sort((a, b) => a.from.localeCompare(b.from) || a.to.localeCompare(b.to));
@@ -404,11 +404,23 @@ export function rentedDays(spans, from, to) {
   return days.size;
 }
 
-/** Аренда, за которую пришли деньги: даты — из отчёта или из аренд машины рядом с этим днём; id — её карточка */
+// Начало аренды в записи о деньгах и в календаре машины расходится не больше чем на столько дней
+const START_GAP_DAYS = 3;
+/**
+ * Аренда, за которую пришли деньги: даты — из отчёта или из аренд машины рядом с этим днём; id — её карточка.
+ * Начало известно, а конец нет (сверенный расчёт за прошлый год: в кассе виден только день выдачи) — берём аренду машины,
+ * которая началась в эти дни. Аренда ещё идёт без даты возврата — конца нет: сегодняшний день за него не выдаём
+ */
 export function rentalOf(event, spans) {
   const at = event.from || event.day;
-  const near = (spans || []).filter((r) => r.kind === 'rent' && r.from <= addDay(at, event.from ? 1 : 7) && r.to >= addDay(at, -1))
+  const lead = !event.from ? 7 : event.to ? 1 : START_GAP_DAYS;
+  const near = (spans || []).filter((r) => r.kind === 'rent' && r.from <= addDay(at, lead) && r.to >= addDay(at, -1))
     .sort((a, b) => Math.abs(Date.parse(a.from) - Date.parse(at)) - Math.abs(Date.parse(b.from) - Date.parse(at)))[0] || null;
-  if (event.from) return { from: event.from, to: event.to || null, id: near?.id || null };
-  return near ? { from: near.from, to: near.to, id: near.id } : { from: null, to: null, id: null };
+  const end = near && !near.open ? near.to : null;
+  if (event.from && !event.to) {
+    const same = end && Math.abs(Date.parse(near.from) - Date.parse(event.from)) <= START_GAP_DAYS * 86400000;
+    return { from: same && near.ws ? near.from : event.from, to: same ? end : null, id: near?.id || null };
+  }
+  if (event.from) return { from: event.from, to: event.to, id: near?.id || null };
+  return near ? { from: near.from, to: end, id: near.id } : { from: null, to: null, id: null };
 }
