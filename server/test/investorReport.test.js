@@ -540,8 +540,9 @@ test('Google-таблица: свои вкладки пишем и убирае�
   globalThis.fetch = real;
   t.mock.timers.tick(book.SHEET_RETRY[1] * 60000);
   t.mock.timers.reset();
-  for (let i = 0; i < 100 && google.calls.length === calls; i++) await new Promise((ok) => { setTimeout(ok, 20); });
-  assert.equal(google.calls.length, calls + 1, 'записалась сама после обрыва');
+  // Ошибка уходит, когда запись закончена вместе со сверкой: иначе следующий тест попал бы в эту же запись
+  for (let i = 0; i < 100 && book.investorSheetInfo().error; i++) await new Promise((ok) => { setTimeout(ok, 20); });
+  assert.deepEqual([google.calls.length, book.investorSheetInfo().error], [calls + 1, null], 'записалась сама после обрыва');
 });
 
 test('Google-таблица: новый столбец в соседнем листе не ломает суммы, а неверную сумму сервер сам заменяет числом', async () => {
