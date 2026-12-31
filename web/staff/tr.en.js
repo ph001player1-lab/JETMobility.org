@@ -4369,6 +4369,8 @@ window.STAFF_TR.en = {
   "выкуп машины {sum}": "vehicle buyout {sum}",
   "выкуплена {date}": "bought out on {date}",
   "Выкупили машину у инвестора: его прошлые месяцы не меняются, а новая аренда и расходы – наши": "Vehicle bought from an investor: past months stay in the investor's account, new rent and expenses are ours",
+  "Google-таблицы инвесторов: после записи сервер сверяет в них каждую сумму со своей": "Investors' Google tables: after writing, the server checks every sum in them against its own",
+  "раньше после нового столбца вместо сумм стояло «#REF!» и итог был неверным": "before, a new column left “#REF!” instead of sums and a wrong total",
   "цена выкупа – отдельной строкой, а не доходом или расходом; машина сразу в нашем парке и балансе": "the buyout price is a separate line, not income or an expense; the vehicle is in our fleet and balance at once",
   "Инвестор должен компании": "Investor owes the company",
   "Кредит за машину инвестора вычитается каждый месяц по плану, а не по чекам": "The loan for an investor's vehicle is deducted every month by plan, not by receipts",

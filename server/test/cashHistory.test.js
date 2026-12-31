@@ -19,9 +19,9 @@ const { invalidateFleet } = await import('../src/fleet.js');
 const recon = await import('../src/rentRecon.js');
 const an = await import('../src/analyst.js');
 const { factsOf, ruleReason, optionsOf } = await import('../src/analystReason.js');
-const { importCashbook, cashbookMeta, cashbookRows, fixCashIncome } = await import('../src/cashbook.js');
+const { importCashbook, cashbookMeta, cashbookRows, fixCashIncome, setCashVehicle } = await import('../src/cashbook.js');
 const { cashHistoryMeta, cashHistoryOf, cashHistoryDays, sameSum, saveCashHistory } = await import('../src/cashHistory.js');
-const { cashHistory778 } = await import('../src/oneOffFixes.js');
+const { cashHistory778, batteryVehicle817 } = await import('../src/oneOffFixes.js');
 const { writeXlsx } = await import('../src/xlsxWrite.js');
 
 const admin = { email: 'admin@test.dev', name: 'Test Admin', role: 'admin' };
@@ -194,6 +194,28 @@ test('поправленная опечатка исправлена и в ис�
   importCashbook(await xlsx([['03.08.2026', 'Оплата за аренду', '8301', 98000, 0]]), 'test');
   assert.deepEqual(cashHistoryOf('8301', '2026-08-03', '2026-08-03').map((r) => r.income), [9800]);
   assert.equal(saveCashHistory([], 'test'), null);
+});
+
+test('расход без машины записан на свою машину: сумма та же, новая выгрузка его не теряет', async () => {
+  const file = async () => importCashbook(await xlsx([['01.12.2026', 'Workshop expences', '', 0, 1450], ['01.12.2026', 'Workshop expences', '', 0, 1460], ['01.12.2026', 'Workshop expences', '8302', 0, 1450]]), 'test');
+  const day = () => cashbookRows(iso(at('2026-12-01', '00:00')), iso(at('2026-12-02', '00:00'))).map((r) => [r.expense, r.plate]).sort((a, b) => a[0] - b[0] || String(a[1]).localeCompare(String(b[1])));
+  await file();
+  const x = { ts: iso(at('2026-12-01', '15:00')), purpose: 'Workshop expences', description: null, expense: 1450, plate: '8303', vehicle: 'TEST (8303)' };
+  assert.equal(setCashVehicle(x), 2, 'в кассе и в истории');
+  assert.equal(setCashVehicle(x), 0, 'повтор ничего не меняет');
+  const want = [[1450, '8302'], [1450, '8303'], [1460, null]];
+  assert.deepEqual(day(), want, 'чужая строка и другая сумма не тронуты');
+  assert.deepEqual(cashHistoryOf('8303', '2026-12-01', '2026-12-01').map((r) => r.expense), [1450]);
+  await file();
+  assert.deepEqual(day(), want);
+  assert.deepEqual(cashHistoryOf('8303', '2026-12-01', '2026-12-01').map((r) => r.expense), [1450]);
+});
+
+test('аккумулятор 21.09.2026 – на Ford Ranger 6109, один раз', () => {
+  for (const t of ['fin_cashbook', 'cash_history']) db.raw.prepare(`INSERT INTO ${t} (ts, purpose, account, income, expense, description) VALUES ('2026-09-21T11:52:00.000Z', 'Workshop expences', 'Office', 0, 7300, 'battery')`).run();
+  assert.equal(batteryVehicle817(), 2);
+  assert.equal(batteryVehicle817(), 0);
+  assert.deepEqual(cashbookRows('2026-09-21T00:00:00.000Z', '2026-09-22T00:00:00.000Z').map((r) => [r.plate, r.expense]), [['6109', 7300]]);
 });
 
 test('карточка вопроса: сумма в кассе у этой машины — «почему», у другой — «против»', async () => {

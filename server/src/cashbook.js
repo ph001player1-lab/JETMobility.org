@@ -67,6 +67,25 @@ export function fixCashIncome(x) {
   return applyCashFixes();
 }
 
+// Расход без машины → чей он: { ts, purpose, description, expense, plate, vehicle }
+const cashVehicles = () => { try { return JSON.parse(db.getSetting('cashbook_vehicles') || '[]'); } catch { return []; } };
+const sameCost = (x, r) => !r.plate && x.ts === r.ts && x.purpose === r.purpose && x.expense === r.expense && x.description === (r.description ?? null);
+
+/**
+ * Записать расход кассы, внесённый без машины, на его машину и запомнить это: в новой выгрузке строка снова придёт без неё.
+ * Общая сумма расходов не меняется, расход появляется в отчёте по машине. Возвращает, сколько строк исправлено
+ */
+export function setCashVehicle(x) {
+  db.setSetting('cashbook_vehicles', JSON.stringify([...cashVehicles().filter((y) => !sameCost(y, { ...x, plate: null })), x]));
+  return applyCashVehicles();
+}
+
+function applyCashVehicles() {
+  const set = ['fin_cashbook', 'cash_history'].map((t) => db.raw.prepare(`UPDATE ${t} SET plate = ?, vehicle = ?
+    WHERE plate IS NULL AND ts = ? AND purpose = ? AND expense = ? AND description IS ?`));
+  return cashVehicles().reduce((n, x) => n + set.reduce((k, s) => k + Number(s.run(x.plate, x.vehicle, x.ts, x.purpose, x.expense, x.description).changes), 0), 0);
+}
+
 /** Строки выгрузки «Касса»: [{ ts, booking, client, purpose, account, vehicle, plate, income, expense, description, status }] */
 export function parseCashbook(buffer) {
   let table;
@@ -104,10 +123,15 @@ export function parseCashbook(buffer) {
   return rows;
 }
 
-/** Поправленные опечатки (fixCashIncome) — и в новой выгрузке: в самом Автопрокате они остались */
+/** Поправленные опечатки (fixCashIncome) и найденные машины (setCashVehicle) — и в новой выгрузке: в самом Автопрокате всё по-старому */
 export function withCashFixes(rows) {
   const fixes = cashFixes();
-  return rows.map((r) => { const f = fixes.find((x) => x.ts === r.ts && x.booking === r.booking && x.plate === r.plate && x.was === r.income); return f ? { ...r, income: f.now } : r; });
+  const vehicles = cashVehicles();
+  return rows.map((r) => {
+    const f = fixes.find((x) => x.ts === r.ts && x.booking === r.booking && x.plate === r.plate && x.was === r.income);
+    const v = vehicles.find((x) => sameCost(x, r));
+    return f || v ? { ...r, ...(f && { income: f.now }), ...(v && { plate: v.plate, vehicle: v.vehicle }) } : r;
+  });
 }
 
 /**
@@ -132,6 +156,7 @@ export function importCashbook(buffer, by) {
     replaced = Number(db.raw.prepare('DELETE FROM fin_cashbook WHERE ts BETWEEN ? AND ?').run(from, to).changes);
     for (const r of rows) insert.run(r.ts, r.booking, r.client, r.purpose, r.account, r.vehicle, r.plate, r.income, r.expense, r.description, r.status);
     applyCashFixes();
+    applyCashVehicles();
     db.raw.exec('COMMIT');
   } catch (err) {
     db.raw.exec('ROLLBACK');

@@ -22,12 +22,37 @@ const server = http.createServer(async (req, res) => {
   // Отдельные файлы инвесторов (google.files[id]) — со своими вкладками; остальные адреса — общая таблица
   const own = google.files[/\/sheets\/([\w-]+)/.exec(req.url)?.[1]];
   if (own?.fail) return send(own.fail, { error: { message: 'no' } });
+  if (req.url.includes('/values:batchGet')) {
+    // Прочитать обратно: сломанная формула — «#REF!», остальные посчитаны верно, кроме тех, что испортил сам тест (google.wrong)
+    const f = own || google;
+    const names = new URL(req.url, 'http://x').searchParams.getAll('ranges').map((x) => x.slice(1, -1).replace(/''/g, "'"));
+    const file = Object.keys(google.files).find((k) => google.files[k] === own);
+    const sheets = await google.book(file && Number(Object.entries(book.investorSheets()).find(([, x]) => x.link?.includes(file))[0]));
+    return send(200, { valueRanges: names.map((n) => ({ values: sheets.find((s) => s.name === n).grid.map((r, i) => (r || []).map((c, k) => {
+      const at = `${n}!${i}:${k}`;
+      const typed = f.cells?.get(at);
+      if (typed?.numberValue !== undefined) return typed.numberValue;
+      return typed?.broken ? '#REF!' : f.wrong?.[at] ?? cellValue(c && typeof c === 'object' ? c : { v: c }) ?? '';
+    })) })) });
+  }
   if (req.method === 'GET') return send(200, { properties: { locale: google.locale }, sheets: (own || google).tabs });
   const { requests } = JSON.parse(raw);
   (own || google).calls.push(requests);
   const replies = requests.map((r) => {
     const f = own || google;
     if (r.addSheet) { const p = { sheetId: 100 + f.tabs.length, title: r.addSheet.properties.title }; f.tabs.push({ properties: p }); return { addSheet: { properties: p } }; }
+    const tab = (key, v) => f.tabs.find((t) => t.properties[key] === v)?.properties;
+    if (r.updateSheetProperties) Object.assign(tab('sheetId', r.updateSheetProperties.properties.sheetId), { cols: r.updateSheetProperties.properties.gridProperties.columnCount });
+    if (r.updateCells?.start) {
+      const { sheetId, rowIndex, columnIndex } = r.updateCells.start;
+      f.cells ||= new Map();
+      r.updateCells.rows.forEach((row, i) => row.values.forEach((c, k) => {
+        // Как настоящий Google: ссылка на столбец, которого в том листе сейчас нет, ломается навсегда
+        const broken = [...(c.userEnteredValue?.formulaValue || '').matchAll(/'((?:[^']|'')+)'!\$?[A-Z]+\$?\d+(?::\$?([A-Z]+)\$?\d+)?/g)]
+          .some(([, name, last]) => last && [...last].reduce((n, x) => n * 26 + x.charCodeAt(0) - 64, 0) > (tab('title', name.replace(/''/g, "'"))?.cols ?? 26));
+        f.cells.set(`${tab('sheetId', sheetId).title}!${rowIndex + i}:${columnIndex + k}`, { ...c.userEnteredValue, broken });
+      }));
+    }
     if (r.deleteSheet) f.tabs = f.tabs.filter((t) => t.properties.sheetId !== r.deleteSheet.sheetId);
     return {};
   });
@@ -50,6 +75,9 @@ const { payerOf, costCat, depositBack, rentFromDeposit, knownSince } = await imp
 const { swapMoves } = await import('../src/swapShares.js');
 const inv = await import('../src/investor.js');
 const book = await import('../src/investorBook.js');
+const { cellValue } = await import('../src/xlsxBook.js');
+/** Та же книга, что сервер записывает в таблицу (id — чья; без него — общая) */
+google.book = (id = null) => book.bookSheets({ from: reportStart(), to: inv.lastDay(new Date().toISOString().slice(0, 7)), id }, Date.now());
 const { readSheets } = await import('../src/xlsx.js');
 const { writeBook } = await import('../src/xlsxBook.js');
 const { unzip } = await import('../src/zip.js');
@@ -514,6 +542,28 @@ test('Google-таблица: свои вкладки пишем и убирае�
   t.mock.timers.reset();
   for (let i = 0; i < 100 && google.calls.length === calls; i++) await new Promise((ok) => { setTimeout(ok, 20); });
   assert.equal(google.calls.length, calls + 1, 'записалась сама после обрыва');
+});
+
+test('Google-таблица: новый столбец в соседнем листе не ломает суммы, а неверную сумму сервер сам заменяет числом', async () => {
+  const broken = () => [...google.cells].filter(([, c]) => c.broken).map(([at]) => at);
+  // Лист стоял узким, как до появления нового столбца
+  google.tabs.find((t) => t.properties.title === 'По месяцам').properties.cols = 9;
+  let before = google.calls.length;
+  assert.equal((await sheet(OWNER)).ok, true);
+  assert.deepEqual(broken(), [], 'ни одной ссылки на столбец, которого ещё нет');
+  assert.equal(google.calls.length, before + 1, 'всё сошлось — второй записи нет');
+  // Google посчитал не то: одна сумма неверна, вместо другой — ошибка
+  const sums = (await google.book()).find((s) => s.name === 'Итог').grid.flatMap((r, i) => (r || []).flatMap((c, k) => (c?.f && typeof c.v === 'number' ? [{ at: `Итог!${i}:${k}`, i, k, v: c.v }] : [])));
+  assert.ok(sums.length > 10);
+  const [a, b] = [sums[0], sums.at(-1)];
+  google.wrong = { [a.at]: a.v + 419, [b.at]: '#N/A' };
+  before = google.calls.length;
+  assert.equal((await sheet(OWNER)).ok, true);
+  google.wrong = null;
+  assert.equal(google.calls.length, before + 2);
+  const id = google.tabs.find((t) => t.properties.title === 'Итог').properties.sheetId;
+  assert.deepEqual(google.calls.at(-1).map((x) => [x.updateCells.start, x.updateCells.rows[0].values[0].userEnteredValue.numberValue, x.updateCells.fields]),
+    [a, b].map((x) => [{ sheetId: id, rowIndex: x.i, columnIndex: x.k }, x.v, 'userEnteredValue']), 'только две эти ячейки, вид не тронут');
 });
 
 test('Своя таблица инвестора: только его машины; чужой или общий файл не подключить', async () => {

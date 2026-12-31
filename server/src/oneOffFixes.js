@@ -30,7 +30,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import zlib from 'node:zlib';
 import { openSealed } from './push.js';
-import { fixCashIncome, withCashFixes } from './cashbook.js';
+import { fixCashIncome, setCashVehicle, withCashFixes } from './cashbook.js';
 import { saveCashHistory } from './cashHistory.js';
 import { invalidateStatuses, statusHistories, closeHiddenRent, clearStatusFix, setStatusFix, setEventWa, addCheck, addStatusEvent, addPastRent, storeOldCheck, storeWsRepair } from './vehicleStatus.js';
 import { getWsSnapshot } from './ws/sync.js';
@@ -2343,6 +2343,16 @@ export async function cashHistory778(file = new URL('./sealed/cash778.txt', impo
   console.log(`One-off: Avtoprokat cash history — ${meta.rows} rows, ${meta.from.slice(0, 10)} to ${meta.to.slice(0, 10)}`);
 }
 
+/** 31.12: аккумулятор из кассы от 21.09.2026 был записан без машины — это Ford Ranger 6109 (ответ владельца) */
+export function batteryVehicle817() {
+  const FLAG = 'fix:battery-6109';
+  if (db.getSetting(FLAG)) return 0;
+  const n = setCashVehicle({ ts: '2026-09-21T11:52:00.000Z', purpose: 'Workshop expences', description: 'battery', expense: 7300, plate: '6109', vehicle: 'FORD RANGER EXPEDITION ULTRA (6109)' });
+  db.setSetting(FLAG, `done ${new Date().toISOString()}: ${n} row(s)`);
+  console.log(`One-off: battery of 21.09.2026 belongs to 6109 — ${n} row(s)`);
+  return n;
+}
+
 /**
  * 31.12, #799: предложение № 3 (полоса прокрутки календаря пропадает при прокрутке) сделано ещё 8 декабря, но так и
  * осталось «В работе». Отмечаем «Сделано» с ответом автору; ответ он увидит в портале, отдельного сообщения нет
@@ -2366,7 +2376,7 @@ export function closeIdea799() {
 
 const FIXES = [fixRequest47, mergeRequests48to50, presetAvatars, markRequest83Staff, glueRepeats, fixAnalystIssued, closeTestRequest82, fixPlate9534,
   fixBooking4039Parts, fixJolionPeak, rereadMultiBlockReports, adsAgentSource, agentCommission10, markRent198Agent, mergeAgentDuplicates75,
-  fixAgentAdvance5257, markPartners434, linkAgentMarks437, reapplyBookingAnswers440, fixBooking3961Moved, restoreContacts475, fixTwoOrders479, fixOldTwoOrders483, archiveMoneyRequests484, fixSwap486, rereadReports488, forgetBotQuestions489, provenReports494, delivery1367Euro499, rental3961ToRequest107, reportQuestions514, aiLimit100, booking1788Note519, rent744November525, splitRent276On527, returnFiveRents528, inventoryQuestion550, stockCheck554, swapBookings558, portalTagPlates568, linkMoney575, rent4198Zero581, dupExpense3954, fixMileageScore616, fixMileage3652, askDebt3782, askCost188, returnExpenseNotes735, withdrawCostAsk188, cancelBooking9546On636, rent4198Reread643, wsStatusesToPortal643, correctionQuestions647, swap3954To284On654, twoCarsOrder660, requestSources663, catalogSpecs670, deposit9321Reread715, twin1455712, investorLedger716, investorSheets747, swapPlan752, taxDates753, splitRequest756, cashHistory778, closeIdea799, investorBuyout806];
+  fixAgentAdvance5257, markPartners434, linkAgentMarks437, reapplyBookingAnswers440, fixBooking3961Moved, restoreContacts475, fixTwoOrders479, fixOldTwoOrders483, archiveMoneyRequests484, fixSwap486, rereadReports488, forgetBotQuestions489, provenReports494, delivery1367Euro499, rental3961ToRequest107, reportQuestions514, aiLimit100, booking1788Note519, rent744November525, splitRent276On527, returnFiveRents528, inventoryQuestion550, stockCheck554, swapBookings558, portalTagPlates568, linkMoney575, rent4198Zero581, dupExpense3954, fixMileageScore616, fixMileage3652, askDebt3782, askCost188, returnExpenseNotes735, withdrawCostAsk188, cancelBooking9546On636, rent4198Reread643, wsStatusesToPortal643, correctionQuestions647, swap3954To284On654, twoCarsOrder660, requestSources663, catalogSpecs670, deposit9321Reread715, twin1455712, investorLedger716, investorSheets747, swapPlan752, taxDates753, splitRequest756, cashHistory778, closeIdea799, investorBuyout806, batteryVehicle817];
 export const _oneOffFixes = FIXES;
 
 export function startOneOffFixes() {

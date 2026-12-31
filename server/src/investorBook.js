@@ -28,6 +28,7 @@
 import * as db from './db.js';
 import { HttpError, sendJson, readJson } from './http.js';
 import { robotEmail, sheetsCall, SheetsError } from './google/sheets.js';
+import { version } from './serverStats.js';
 import { writeBook, col, tabTitle, cellValue, CELL_STYLES } from './xlsxBook.js';
 import { listVehicles } from './fleetStore.js';
 import { canonKey } from './plateAlias.js';
@@ -720,6 +721,26 @@ function googleCell(raw, locale, gidOf) {
 /** Листы, которые бывают только в общей таблице */
 const OURS_ONLY = ['Сравнение с бухгалтером', 'Кредиты в кассе', 'Сверка'];
 
+/**
+ * Таблица посчитала не то, что мы (или «#REF!» вместо суммы) — записать туда само число: неверной суммы в таблице не бывает.
+ * У каждой формулы рядом лежит готовое число (cell.v), с ним и сверяем. Возвращает, сколько ячеек пришлось поправить
+ */
+async function fixSheetNumbers(id, sheets, have) {
+  const quote = (name) => encodeURIComponent(`'${name.replace(/'/g, "''")}'`);
+  const res = await sheetsCall(id, 'GET', `/values:batchGet?valueRenderOption=UNFORMATTED_VALUE&${sheets.map((s) => `ranges=${quote(s.name)}`).join('&')}`);
+  const bad = sheets.flatMap((s, i) => {
+    const got = res.valueRanges?.[i]?.values || [];
+    return s.grid.flatMap((r, row) => (r || []).flatMap((c, k) => {
+      const want = c?.f ? cellValue(c) : null;
+      return typeof want === 'number' && !(Math.abs(got[row]?.[k] - want) < 0.05) ? [{ at: `'${s.name}'!${col(k)}${row + 1}`, sheetId: have.get(s.name), row, k, want }] : [];
+    }));
+  });
+  if (!bad.length) return 0;
+  console.error(`Investors → Google: ${bad.length} formula(s) went wrong, numbers written instead: ${bad.slice(0, 8).map((x) => x.at).join(', ')}`);
+  await sheetsCall(id, 'POST', ':batchUpdate', { requests: bad.map((x) => ({ updateCells: { start: { sheetId: x.sheetId, rowIndex: x.row, columnIndex: x.k }, rows: [{ values: [{ userEnteredValue: { numberValue: x.want } }] }], fields: 'userEnteredValue' } })) });
+  return bad.length;
+}
+
 /** Записать книгу в таблицу: свои вкладки создать или переписать, лишние свои убрать; чужие вкладки не трогаем */
 export async function writeInvestorSheet(now = Date.now(), who = null) {
   const { id, tabs: mine = [] } = sheetState(who);
@@ -741,14 +762,17 @@ export async function writeInvestorSheet(now = Date.now(), who = null) {
     const res = await sheetsCall(id, 'POST', ':batchUpdate', { requests: missing.map((s) => ({ addSheet: { properties: { title: s.name } } })) });
     for (const r of res.replies || []) if (r.addSheet) have.set(r.addSheet.properties.title, r.addSheet.properties.sheetId);
   }
-  const requests = [];
-  sheets.forEach((s, index) => {
+  // Сначала размеры всех листов, потом формулы: на столбец, которого в соседнем листе ещё нет, Google навсегда ставит #REF!
+  const requests = sheets.flatMap((s, index) => {
     const sheetId = have.get(s.name);
-    const rows = s.grid.length + 20;
-    const columns = Math.max(s.widths.length, 6);
-    requests.push(
+    return [
       { clearBasicFilter: { sheetId } },
-      { updateSheetProperties: { properties: { sheetId, index, gridProperties: { rowCount: rows, columnCount: columns, frozenRowCount: s.freeze || 0, hideGridlines: true } }, fields: 'index,gridProperties(rowCount,columnCount,frozenRowCount,hideGridlines)' } },
+      { updateSheetProperties: { properties: { sheetId, index, gridProperties: { rowCount: s.grid.length + 20, columnCount: Math.max(s.widths.length, 6), frozenRowCount: s.freeze || 0, hideGridlines: true } }, fields: 'index,gridProperties(rowCount,columnCount,frozenRowCount,hideGridlines)' } }
+    ];
+  });
+  sheets.forEach((s) => {
+    const sheetId = have.get(s.name);
+    requests.push(
       { updateCells: { range: { sheetId }, fields: 'userEnteredValue,userEnteredFormat,note' } },
       { updateCells: { start: { sheetId, rowIndex: 0, columnIndex: 0 }, rows: s.grid.map((r) => ({ values: (r || []).map((c) => googleCell(c, locale, (name) => have.get(name))) })), fields: 'userEnteredValue,userEnteredFormat,note' } },
       ...s.widths.map((w, i) => ({ updateDimensionProperties: { range: { sheetId, dimension: 'COLUMNS', startIndex: i, endIndex: i + 1 }, properties: { pixelSize: Math.round(w * 7.5) }, fields: 'pixelSize' } })),
@@ -759,9 +783,10 @@ export async function writeInvestorSheet(now = Date.now(), who = null) {
   const names = sheets.map((s) => s.name);
   for (const t of mine) if (!names.includes(t) && have.has(t)) requests.push({ deleteSheet: { sheetId: have.get(t) } });
   await sheetsCall(id, 'POST', ':batchUpdate', { requests });
+  const fixed = await fixSheetNumbers(id, sheets, have);
   // Пока писали, подключили другой файл — отметка не про него
-  if (sheetState(who).id === id) saveState({ tabs: names, at: new Date(now).toISOString(), error: null }, who);
-  return { status: 'ok', tabs: names.length };
+  if (sheetState(who).id === id) saveState({ tabs: names, at: new Date(now).toISOString(), error: null, version: version.commit }, who);
+  return { status: 'ok', tabs: names.length, fixed };
 }
 
 const codeOf = (err) => (err.code === 'mixed' ? 'mixed' : err instanceof SheetsError ? { 0: 'no_robot', 403: 'no_access', 404: 'not_found' }[err.status] || 'failed' : 'failed');
@@ -806,9 +831,9 @@ export async function investorSheetRoute(staff, req, res) {
   sendJson(res, 200, { ok: r.status !== 'error' && r.status !== 'off', error: r.error || (r.status === 'off' ? 'no_sheet' : null), sheet: investorSheetInfo(), sheets: investorSheets() });
 }
 
-/** Раз в сутки (и сразу после подключения) таблицы обновляются сами; не получилось — следующая попытка через 3 часа */
+/** Раз в сутки, после выкатки и сразу после подключения таблицы обновляются сами; не получилось — следующая попытка через 3 часа */
 export function startInvestorSheet() {
-  const old = (s) => s.id && (!s.at || s.error || Date.now() - Date.parse(s.at) > 23 * 3600000);
+  const old = (s) => s.id && (!s.at || s.error || s.version !== version.commit || Date.now() - Date.parse(s.at) > 23 * 3600000);
   const run = () => { if (robotEmail()) for (const who of sheetOwners()) if (old(sheetState(who))) refreshInvestorSheet(Date.now(), who); };
   setTimeout(run, 4 * 60 * 1000).unref();
   setInterval(run, 3 * 3600000).unref();
