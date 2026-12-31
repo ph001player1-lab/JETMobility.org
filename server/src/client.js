@@ -35,7 +35,7 @@ import { aiTurn, aiWanted, validDates, aiLeads, aiLeadTurn, aiReady } from './bo
 import { clientBookings, aiAccess } from './aiClientData.js';
 import { modelPhoto, moreModelPhotos, modelInfo } from './botCards.js';
 import { offHoursSince } from './util.js';
-import { dayName, dayOffNow, dayOffSince, isDayOff, saysDayOff } from './daysOff.js';
+import { dayName, dayOffNow, dayOffSince, dayOffVars, isDayOff, saysDayOff } from './daysOff.js';
 import { placeBooking, questionToOpen, mediaToOpen, openRequestOf, sameBooking, bookingLine, siteMessengerNote, siteDeliveryTime, botNote, attachCombo } from './requestMerge.js';
 import { handoffGate, handoffAnswer, priorityOf, senderOfReason, logHandoff, logUnknown, linkUnknown, noteWithQuestions, unknownFor, questionsLine, pendingOf, setPending, clearPending, asksHuman, handedOver, passedQuestions, HANDOFF_REASONS } from './botHandoff.js';
 import { draftCodeIn, draftByCode, claimDraft } from './siteDrafts.js';
@@ -248,7 +248,7 @@ const offSince = (now) => { const day = dayOffNow(now); return day ? dayOffSince
 function offText(lang, key, vars, now) {
   const text = t(lang, key, vars);
   const day = dayOffNow(now);
-  return day ? text.replace(t(lang, 'hours_part'), t(lang, 'day_off_part', { date: dayName(day, lang) })) : text;
+  return day ? text.replace(t(lang, 'hours_part'), t(lang, 'day_off_part', dayOffVars(day, lang))) : text;
 }
 const told = (chatKey, now) => db.setSetting(`offhours:${chatKey}`, new Date(now).toISOString());
 /** Про часы работы этой ночью клиенту уже говорили */
@@ -284,7 +284,7 @@ async function dayOffNotice(chat, lang, now = Date.now()) {
   const day = dayOffNow(now);
   if (!day || toldTonight(chat.key, now)) return;
   told(chat.key, now);
-  await chat.ui.send(t(lang, 'day_off_hello', { date: dayName(day, lang) }));
+  await chat.ui.send(t(lang, 'day_off_hello', dayOffVars(day, lang)));
 }
 export const withHours = (chatKey, lang, reply, opts) => { const h = hoursNote(chatKey, lang, reply, opts); return h ? `${reply}\n\n${h}` : reply; };
 
@@ -1730,7 +1730,7 @@ async function atOffice(chat, text) {
   // Офис закрыт — «менеджер подойдёт через минуту» было бы неправдой
   const closed = dayOffNow();
   if (closed) told(chat.key, Date.now());
-  await chat.ui.send(closed ? t(lang, 'at_office_off', { date: dayName(closed, lang) }) : withHours(chat.key, lang, t(lang, 'at_office')));
+  await chat.ui.send(closed ? t(lang, 'at_office_off', dayOffVars(closed, lang)) : withHours(chat.key, lang, t(lang, 'at_office')));
   const question = await questionForManager(chat, noteWithQuestions(g('bot.at_office'), chat.key), { lang, priority: 'booking' })
     .catch((err) => { console.error(`Manager not called for ${chat.key}:`, err.message); return null; });
   if (question) chat.afterRequest?.(question);

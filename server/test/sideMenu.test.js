@@ -15,6 +15,9 @@ test('столбик рисуется из того же списка, что и
   const body = js.slice(js.indexOf('function renderTabs()'), js.indexOf('function moreMenu('));
   assert.match(body, /top\.innerHTML = html;/);
   assert.match(body, /renderSide\(list, button\)/);
+  // «Ошибки и предложения» — внизу на виду, даже когда вкладки не помещаются по высоте
+  assert.match(body, /<div class="side__pin">\$\{pinned\.map\(button\)/);
+  assert.match(css, /\.side__pin \{ position: sticky; bottom:/);
   // Вкладка не из разделов не теряется — уходит в «Другое»
   assert.match(body, /\['other', list\.map/);
 });

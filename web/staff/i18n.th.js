@@ -2615,7 +2615,7 @@ window.STAFF_I18N.th = {
   "tk.emptyMine": "คุณยังไม่เคยส่งเรื่อง",
   "tk.emptyFilter": "ไม่มีรายการ",
   "tk.newAnswer": "คำตอบใหม่",
-  "tk.badgeNew": "เรื่องใหม่",
+  "tk.badgeNew": "ยังไม่ปิด",
   "tk.badgeAnswers": "คำตอบใหม่ถึงเรื่องของคุณ",
   'srv.lamp.engine': 'เครื่องทำงาน', 'srv.lamp.noLink': 'ขาดการเชื่อมต่อ',
   'srv.lampHint.disk': 'พื้นที่ดิสก์ว่างน้อยกว่า 15% (แดง — น้อยกว่า 5%)',

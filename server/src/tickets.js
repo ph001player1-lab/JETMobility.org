@@ -65,7 +65,7 @@ const q = {
   setStatus: db.raw.prepare('UPDATE tickets SET status = ?, history = ?, answered_at = ?, updated_at = ? WHERE id = ?'),
   seen: db.raw.prepare('UPDATE tickets SET author_seen_at = ? WHERE author_email = ? AND answered_at IS NOT NULL'),
   remove: db.raw.prepare('DELETE FROM tickets WHERE id = ?'),
-  countNew: db.raw.prepare("SELECT COUNT(*) n FROM tickets WHERE status = 'new'"),
+  countOpen: db.raw.prepare("SELECT COUNT(*) n FROM tickets WHERE status IN ('new', 'work')"),
   countUnseen: db.raw.prepare(`SELECT COUNT(*) n FROM tickets WHERE author_email = ? AND answered_at IS NOT NULL
     AND (author_seen_at IS NULL OR author_seen_at < answered_at)`)
 };
@@ -117,9 +117,12 @@ function ticketFor(staff, id) {
   return row;
 }
 
-/** Число на значке вкладки: разбирающим — новые тикеты, автору — непрочитанные ответы */
+/**
+ * Число на значке вкладки: разбирающим — всё, что ещё не закрыто (новые и «В работе»), автору — непрочитанные ответы.
+ * Раньше считались только новые: предложение с пометкой «В работе» пропадало из виду на три недели (31.12)
+ */
 function badge(staff) {
-  return canHandle(staff) ? q.countNew.get().n : q.countUnseen.get(staff.email).n;
+  return canHandle(staff) ? q.countOpen.get().n : q.countUnseen.get(staff.email).n;
 }
 
 /* ---------------------------------------------------------------- Маршруты */

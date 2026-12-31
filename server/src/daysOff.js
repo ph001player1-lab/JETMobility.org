@@ -6,6 +6,7 @@
 import * as db from './db.js';
 import { bangkokDay, BANGKOK_MS } from './util.js';
 import { logRule } from './rulesLog.js';
+import { t } from './i18n.js';
 
 const KEY = 'office.days_off';
 const DAY_RE = /^\d{4}-\d{2}-\d{2}$/;
@@ -49,17 +50,39 @@ export function setDayOff(day, on = true, now = Date.now()) {
 }
 
 /**
- * Первый такой день — 31 декабря 2026: ставит сам сервер при запуске (index.js), один раз. Убрали его в
- * «📚 Правилах» — обратно не вернётся
+ * Дни, которые владелец назвал сам (31.12): 31 декабря и 1 января. Ставит сервер при запуске (index.js), каждый — один
+ * раз: убрали его в «📚 Правилах» — обратно не вернётся. Возвращает поставленные даты
  */
-export function firstDayOff(now = Date.now()) {
-  const flag = 'fix:day-off-2026-12-31';
-  if (db.getSetting(flag)) return false;
-  db.setSetting(flag, new Date(now).toISOString());
-  if (bangkokDay(now) > '2026-12-31' || isDayOff('2026-12-31')) return false;
-  setDayOff('2026-12-31', true, now);
-  logRule({ name: 'система' }, 'rent', 'Офис не работает', '+ 31.12.2026');
-  return true;
+const FIRST = ['2026-12-31', '2027-01-01'];
+export function firstDaysOff(now = Date.now()) {
+  return FIRST.filter((day) => {
+    const flag = `fix:day-off-${day}`;
+    if (db.getSetting(flag)) return false;
+    db.setSetting(flag, new Date(now).toISOString());
+    if (bangkokDay(now) > day || isDayOff(day)) return false;
+    setDayOff(day, true, now);
+    logRule({ name: 'система' }, 'rent', 'Офис не работает', `+ ${day.split('-').reverse().join('.')}`);
+    return true;
+  });
+}
+
+const nextDay = (day) => new Date(Date.parse(`${day}T00:00:00Z`) + 86400000).toISOString().slice(0, 10);
+
+/** Закрытые дни подряд, начиная с day, и день, когда офис откроется: { days: ['2026-12-31', '2027-01-01'], open: '2027-01-02' } */
+export function closedRun(day) {
+  const off = new Set(all());
+  const days = [];
+  let d = day;
+  while (off.has(d) && days.length < MAX) { days.push(d); d = nextDay(d); }
+  return { days, open: d };
+}
+
+/** Чем заполнить тексты о закрытом дне: {date} — сегодня, {more} — «и завтра, 1 января,», {open} — когда откроемся */
+export function dayOffVars(day, lang = 'en') {
+  const { days, open } = closedRun(day);
+  const last = days[days.length - 1];
+  const more = days.length < 2 ? '' : t(lang, days.length === 2 ? 'day_off_next' : 'day_off_till', { date: dayName(last, lang) });
+  return { date: dayName(day, lang), more, open: dayName(open, lang) };
 }
 
 /** «31 декабря» на языке клиента */
@@ -73,10 +96,16 @@ export const saysDayOff = (text) => SAID.test(String(text || ''));
 /** Строка для ИИ: открыт ли офис */
 export function officeForAi(open, now = Date.now()) {
   const day = dayOffNow(now);
-  if (!day) return `Office now: ${open ? 'open' : 'closed (managers answer from 10:00)'}.`;
-  return `Office: CLOSED ALL DAY TODAY, ${dayName(day, 'en')} (a day off; the usual 10:00–19:00 hours do not apply today). `
+  const en = (d) => dayName(d, 'en');
+  // Закрытые дни впереди (две недели): ИИ не предлагает их для выдачи и возврата
+  const run = day ? closedRun(day) : { days: [], open: null };
+  const soon = daysOff(now).filter((d) => !run.days.includes(d) && d <= new Date(now + BANGKOK_MS + 14 * 86400000).toISOString().slice(0, 10));
+  const ahead = soon.length ? ` The office is also CLOSED on ${soon.map(en).join(', ')}: never promise a delivery, hand-over or return on these days, only a manager can confirm it.` : '';
+  if (!day) return `Office now: ${open ? 'open' : 'closed (managers answer from 10:00)'}.${ahead}`;
+  const tail = run.days.length > 1 ? ` and also closed on ${run.days.slice(1).map(en).join(', ')}` : '';
+  return `Office: CLOSED ALL DAY TODAY, ${en(day)}${tail} (days off; the usual 10:00–19:00 hours do not apply). It opens again on ${en(run.open)} at 10:00. `
     + 'The system tells the client about it itself, do not repeat it in every reply. Consult, show options and take requests as usual. '
-    + 'Never say the office is open today, never invite the client to the office today and never promise a delivery, hand-over or return for today: '
-    + 'if the client wants the vehicle today, say that the office is closed today and only a manager can confirm a hand-over for today, '
-    + 'ask if the next day suits them too, and take the request.';
+    + 'Never say the office is open on a closed day, never invite the client there on a closed day and never promise a delivery, hand-over or return for a closed day, today included: '
+    + 'if the client wants the vehicle today or on another closed day, say that the office is closed and only a manager can confirm a hand-over for that day, '
+    + `ask if ${en(run.open)} suits them too (never offer a closed day instead), and take the request.${ahead}`;
 }

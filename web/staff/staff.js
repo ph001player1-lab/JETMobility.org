@@ -845,7 +845,7 @@
     } catch { /* нет связи — значок не трогаем */ }
   }
 
-  /** Число на вкладке «Ошибки и предложения»: новые тикеты (разбирающим) или новые ответы (автору) */
+  /** Красное число на вкладке «Ошибки и предложения»: что ещё не закрыто (разбирающим) или новые ответы (автору) */
   function ticketsCount() {
     const n = state.ticketsBadge?.count || 0;
     if (!n) return '';
@@ -932,12 +932,16 @@
   function renderSide(list, button) {
     const side = document.querySelector('.tabs--side');
     if (!side) return;
+    // «Ошибки и предложения» закреплены внизу: красный счётчик виден и на ноутбуке, где не помещаются все вкладки
+    const pinned = list.filter((x) => x.id === 'tickets');
+    const main = list.filter((x) => x.id !== 'tickets');
     const groups = list.length > MORE_FLAT_MAX
       ? [...MORE_GROUPS, ['other', list.map((x) => x.id).filter((id) => !MORE_GROUPS.some(([, ids]) => ids.includes(id)))]]
-        .map(([g, ids]) => [t(`tab.grp.${g}`), list.filter((x) => ids.includes(x.id))]).filter(([, x]) => x.length)
-      : [['', list]];
+        .map(([g, ids]) => [t(`tab.grp.${g}`), main.filter((x) => ids.includes(x.id))]).filter(([, x]) => x.length)
+      : [['', main]];
     const html = groups.map(([title, items]) => `<div class="side__group"${title ? ` role="group" aria-label="${esc(title)}"` : ''}>
-        ${title ? `<div class="side__title">${esc(title)}</div>` : ''}${items.map(button).join('')}</div>`).join('');
+        ${title ? `<div class="side__title">${esc(title)}</div>` : ''}${items.map(button).join('')}</div>`).join('')
+      + (pinned.length ? `<div class="side__pin">${pinned.map(button).join('')}</div>` : '');
     if (sideHtml === html) return;
     const moved = sideTab !== state.tab;
     sideHtml = html;

@@ -293,7 +293,7 @@
     }
 
     function refreshBadge() {
-      if (canHandle()) ctx.onBadge(st.data.tickets.filter((x) => x.status === 'new').length, true);
+      if (canHandle()) ctx.onBadge(st.data.tickets.filter((x) => matches(x, 'open')).length, true);
     }
 
     /* ------------------------------------------------------- События */

@@ -2717,7 +2717,7 @@ window.STAFF_I18N.ru = {
   "tk.emptyMine": "Вы ещё не присылали тикетов.",
   "tk.emptyFilter": "Здесь пусто.",
   "tk.newAnswer": "Новый ответ",
-  "tk.badgeNew": "Новые тикеты",
+  "tk.badgeNew": "Ещё не закрыто",
   "tk.badgeAnswers": "Новые ответы на ваши тикеты",
   'srv.lamp.engine': 'ДВИГ РАБОТАЕТ', 'srv.lamp.noLink': 'НЕТ СВЯЗИ',
   'srv.lampHint.disk': 'Свободно меньше 15% диска (красная — меньше 5%)',

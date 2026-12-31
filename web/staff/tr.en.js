@@ -4510,5 +4510,9 @@ window.STAFF_TR.en = {
   "Сохранено. Бот говорит об этом сразу.": "Saved. The bot tells clients right away.",
   "Выберите день: сегодня или позже.": "Choose a day: today or later.",
   "Офис сегодня закрыт: бот говорит об этом каждому клиенту и не обещает выдачу на этот день": "The office is closed today: the bot tells every client and does not promise a hand-over for that day",
-  "дни вносят владелец и админ в «📚 Правилах»; говорит код, а не только подсказка для ИИ": "the owner and the admin set the days in “📚 Rules”; the code says it, not only a hint for the AI"
+  "дни вносят владелец и админ в «📚 Правилах»; говорит код, а не только подсказка для ИИ": "the owner and the admin set the days in “📚 Rules”; the code says it, not only a hint for the AI",
+  "Офис закрыт несколько дней подряд: бот называет эти дни и дату открытия и не предлагает взамен другой закрытый день": "The office is closed several days in a row: the bot names these days and the opening date and never offers another closed day instead",
+  "раньше на просьбу «сегодня» бот предложил бы «завтра», даже если завтра тоже закрыто": "before, if a client asked for «today», the bot would have offered «tomorrow» even when tomorrow is closed too",
+  "«Ошибки и предложения»: красный счётчик горит, пока запись не закрыта": "«Bugs & ideas»: the red counter stays on until the entry is closed",
+  "раньше пометка «В работе» убирала её из виду": "before, the mark «In progress» hid it from view"
 };

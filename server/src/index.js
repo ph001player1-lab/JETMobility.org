@@ -78,7 +78,7 @@ import { startPush } from './push.js';
 import { startProblemPush } from './problemPush.js';
 import { startLeadRoute } from './leadRoute.js';
 import { startOneOffFixes } from './oneOffFixes.js';
-import { firstDayOff } from './daysOff.js';
+import { firstDaysOff } from './daysOff.js';
 import { count, noteSlow, stopwatch, startMetrics, watchRequest } from './metrics.js';
 import { startHiddenRentFix } from './statusRepair.js';
 
@@ -314,7 +314,7 @@ server.listen(config.port, () => {
   startProblemPush();
   // Сообщения клиентов взятых заявок — ведущему лично; страховка «30 минут без ответа» — в группу
   startLeadRoute();
-  try { if (firstDayOff()) console.log('Days off: 2026-12-31 is set, the bot tells clients the office is closed'); } catch (err) { console.error('Days off failed:', err.message); }
+  try { const set = firstDaysOff(); if (set.length) console.log(`Days off: ${set.join(', ')} set, the bot tells clients the office is closed`); } catch (err) { console.error('Days off failed:', err.message); }
   startOneOffFixes();
 
   if (telegramEnabled) {

@@ -2717,7 +2717,7 @@ window.STAFF_I18N.en = {
   "tk.emptyMine": "You have not sent any tickets yet.",
   "tk.emptyFilter": "Nothing here.",
   "tk.newAnswer": "New answer",
-  "tk.badgeNew": "New tickets",
+  "tk.badgeNew": "Not closed yet",
   "tk.badgeAnswers": "New answers to your tickets",
   'srv.lamp.engine': 'ENG RUN', 'srv.lamp.noLink': 'NO LINK',
   'srv.lampHint.disk': 'Free disk space below 15% (red below 5%)',

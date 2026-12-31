@@ -2315,9 +2315,30 @@ export async function cashHistory778(file = new URL('./sealed/cash778.txt', impo
   console.log(`One-off: Avtoprokat cash history — ${meta.rows} rows, ${meta.from.slice(0, 10)} to ${meta.to.slice(0, 10)}`);
 }
 
+/**
+ * 31.12, #799: предложение № 3 (полоса прокрутки календаря пропадает при прокрутке) сделано ещё 8 декабря, но так и
+ * осталось «В работе». Отмечаем «Сделано» с ответом автору; ответ он увидит в портале, отдельного сообщения нет
+ */
+export function closeIdea799() {
+  const FLAG = 'fix:idea-3-done';
+  if (db.getSetting(FLAG)) return false;
+  db.setSetting(FLAG, new Date().toISOString());
+  const row = db.raw.prepare('SELECT * FROM tickets WHERE id = 3').get();
+  if (!row || row.tab !== 'calendar' || !['new', 'work'].includes(row.status) || !/horizontal slider/i.test(row.text)) return false;
+  const at = new Date().toISOString();
+  const history = [...JSON.parse(row.history || '[]'), {
+    at, by: 'portal', byName: 'Portal', status: 'done',
+    note: 'Done: the horizontal slider now stays at the bottom of the screen while you scroll the calendar, on a computer and on a phone. '
+      + 'You can also move by weeks with ◀ ▶ in the row of dates and come back with «Today».'
+  }];
+  db.raw.prepare("UPDATE tickets SET status = 'done', history = ?, answered_at = ?, updated_at = ? WHERE id = 3").run(JSON.stringify(history), at, at);
+  console.log('One-off #799: suggestion 3 (calendar slider) is marked as done');
+  return true;
+}
+
 const FIXES = [fixRequest47, mergeRequests48to50, presetAvatars, markRequest83Staff, glueRepeats, fixAnalystIssued, closeTestRequest82, fixPlate9534,
   fixBooking4039Parts, fixJolionPeak, rereadMultiBlockReports, adsAgentSource, agentCommission10, markRent198Agent, mergeAgentDuplicates75,
-  fixAgentAdvance5257, markPartners434, linkAgentMarks437, reapplyBookingAnswers440, fixBooking3961Moved, restoreContacts475, fixTwoOrders479, fixOldTwoOrders483, archiveMoneyRequests484, fixSwap486, rereadReports488, forgetBotQuestions489, provenReports494, delivery1367Euro499, rental3961ToRequest107, reportQuestions514, aiLimit100, booking1788Note519, rent744November525, splitRent276On527, returnFiveRents528, inventoryQuestion550, stockCheck554, swapBookings558, portalTagPlates568, linkMoney575, rent4198Zero581, dupExpense3954, fixMileageScore616, fixMileage3652, askDebt3782, askCost188, returnExpenseNotes735, withdrawCostAsk188, cancelBooking9546On636, rent4198Reread643, wsStatusesToPortal643, correctionQuestions647, swap3954To284On654, twoCarsOrder660, requestSources663, catalogSpecs670, deposit9321Reread715, twin1455712, investorLedger716, investorSheets747, swapPlan752, taxDates753, splitRequest756, cashHistory778];
+  fixAgentAdvance5257, markPartners434, linkAgentMarks437, reapplyBookingAnswers440, fixBooking3961Moved, restoreContacts475, fixTwoOrders479, fixOldTwoOrders483, archiveMoneyRequests484, fixSwap486, rereadReports488, forgetBotQuestions489, provenReports494, delivery1367Euro499, rental3961ToRequest107, reportQuestions514, aiLimit100, booking1788Note519, rent744November525, splitRent276On527, returnFiveRents528, inventoryQuestion550, stockCheck554, swapBookings558, portalTagPlates568, linkMoney575, rent4198Zero581, dupExpense3954, fixMileageScore616, fixMileage3652, askDebt3782, askCost188, returnExpenseNotes735, withdrawCostAsk188, cancelBooking9546On636, rent4198Reread643, wsStatusesToPortal643, correctionQuestions647, swap3954To284On654, twoCarsOrder660, requestSources663, catalogSpecs670, deposit9321Reread715, twin1455712, investorLedger716, investorSheets747, swapPlan752, taxDates753, splitRequest756, cashHistory778, closeIdea799];
 export const _oneOffFixes = FIXES;
 
 export function startOneOffFixes() {

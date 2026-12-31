@@ -390,7 +390,7 @@ test('«я в офисе» (код с табло) — бот отвечает б
 /* ------------------------------------------------ 9. День, когда офис не работает (решение владельца 31.12) */
 
 test('офис сегодня закрыт: бот говорит об этом первым сообщением и один раз, заявку принимает, ИИ предупреждён', async () => {
-  const { setDayOff, dayName } = await import('../src/daysOff.js');
+  const { setDayOff, dayName, dayOffVars } = await import('../src/daysOff.js');
   const { ARRIVED_TEXT } = await import('../src/botArrived.js');
   const today = todayIso();
   setDayOff(today, true);
@@ -400,7 +400,7 @@ test('офис сегодня закрыт: бот говорит об этом 
     asked.length = 0;
     script = [{ reply: 'Скутеры есть от 900 ฿ в сутки. На какие даты?' }];
     assert.deepEqual(await c.say('Здравствуйте, скутер на сегодня есть?', 2), [
-      t('ru', 'day_off_hello', { date: dayName(today, 'ru') }), 'Скутеры есть от 900 ฿ в сутки. На какие даты?']);
+      t('ru', 'day_off_hello', dayOffVars(today, 'ru')), 'Скутеры есть от 900 ฿ в сутки. На какие даты?']);
     assert.match(asked[0], /Office: CLOSED ALL DAY TODAY/);
     script = [{ reply: 'Да, шлемы входят.' }];
     assert.deepEqual(await c.say('Шлемы входят?'), ['Да, шлемы входят.'], 'второй раз за день не повторяем');
@@ -414,13 +414,13 @@ test('офис сегодня закрыт: бот говорит об этом 
     await c.press('confirm:yes');
     const done = (await settle(c.key), c.said().join('\n'));
     assert.match(done, /наш офис не работает/);
-    assert.doesNotMatch(done, /скоро свяжется|10:00/);
+    assert.doesNotMatch(done, /скоро свяжется|19:00/);
     assert.equal(requestsOf(c.id).filter((r) => r.kind !== 'question').length, 1, 'заявка принята');
 
     // «Я в офисе» — менеджера зовём, но «подойдёт через минуту» не обещаем
     const d = client('en');
     shownTo(d);
-    assert.deepEqual(await d.say(ARRIVED_TEXT), [t('en', 'at_office_off', { date: dayName(today, 'en') })]);
+    assert.deepEqual(await d.say(ARRIVED_TEXT), [t('en', 'at_office_off', dayOffVars(today, 'en'))]);
     assert.equal(requestsOf(d.id)[0].kind, 'question');
   } finally {
     setDayOff(today, false);
