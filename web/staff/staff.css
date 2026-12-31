@@ -4914,6 +4914,9 @@ body.gm-incity .as-dockbar { display: none; }
 .rl .mk-form > .btn { justify-self: start; width: auto; }
 .rl-inline { display: flex; flex-wrap: wrap; gap: 8px; align-items: flex-end; }
 .rl-inline .field { flex: 1 1 200px; }
+.rl-days { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.rl-day { display: inline-flex; align-items: center; gap: 6px; cursor: default; }
+.rl-day button { border: 0; background: none; color: inherit; font: inherit; min-width: 28px; min-height: 28px; padding: 0; cursor: pointer; }
 .rl-list { margin: 0; padding-left: 20px; display: grid; gap: 4px; line-height: 1.45; }
 .rl-banner { background: var(--reserve-bg); border-radius: 10px; padding: 10px 12px; display: grid; gap: 6px; }
 .rl-banner ul { margin: 0; padding-left: 20px; display: grid; gap: 4px; }

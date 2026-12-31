@@ -4502,5 +4502,13 @@ window.STAFF_TR.en = {
   "впереди возвратов": "returns ahead",
   "Открыть заявку": "Open the request",
   "Открыть технику": "Open the vehicle",
-  "ТВ": "TV"
+  "ТВ": "TV",
+  "Ещё день": "Another day",
+  "Когда офис не работает": "Days when the office is closed",
+  "Выходных дней не задано: работаем каждый день.": "No days off are set: we work every day.",
+  "В эти дни бот подбирает технику и принимает заявки как обычно, но говорит клиенту, что офис закрыт, и не обещает выдачу на этот день.": "On these days the bot helps choose a vehicle and takes requests as usual, but tells the client that the office is closed and does not promise a hand-over for that day.",
+  "Сохранено. Бот говорит об этом сразу.": "Saved. The bot tells clients right away.",
+  "Выберите день: сегодня или позже.": "Choose a day: today or later.",
+  "Офис сегодня закрыт: бот говорит об этом каждому клиенту и не обещает выдачу на этот день": "The office is closed today: the bot tells every client and does not promise a hand-over for that day",
+  "дни вносят владелец и админ в «📚 Правилах»; говорит код, а не только подсказка для ИИ": "the owner and the admin set the days in “📚 Rules”; the code says it, not only a hint for the AI"
 };

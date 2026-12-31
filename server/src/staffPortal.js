@@ -148,7 +148,7 @@ import { backupRoute, backupDownload, backupSendNow } from './backup.js';
 import { backupAll, backupNight, backupNightSave } from './backupNight.js';
 import { runReadOnly } from './readOnlyView.js';
 import { kbRoute, kbSaveRoute, kbDeleteRoute, kbMoveRoute, kbDeliveryRoute } from './kb.js';
-import { rulesRoute, rulesCheckoutRoute, rulesDiscountsRoute, rulesPrepayRoute } from './companyRules.js';
+import { rulesRoute, rulesCheckoutRoute, rulesDaysOffRoute, rulesDiscountsRoute, rulesPrepayRoute } from './companyRules.js';
 import { payCategoriesRoute, payCategoriesSaveRoute } from './payCategories.js';
 import { settingsRoute, settingsService, settingsServiceDelete, settingsPaid, settingsPaymentDelete, settingsAi, settingsAiBot, settingsDomainsCheck, settingsCheckout } from './itSettings.js';
 import { checkAiSchemas } from './aiCheck.js';
@@ -2489,6 +2489,7 @@ const ROUTES = {
   // «📚 Правила компании»: читают все сотрудники и агенты, меняют владелец и админ
   'GET /api/staff/rules': signedIn(rulesRoute),
   'POST /api/staff/rules/checkout': signedIn(rulesCheckoutRoute),
+  'POST /api/staff/rules/days-off': signedIn(rulesDaysOffRoute),
   'POST /api/staff/rules/discounts': signedIn(rulesDiscountsRoute),
   'POST /api/staff/rules/prepay': signedIn(rulesPrepayRoute),
   // Статьи платежей клиента («＋ Операция»: приход, доплата и удержания при возврате) — владелец и админ

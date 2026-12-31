@@ -9,6 +9,7 @@
  * Каждое изменение — в журнал (rulesLog.js): сотрудникам видна пометка «🆕».
  *
  *   GET  /api/staff/rules
+ *   POST /api/staff/rules/days-off  { date, on }                           — владелец, админ: офис не работает
  *   POST /api/staff/rules/checkout  { time }                               — владелец, админ
  *   POST /api/staff/rules/discounts { approvePct?, agentPct?, reasons? }   — владелец, админ
  *   POST /api/staff/rules/prepay    { seasons: { [id]: { freeDays, steps } } } — владелец, админ
@@ -24,6 +25,7 @@ import { checkoutTime, setCheckoutTime } from './rentRules.js';
 import { discountSettingsView, saveDiscountSettings, DiscountError } from './discounts.js';
 import { prepayRules, savePrepayRules, PrepayError } from './prepay.js';
 import { rulesLog, logRule } from './rulesLog.js';
+import { daysOff, setDayOff } from './daysOff.js';
 
 const needReader = (staff) => {
   if (!staff || roleOf(staff) === 'investor') throw new HttpError(403, 'no_section_access');
@@ -38,6 +40,7 @@ export function rulesBody(staff) {
     items: kbList(), langs: KB_SITE_LANGS, ai: aiAllowed('kb_translate').ok,
     delivery: { prices: deliveryPrices(), hours: DELIVERY_HOURS },
     checkout: { time: checkoutTime() },
+    daysOff: daysOff(),
     discounts: discountSettingsView(),
     prepay: prepayRules(),
     log: rulesLog()
@@ -63,6 +66,22 @@ export async function rulesCheckoutRoute(staff, req, res) {
     throw err;
   }
   if (now !== was) logRule(staff, 'rent', 'Расчётный час', `${was} → ${now}`);
+  sendJson(res, 200, rulesBody(staff));
+}
+
+/** POST /api/staff/rules/days-off { date, on } — день, когда офис не работает: бот скажет об этом клиентам */
+export async function rulesDaysOffRoute(staff, req, res) {
+  needBoss(staff);
+  const { date, on = true } = await readJson(req);
+  const was = daysOff();
+  let now;
+  try {
+    now = setDayOff(date, Boolean(on));
+  } catch (err) {
+    if (err.code === 'bad_date') throw new HttpError(400, 'bad_date');
+    throw err;
+  }
+  if (now.join() !== was.join()) logRule(staff, 'rent', 'Офис не работает', `${on ? '+' : '−'} ${String(date).split('-').reverse().join('.')}`);
   sendJson(res, 200, rulesBody(staff));
 }
 

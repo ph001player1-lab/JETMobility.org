@@ -32,6 +32,37 @@ const TEXTS = {
     th: 'เราเปิดทำการทุกวัน เวลา 10:00–19:00 น. ตามเวลาประเทศไทย เจ้าหน้าที่จะติดต่อกลับทันทีที่เริ่มเวลาทำการค่ะ',
     zh: '我们每天营业，时间为泰国时间 10:00 至 19:00。工作时间一开始，客服就会联系您。'
   },
+  // Начало всех ночных текстов: в закрытый день вместо него — day_off_part (client.js offText)
+  hours_part: {
+    en: 'We work daily from 10:00 to 19:00 Thailand time',
+    ru: 'Мы работаем ежедневно с 10:00 до 19:00 по времени Таиланда',
+    th: 'เราเปิดทำการทุกวัน เวลา 10:00–19:00 น. ตามเวลาประเทศไทย',
+    zh: '我们每天营业，时间为泰国时间 10:00 至 19:00'
+  },
+  day_off_part: {
+    en: 'Today, {date}, our office is closed',
+    ru: 'Сегодня, {date}, наш офис не работает',
+    th: 'วันนี้ {date} สำนักงานของเราปิดทำการ',
+    zh: '今天（{date}）我们的办公室休息'
+  },
+  day_off_hello: {
+    en: 'ℹ️ Today, {date}, our office is closed. I\'m here: I\'ll help you choose a vehicle and take your request, and a manager will reply as soon as the working day begins.',
+    ru: 'ℹ️ Сегодня, {date}, наш офис не работает. Я на связи: помогу выбрать технику и приму заявку, а менеджер ответит, как только начнётся рабочий день.',
+    th: 'ℹ️ วันนี้ {date} สำนักงานของเราปิดทำการ แต่ฉันยังช่วยเลือกรถและรับคำขอได้ค่ะ เจ้าหน้าที่จะตอบกลับทันทีที่เริ่มเวลาทำการ',
+    zh: 'ℹ️ 今天（{date}）我们的办公室休息。我在线：可以帮您选车并接收申请，工作时间一开始，客服就会回复您。'
+  },
+  day_off_start: {
+    en: 'ℹ️ On {date} our office is closed: a manager will confirm separately whether we can hand over the vehicle that day.',
+    ru: 'ℹ️ {date} наш офис не работает: сможем ли выдать технику в этот день, менеджер подтвердит отдельно.',
+    th: 'ℹ️ วันที่ {date} สำนักงานของเราปิดทำการ เจ้าหน้าที่จะยืนยันอีกครั้งว่าส่งมอบรถในวันนั้นได้หรือไม่',
+    zh: 'ℹ️ {date}我们的办公室休息：当天能否交车，由客服另行确认。'
+  },
+  at_office_off: {
+    en: 'Hello! 👋 Today, {date}, our office is closed. I\'ve already told a manager that you are here — they will answer you in this chat.',
+    ru: 'Здравствуйте! 👋 Сегодня, {date}, наш офис не работает. Я уже сообщил менеджеру, что вы здесь, — он ответит вам в этом чате.',
+    th: 'สวัสดีค่ะ! 👋 วันนี้ {date} สำนักงานของเราปิดทำการ ฉันแจ้งเจ้าหน้าที่แล้วว่าคุณมาถึง เจ้าหน้าที่จะตอบคุณในแชทนี้ค่ะ',
+    zh: '您好！👋 今天（{date}）我们的办公室休息。我已告诉客服您到了，客服会在这个对话里回复您。'
+  },
   request_next_night: {
     en: 'We work daily from 10:00 to 19:00 Thailand time — a manager will contact you to confirm the booking as soon as the working day begins. New request: {restart}',
     ru: 'Мы работаем ежедневно с 10:00 до 19:00 по времени Таиланда — менеджер свяжется с вами и подтвердит бронь, как только начнётся рабочий день. Новая заявка: {restart}',

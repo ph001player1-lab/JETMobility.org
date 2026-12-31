@@ -35,6 +35,7 @@ import { aiTurn, aiWanted, validDates, aiLeads, aiLeadTurn, aiReady } from './bo
 import { clientBookings, aiAccess } from './aiClientData.js';
 import { modelPhoto, moreModelPhotos, modelInfo } from './botCards.js';
 import { offHoursSince } from './util.js';
+import { dayName, dayOffNow, dayOffSince, isDayOff, saysDayOff } from './daysOff.js';
 import { placeBooking, questionToOpen, mediaToOpen, openRequestOf, sameBooking, bookingLine, siteMessengerNote, siteDeliveryTime, botNote, attachCombo } from './requestMerge.js';
 import { handoffGate, handoffAnswer, priorityOf, senderOfReason, logHandoff, logUnknown, linkUnknown, noteWithQuestions, unknownFor, questionsLine, pendingOf, setPending, clearPending, asksHuman, handedOver, passedQuestions, HANDOFF_REASONS } from './botHandoff.js';
 import { draftCodeIn, draftByCode, claimDraft } from './siteDrafts.js';
@@ -238,21 +239,30 @@ async function askLanguage(chat, { keep = false } = {}) {
 
 /* ------------------------------------------------ Ночью (19:00–10:00 по Бангкоку)
  * Бот консультирует круглые сутки. Только когда клиента передают менеджеру или отправлена
- * заявка, ночью вместо «скоро свяжемся» — «работаем с 10 до 19, свяжемся в рабочее время». */
+ * заявка, ночью вместо «скоро свяжемся» — «работаем с 10 до 19, свяжемся в рабочее время».
+ * День, когда офис не работает (daysOff.js), — так же, но словами «сегодня офис не работает». */
 
+/** Начало нерабочего отрезка: закрытый день — с полуночи, ночь — с 19:00; рабочее время — null */
+const offSince = (now) => { const day = dayOffNow(now); return day ? dayOffSince(day) : offHoursSince(now); };
+/** Ночной текст, а в закрытый день вместо часов работы — «Сегодня, 31 декабря, наш офис не работает» */
+function offText(lang, key, vars, now) {
+  const text = t(lang, key, vars);
+  const day = dayOffNow(now);
+  return day ? text.replace(t(lang, 'hours_part'), t(lang, 'day_off_part', { date: dayName(day, lang) })) : text;
+}
 const told = (chatKey, now) => db.setSetting(`offhours:${chatKey}`, new Date(now).toISOString());
 /** Про часы работы этой ночью клиенту уже говорили */
 function toldTonight(chatKey, now) {
-  const since = offHoursSince(now);
+  const since = offSince(now);
   const last = Date.parse(db.getSetting(`offhours:${chatKey}`) || '');
   return since !== null && Number.isFinite(last) && last >= since;
 }
 
 /** Текст «свяжемся»: ночью — его вариант с часами работы (key_night) */
 export function tWork(chatKey, lang, key, vars = {}, now = Date.now()) {
-  if (offHoursSince(now) === null) return t(lang, key, vars);
+  if (offSince(now) === null) return t(lang, key, vars);
   told(chatKey, now);
-  return t(lang, `${key}_night`, vars);
+  return offText(lang, `${key}_night`, vars, now);
 }
 
 /**
@@ -261,11 +271,20 @@ export function tWork(chatKey, lang, key, vars = {}, now = Date.now()) {
  * once — не чаще раза за ночь (клиент пишет в открытую заявку несколько сообщений подряд).
  */
 export function hoursNote(chatKey, lang, said = '', { once = false, now = Date.now() } = {}) {
-  if (offHoursSince(now) === null) return '';
-  if (/10[:.]00/.test(said)) { told(chatKey, now); return ''; }
-  if (once && toldTonight(chatKey, now)) return '';
+  if (offSince(now) === null) return '';
+  if (dayOffNow(now) ? saysDayOff(said) : /10[:.]00/.test(said)) { told(chatKey, now); return ''; }
+  // Закрытый день: об этом клиенту уже сказали сегодня — к каждому ответу не добавляем
+  if ((once || dayOffNow(now)) && toldTonight(chatKey, now)) return '';
   told(chatKey, now);
-  return t(lang, 'hours_line');
+  return offText(lang, 'hours_line', {}, now);
+}
+
+/** Офис сегодня закрыт: первому сообщению клиента за день — строка об этом, дальше обычный ответ */
+async function dayOffNotice(chat, lang, now = Date.now()) {
+  const day = dayOffNow(now);
+  if (!day || toldTonight(chat.key, now)) return;
+  told(chat.key, now);
+  await chat.ui.send(t(lang, 'day_off_hello', { date: dayName(day, lang) }));
 }
 export const withHours = (chatKey, lang, reply, opts) => { const h = hoursNote(chatKey, lang, reply, opts); return h ? `${reply}\n\n${h}` : reply; };
 
@@ -283,9 +302,11 @@ async function startFlow(chat, { hello: greet = false } = {}) {
   if (leadOn(chat)) {
     db.saveSession(chat.key, { step: 'ai', at: new Date().toISOString() });
     if (!greet && (justSaid(chat, t(lang, 'lead_hello')) || justSaid(chat, t(lang, 'lead_ask')))) return undefined;
+    await dayOffNotice(chat, lang);
     return chat.ui.send(t(lang, greet || !talking(chat.key) ? 'lead_hello' : 'lead_ask'));
   }
   db.saveSession(chat.key, { step: 'type' });
+  await dayOffNotice(chat, lang);
   // Пришёл с сайта с моделью — напомним её; нет — подскажем сайт, где фото и свободные даты
   const w = wantedOf(chat.key);
   const [hello, ...rest] = t(lang, 'greeting').split('\n\n');
@@ -561,7 +582,9 @@ function bookingCard(lang, ui, s) {
     days ? `📅 ${t(lang, 'confirm_period', { period: `${formatShortDate(s.dateFrom)} – ${formatShortDate(s.dateTo)}`, days })}` : '',
     comboOf(s.combo) ? `${t(lang, 'combo_card')}\n${comboLines(lang, ui, comboOf(s.combo))}` : '',
     s.estimateThb ? `💰 ≈ ${formatThb(s.estimateThb)}` : '',
-    whenLine(lang, ui, s)
+    whenLine(lang, ui, s),
+    // Выдача в день, когда офис не работает, — не обещаем
+    isDayOff(s.dateFrom) ? t(lang, 'day_off_start', { date: dayName(s.dateFrom, lang) }) : ''
   ].filter(Boolean);
 }
 // Карточку клиент видел давно — показываем целиком ещё раз
@@ -1245,6 +1268,7 @@ async function aiReply(chat, text, session, { thread = null } = {}) {
   // Чего бот не знал — в список «Бот не знал ответа» и сразу менеджеру (passUnknown)
   noteUnknown(chat, r.unknownQuestion, lang);
   if (chat.stuck) { await callHuman(chat, text); return { ...r, intent: 'manager', managerNote: '' }; }
+  await dayOffNotice(chat, lang);
   if (r.intent === 'manager' || r.intent === 'offer_manager') {
     // Сразу к менеджеру — только просьба о человеке, текущая аренда, жалоба; иначе «Передать?» (botHandoff.js)
     const how = await managerTurn(chat, lang, r, null, { text, thread });
@@ -1703,7 +1727,10 @@ async function atOffice(chat, text) {
   console.log(`Client bot: ${chat.key} — the client is in the office, calling a manager`);
   chat.lastIntent = 'manager';
   chat.handed = true;
-  await chat.ui.send(withHours(chat.key, lang, t(lang, 'at_office')));
+  // Офис закрыт — «менеджер подойдёт через минуту» было бы неправдой
+  const closed = dayOffNow();
+  if (closed) told(chat.key, Date.now());
+  await chat.ui.send(closed ? t(lang, 'at_office_off', { date: dayName(closed, lang) }) : withHours(chat.key, lang, t(lang, 'at_office')));
   const question = await questionForManager(chat, noteWithQuestions(g('bot.at_office'), chat.key), { lang, priority: 'booking' })
     .catch((err) => { console.error(`Manager not called for ${chat.key}:`, err.message); return null; });
   if (question) chat.afterRequest?.(question);
@@ -1855,6 +1882,7 @@ async function leadTurn(chat, text, session) {
   noteUnknown(chat, r.unknownQuestion, lang);
   // Второй раз подряд нечего добавить к прошлому ответу — дальше человек
   if (chat.stuck) { await callHuman(chat, text); return true; }
+  await dayOffNotice(chat, lang);
 
   // Что стало известно: тип, даты, пожелания. Сменился тип или даты — выбор и показанное сначала
   const next = { ...state, step: 'ai', at: new Date().toISOString() };

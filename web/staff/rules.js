@@ -28,7 +28,7 @@
     title_required: 'Напишите заголовок.', body_required: 'Напишите текст.', unknown_item: 'Пункт не найден — обновите страницу.',
     too_many: 'Пунктов уже 200 — удалите лишние.', kb_system: 'Этот пункт нужен системе — его можно изменить, но не удалить.',
     bad_percent: 'Процент — числом от 1 до 100.', bad_amount: 'Сумма — целым числом больше нуля.', bad_days: 'Дни — числом от 0 до 90.',
-    no_reasons: 'Нужна хотя бы одна причина.'
+    no_reasons: 'Нужна хотя бы одна причина.', bad_date: 'Выберите день: сегодня или позже.'
   };
 
   const store = {
@@ -115,7 +115,7 @@
     function renderSection(id) {
       const d = st.data;
       const items = d.items.filter((x) => x.section === id);
-      const special = id === 'rent' ? checkoutCard() : id === 'delivery' ? deliveryCard() : id === 'money' ? `${prepayCard()}${discountCard()}` : id === 'agents' ? agentCard() : '';
+      const special = id === 'rent' ? `${daysOffCard()}${checkoutCard()}` : id === 'delivery' ? deliveryCard() : id === 'money' ? `${prepayCard()}${discountCard()}` : id === 'agents' ? agentCard() : '';
       const list = items.map((x, i) => (st.kbEdit === x.id ? kbForm(x) : kbCard(x, i, items.length))).join('');
       const add = d.canEdit && st.kbEdit !== 'new'
         ? `<div class="set-actions"><button type="button" class="btn btn--small" data-rl-kb-edit="new" data-sec="${id}">＋ ${trRu('Добавить пункт')}</button></div>` : '';
@@ -123,6 +123,26 @@
       const empty = !special && !items.length && !form ? `<p class="muted">${trRu('Пунктов пока нет.')}</p>` : '';
       return `<section class="rl-sec" id="rl-${id}"><h3 class="rl-sec__h">${secIcon(id)} ${esc(secName(id))}</h3>
         ${special}${list}${form}${empty}${add}${status(`kb-${id}`)}</section>`;
+    }
+
+    /* ------------------------------------- Дни, когда офис не работает */
+
+    const bkkToday = () => new Date(Date.now() + 7 * 3600000).toISOString().slice(0, 10);
+    const dayText = (iso) => new Date(`${iso}T00:00:00Z`).toLocaleDateString(window.STAFF_LOCALE || 'ru-RU', { day: 'numeric', month: 'long', timeZone: 'UTC' });
+
+    function daysOffCard() {
+      const list = st.data.daysOff || [];
+      const today = bkkToday();
+      const chips = list.map((d) => `<span class="chip rl-day">${esc(dayText(d))}${d === today ? ` · ${trRu('сегодня')}` : ''}${st.data.canEdit ? ` <button type="button" data-rl-day-del="${esc(d)}" aria-label="${trRu('Убрать')}"${st.busy ? ' disabled' : ''}>✕</button>` : ''}</span>`).join('');
+      let next = today;
+      while (list.includes(next)) next = new Date(Date.parse(`${next}T00:00:00Z`) + 86400000).toISOString().slice(0, 10);
+      const edit = st.data.canEdit ? `<form class="mk-form rl-inline" data-rl-dayoff>
+          <label class="field"><span>${trRu('Ещё день')}</span><input class="search" type="date" name="date" value="${next}" min="${today}" required></label>
+          <button type="submit" class="btn btn--primary btn--small"${st.busy ? ' disabled' : ''}>${trRu('Добавить')}</button></form>` : '';
+      return `<article class="card set-sec"><h4>🎄 ${trRu('Когда офис не работает')}</h4>
+        <div class="rl-days">${chips || `<span class="muted">${trRu('Выходных дней не задано: работаем каждый день.')}</span>`}</div>
+        <p class="mk-text">${trRu('В эти дни бот подбирает технику и принимает заявки как обычно, но говорит клиенту, что офис закрыт, и не обещает выдачу на этот день.')}</p>
+        ${edit}${status('dayoff')}</article>`;
     }
 
     /* ---------------------------------------------- Расчётный час */
@@ -397,6 +417,11 @@
           .then((ok) => { if (ok) { st.kbEdit = null; ctx.rerender(); } });
         return true;
       }
+      const day = el.closest('[data-rl-day-del]');
+      if (day) {
+        save('dayoff', () => api('/rules/days-off', { body: { date: day.dataset.rlDayDel, on: false } }), trRu('Сохранено.'));
+        return true;
+      }
       if (el.closest('[data-rl-prepay-edit]')) { st.prepayEdit = true; st.msg = null; ctx.rerender(); return true; }
       if (el.closest('[data-rl-prepay-cancel]')) { st.prepayEdit = false; st.msg = null; ctx.rerender(); return true; }
       return false;
@@ -409,6 +434,10 @@
       const el = form.elements;
       if (form.matches('[data-rl-checkout]')) {
         save('checkout', () => api('/rules/checkout', { body: { time: el.time.value } }), trRu('Сохранено.'));
+        return true;
+      }
+      if (form.matches('[data-rl-dayoff]')) {
+        save('dayoff', () => api('/rules/days-off', { body: { date: el.date.value, on: true } }), trRu('Сохранено. Бот говорит об этом сразу.'));
         return true;
       }
       if (form.matches('[data-rl-delivery]')) {

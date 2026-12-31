@@ -22,6 +22,7 @@
  */
 
 import { bangkokDay as bkkToday, offHoursSince } from './util.js';
+import { officeForAi } from './daysOff.js';
 import * as db from './db.js';
 import { askStructured } from './ai/claude.js';
 import { aiAllowed, aiBotSettings, aiBotMonth, aiBotModel, saveAiBot } from './itSettings.js';
@@ -357,7 +358,7 @@ export async function aiTurn(chat, { session = null, lang = null, text = '', thr
   const content = [{
     type: 'text',
     text: [
-      `Today in Phuket: ${today} (${weekday(today)}), time ${bkkTime()}. Office now: ${offHoursSince() === null ? 'open' : 'closed (managers answer from 10:00)'}.`,
+      `Today in Phuket: ${today} (${weekday(today)}), time ${bkkTime()}. ${officeForAi(offHoursSince() === null)}`,
       `Channel: ${chat.channel === 'telegram' ? 'Telegram' : 'WhatsApp'}. Client name in the messenger: ${chat.name || 'unknown'}.`,
       `Chat language so far: ${lang || 'not chosen yet'}.`,
       `Scripted bot step: ${STEP_TEXT[step] || step}.${known ? ` Already known: ${known}.` : ''}`,
@@ -577,7 +578,7 @@ export async function aiLeadTurn(chat, { lang = null, text = '', state = {}, fre
   const content = [{
     type: 'text',
     text: [
-      `Today in Phuket: ${today} (${weekday(today)}), time ${bkkTime()}. Office now: ${offHoursSince() === null ? 'open' : 'closed (managers answer from 10:00)'}.`,
+      `Today in Phuket: ${today} (${weekday(today)}), time ${bkkTime()}. ${officeForAi(offHoursSince() === null)}`,
       `Channel: ${chat.channel === 'telegram' ? 'Telegram' : 'WhatsApp'}. Client name in the messenger: ${chat.name || 'unknown'}.`,
       `Chat language so far: ${lang || 'not known yet'}.`,
       `Known so far: ${known}.`,
