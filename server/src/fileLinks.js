@@ -19,7 +19,7 @@
 import crypto from 'node:crypto';
 
 /** Что можно открыть по такой ссылке (путь после /api/staff) */
-export const FILE_PATHS = ['/docs/pdf', '/expenses/photo', '/finance/recon/file', '/journal/media', '/assistant/file', '/tickets/shot', '/bots/file', '/finance/investors/excel'];
+export const FILE_PATHS = ['/docs/pdf', '/expenses/photo', '/finance/recon/file', '/journal/media', '/assistant/file', '/tickets/shot', '/bots/file', '/finance/investors/excel', '/pult/contracts'];
 const PARAMS = ['id', 'download'];
 export const LINK_TTL_MS = 10 * 60 * 1000;
 const MAX_LINKS = 5000;

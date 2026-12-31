@@ -1784,6 +1784,7 @@ window.STAFF_I18N.en = {
   "dc.grp.issuedAt": "Handed over by the group report {at} — no need to press «Hand over».",
   "dc.grp.closedAt": "Returned by the group report {at}.",
   "dc.grp.exists": "There is already a contract from the group for these dates: {number} ({client}).",
+  "dc.grp.auto2": "There is already a contract {number} ({client}) for these dates: the autopilot made it and sent it to the client.",
   "dc.grp.openIt": "Open it",
   "dc.grp.notReady": "The fleet is still loading. Open this screen in a minute.",
   "dc.grp.intro": "Current bookings and rentals without a contract in the portal. The contract is filled with what is known from the group reports, the portal and Avtoprokat. What is missing is marked «no data» and can be added later.",

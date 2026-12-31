@@ -3,7 +3,8 @@
  * Всё собирается из готовых фактов: парк и переписки — pultFacts.js, тревоги — ap_events, модули — autopilot.js.
  *   GET  /pult       — весь экран одним ответом;
  *   POST /pult/say   — указание боту: готовая фраза или своими словами; уходит только в чат, где клиент писал сам;
- *   POST /pult/done  — событие решено.
+ *   POST /pult/done  — событие решено;
+ *   GET  /pult/contracts?id=2027-01-05 — договоры на этот день одним PDF, для принтера.
  */
 
 import * as db from './db.js';
@@ -38,7 +39,7 @@ const q = () => Q || (Q = {
 const CENTRE = new Set(['here', 'late', 'trouble', 'repair', 'tax']);
 const GROUP = {
   noreturn: 'Возврат не записан', noissue: 'Выдача не записана', tax: 'Скоро кончаются налог и ОСАГО', repair: 'Срок ремонта прошёл', service: 'Пора на ТО или скоро',
-  ready: 'Нет отметки «готова» на завтра', clash: 'Два клиента на одну технику, но не скоро', late: 'Не вернули вовремя', today: 'Выдача на сегодня', call: 'Клиент ждёт ответа', here: 'Клиент в офисе'
+  ready: 'Нет отметки «готова» на завтра', clash: 'Два клиента на одну технику, но не скоро', papers: 'Документы клиентов', nocontract: 'Договор не ушёл клиенту', late: 'Не вернули вовремя', today: 'Выдача на сегодня', call: 'Клиент ждёт ответа', here: 'Клиент в офисе'
 };
 const after = (title) => { const i = title.indexOf(': '); return i > 0 ? title.slice(i + 2) : title; };
 const item = (e) => ({ id: e.id, at: e.at, kind: e.kind, module: e.module, title: e.title, name: after(e.title), text: e.text, plate: e.plate, chat: e.chatKey, request: e.requestId, deal: e.data?.dealId || null, vehicle: e.data?.vehicleId || null, data: e.data });
@@ -93,8 +94,9 @@ export function daysAhead(rows, now) {
 let cache = { at: 0, view: null };
 async function facts(now) {
   if (cache.view && now - cache.at < 8000) return cache.view;
-  const [rows, board, photoOf, cars, { cashNow }] = await Promise.all([fleetRows(now), staffBoard(now), photosNow(), fleetNow(), import('./apCash.js')]);
-  const ctx = talkContext(now);
+  const [rows, board, photoOf, cars, { cashNow }, { contractDays }] = await Promise.all([fleetRows(now), staffBoard(now), photosNow(), fleetNow(), import('./apCash.js'), import('./apContract.js')]);
+  const talk = talkContext(now);
+  const moves = movement(rows, talk, now);
   const dayStart = new Date(Date.parse(`${bangkokDay(now)}T00:00:00+07:00`)).toISOString();
   const handed = handoffStats(dayStart);
   const rec = q().receipts.get(dayStart);
@@ -104,7 +106,7 @@ async function facts(now) {
     now, day: bangkokDay(now),
     fleet: rows.map((r) => ({ id: r.id, plate: r.plate, model: r.model, type: r.type === 'motorbike' ? 'motorcycle' : r.type, group: r.group, until: r.until, next: r.next, tax: r.tax?.days ?? null, repair: r.repairUntil, late: r.repairLate,
       clash: r.clash.length > 0, segs: r.segs.map((s) => ({ k: s.k, a: s.a, b: s.b, x: r.clash.some((c) => c.second === s) })) })),
-    photos, radar: blips(rows), days: daysAhead(rows, now), talks: talksNow(ctx, now), moves: movement(rows, ctx, now), couriers: await couriersNow(cars, now),
+    photos, radar: blips(rows), days: daysAhead(rows, now), talks: talksNow(talk, now), moves, contracts: contractDays(moves, now), couriers: await couriersNow(cars, now),
     today: { receipts: rec.n, receiptsThb: rec.thb, unchecked: q().unpaid.get().n, done: board.done, pickups: board.pickups.length, returns: board.returns.length, late: board.returns.filter((c) => c.level >= 2).length,
       talks: q().talked.get(dayStart).n, handed: handed.now + handed.accepted, cash: cashNow() },
     decided: q().decided.get(new Date(now - 7 * DAY_MS).toISOString()).n
@@ -125,6 +127,21 @@ export async function pultView(staff, now = Date.now()) {
 export async function pultRoute(staff, req, res) {
   boss(staff);
   return sendJson(res, 200, await pultView(staff));
+}
+
+/** Договоры на день одним файлом: распечатать разом. Номер дня — в id, как у других ссылок на файлы (fileLinks.js) */
+export async function pultContractsRoute(staff, req, res, url) {
+  boss(staff);
+  const day = String(url.searchParams.get('id') || '');
+  const { contractsPdf } = await import('./apContract.js');
+  let pdf = null;
+  try { pdf = await contractsPdf((await facts(Date.now())).moves, day); } catch (err) {
+    if (err.code) throw new HttpError(503, err.code);
+    throw err;
+  }
+  if (!pdf) throw new HttpError(404, 'no_contracts');
+  res.writeHead(200, { 'Content-Type': 'application/pdf', 'Cache-Control': 'no-store', 'Content-Disposition': `inline; filename="contracts-${day}.pdf"` });
+  res.end(pdf);
 }
 
 export async function pultDoneRoute(staff, req, res) {

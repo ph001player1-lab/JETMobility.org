@@ -1232,7 +1232,7 @@
         const p = await api(`/docs/prefill?vehicleId=${v.id}&from=${from.slice(0, 10)}&to=${to.slice(0, 10)}`);
         // На эти даты уже есть договор из отчёта группы — открыть его, а не делать второй
         const gn = form.querySelector('[data-dc-gnote]');
-        if (gn) gn.innerHTML = !st.id && p.groupContract ? `<p class="dc-booking dc-booking--on">📥 ${esc(t('dc.grp.exists', { number: p.groupContract.number, client: p.groupContract.client || '—' }))}
+        if (gn) gn.innerHTML = !st.id && p.groupContract ? `<p class="dc-booking dc-booking--on">📥 ${esc(t(p.groupContract.auto ? 'dc.grp.auto2' : 'dc.grp.exists', { number: p.groupContract.number, client: p.groupContract.client || '—' }))}
           <button type="button" class="btn btn--small btn--primary" data-dc-open="${p.groupContract.id}">${esc(t('dc.grp.openIt'))}</button></p>` : '';
         if (p.quote?.total && agreedHolds(form)) {
           // Цена согласована (бронь по прошлому прайсу, отчёт группы) — оставляем её, показываем текущую

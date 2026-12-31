@@ -73,9 +73,12 @@ ${FIELD_RULES}`;
  * Возвращает { result, model, usd }.
  */
 export async function recognizeContractPhotos(images, staff, today, lang = 'ru') {
+  const text = `Today is ${today}. ${langLine(lang)} Fill the contract fields from these ${images.length} photo(s).`;
+  // Клиент прислал скан одним файлом: PDF читаем как документ
+  const pdf = images.length === 1 && images[0].type === 'application/pdf';
   const out = await askStructured({
     system: SYSTEM, schema: SCHEMA, purpose: 'contract_photos', staff,
-    content: photoContent(images, `Today is ${today}. ${langLine(lang)} Fill the contract fields from these ${images.length} photo(s).`)
+    content: pdf ? [{ type: 'document', source: { type: 'base64', media_type: 'application/pdf', data: images[0].data } }, { type: 'text', text }] : photoContent(images, text)
   });
   console.log(`AI read ${images.length} photo(s) for a contract (${out.model}, ${out.usd.toFixed(3)} USD) by ${staff?.email}`);
   return out;

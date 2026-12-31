@@ -25,6 +25,9 @@ export const groupMissing = () => { const { connected, group } = wa.link(); retu
  */
 export const cashHooks = { words: () => [], evening: () => null, waiting: () => false, settle: () => false };
 
+/** Документы и договор клиента (apContract.js) — строкой для ИИ-консультанта; '' — сказать нечего */
+export const paperHooks = { ai: () => '' };
+
 /** Кнопка решения: ap:<name>:<id>:<value> → fn({ event, value, who }) → текст ответа или { text, keep: true } — кнопки остаются */
 export const actions = new Map();
 export function onAction(key, fn) { actions.set(key, fn); }

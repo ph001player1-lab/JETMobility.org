@@ -12,7 +12,7 @@ import { formatThb, formatShortDate, rentalDays } from './format.js';
 import { normalizeLanguage } from './i18n.js';
 import { at } from './apTexts.js';
 import { isOn, stopped, missingOf, telegramMissing, requisites, payWays, recipients } from './autopilot.js';
-import { registerModule, onAction } from './apRegistry.js';
+import { registerModule, onAction, paperHooks } from './apRegistry.js';
 import { openEvent, closeEvent, logEvent, eventByKey } from './apEvents.js';
 import { notify, sameDayText } from './apAlerts.js';
 import { withChat } from './apChat.js';
@@ -317,7 +317,7 @@ export async function dealReply(chat, text, now = Date.now()) {
 /* ------------------------------------------------------------ Чек */
 
 /** Картинка чека — в JPEG разумного размера; PDF — как есть; null — не картинка */
-async function receiptFile(buffer, mime) {
+export async function receiptFile(buffer, mime) {
   if (mime === 'application/pdf' || buffer.subarray(0, 5).toString() === '%PDF-') return { data: buffer, mime: 'application/pdf' };
   try {
     const { default: sharp } = await import('sharp');
@@ -435,6 +435,8 @@ async function finish(chat, lang, d, now) {
   const how = [at(lang, d.data.delivery ? 'how_delivery' : 'how_pickup', { when }).trim(), at(lang, d.data.deposit ? 'pay_collect_dep' : 'pay_collect', { sum: formatThb(rest), deposit: formatThb(d.data.deposit || 0) })].join('\n');
   await ui.send(at(lang, d.prepay_thb ? 'pay_done' : 'pay_booked', { model: ui.esc(d.model), from: formatShortDate(d.date_from), to: formatShortDate(d.date_to), id, how }));
   logEvent({ module: MODULE, kind: 'booked', title: `Бронь ${id}: ${unitName(d)}, ${period(d)}`, text: d.prepay_thb ? `Предоплата ${sumText(d.pay_amount, d.pay_cur)} по чеку.` : 'Без предоплаты по правилам.', data: { dealId: d.id }, chatKey: d.chat_key, requestId: d.request_id, plate: d.plate });
+  // 📄 Договор PDF — сразу следом (apContract.js, свой модуль). Не вышло — допишет раз в минуту
+  await (await import('./apContract.js')).contractAfter(chat, lang, d).catch((err) => console.error(`Autopilot: contract for deal ${d.id} failed:`, err.code || err.message));
   if (d.data.test) return true;
   const r = db.getRequest(d.request_id);
   if (d.date_from === bangkokDay(now)) {
@@ -525,7 +527,7 @@ export function dealForAi(chatKey, now = Date.now()) {
     case 'receipt': return `the client has sent a payment receipt for ${what}; it is being checked, the system will answer here itself. ${never}`;
     case 'queue': return `the last free ${d.model} for ${d.date_from} – ${d.date_to} is being paid for by another client right now; the system will write if it becomes free. Offer similar free models. ${never}`;
     case 'again': return `the system has just told the client that ${d.model} for ${d.date_from} – ${d.date_to} is free again and asked whether to book it`;
-    case 'booked': return `the booking is confirmed: ${what}, prepayment ${d.prepay_thb} THB${d.prepay_thb ? ' received by receipt' : ' not needed'}, to pay on receipt ${d.rent_thb + d.extras_thb - d.prepay_thb} THB and the deposit ${d.data.deposit || 0} THB; ${d.data.delivery ? `delivery ${[d.data.time, d.data.place].filter(Boolean).join(', ') || 'time and place not agreed yet'}` : `pickup at the office${d.data.time ? ` at ${d.data.time}` : ''}`}. Do not collect the booking again`;
+    case 'booked': return `the booking is confirmed: ${what}, prepayment ${d.prepay_thb} THB${d.prepay_thb ? ' received by receipt' : ' not needed'}, to pay on receipt ${d.rent_thb + d.extras_thb - d.prepay_thb} THB and the deposit ${d.data.deposit || 0} THB; ${d.data.delivery ? `delivery ${[d.data.time, d.data.place].filter(Boolean).join(', ') || 'time and place not agreed yet'}` : `pickup at the office${d.data.time ? ` at ${d.data.time}` : ''}`}. ${paperHooks.ai(d)}Do not collect the booking again`;
     default: return null;
   }
 }

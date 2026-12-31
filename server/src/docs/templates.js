@@ -108,6 +108,7 @@ const L = {
   newVehicle: { en: 'New vehicle', ru: 'Получил', th: 'รถคันใหม่' },
   reason: { en: 'Reason', ru: 'Причина', th: 'เหตุผล' },
   otherTerms: { en: 'All other terms of the agreement stay the same.', ru: 'Остальные условия договора не меняются.', th: 'เงื่อนไขอื่นของสัญญาคงเดิม' },
+  later: { en: 'Mileage, fuel and equipment are filled in at the handover.', ru: 'Пробег, топливо и комплект впишем при выдаче.', th: 'เลขไมล์ น้ำมัน และอุปกรณ์จะกรอกตอนส่งมอบรถ' },
   sample: { en: 'SAMPLE', ru: 'ОБРАЗЕЦ', th: 'ตัวอย่าง' },
   from: { en: 'from', ru: 'от', th: 'เริ่มต้น' }
 };
@@ -140,6 +141,8 @@ const box = (state) => `<span class="ck">${state === true ? CHECK : state === fa
 
 /** Указатель топлива: 0…8 восьмых */
 function fuelGauge(eighths) {
+  // null — запишут при выдаче: шкала без стрелки, отметят ручкой
+  const blank = eighths === null;
   const e = Math.max(0, Math.min(8, Number(eighths) || 0));
   const ticks = [];
   for (let i = 0; i <= 8; i++) {
@@ -148,10 +151,11 @@ function fuelGauge(eighths) {
     ticks.push(`<line x1="${(50 + Math.cos(a) * 38).toFixed(1)}" y1="${(48 - Math.sin(a) * 38).toFixed(1)}" x2="${(50 + Math.cos(a) * r2).toFixed(1)}" y2="${(48 - Math.sin(a) * r2).toFixed(1)}"/>`);
   }
   const a = Math.PI - (e / 8) * Math.PI;
+  const needle = blank ? '' : `<line x1="50" y1="48" x2="${(50 + Math.cos(a) * 30).toFixed(1)}" y2="${(48 - Math.sin(a) * 30).toFixed(1)}" stroke="#e0533d" stroke-width="3" stroke-linecap="round"/><circle cx="50" cy="48" r="3.5" fill="#222"/>`;
   return `<svg class="fuel" viewBox="0 0 100 58"><g stroke="#222" stroke-width="2">${ticks.join('')}</g>
     <path d="M12 48 A38 38 0 0 1 88 48" fill="none" stroke="#222" stroke-width="1"/>
-    <line x1="50" y1="48" x2="${(50 + Math.cos(a) * 30).toFixed(1)}" y2="${(48 - Math.sin(a) * 30).toFixed(1)}" stroke="#e0533d" stroke-width="3" stroke-linecap="round"/><circle cx="50" cy="48" r="3.5" fill="#222"/>
-    <text x="6" y="56" font-size="9">E</text><text x="88" y="56" font-size="9">F</text><text x="50" y="57" font-size="8" text-anchor="middle">${e}/8</text></svg>`;
+    ${needle}
+    <text x="6" y="56" font-size="9">E</text><text x="88" y="56" font-size="9">F</text><text x="50" y="57" font-size="8" text-anchor="middle">${blank ? '' : `${e}/8`}</text></svg>`;
 }
 
 const field = (key, value, lang, cls = '') => `<div class="f ${cls}">${lbl(key, lang)}<b>${esc(value) || '&nbsp;'}</b></div>`;
@@ -243,7 +247,7 @@ function contract(d, lang) {
       <div class="fuelbox">${lbl('fuel', lang)}${fuelGauge(d.handover.fuel)}</div>
     </div>
     <div class="two">
-      <div><h2>${lbl('equipment', lang)}</h2><ul class="eq">${eq}</ul></div>
+      <div><h2>${lbl('equipment', lang)}</h2><ul class="eq">${eq}</ul>${d.handover.later ? `<p class="note">${esc(L.later[lang])}<small>${esc(L.later.th)}</small></p>` : ''}</div>
       <div><h2>${lbl('agree', lang)}</h2><table class="pen">${pen}</table></div>
     </div>
     <h2>${lbl('rules', lang)}</h2>
@@ -435,12 +439,17 @@ function loadAssets() {
 const RENDER = { contract, photos, return: returnAct, receipt, addendum };
 
 /** Документ → HTML для печати (A4). kind — вид, d — данные, lang — en | ru */
-export function renderDocument(kind, d, lang) {
+export const renderDocument = (kind, d, lang) => renderDocuments([{ kind, d, lang }]);
+
+/** Несколько документов подряд одним файлом (печать договоров на день) */
+export function renderDocuments(list) {
   loadAssets();
-  const page = RENDER[kind];
-  if (!page) throw new Error(`unknown_document_kind:${kind}`);
-  return `<!doctype html><html lang="${lang}"><head><meta charset="utf-8"><title>${esc(d.no || '')}</title>
-<style>${FONT_CSS}${CSS}</style></head><body>${page(d, LANGS.includes(lang) ? lang : 'en')}</body></html>`;
+  const pages = list.map(({ kind, d, lang }) => {
+    if (!RENDER[kind]) throw new Error(`unknown_document_kind:${kind}`);
+    return RENDER[kind](d, LANGS.includes(lang) ? lang : 'en');
+  });
+  return `<!doctype html><html lang="${list[0]?.lang || 'en'}"><head><meta charset="utf-8"><title>${esc(list.map((x) => x.d.no || '').join(', '))}</title>
+<style>${FONT_CSS}${CSS}</style></head><body>${pages.join('')}</body></html>`;
 }
 
 const CSS = `

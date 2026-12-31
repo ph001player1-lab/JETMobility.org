@@ -15,13 +15,13 @@
     staff: ['Ответы сотрудникам и агентам', 'Что свободно, кому выдача, сколько взять'],
     alerts: ['Тревоги в Telegram', 'Красное сразу приходит вам в Telegram, с кнопками'],
     receipts: ['Расходы и деньги на руках', 'Чек становится расходом, видно, кто кому передал деньги'],
-    contract: ['Договор PDF', 'Договор уходит клиенту в чат сразу после брони'],
+    contract: ['Договор PDF', 'После брони бот присылает договор, просит паспорт и права и проверяет их. Работает вместе с «Оплатой и бронью»'],
     couriers: ['Курьеры', 'Бот ставит задания в группе и ждёт подтверждения'],
     phone: ['Рабочий телефон', 'Бот отвечает на втором номере и в группах'],
     print: ['Печать договоров', 'Утром принтер печатает договоры на день']
   };
   const MISSING = {
-    building: 'собираем', requisites: 'нужны реквизиты', telegram: 'привяжите Telegram: «Настройки» → «Отчёты»', phone: 'нужно подключить телефон', printer: 'нужна модель принтера',
+    building: 'собираем', requisites: 'нужны реквизиты', telegram: 'привяжите Telegram: «Настройки» → «Отчёты»', phone: 'нужно подключить телефон', printer: 'нужна модель принтера', pdf: 'на сервере нет печати в PDF',
     whatsapp: 'нет связи с WhatsApp', ai: 'ИИ выключен', group: 'не выбрана группа', approve: 'ждёт вашего решения, как общаться'
   };
   const STEPS = ['на сайте', 'пишет боту', 'выбирает модель', 'место, допы, заявка', 'реквизиты отправлены', 'чек или бронь'];
@@ -324,6 +324,24 @@
       return `<div class="pl-men">${who || `<p class="pl-dim">${esc(tr('Курьеров в «Доступах» нет.'))}</p>`}</div>${list || `<p class="pl-dim">${esc(tr('Открытых заданий нет.'))}</p>`}`;
     }
 
+    /* ------------------------------------------------------------ Договоры на сегодня и завтра */
+
+    const PAPERS = { ok: 'документы есть', wait: 'ждём', bad: 'не подходят', look: 'проверьте' };
+    function contracts() {
+      const list = st.d.contracts || [];
+      if (!list.some((x) => x.items.length)) return `<p class="pl-dim">${esc(tr('Сегодня и завтра выдач нет.'))}</p>`;
+      return list.map((x, i) => {
+        if (!x.items.length) return '';
+        const ready = x.items.filter((c) => c.docId).length;
+        const row = (c) => {
+          const papers = c.papers ? `<em class="is-${c.papers}">${esc(tr(PAPERS[c.papers]))}${c.why ? `: ${esc(c.why.split(', ').map((w) => tr(w)).join(', '))}` : ''}</em>` : '';
+          const link = c.docId ? `<a class="pl-btn" href="/api/staff/docs/pdf?id=${c.docId}" target="_blank" rel="noopener">${esc(c.num)}</a>` : c.dealId ? btn(`data-pl-deal-open="${c.dealId}"`, tr('Бронь')) : '';
+          return `<article class="pl-ct${c.docId ? '' : ' is-no'}"><b>${esc(c.model)} <span>${esc(c.plate)}</span></b><span>${c.docId ? papers : `<em class="is-wait">${esc(tr('договора нет'))}</em>`}</span>${link}</article>`;
+        };
+        return `<div class="pl-cts"><h4>${esc(tr(i ? 'Завтра' : 'Сегодня'))}<span>${esc(tr('договоров {a} из {b}', { a: ready, b: x.items.length }))}</span>${ready ? `<a class="pl-btn pl-go" href="/api/staff/pult/contracts?id=${x.day}" target="_blank" rel="noopener">${esc(tr('Печать: {n}', { n: ready }))}</a>` : ''}</h4>${x.items.map(row).join('')}</div>`;
+      }).join('');
+    }
+
     /* ------------------------------------------------------------ Две недели и парк */
 
     function calendar() {
@@ -369,7 +387,7 @@
 
     /* ------------------------------------------------------------ Экран */
 
-    const PARTS = { state: stateBar, modules, radar: scope, centre, flow, thead: talkHead, talk: talkBody, help, moves, couriers, calendar, park, today, log };
+    const PARTS = { state: stateBar, modules, radar: scope, centre, flow, thead: talkHead, talk: talkBody, help, moves, couriers, contracts, calendar, park, today, log };
     function render() {
       st.drawn = {};
       setTimeout(paint, 0);
@@ -382,6 +400,7 @@
           <section class="pl-help" data-pl-part="help"></section>
           ${sec('men-box', 'Курьеры', 'couriers')}
           ${sec('today', 'Сегодня', 'today')}
+          ${sec('ctr', 'Договоры', 'contracts', 'на сегодня и завтра')}
           ${sec('moves', 'Заявки и брони в работе', 'moves', 'что с ними происходит, на две недели вперёд')}
           ${sec('cal', 'Две недели вперёд', 'calendar')}
           ${sec('park', 'Весь парк', 'park')}

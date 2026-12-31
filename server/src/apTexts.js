@@ -233,6 +233,70 @@ const TEXTS = {
     en: 'Hello! The transfer of {sum} has not arrived yet. Please check its status and send a screenshot. I am keeping your booking.',
     th: 'สวัสดีค่ะ ยอดโอน {sum} ยังไม่เข้านะคะ รบกวนเช็กสถานะรายการและส่งภาพหน้าจอมา ยังเก็บการจองไว้ให้ค่ะ',
     zh: '您好！{sum} 的转账还没有到账。请查看交易状态并发截图。您的预订仍为您保留。'
+  },
+
+  /* Договор и документы (apContract.js). {list} — что прислать: item_* через «и» */
+  item_passport: { ru: 'главной страницы паспорта', en: 'the main page of your passport', th: 'หน้าหลักของพาสปอร์ต', zh: '护照首页' },
+  item_licence: { ru: 'водительских прав с двух сторон', en: 'both sides of your driving licence', th: 'ใบขับขี่ทั้งสองด้าน', zh: '驾照正反面' },
+  item_categories: { ru: 'стороны прав, где видны категории', en: 'the side of the licence that shows the categories', th: 'ด้านของใบขับขี่ที่เห็นประเภทรถ', zh: '驾照上显示准驾车型的一面' },
+  and: { ru: ' и ', en: ' and ', th: ' และ ', zh: '和' },
+  doc_ask: {
+    ru: 'Ваш договор {no}. Проверьте, пожалуйста, даты и сумму. И пришлите сюда фото {list}: впишем данные, и при выдаче останется только расписаться.',
+    en: 'Your rental contract {no}. Please check the dates and the amount. And send here a photo of {list}: we will fill in the details, and at the handover you only sign.',
+    th: 'สัญญาเช่าของคุณ {no} รบกวนตรวจสอบวันที่และยอดเงินนะคะ และส่งรูป{list}มาที่นี่ เราจะกรอกข้อมูลให้ ตอนรับรถเหลือแค่เซ็นชื่อค่ะ',
+    zh: '这是您的租车合同 {no}。请核对日期和金额，并把{list}的照片发到这里：我们会填好信息，取车时只需签字。'
+  },
+  doc_only: {
+    ru: 'Ваш договор {no}. Проверьте, пожалуйста, даты и сумму. Документы у нас уже есть, при выдаче останется только расписаться.',
+    en: 'Your rental contract {no}. Please check the dates and the amount. We already have your documents, so at the handover you only sign.',
+    th: 'สัญญาเช่าของคุณ {no} รบกวนตรวจสอบวันที่และยอดเงินนะคะ เรามีเอกสารของคุณแล้ว ตอนรับรถเหลือแค่เซ็นชื่อค่ะ',
+    zh: '这是您的租车合同 {no}。请核对日期和金额。您的证件我们已有，取车时只需签字。'
+  },
+  doc_later: {
+    ru: 'Договор пришлю сюда же. А пока пришлите, пожалуйста, фото {list}: впишем данные, и при выдаче останется только расписаться.',
+    en: 'I will send the contract here. Meanwhile, please send a photo of {list}: we will fill in the details, and at the handover you only sign.',
+    th: 'จะส่งสัญญามาที่นี่นะคะ ระหว่างนี้รบกวนส่งรูป{list} เราจะกรอกข้อมูลให้ ตอนรับรถเหลือแค่เซ็นชื่อค่ะ',
+    zh: '合同稍后发到这里。请先发{list}的照片：我们会填好信息，取车时只需签字。'
+  },
+  doc_new: {
+    ru: 'Обновили договор {no}: в брони поменялись данные. Проверьте, пожалуйста.',
+    en: 'We have updated your contract {no}: the booking details have changed. Please check it.',
+    th: 'อัปเดตสัญญา {no} แล้วค่ะ เพราะรายละเอียดการจองเปลี่ยน รบกวนตรวจสอบนะคะ',
+    zh: '合同 {no} 已更新：预订信息有变动，请核对。'
+  },
+  doc_done: {
+    ru: 'Документы в порядке ✅ Вписали их в договор {no}. При выдаче останется только расписаться.',
+    en: 'Your documents are fine ✅ We have added them to the contract {no}. At the handover you only sign.',
+    th: 'เอกสารเรียบร้อยค่ะ ✅ กรอกลงในสัญญา {no} แล้ว ตอนรับรถเหลือแค่เซ็นชื่อค่ะ',
+    zh: '证件没有问题 ✅ 已填入合同 {no}。取车时只需签字。'
+  },
+  doc_saved: {
+    ru: 'Документы получили, спасибо! Впишем их в договор.', en: 'We have received your documents, thank you! We will add them to the contract.',
+    th: 'ได้รับเอกสารแล้วค่ะ ขอบคุณค่ะ จะกรอกลงในสัญญาให้นะคะ', zh: '证件已收到，谢谢！我们会填入合同。'
+  },
+  doc_check: {
+    ru: 'Документы получили, спасибо! Проверим и напишем, если понадобится что-то ещё.', en: 'We have received your documents, thank you! We will check them and write if anything else is needed.',
+    th: 'ได้รับเอกสารแล้วค่ะ ขอบคุณค่ะ จะตรวจสอบและแจ้งหากต้องการอะไรเพิ่ม', zh: '证件已收到，谢谢！我们核对后，如需补充会联系您。'
+  },
+  doc_more: {
+    ru: 'Спасибо, получили! Осталось фото {list}.', en: 'Thank you, received! Now we only need a photo of {list}.', th: 'ได้รับแล้วค่ะ ขอบคุณค่ะ เหลือรูป{list}', zh: '已收到，谢谢！还需要{list}的照片。'
+  },
+  doc_retake: {
+    ru: 'На фото не всё видно. Пришлите, пожалуйста, ещё раз фото {list}: целиком и без бликов.', en: 'Not everything is visible in the photo. Please send another photo of {list}: the whole document, without glare.',
+    th: 'รูปยังเห็นไม่ครบค่ะ รบกวนส่งรูป{list}อีกครั้ง ให้เห็นทั้งใบและไม่มีแสงสะท้อน', zh: '照片上有些内容看不清。请重新拍{list}：完整、无反光。'
+  },
+  why_licence_old: { ru: 'Права действуют до {date}, а аренда до {to}.', en: 'The driving licence is valid until {date}, and the rental is until {to}.', th: 'ใบขับขี่หมดอายุ {date} แต่เช่าถึง {to}', zh: '驾照有效期到 {date}，而租期到 {to}。' },
+  why_passport_old: { ru: 'Паспорт действует до {date}, а аренда до {to}.', en: 'The passport is valid until {date}, and the rental is until {to}.', th: 'พาสปอร์ตหมดอายุ {date} แต่เช่าถึง {to}', zh: '护照有效期到 {date}，而租期到 {to}。' },
+  why_no_a: { ru: 'В правах нет категории A, а для {model} она нужна.', en: 'The licence has no category A, and it is required for the {model}.', th: 'ใบขับขี่ไม่มีประเภท A ซึ่งจำเป็นสำหรับ {model}', zh: '驾照没有 A 类准驾资格，而 {model} 需要。' },
+  why_no_b: { ru: 'В правах нет категории B, а для {model} она нужна.', en: 'The licence has no category B, and it is required for the {model}.', th: 'ใบขับขี่ไม่มีประเภท B ซึ่งจำเป็นสำหรับ {model}', zh: '驾照没有 B 类准驾资格，而 {model} 需要。' },
+  doc_bad: {
+    ru: '{why} Есть ли у вас другой документ? Пришлите, пожалуйста, его фото. Если другого нет, напишите: подскажем, что можно сделать.',
+    en: '{why} Do you have another document? Please send a photo of it. If you do not, write to me and we will suggest what can be done.',
+    th: '{why} มีเอกสารอื่นไหมคะ รบกวนส่งรูปมา ถ้าไม่มี แจ้งได้เลย เราจะแนะนำทางเลือกให้ค่ะ', zh: '{why} 您有其他证件吗？请发照片。如果没有，请告诉我，我们会建议解决办法。'
+  },
+  doc_remind: {
+    ru: 'Завтра выдача: {model}. Чтобы всё прошло быстро, пришлите сюда, пожалуйста, фото {list}.', en: 'Your {model} is tomorrow. To make the handover quick, please send here a photo of {list}.',
+    th: 'พรุ่งนี้รับรถ {model} นะคะ เพื่อให้รวดเร็ว รบกวนส่งรูป{list}มาที่นี่ค่ะ', zh: '明天取车：{model}。为了更快办理，请把{list}的照片发到这里。'
   }
 };
 

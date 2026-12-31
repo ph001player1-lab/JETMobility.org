@@ -3,7 +3,7 @@
  * личных сообщений и нажатий кнопок в контекст чата.
  */
 
-import { dealReceipt } from '../apDeal.js';
+import { clientFile } from '../apContract.js';
 import * as db from '../db.js';
 import { escapeHtml } from '../format.js';
 import { tg, telegramEnabled, sendMessage, sendPhoto, inlineKeyboard, answerCallback, downloadFile } from '../telegram/api.js';
@@ -273,9 +273,10 @@ export async function handleTelegramPrivateMessage(msg, inId = null) {
   }
   await flushBurst(chat.key, true);
   // Чек об оплате: бронь ставит автопилот (apDeal.js). Не чек — обычный путь
-  if (['photo', 'document'].includes(media) && await dealReceipt(chat, {
+  // Паспорт и права к договору — apContract.js
+  if (['photo', 'document'].includes(media) && await clientFile(chat, {
     media, mime: msg.document?.mime_type || null, load: () => image || (msg.document ? downloadFile(msg.document.file_id) : null)
-  }).catch((err) => { console.error(`Autopilot: receipt from ${chat.key} failed:`, err.message); return false; })) return undefined;
+  })) return undefined;
   // Фото (права, паспорт), видео, файл, геопозиция при открытой заявке — «получили, передали менеджеру»
   if (['photo', 'video', 'document', 'location'].includes(media) && await mediaForManager(chat, { media, caption: msg.caption || '', image })) return undefined;
   return handleClientText(chat, msg.text || msg.caption || spoken || '', contact);

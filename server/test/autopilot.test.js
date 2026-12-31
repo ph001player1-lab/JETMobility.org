@@ -15,9 +15,12 @@ const owner = access.saveStaff({ name: 'Owner Test', email: 'owner@example.com',
 const boss = { email: 'owner@example.com', name: 'Owner Test', roleId: 'owner', perms: [] };
 
 test('модуль, который не собран, включить нельзя', () => {
-  assert.deepEqual(ap.missingOf('print'), ['building']);
-  assert.throws(() => ap.setModule('print', true, boss), (e) => e.status === 409 && e.code === 'not_ready');
-  assert.equal(ap.isOn('print'), false);
+  assert.deepEqual(ap.missingOf('couriers'), ['building']);
+  assert.throws(() => ap.setModule('couriers', true, boss), (e) => e.status === 409 && e.code === 'not_ready');
+  assert.equal(ap.isOn('couriers'), false);
+  // Собран, но без модели принтера печать не включить
+  assert.deepEqual(ap.missingOf('print'), ['printer']);
+  assert.throws(() => ap.setModule('print', true, boss), /not ready: printer/);
 });
 
 test('нет данных – ждёт; данные есть – включается одной кнопкой; пропали – сам остановился', () => {

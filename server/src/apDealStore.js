@@ -27,6 +27,9 @@ const q = () => Q || (Q = {
   // Чек клиента: на реквизиты сейчас, вдогонку после срока или второй раз, если деньги не дошли
   forReceipt: db.raw.prepare(`SELECT * FROM ap_deals WHERE chat_key = ? AND (state IN ('details', 'receipt') OR (state = 'off' AND pay_amount IS NOT NULL AND updated_at >= ?) OR (state = 'booked' AND money = 'missing'))
     ORDER BY CASE state WHEN 'details' THEN 0 WHEN 'receipt' THEN 1 WHEN 'booked' THEN 2 ELSE 3 END, id DESC LIMIT 1`),
+  // Документы клиента: по брони, по которой ещё не выдали, а ещё до неё — пока оформляет бот
+  papers: db.raw.prepare(`SELECT * FROM ap_deals WHERE chat_key = ? AND ((state = 'booked' AND date_from >= ?) OR state IN (${list(LEADS)})) ORDER BY CASE state WHEN 'booked' THEN 0 ELSE 1 END, date_from, id DESC`),
+  booked: db.raw.prepare("SELECT * FROM ap_deals WHERE state = 'booked' AND date_from >= ? ORDER BY date_from, id"),
   allLive: db.raw.prepare(`SELECT * FROM ap_deals WHERE state IN (${list(LEADS)}) ORDER BY id`),
   money: db.raw.prepare("SELECT * FROM ap_deals WHERE money IN ('wait', 'missing') ORDER BY id"),
   paid: db.raw.prepare("SELECT COUNT(*) n FROM ap_deals WHERE state = 'booked' AND receipt_at IS NOT NULL AND COALESCE(json_extract(data, '$.test'), 0) = 0"),
@@ -46,6 +49,9 @@ export const dealOfRequest = (id) => view(q().byRequest.get(Number(id) || 0));
 export const activeDeal = (chatKey) => view(q().live.get(String(chatKey)));
 export const lastDeal = (chatKey, sinceMs) => view(q().last.get(String(chatKey), new Date(sinceMs).toISOString()));
 export const dealForReceipt = (chatKey, now = Date.now()) => view(q().forReceipt.get(String(chatKey), new Date(now - RECEIPT_MS).toISOString()));
+export const dealsForPapers = (chatKey, day) => q().papers.all(String(chatKey), day).map(view);
+/** Брони автопилота с выдачей с этого дня */
+export const bookedFrom = (day) => q().booked.all(day).map(view);
 export const liveDeals = () => q().allLive.all().map(view);
 export const moneyDeals = () => q().money.all().map(view).filter((d) => !d.data.test);
 /** Сколько броней уже оплачено через бота: первые идут через кнопку диспетчера */

@@ -49,7 +49,7 @@ import { getVehicle, listVehicles } from './fleetStore.js';
 import { getFleet, plateKey, getPortalSnapshot } from './fleet.js';
 import { quotePlate } from './pricing.js';
 import { rentalDays } from './format.js';
-import { renderDocument, LANGS, docTitle, COMPANY } from './docs/templates.js';
+import { renderDocument, renderDocuments, LANGS, docTitle, COMPANY } from './docs/templates.js';
 import { htmlToPdf, PdfError, chromiumPath } from './docs/pdf.js';
 import { wabotSendDocument, wabotSend, wabotStatus, postFleetEvent, postMoneyCopy } from './wabot.js';
 import { writtenWaChat } from './botChats.js';
@@ -188,6 +188,8 @@ const PHOTO_CAPTIONS = {
   interior: t3('Interior', 'Салон', 'ภายในรถ'), damage: t3('Existing damage', 'Имеющиеся повреждения', 'ความเสียหายที่มีอยู่'), other: t3('Photo', 'Фото', 'ภาพถ่าย')
 };
 
+// Договоры автопилота (apContract.js) узнаём по автору: до выдачи пробег, топливо и комплект в них ещё пустые
+const BOT_AUTHOR = 'autopilot';
 const docType = (vehicleType) => (vehicleType === 'car' ? 'car' : 'bike');
 
 /* ------------------------------------------------------------ Проверка данных */
@@ -533,9 +535,10 @@ export function deleteDocument(id, staff) {
 const fmtDate = (iso) => (iso ? `${iso.slice(8, 10)}.${iso.slice(5, 7)}.${iso.slice(0, 4)}` : '');
 const fmtDT = (v) => (v ? `${fmtDate(v.slice(0, 10))} ${v.slice(11, 16)}` : '');
 
-function equipmentItems(type, list) {
+function equipmentItems(type, list, later = false) {
   return list.map((e) => {
     const base = EQUIPMENT[e.key] || { en: e.key, ru: e.key, th: '' };
+    if (later) return { ...base, ok: false };
     const label = e.key === 'helmets' ? t3(`${base.en}: ${e.count ?? 0}`, `${base.ru}: ${e.count ?? 0}`, `${base.th} ${e.count ?? 0} ใบ`) : base;
     return { ...label, ok: Boolean(e.ok) };
   });
@@ -593,12 +596,15 @@ function renderData(doc) {
   const type = docType(c.vehicleType);
   const lang = doc.lang;
   const days = c.from && c.to ? rentalDays(c.from.slice(0, 10), c.to.slice(0, 10)) : '';
+  // Договор отправлен клиенту заранее: пробег, топливо и комплект впишут при выдаче
+  const later = contractRow.created_by === BOT_AUTHOR && !contractRow.event_id && c.mileage === null && !c.fuel;
   const d = {
+    ...(doc.sample ? { sample: true } : {}),
     no: doc.number, contractNo: contractRow.number, date: fmtDate(own.date || contractRow.created_at.slice(0, 10)),
     staff: doc.created_name || '', lang,
     renter: c.renter || {},
     vehicle: { type, model: c.model, plate: c.plate, color: c.color, vin: c.vin },
-    handover: { mileage: c.mileage, fuel: c.fuel, equipment: equipmentItems(type, c.equipment || []) },
+    handover: { mileage: c.mileage, fuel: later ? null : c.fuel, later, equipment: equipmentItems(type, c.equipment || [], later) },
     penalties: TERMS[type].penalties, rules: TERMS[type].rules,
     period: { from: fmtDT(c.from), to: fmtDT(c.to), pickupPlace: c.pickupPlace, returnPlace: c.returnPlace },
     money: {
@@ -653,17 +659,26 @@ function renderData(doc) {
 
 const bangkokOf = (iso) => new Date(Date.parse(iso) + BANGKOK_MS).toISOString().slice(0, 10);
 
-export async function documentPdf(doc) {
+export const documentPdf = (doc, waits) => printed(() => renderDocument(doc.kind, renderData(doc), doc.lang), waits);
+/** Несколько документов одним файлом — на принтер (договоры на день) */
+export const documentsPdf = (docs) => printed(() => renderDocuments(docs.map((doc) => ({ kind: doc.kind, d: renderData(doc), lang: doc.lang }))));
+async function printed(html, waits) {
   if (!chromiumPath()) throw new DocError('pdf_unavailable');
   try {
-    return await htmlToPdf(renderDocument(doc.kind, renderData(doc), doc.lang));
+    return await htmlToPdf(html(), waits);
   } catch (err) {
     if (err instanceof PdfError) throw new DocError(err.code);
     throw err;
   }
 }
 
-const fileName = (doc) => {
+/** Проба автопилота: договор с пометкой «ОБРАЗЕЦ», в базу не пишется */
+export function sampleContractPdf({ lang, data }, waits) {
+  const at = now();
+  return documentPdf({ id: 0, kind: 'contract', number: 'TEST', contract_id: null, lang, data: JSON.stringify({ ...cleanContract(data), prepaid: int(data.prepaid, 0, 1e8) }), signatures: '{}', created_at: at, created_by: BOT_AUTHOR, created_name: 'Autopilot', sample: true }, waits);
+}
+
+export const fileName = (doc) => {
   const c = doc.kind === 'contract' ? doc : getDoc(doc.contract_id);
   const name = { contract: 'Contract', photos: 'Photos', return: 'Return', receipt: 'Receipt', addendum: 'Addendum' }[doc.kind];
   return `JetMobility_${name}_${(doc.kind === 'receipt' ? doc.number : c.number).replace(/[^\w-]+/g, '-')}.pdf`;
@@ -805,17 +820,48 @@ export function saveGroupAddendum({ id = null, contractId, extension, date }, ac
   return Number(q.insert.run('addendum', number, contract.id, contract.lang, json, at, actor?.email || null, name, at, name).lastInsertRowid);
 }
 
-/** Договор из отчёта группы на эти даты техники: не выдан, не закрыт, начало ± сутки */
+/** Договор из отчёта группы или от автопилота на эти даты техники: не выдан, не закрыт, начало ± сутки */
 function groupContractFor(plate, from, to) {
   for (const id of contractsFor(plate, from, to)) {
     const row = getDoc(id);
     const d = row ? rowData(row) : null;
-    if (!d || d.source !== 'group' || row.event_id || d.group?.issuedAt || d.group?.closedAt) continue;
+    if (!d || (d.source !== 'group' && row.created_by !== BOT_AUTHOR) || row.event_id || d.group?.issuedAt || d.group?.closedAt) continue;
     if (q.children.all(id).some((x) => x.kind === 'return')) continue;
     if (Math.abs(Date.parse(String(d.from).slice(0, 10)) - Date.parse(from)) > 86400000) continue;
-    return { id: row.id, number: row.number, client: d.renter?.name || d.renter?.phone || '', from: d.from, to: d.to };
+    return { id: row.id, number: row.number, client: d.renter?.name || d.renter?.phone || '', from: d.from, to: d.to, ...(d.source === 'group' ? {} : { auto: true }) };
   }
   return null;
+}
+
+/** Договор, который готов к выдаче этой техники в этот день (± сутки): ещё не выдан и не закрыт; null — нет */
+export function contractToIssue(plate, day) {
+  const at = Date.parse(`${day}T00:00:00Z`);
+  for (const id of contractsFor(plate, new Date(at - 86400000).toISOString().slice(0, 10), new Date(at + 86400000).toISOString().slice(0, 10))) {
+    const row = getDoc(id);
+    const d = rowData(row);
+    if (row.event_id || d.group?.issuedAt || d.group?.closedAt || Math.abs(Date.parse(`${String(d.from).slice(0, 10)}T00:00:00Z`) - at) > 86400000) continue;
+    if (q.children.all(id).some((x) => x.kind === 'return')) continue;
+    return row;
+  }
+  return null;
+}
+
+/**
+ * Договор автопилота по его брони (apContract.js): завести или обновить. prepaid — предоплата по чеку: в договоре она видна сразу,
+ * а в «Финансы» её запишут, когда деньги подтвердят. Возвращает строку документа
+ */
+export function saveBotContract({ id = null, lang, data, prepaid = 0 }, staff) {
+  const row = getDoc(saveDocument({ ...(id ? { id } : {}), kind: 'contract', lang, data }, staff));
+  const d = rowData(row);
+  if ((d.prepaid || 0) !== prepaid) {
+    q.update.run(row.lang, JSON.stringify({ ...d, prepaid }), row.signatures || '{}', now(), by(staff), row.id);
+    dropContractCache();
+  }
+  return getDoc(row.id);
+}
+/** Договор ещё можно менять без человека: не выдан, не подписан, людьми не правлен */
+export function botMayEdit(row) {
+  return Boolean(row && row.kind === 'contract' && row.created_by === BOT_AUTHOR && row.updated_by === row.created_name && !row.event_id && !Object.keys(signaturesOf(row)).length && !q.children.all(row.id).length);
 }
 
 /** Договоры клиента (по телефону или имени) — для карточки клиента */
@@ -916,16 +962,35 @@ export function addDocPhotos(docId, photos, staff) {
 }
 
 /** Фото документов клиента — до отчёта о выдаче в WhatsApp (потом удаляются) */
-export function savePendingPhotos(contractId, buffers) {
-  const dir = path.join(PENDING_DIR, String(Number(contractId) || 0));
+export function savePendingPhotos(contractId, buffers, { tag = '', deal = 0 } = {}) {
+  const dir = deal ? dealPhotos(deal) : path.join(PENDING_DIR, String(Number(contractId) || 0));
   let n = 0;
   for (const b of buffers) {
     if (!Buffer.isBuffer(b) || b.length < 1000 || b[0] !== 0xff || b[1] !== 0xd8) continue;
     fs.mkdirSync(dir, { recursive: true });
-    fs.writeFileSync(path.join(dir, `${Date.now()}-${crypto.randomBytes(4).toString('hex')}.jpg`), b);
+    fs.writeFileSync(path.join(dir, `${Date.now()}-${crypto.randomBytes(4).toString('hex')}${tag ? `-${tag}` : ''}.jpg`), b);
     n++;
   }
   return n;
+}
+// Документы прислали раньше, чем встала бронь (автопилот): лежат по номеру сделки, с договором переходят к нему
+const dealPhotos = (deal) => path.join(PENDING_DIR, `deal-${Number(deal) || 0}`);
+export function moveDealPhotos(deal, contractId) {
+  const from = dealPhotos(deal);
+  const to = path.join(PENDING_DIR, String(Number(contractId) || 0));
+  let files = [];
+  try { files = fs.readdirSync(from); } catch { return 0; }
+  fs.mkdirSync(to, { recursive: true });
+  for (const f of files) fs.renameSync(path.join(from, f), path.join(to, f));
+  fs.rmSync(from, { recursive: true, force: true });
+  return files.length;
+}
+/** Клиент прислал другой документ вместо неподходящего: прежние фото этого документа не нужны */
+export function dropPendingPhotos(contractId, tag, deal = 0) {
+  const dir = deal ? dealPhotos(deal) : path.join(PENDING_DIR, String(Number(contractId) || 0));
+  let files = [];
+  try { files = fs.readdirSync(dir); } catch { return; }
+  for (const f of files) if (f.endsWith(`-${tag}.jpg`)) fs.rmSync(path.join(dir, f), { force: true });
 }
 function takePendingPhotos(contractId) {
   const dir = path.join(PENDING_DIR, String(contractId));
@@ -941,7 +1006,9 @@ function cleanupPending() {
   try { dirs = fs.readdirSync(PENDING_DIR); } catch { return; }
   for (const d of dirs) {
     const full = path.join(PENDING_DIR, d);
-    try { if (Date.now() - fs.statSync(full).mtimeMs > PENDING_DAYS * 86400000) fs.rmSync(full, { recursive: true, force: true }); } catch { /* дальше */ }
+    // Клиент прислал документы заранее (автопилот): фото ждут выдачи, а не три дня
+    const start = Date.parse(rowData(getDoc(d) || { data: '{}' }).from || '');
+    try { if (Date.now() - Math.max(fs.statSync(full).mtimeMs, start || 0) > PENDING_DAYS * 86400000) fs.rmSync(full, { recursive: true, force: true }); } catch { /* дальше */ }
   }
 }
 setInterval(cleanupPending, 3600000).unref();

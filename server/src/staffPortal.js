@@ -158,7 +158,7 @@ import { logisticsRoute } from './logistics.js';
 import { staffBoardRoute, boardReadyRoute } from './monitor.js';
 import { autopilotRoute } from './autopilot.js';
 import { workPhoneRoute } from './workPhone.js';
-import { pultRoute, pultSayRoute, pultDoneRoute, pultActRoute } from './pult.js';
+import { pultRoute, pultSayRoute, pultDoneRoute, pultActRoute, pultContractsRoute } from './pult.js';
 import { factoryRoute } from './factory.js';
 import { noPlateRoute } from './analystQuestions.js';
 import { analystRoute, analystApplyRoute, analystUndoRoute, analystDecideRoute, analystSettingsRoute, analystRunRoute, analystOn, analystCounts, analystActionRoute, analystQuestionRoute, undoAction, undoMergeOf } from './analyst.js';
@@ -2189,6 +2189,7 @@ const ROUTES = {
   'POST /api/staff/board/ready': signedIn(boardReadyRoute),
   // 🧭 Автопилот: кнопки модулей, общая остановка, реквизиты, кому тревоги (только владелец и админ)
   'GET /api/staff/pult': signedIn(pultRoute),
+  'GET /api/staff/pult/contracts': signedIn(pultContractsRoute),
   'POST /api/staff/pult/say': signedIn(pultSayRoute),
   'POST /api/staff/pult/done': signedIn(pultDoneRoute),
   'POST /api/staff/pult/act': signedIn(pultActRoute),

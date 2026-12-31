@@ -23,7 +23,8 @@
  */
 
 import { autopilotLeads, AUTO_ID } from './apDealStore.js';
-import { dealReceipt, dealReply } from './apDeal.js';
+import { dealReply } from './apDeal.js';
+import { clientFile } from './apContract.js';
 import { discountReply } from './apDiscount.js';
 import { digits } from './util.js';
 import { routeOf, onWork, isWork, lineKey, workLine } from './waLine.js';
@@ -1127,8 +1128,8 @@ async function handleClient(c, rawBody, more = null) {
     // Бот спросил про скидку: какую хотите, забронируете ли сегодня (apDiscount.js) — и при открытой заявке
     if (text && await discountReply(chat, text)) return undefined;
     // Автопилот ведёт оплату (apDeal.js): чек — фото или PDF, «оплатил», другой способ, «пришлите реквизиты ещё раз»
-    if (['photo', 'document'].includes(body.media) && await dealReceipt(chat, { media: body.media, mime: body.mime || null, load: () => (body.id ? waMedia(body.id) : null) })
-      .catch((err) => { console.error(`Autopilot: receipt from ${c.key} failed:`, err.message); return false; })) return undefined;
+    // Не чек — может быть паспорт или права к договору (apContract.js)
+    if (['photo', 'document'].includes(body.media) && await clientFile(chat, { media: body.media, mime: body.mime || null, load: () => (body.id ? waMedia(body.id) : null) })) return undefined;
     if (text && !body.media && await dealReply(chat, text)) return undefined;
     // Бот спросил «Передать менеджеру?»: «да» — заявка, иначе разговор идёт дальше (botHandoff.js)
     if (text && await pendingReply(chat, text)) return undefined;
