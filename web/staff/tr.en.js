@@ -4549,6 +4549,8 @@ window.STAFF_TR.en = {
   "день сверки и остаток на него хранятся отдельно от начала учёта; выплата, вошедшая в сверку, второй раз не считается": "the reconciliation day and its balance are stored apart from the start of accounting; a payout included in the reconciliation is not counted twice",
   "Кнопки портала проверяются до выкатки: раздел зовёт то, чего портал ему не передал, – версия не выйдет": "Portal buttons are checked before a release: if a section calls something the portal did not give it, the version is not released",
   "так нашлась форма «В ремонт» в «＋ Операция»: выбор этого действия не открывал поле с датой": "this is how the \"To repair\" form in \"+ Operation\" was found: choosing this action did not open the date field",
+  "Договор PDF: печать зависла – сервер сам начинает её заново, а не показывает ошибку": "Contract PDF: if printing freezes, the server starts it again by itself instead of showing an error",
+  "раньше сотрудник ждал 45 секунд и нажимал ещё раз": "before, staff waited 45 seconds and pressed the button again",
   "Инвестору – только дни его машины: клиент пересел на другую без отчёта, и сервер видит это по возврату": "An investor is paid only for the days of their own vehicle: the client moved to another one without a report, and the server sees it from the return",
   "день пересадки неизвестен или за аренду записано больше, чем она стоит (в неё попал залог), – показывает ночная проверка": "if the day of the change is unknown, or the rent recorded is more than it costs (a deposit got into it), the nightly check shows it",
   "Клиент вернул другую машину, а отчёта о замене нет": "The client returned another vehicle, but there is no swap report",
