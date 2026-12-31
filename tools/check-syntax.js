@@ -3,7 +3,7 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 
-const ROOTS = ['server/src', 'server/test', 'observer/src', 'wabot/src', 'web/staff', 'web/site', 'tools'];
+const ROOTS = ['server/src', 'server/test', 'observer/src', 'wabot/src', 'web/staff', 'web/site', 'tools', 'tv'];
 const files = [];
 const walk = (dir) => {
   for (const e of fs.readdirSync(dir, { withFileTypes: true })) {

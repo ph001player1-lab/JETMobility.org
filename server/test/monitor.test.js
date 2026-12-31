@@ -281,7 +281,8 @@ test('страница /tv: короткий адрес без входа, за�
     const r = await call(path);
     assert.equal(r.status, 200, path);
     assert.match(r.headers['X-Robots-Tag'], /noindex/);
-    assert.match(r.body, /<script src="\/tv\.js\?v=[0-9a-f]{10}"/);
+    assert.match(r.body, /<script src="\/tv\.js\?v=[0-9a-f]{10}"[\s\S]*<script src="\/tvplay\.js\?v=[0-9a-f]{10}"/);
+    assert.match(r.headers['Content-Security-Policy'], /media-src 'self' blob:/, 'ролик и музыка играют из памяти телевизора');
     assert.match(r.body, /<svg/, 'код «вы в офисе?»');
     const icons = [...r.body.matchAll(/<link rel="(?:icon|apple-touch-icon)" href="\/([^"]+)"/g)].map((x) => x[1]);
     assert.equal(icons.length, 3, 'значок Jet Mobility на вкладке браузера');

@@ -21,7 +21,7 @@ export default [
   { ignores: ['**/node_modules/**', 'web/site/vendor/**', 'web/staff/vendor/**', 'web/staff/qrcode.js'] },
   {
     // Сервер, наблюдатель, WhatsApp-бот, тесты, служебные скрипты — Node, ES-модули
-    files: ['server/**/*.js', 'observer/**/*.js', 'wabot/**/*.js', 'tools/**/*.js', 'eslint.config.js'],
+    files: ['server/**/*.js', 'observer/**/*.js', 'wabot/**/*.js', 'tools/**/*.js', 'tv/**/*.js', 'eslint.config.js'],
     languageOptions: { ecmaVersion: 2025, sourceType: 'module', globals: { ...globals.node } },
     rules
   },

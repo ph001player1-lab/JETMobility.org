@@ -7,6 +7,7 @@
 #   observer — наблюдатель рабочей группы WhatsApp (папка observer/)
 #   wabot — WhatsApp-бот для клиентов на номере компании (папка wabot/)
 #   stt   — распознавание голосовых клиентов на этом сервере (папка stt/)
+#   tv    — ролик и музыка для телевизора в офисе: собрать один раз и выйти (папка tv/)
 #
 # Секреты (токены, ключи) — только в /opt/kokon/.env на сервере, НЕ в git.
 # Запуск и обновление: bash /opt/kokon/app/deploy/update.sh
@@ -63,6 +64,8 @@ services:
       # Страницы сайта собирает бот: тексты (i18n.js) и версии файлов — отсюда
       SITE_DIR: /srv/web/site
       UPLOADS_DIR: /uploads
+      # Ролик, музыка и фото телевизора: готовит сервис tv, раздаёт бот — с дневным потолком трафика
+      TV_MEDIA_DIR: /tv-media
       # Голосовые клиентов → текст: сервис stt (ниже), только внутри Docker
       STT_URL: http://stt:8000
       # Версия кода для вкладки «Сервер» — задаёт update.sh
@@ -71,6 +74,7 @@ services:
     volumes:
       - bot_data:/data
       - site_uploads:/uploads
+      - tv_media:/tv-media:ro
       - ../web:/srv/web:ro
       # Вкладка «Сервер»: счётчик трафика vnStat на самом сервере, журнал
       # Caddy и имя сервера — только чтение
@@ -137,6 +141,18 @@ services:
     cpu_shares: 256
     mem_limit: 2g
 
+  # Телевизор в офисе (tv/): скачивает бесплатные ролики и песни, собирает из них один ролик и по файлу
+  # музыки на стиль и выходит. При следующей выкатке, если список прежний, выходит сразу.
+  # Самый низкий приоритет процессора: сборка идёт минуты, сайт и бот важнее.
+  tv:
+    build: ../tv
+    restart: on-failure:5
+    logging: *logging
+    volumes:
+      - tv_media:/media
+    cpu_shares: 64
+    mem_limit: 900m
+
 volumes:
   caddy_data:
   caddy_config:
@@ -146,3 +162,4 @@ volumes:
   observer_data:
   wabot_data:
   stt_models:
+  tv_media:

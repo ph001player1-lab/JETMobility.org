@@ -1,0 +1,82 @@
+{
+  "about": "Ролики: Mixkit, Stock Video Free License (https://mixkit.co/license/), лицензия каждого проверена 31.12.2026. Музыка: Kevin MacLeod, incompetech.com, CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/) — имя автора и название песни телевизор показывает на экране.",
+  "credit": "Kevin MacLeod · incompetech.com · CC BY 4.0",
+  "video": [
+    {"title": "beautiful coast with motorboats and a pier seen from the", "url": "https://assets.mixkit.co/videos/5363/5363-720.mp4", "sha256": "a9eef7cd117d274108d47a8fcafd6623b32f548df2c55471b3cd3dbd0614bc23", "sec": 9.9},
+    {"title": "man traveling by motorcycle on an empty road", "url": "https://assets.mixkit.co/videos/39912/39912-720.mp4", "sha256": "3d82caaaac458cc4d95ca22789507f7fb508b4b81e0e2aae5b16b491fb25019d", "sec": 11.8},
+    {"title": "flying over a beautiful tropical landscape", "url": "https://assets.mixkit.co/videos/5369/5369-720.mp4", "sha256": "8222377ffb8d72b77a0a358e36cfeffbce31647ce385f4fdf89153d58abfeab3", "sec": 15},
+    {"title": "a red sports car traveling along a curvy asphalt road", "url": "https://assets.mixkit.co/videos/52427/52427-720.mp4", "sha256": "eb8baf4046aec345ff0f77e1eedb48c72d4a663e47fbef0d0e0a18e5d885a867", "sec": 7.2},
+    {"title": "small island surrounded by turquoise sea", "url": "https://assets.mixkit.co/videos/2890/2890-720.mp4", "sha256": "e3a1f8041cea91b343d8ae3fb6371d122f0f18a9f11108f7f8c2f6d9a969f226", "sec": 5.1, "slow": 1.6},
+    {"title": "motorcyclist going down a road seen from the front", "url": "https://assets.mixkit.co/videos/39930/39930-1080.mp4", "sha256": "6c4aaae126114b12bc3d1d32004122caf975cfa42c9c52e143b73b348cdaa590", "sec": 9.3, "cut": 0.3},
+    {"title": "small boat in a great heavenly place", "url": "https://assets.mixkit.co/videos/4997/4997-720.mp4", "sha256": "137e808e134a4f557694b7b7e987e11c409b1c7485494d95d9fb25dd7bf73ee8", "sec": 14.9},
+    {"title": "wheels of a motorcycle traveling fast down a road", "url": "https://assets.mixkit.co/videos/39917/39917-720.mp4", "sha256": "2867428c3d6520466242746f988082b12102da820c4b2b334a5191616119816a", "sec": 11},
+    {"title": "sailboat in the open sea during a sunny day", "url": "https://assets.mixkit.co/videos/4680/4680-720.mp4", "sha256": "b3aa911c7a499bf962f737021b0074e8fd41f8f9d685daa1611113ffd048337b", "sec": 16},
+    {"title": "bright orange sunset on beach", "url": "https://assets.mixkit.co/videos/2168/2168-720.mp4", "sha256": "bb0c428d5c50492d0cd1026366acf6b1358539eb3895519e9edcb38041385fbe", "sec": 13.4},
+    {"title": "traveling along the curvy asphalted road on a sunny day", "url": "https://assets.mixkit.co/videos/52450/52450-720.mp4", "sha256": "c256f6b35d06ec72c392e878f78893b82b55abc2147a1dad31b25f0a855114b8", "sec": 12},
+    {"title": "aerial view of a beautiful landscape of a small island", "url": "https://assets.mixkit.co/videos/5368/5368-720.mp4", "sha256": "b24ca76cc3a45f7237477339ad3b20b66652f0b41fa31764f9212e70d54b8d9b", "sec": 12.4},
+    {"title": "riding a motorbike fast on a highway", "url": "https://assets.mixkit.co/videos/39920/39920-720.mp4", "sha256": "1f98d6f57ef26872ec25630a8c3d4299b378eeb8e22a64c31fbab7bf6bea05d5", "sec": 4.4},
+    {"title": "waves coming to the beach", "url": "https://assets.mixkit.co/videos/5016/5016-720.mp4", "sha256": "2f33fee09add4410eac743e4e60e4f4fddc1152e0a715ae6b14c1692365d0a8f", "sec": 8.8},
+    {"title": "motorcyclist speeding through a desert", "url": "https://assets.mixkit.co/videos/39934/39934-1080.mp4", "sha256": "7ff97f0c434f75aed979da0734f2ea671df4ffa6aa922b5ea23680f3c4d7b3ce", "sec": 10.7, "cut": 0.645},
+    {"title": "aerial view of the beautiful turquoise waves crashing on the", "url": "https://assets.mixkit.co/videos/51500/51500-1080.mp4", "sha256": "530379a92ff159b54ae1092fb6e43d3588dc558a065605ba8e48b2616d34a82e", "sec": 18, "cut": 0.78},
+    {"title": "aerial tour around a coastline on a sunny day", "url": "https://assets.mixkit.co/videos/38873/38873-720.mp4", "sha256": "ade3c4065e27cef2ae82c272b3199f73c98865b2af7cfca687d0168cc8c09721", "sec": 15.1},
+    {"title": "motorboat steering wheel", "url": "https://assets.mixkit.co/videos/2049/2049-720.mp4", "sha256": "7890fed4511ce16d725398df3fc62a6a4bc8235739ad617c37084596b1140eef", "sec": 13},
+    {"title": "red sports car", "url": "https://assets.mixkit.co/videos/74/74-720.mp4", "sha256": "1ddb08533afd023ec1e6bbcc801fdce3344841e449fa25c2abaeaa078f538335", "sec": 10.1},
+    {"title": "beautiful aerial shot of beach shore", "url": "https://assets.mixkit.co/videos/1085/1085-720.mp4", "sha256": "eb83d8dcdd22f7f5caa446e07a0d785eabd65ad2f11e7e10fe0b7c7760f3e95e", "sec": 16},
+    {"title": "aerial view of biker riding a motorcycle", "url": "https://assets.mixkit.co/videos/3/3-720.mp4", "sha256": "c549807ab86399875c488876bc394d6992330a8cea023a543414603af0ad9716", "from": 4, "sec": 14},
+    {"title": "aerial shot of a paradise island", "url": "https://assets.mixkit.co/videos/2888/2888-720.mp4", "sha256": "5ef407e17a2592a2a801399c9cbe95972af12ad3b584686f3ae96a4c11c1b10c", "sec": 3.8, "slow": 1.9},
+    {"title": "ships sailing through the sea around an archipelago", "url": "https://assets.mixkit.co/videos/40078/40078-720.mp4", "sha256": "53f5b2ef4ac0823bcd180d425abf0d76e173e4bf802ed78f767ca0b5f87689f1", "sec": 13.5},
+    {"title": "palm tree in front of the sun", "url": "https://assets.mixkit.co/videos/1191/1191-1080.mp4", "sha256": "512c20b6919aa25f92e5c9463ded37e99a158154f2defa601286146cec85596b", "sec": 13, "cut": 0.38},
+    {"title": "archipelago on a coast", "url": "https://assets.mixkit.co/videos/36621/36621-720.mp4", "sha256": "198e6b49298073358882ea47a009b7763025c185195a5d62b3fd93095b2c3e82", "sec": 11.1},
+    {"title": "a pinturesque escene of a small bout by the coast", "url": "https://assets.mixkit.co/videos/51572/51572-720.mp4", "sha256": "5ecfac2d761d7e3ed28c9e1e0eedad1e4026a620067260b74f8bb0a3ee6c9867", "sec": 9.7},
+    {"title": "sunset from a peaceful beach", "url": "https://assets.mixkit.co/videos/44496/44496-720.mp4", "sha256": "7a2e747d71fd95b8c59e8fecc19d4debd14af7b455f664720d9ac3f8719fdf7a", "sec": 8}
+  ],
+  "music": [
+    {"key": "house", "tracks": [
+      {"title": "Paradise Found", "url": "https://incompetech.com/music/royalty-free/mp3-royaltyfree/Paradise_Found.mp3", "sha256": "7ea20dd113983ecaab67f774da1f0699114b3a6f93a386c202b977a2cb9e00a2"},
+      {"title": "Brain Dance", "url": "https://incompetech.com/music/royalty-free/mp3-royaltyfree/Brain%20Dance.mp3", "sha256": "59daa6423c9d61238dd9c31f7139606267238b6e448dc42e12e0d6d77d663b8e"},
+      {"title": "Raving Energy", "url": "https://incompetech.com/music/royalty-free/mp3-royaltyfree/Raving%20Energy.mp3", "sha256": "0aa9c5fc963d458a75df8760d67b5709465ba8badccd2cd356310ea856250b50"},
+      {"title": "Disco Medusae", "url": "https://incompetech.com/music/royalty-free/mp3-royaltyfree/Disco%20Medusae.mp3", "sha256": "1b54c9d99110f5ad3e8ced322681f0f81d18c919434e55375b40dc75c8bb09f3"},
+      {"title": "Ethernight Club", "url": "https://incompetech.com/music/royalty-free/mp3-royaltyfree/Ethernight%20Club.mp3", "sha256": "40c13873da38bff6da4e1e8d7e2907e05d4c308d25707aa707f3032bffe74064"},
+      {"title": "Overcast", "url": "https://incompetech.com/music/royalty-free/mp3-royaltyfree/Overcast.mp3", "sha256": "5f028a209331ba5f760d7d3ca5b6868a3a6d1f02ca8fdd7d236facd56efdfe1a"},
+      {"title": "Special Spotlight", "url": "https://incompetech.com/music/royalty-free/mp3-royaltyfree/Special%20Spotlight.mp3", "sha256": "16b75c5bc9788f90b587d2967ca8d63fdb2df8b2a433d0302ccba91010862184"},
+      {"title": "Realizer", "url": "https://incompetech.com/music/royalty-free/mp3-royaltyfree/Realizer.mp3", "sha256": "6ec41cbd5fef962ec258492693c6cc050c6b27403dbbca1f42dd48af8eba409e"},
+      {"title": "Aurea Carmina", "url": "https://incompetech.com/music/royalty-free/mp3-royaltyfree/Aurea%20Carmina.mp3", "sha256": "042d981e68f149fb0e5c34a44be64f6775262f1c3c2cdbda69a401903bad49f9"},
+      {"title": "Digital Lemonade", "url": "https://incompetech.com/music/royalty-free/mp3-royaltyfree/Digital%20Lemonade.mp3", "sha256": "be9f665efd035dea23a1e9539c534ba905f44144f7dda05a0a663ccecda1ab21"}
+    ]},
+    {"key": "lounge", "tracks": [
+      {"title": "Bossa Antigua", "url": "https://incompetech.com/music/royalty-free/mp3-royaltyfree/Bossa%20Antigua.mp3", "sha256": "322103dd6ac5fae4872122f91d32cccd4d964b86d300585a5a0cdfaf7048af5d"},
+      {"title": "Samba Isobel", "url": "https://incompetech.com/music/royalty-free/mp3-royaltyfree/Samba%20Isobel.mp3", "sha256": "563bd5a5686560f56f012d302a672796110cab392a0e3ecbbfdd8f96c6489527"},
+      {"title": "Moonlight Beach", "url": "https://incompetech.com/music/royalty-free/mp3-royaltyfree/Moonlight%20Beach.mp3", "sha256": "efff941bd7226cf050fb0c67c84ce910368f83bf2c12ffa512abbdffee87826d"},
+      {"title": "Backbay Lounge", "url": "https://incompetech.com/music/royalty-free/mp3-royaltyfree/Backbay%20Lounge.mp3", "sha256": "9567e71a213b0026341b2c0ecd226950e7653abd235cf520fb9aee4247d74d96"},
+      {"title": "Smooth Lovin", "url": "https://incompetech.com/music/royalty-free/mp3-royaltyfree/Smooth%20Lovin.mp3", "sha256": "97f914222378859a81de72f4c117cd456604d3b106e2041d6bf01cacaaf8801a"},
+      {"title": "Jazz Brunch", "url": "https://incompetech.com/music/royalty-free/mp3-royaltyfree/Jazz%20Brunch.mp3", "sha256": "9e980a5a5ff7663d7f5ac22209190f34f1df465c5a6b588dd2c0bcbfc217e380"},
+      {"title": "Chill Wave", "url": "https://incompetech.com/music/royalty-free/mp3-royaltyfree/Chill%20Wave.mp3", "sha256": "7f07fbf89860959ff527f7b74606146dd0b0de263739989a70ce712c7c361614"},
+      {"title": "Ultralounge", "url": "https://incompetech.com/music/royalty-free/mp3-royaltyfree/Ultralounge.mp3", "sha256": "e03261bf6692ed0e4f8ae782c2ac1036ac9f634b5670e9f7430634346c395f6c"}
+    ]},
+    {"key": "rock", "tracks": [
+      {"title": "Happy Bee - Surf", "url": "https://incompetech.com/music/royalty-free/mp3-royaltyfree/Happy%20Bee%20-%20Surf.mp3", "sha256": "22d5a19534c6e1110646cec5b60aac7dc05469f272990e9da54d559e39dc222e"},
+      {"title": "Funin and Sunin", "url": "https://incompetech.com/music/royalty-free/mp3-royaltyfree/Funin%20and%20Sunin.mp3", "sha256": "72d8cdf58029908acddc8d437fe0b5bc81566f2f05e723cc254a87da615febd9"},
+      {"title": "Cool Rock", "url": "https://incompetech.com/music/royalty-free/mp3-royaltyfree/Cool%20Rock.mp3", "sha256": "a28bd6ce887f637543c05671d17c31ad521390766503f9236bdcf33c9cf692bc"},
+      {"title": "Feelin Good", "url": "https://incompetech.com/music/royalty-free/mp3-royaltyfree/Feelin%20Good.mp3", "sha256": "9272fee6c1ad8e36d4ae8d4694a0ef3574076b096033b4b26d486b04a41bfd58"},
+      {"title": "Riptide", "url": "https://incompetech.com/music/royalty-free/mp3-royaltyfree/Riptide.mp3", "sha256": "4801b445a1e3257c9e73360b1c4b76173b47eecfdfa2b6686fed4179976bb4ce"},
+      {"title": "Motivator", "url": "https://incompetech.com/music/royalty-free/mp3-royaltyfree/Motivator.mp3", "sha256": "f34e279c759a7bb0fdeb6cea0b5a4e6264d7677408fbb48ecf13f5c538d13478"},
+      {"title": "Boogie Party", "url": "https://incompetech.com/music/royalty-free/mp3-royaltyfree/Boogie%20Party.mp3", "sha256": "738c7cf5b142bca6f249f731d1f7c5a5025d17b7a05ba649319b0c512c229643"},
+      {"title": "RetroFuture Clean", "url": "https://incompetech.com/music/royalty-free/mp3-royaltyfree/RetroFuture%20Clean.mp3", "sha256": "938e73adab977e5d6610c98b6a65b774b214b95d48bcd897e55e0847da38a40b"},
+      {"title": "Surf Shimmy", "url": "https://incompetech.com/music/royalty-free/mp3-royaltyfree/Surf%20Shimmy.mp3", "sha256": "932424252801c51a6385c1339ebb57571cee76eda6431eaa338dcacb677c4d94"},
+      {"title": "Delay Rock", "url": "https://incompetech.com/music/royalty-free/mp3-royaltyfree/Delay%20Rock.mp3", "sha256": "16883f481ff7acd344095007f533bb2298a8422fb7e50b907e79f70711270856"}
+    ]},
+    {"key": "hiphop", "tracks": [
+      {"title": "Basic Implosion", "url": "https://incompetech.com/music/royalty-free/mp3-royaltyfree/Basic%20Implosion.mp3", "sha256": "72f3a5b2086e0452f5f6f3b10c97e4b267f222ed4b9fc777de340efbcfc8f523"},
+      {"title": "Vicious", "url": "https://incompetech.com/music/royalty-free/mp3-royaltyfree/Vicious.mp3", "sha256": "1f1707c3de369ef651231118ba68fb57db0db886d12104f08613d631ddb5fb1a"},
+      {"title": "Chillin Hard", "url": "https://incompetech.com/music/royalty-free/mp3-royaltyfree/Chillin%20Hard.mp3", "sha256": "6fcec58a823693a57338884c71695384177e252696f3d0d8cf6ddb0631b0698a"},
+      {"title": "Got Funk", "url": "https://incompetech.com/music/royalty-free/mp3-royaltyfree/Got%20Funk.mp3", "sha256": "ecd3073c0dd028ddb2da1ed8892443f73be019bd1161f99c75b573556d5e1299"},
+      {"title": "Slow Jam", "url": "https://incompetech.com/music/royalty-free/mp3-royaltyfree/Slow%20Jam.mp3", "sha256": "a58980fe288f9940bb158ed152b8a1b30b79f9d0a4963c5e5268c01504258081"},
+      {"title": "Galactic Rap", "url": "https://incompetech.com/music/royalty-free/mp3-royaltyfree/Galactic%20Rap.mp3", "sha256": "dbf1de02e2a109c551eb9df55c79c7c6118fb297411a02eb07abca654b571863"},
+      {"title": "Pyro Flow", "url": "https://incompetech.com/music/royalty-free/mp3-royaltyfree/Pyro%20Flow.mp3", "sha256": "83aedd1335da6bf58797f39d041806e6f0728f7c625fd0c388d3e686fbb9fb0d"},
+      {"title": "Shaving Mirror", "url": "https://incompetech.com/music/royalty-free/mp3-royaltyfree/Shaving%20Mirror.mp3", "sha256": "06ea256acc804a69dfd1ffa00713ed2d016a40d945d26e99bdc23bba904bbf21"},
+      {"title": "MTA", "url": "https://incompetech.com/music/royalty-free/mp3-royaltyfree/MTA.mp3", "sha256": "fd2b0c05916bb00e21982902aa2100c2ecfd211735e99f6b39ce31623b3360a2"},
+      {"title": "Dream Catcher", "url": "https://incompetech.com/music/royalty-free/mp3-royaltyfree/Dream%20Catcher.mp3", "sha256": "60ceebe42e28e351305f1ed4e86beda239c4200269cf841924ae72583417be94"}
+    ]},
+    {"key": "sea"}
+  ]
+}

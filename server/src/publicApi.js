@@ -15,6 +15,7 @@
  *   POST /api/public/hit                             — счётчик kokoncar.com (сайт на Wix):
  *                                                     открытия страниц и нажатия кнопок связи
  *   GET  /api/public/board                           — табло для телевизора в офисе (/tv, monitor.js)
+ *   GET  /api/public/tv, /api/public/tv/file?f=      — ролик, музыка и фото для него, раз в сутки не больше потолка (tvMedia.js)
  * Госномера и количество единиц наружу не отдаём (кроме табло: там госномера разрешил владелец).
  * ============================================================================
  */
@@ -42,6 +43,7 @@ import { withStories } from './site/stories.js';
 import { safePhoto, photoExists, thumbOf, parseGallery, MAX_GALLERY } from './photos.js';
 // Доставка по Пхукету за одну поездку (привезти или забрать) — «Настройки» → «📚 База знаний»
 import { deliveryThb, deliveryPrices } from './kb.js';
+import { tvListRoute, tvFileRoute } from './tvMedia.js';
 
 const CATALOG_CACHE_MS = 60 * 1000;
 const AVAILABILITY_CACHE_MS = 2 * 60 * 1000;
@@ -509,6 +511,8 @@ async function siteHit(req, res) {
 const ROUTES = {
   // Табло в офис: модуль берёт данные из портала — подключаем при первом обращении, чтобы не замыкать импорт
   'GET /api/public/board': async (req, res) => (await import('./monitor.js')).boardRoute(req, res),
+  'GET /api/public/tv': tvListRoute,
+  'GET /api/public/tv/file': tvFileRoute,
   // Подпись документа клиентом по ссылке (documents.js)
   'POST /api/public/sign': (req, res) => publicSign(req, res),
   'POST /api/public/visit': visit,

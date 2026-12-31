@@ -1,0 +1,6 @@
+{
+  "name": "kokon-tv-media",
+  "private": true,
+  "type": "module",
+  "description": "Ролик, музыка и фото для телевизора в офисе (/tv)"
+}

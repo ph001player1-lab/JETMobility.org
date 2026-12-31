@@ -20,8 +20,8 @@ COPY assets ./assets
 COPY src ./src
 
 # Папки для базы SQLite (том bot_data) и фото с сайта сотрудников (том
-# site_uploads), доступные пользователю node
-RUN mkdir -p /data /uploads && chown node:node /data /uploads
+# site_uploads), доступные пользователю node; /tv-media — ролик и музыка телевизора (том tv_media)
+RUN mkdir -p /data /uploads /tv-media && chown node:node /data /uploads /tv-media
 
 USER node
 EXPOSE 3000

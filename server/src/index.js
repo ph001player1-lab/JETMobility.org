@@ -155,7 +155,7 @@ async function handleApi(handler, req, res, url) {
 }
 
 /** Табло для телевизора: частые быстрые запросы не должны портить счётчики и лампу «ОТКЛИК» */
-const isBoard = (pathname) => pathname === '/api/public/board' || /^\/tv\/?$/i.test(pathname);
+const isBoard = (pathname) => pathname === '/api/public/board' || pathname.startsWith('/api/public/tv') || /^\/tv\/?$/i.test(pathname);
 
 /** Станция схемы для запроса: портал, открытое API, страницы сайта; служебные — не считаем */
 function metricKeyOf(method, pathname) {

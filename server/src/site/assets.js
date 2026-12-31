@@ -20,5 +20,5 @@ export function assetUrl(name) {
   }
 }
 
-/** Версия табло (/tv): поменялись его скрипт или стиль — телевизор обновит страницу сам, без пульта */
-export const tvVersion = () => `${assetUrl('tv.js')}|${assetUrl('tv.css')}`;
+/** Версия табло (/tv): поменялись его скрипты или стиль — телевизор обновит страницу сам, без пульта */
+export const tvVersion = () => `${assetUrl('tv.js')}|${assetUrl('tvplay.js')}|${assetUrl('tv.css')}`;

@@ -1,6 +1,8 @@
 /**
- * Страница /tv — табло для телевизора в офисе. Данные и правила — ../monitor.js, вид — web/site/tv.js и tv.css.
- * Браузеры телевизоров старые, поэтому страница простая: один файл стилей, один скрипт без новых возможностей языка.
+ * Страница /tv — экран для телевизора в офисе: видео на две трети и заявки на треть, только видео или только табло.
+ * Данные и правила табло — ../monitor.js, ролик и музыка — ../tvMedia.js; вид — web/site/tv.js (заявки),
+ * tvplay.js (видео, музыка и меню с пульта) и tv.css. Меню меняет только показ: в портал отсюда ничего не уходит.
+ * Браузеры телевизоров старые, поэтому страница простая: без новых возможностей языка.
  * Поисковикам закрыта всегда, даже когда сам сайт откроют.
  */
 import { SITE_CSP } from './common.js';
@@ -9,6 +11,9 @@ import { qrSvg } from '../docs/qr.js';
 import { ARRIVED_TEXT } from '../botArrived.js';
 
 export const TV_PATH = /^\/tv\/?$/i;
+
+/** Скачанные ролик и музыка играют из памяти телевизора — это адреса blob: */
+const TV_CSP = `${SITE_CSP}; media-src 'self' blob:`;
 
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 
@@ -29,6 +34,7 @@ export function tvPage(brand) {
 <link rel="stylesheet" href="${esc(assetUrl('tv.css'))}">
 </head>
 <body data-v="${esc(tvVersion())}">
+<div id="screen">
 <div id="tv">
 <div id="top"><div class="name">JET <span>Mobility</span></div><div id="note"></div><div id="clock"></div></div>
 <div id="cols">
@@ -38,7 +44,14 @@ export function tvPage(brand) {
 </div>
 <div id="foot"><div id="sums"></div>${qr ? `<div id="here"><div>Are you in the office? Scan and send<span>Вы в офисе? Наведите телефон и отправьте</span></div><div class="qr">${qr}</div></div>` : ''}</div>
 </div>
+<div id="stage"></div>
+<div id="side"><div class="head"><div class="name">JET <span>Mobility</span></div><b></b></div><div id="wait"></div><div id="plan"></div></div>
+<div id="strip"></div>
+<div id="playing"></div>
+<div id="menu"></div>
+</div>
 <script src="${esc(assetUrl('tv.js'))}"></script>
+<script src="${esc(assetUrl('tvplay.js'))}"></script>
 </body>
 </html>
 `;
@@ -48,7 +61,7 @@ export function sendTv(req, res, brand) {
   res.writeHead(200, {
     'Content-Type': 'text/html; charset=utf-8',
     'Cache-Control': 'no-store',
-    'Content-Security-Policy': SITE_CSP,
+    'Content-Security-Policy': TV_CSP,
     'X-Robots-Tag': 'noindex, nofollow'
   });
   res.end(req.method === 'HEAD' ? undefined : tvPage(brand));

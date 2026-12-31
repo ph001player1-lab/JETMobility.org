@@ -61,6 +61,8 @@ export const config = {
     dir: process.env.SITE_DIR || fileURLToPath(new URL('../../web/site/', import.meta.url)),
     // Фото, загруженные через сайт сотрудников (отдаёт Caddy по адресу /uploads/…)
     uploadsDir: process.env.UPLOADS_DIR || path.join(dataDir, 'uploads'),
+    // Ролик и музыка для телевизора в офисе: готовит сервис tv/, раздаёт tvMedia.js
+    tvMediaDir: process.env.TV_MEDIA_DIR || path.join(dataDir, 'tv-media'),
     // Jet Mobility — основной сайт (пока закрыт от поисковиков: kokoncar.com ещё работает)
     jetmobilityHosts: hostList(process.env.JETMOBILITY_HOSTS, 'jetmobility.org,www.jetmobility.org'),
     kokonHosts: hostList(process.env.KOKON_HOSTS, 'www.kokoncar.com,kokoncar.com'),

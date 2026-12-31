@@ -6,7 +6,7 @@
   "scripts": {
     "check": "node tools/check-syntax.js",
     "test": "cd server && node --test test/*.test.js",
-    "lint": "eslint server/src server/test observer/src wabot/src web/staff web/site tools"
+    "lint": "eslint server/src server/test observer/src wabot/src web/staff web/site tools tv"
   },
   "devDependencies": {
     "@eslint/js": "^9.39.5",
