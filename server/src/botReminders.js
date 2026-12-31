@@ -27,7 +27,8 @@ import { digits, addDaysIso as addDays } from './util.js';
 import * as db from './db.js';
 import { t, normalizeLanguage } from './i18n.js';
 import { getPortalSnapshot } from './fleet.js';
-import { wabotSend, wabotSettings, wabotStatus } from './wabot.js';
+import { wabotSend, wabotSettings, wabotStatus, waMayAuto } from './wabot.js';
+import { workLine } from './waLine.js';
 import { listChats, heldBy, logOut, chatByKey, quietOf } from './botChats.js';
 import { autoSend } from './autoSend.js';
 import { config } from './config.js';
@@ -52,7 +53,7 @@ const LOCALES = { en: 'en-GB', ru: 'ru-RU', th: 'th-TH-u-ca-gregory', zh: 'zh-CN
 
 const q = {
   // Клиенты, которые сами писали на номер компании (журнал переписки, botChats.js)
-  knownChats: db.raw.prepare("SELECT chat_key, address, phone FROM bot_chats WHERE channel = 'whatsapp' AND last_client_at IS NOT NULL"),
+  knownChats: db.raw.prepare("SELECT chat_key, address, phone, last_client_at FROM bot_chats WHERE channel = 'whatsapp' AND last_client_at IS NOT NULL"),
   get: db.raw.prepare('SELECT * FROM bot_reminders WHERE ref = ?'),
   add: db.raw.prepare('INSERT OR IGNORE INTO bot_reminders (ref, kind, at, phone, name, what, day, status, error) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'),
   recent: db.raw.prepare('SELECT * FROM bot_reminders ORDER BY id DESC LIMIT ?'),
@@ -117,6 +118,9 @@ function knownChats() {
  */
 function chatOfPhone(known, phone) {
   const list = (known.get(phoneTail(phone)) || []).filter((c) => samePhone(phone, c.phone, { bIntl: true }));
+  // Один человек на двух линиях (номер компании и рабочий телефон) — там, где писал позже и куда бот может написать
+  const one = list.every((c) => digits(c.phone) === digits(list[0].phone));
+  if (list.length > 1 && one) return [...list].sort((a, b) => Number(waMayAuto(b.address)) - Number(waMayAuto(a.address)) || String(b.last_client_at).localeCompare(String(a.last_client_at)))[0];
   return list.length === 1 ? list[0] : null;
 }
 
@@ -178,7 +182,7 @@ async function sendOne(r, text, now) {
   // Только в чат клиента, который сам писал на номер компании: первыми не пишем (запрет владельца —
   // WhatsApp может заблокировать номер; CLAUDE.md)
   const jid = r.jid;
-  if (!jid) return false;
+  if (!jid || !waMayAuto(jid)) return false;
   try {
     if (await autoSend(r.chatKey, r.kind, () => wabotSend(jid, text, null, { auto: r.kind }), now)) return false;
     q.add.run(r.ref, r.kind, new Date().toISOString(), r.phone, r.name || null, r.what || null, r.day || null, 'sent', null);
@@ -284,7 +288,7 @@ async function nudges(now, force, { wa: waOn = true } = {}) {
     const session = db.getSession(c.chat_key);
     if (!midBooking(session) || heldBy(c.chat_key) || guardStops(c.chat_key) || inWork(String(c.address)) || nudgeDone(c.chat_key, now)) continue;
     const phone = c.phone || (/^wa:\d+$/.test(c.chat_key) ? c.chat_key.slice(3) : '');
-    if (wa && !allowedPhone(phone)) continue;
+    if (wa && (!waMayAuto(c.address) || !allowedPhone(phone))) continue;
     const ref = `nudge:${c.chat_key}:${c.last_client_at}`;
     if (q.get.get(ref)) continue;
     const lang = normalizeLanguage(db.getChatLanguage(c.chat_key) || 'en');
@@ -303,7 +307,7 @@ export async function remindersTick(now = Date.now(), { force = false } = {}) {
   running = true;
   try {
     // WhatsApp не подключён — вечерние напоминания ждут; «ещё актуально?» в Telegram уходит и без него
-    const wa = wabotStatus().connected;
+    const wa = wabotStatus().connected || (workLine.connected() && workLine.speaks());
     return (wa ? await eveningReminders(now, force) : 0) + (await nudges(now, force, { wa }));
   } catch (err) {
     console.error('Reminders failed:', err.message);

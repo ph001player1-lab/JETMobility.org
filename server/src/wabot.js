@@ -26,6 +26,7 @@ import { autopilotLeads, AUTO_ID } from './apDealStore.js';
 import { dealReceipt, dealReply } from './apDeal.js';
 import { discountReply } from './apDiscount.js';
 import { digits } from './util.js';
+import { routeOf, onWork, isWork, lineKey, workLine } from './waLine.js';
 import { config } from './config.js';
 import { HttpError, sendJson, readJson } from './http.js';
 import { can, roleOf } from './roles.js';
@@ -410,10 +411,19 @@ function wabotCall(method, pathname, body) {
   return timed(wabotMetricKey(pathname, body), () => wabotRequest(method, pathname, body));
 }
 
-async function wabotRequest(method, pathname, body) {
+/** Запрос к WhatsApp-модулю. Адрес с приставкой «work/» — рабочий телефон, остальное — номер компании (waLine.js) */
+async function wabotRequest(method, pathname, given) {
+  const { work, body } = routeOf(given);
+  const data = await lineRequest(work, method, pathname, body);
+  return work && data.id ? { ...data, id: onWork(data.id) } : data;
+}
+
+/** Запрос к одной линии: work — рабочий телефон */
+export async function lineRequest(work, method, pathname, body) {
+  if (!wabotConfigured) throw new HttpError(503, 'wabot_not_configured');
   let response;
   try {
-    response = await fetch(`${config.internal.wabotUrl}${pathname}`, {
+    response = await fetch(`${work ? config.internal.workUrl : config.internal.wabotUrl}${pathname}`, {
       method,
       headers: { 'Content-Type': 'application/json', 'X-Internal-Secret': config.internal.secret },
       body: body ? JSON.stringify(body) : undefined,
@@ -426,6 +436,11 @@ async function wabotRequest(method, pathname, body) {
   if (!response.ok) throw new HttpError(response.status === 400 ? 400 : response.status === 409 ? 409 : 502, data.error || 'wabot_failed');
   return data;
 }
+
+/** Линия этого чата на связи: сообщение от сотрудника портала уйдёт */
+export const waLinked = (address) => (isWork(address) ? workLine.connected() : wabotStatus().connected);
+/** Бот может написать сюда сам (напоминание, вопрос): рабочий телефон — ещё и включён автопилот */
+export const waMayAuto = (address) => waLinked(address) && (!isWork(address) || workLine.speaks());
 
 /** Сообщение в WhatsApp от номера компании: клиенту (jid или номер) или в группу */
 // Последняя неудачная отправка в группу (null — после неё всё ушло) — для «Обзора»
@@ -440,10 +455,10 @@ export async function wabotSend(to, text, quoted = null, meta = {}) {
       // meta.mentions — отметки @ сотрудников (номер или «lid:…»); в тексте — «@<цифры>»
       const mentions = Array.isArray(meta.mentions) ? meta.mentions.filter(Boolean).map(String).slice(0, 5) : [];
       const id = (await wabotCall('POST', '/send', { to, text, quoted, ...(mentions.length ? { mentions } : {}) })).id;
-      groupFailure = null;
+      if (!isWork(to)) groupFailure = null;
       return id;
     } catch (err) {
-      groupFailure = { at: new Date().toISOString(), message: err.code || err.message };
+      if (!isWork(to)) groupFailure = { at: new Date().toISOString(), message: err.code || err.message };
       throw err;
     }
   }
@@ -560,7 +575,9 @@ function acceptClient(body) {
   const phone = digits(body.phone);
   const jid = String(body.jid || '');
   if (!jid) return null;
-  const key = phone ? `wa:${phone}` : `wa:${jid}`;
+  const key = lineKey(phone, jid);
+  // Рабочий телефон: отвечает, пока включён его автопилот и этот чат не помечен «пусть молчит» (workPhone.js)
+  if (isWork(jid)) return workLine.accepts(key) ? { key, phone, jid, name: body.name ? String(body.name).slice(0, 80) : '' } : null;
   const { mode, testNumbers } = wabotSettings();
   if (mode === 'off') return null;
   if (mode === 'test' && !(phone && testNumbers.includes(phone))) return null;
@@ -660,7 +677,7 @@ function takeClient(c, body, inId = null) {
 /** Запуск сервера (inbox.js): сообщения, на которые не успели ответить. Сначала ждём WhatsApp-бота */
 export const wabotInbox = {
   wa: async (body, inId) => {
-    await linkReady();
+    if (!isWork(body.jid)) await linkReady();
     const c = acceptClient(body);
     if (c) takeClient(c, body, inId); else doneIncoming(inId);
   },
@@ -791,7 +808,8 @@ async function forwardToGroup(c, thread, body, { bot = '', note = '', human = fa
     await wabotSend(status.groupId, line, quoted);
     if (body.media && body.id) {
       try {
-        await wabotCall('POST', '/forward', { id: body.id, to: status.groupId });
+        if (isWork(body.id)) await passMedia(body, status.groupId);
+        else await wabotCall('POST', '/forward', { id: body.id, to: status.groupId });
       } catch (err) {
         console.error(`WhatsApp bot: attachment from ${c.key} not forwarded:`, err.code || err.message);
         await wabotSend(status.groupId, g('wa.mediaFailed', { id: r.id })).catch(() => null);
@@ -803,14 +821,21 @@ async function forwardToGroup(c, thread, body, { bot = '', note = '', human = fa
   if (getStaffChatId()) await sendToStaffGroup(escapeHtml(line));
 }
 
+/** Вложение, пришедшее на рабочий телефон, — в группу от номера компании */
+async function passMedia(body, to) {
+  const media = await wabotCall('POST', '/media', { id: body.id });
+  const mime = String(media.mime || '').split(';')[0];
+  if (/^image\/(jpeg|png)$/.test(mime)) return wabotCall('POST', '/send-image', { to, data: media.data, caption: '' });
+  const ext = { 'application/pdf': 'pdf', 'video/mp4': 'mp4', 'audio/ogg': 'ogg', 'image/webp': 'webp' }[mime] || 'bin';
+  return wabotCall('POST', '/send-document', { to, fileName: `${body.media || 'file'}.${ext}`, mimetype: mime || 'application/octet-stream', data: media.data });
+}
+
 /** Что клиент уже знает о своём обращении: номер, статус, кто взял */
 const statusSignature = (r) => `${r.id}:${r.status}:${r.taken_by_name || ''}`;
 
 /** Клиенту только что написали о заявке (например, «занимается Николай») — повторять это не нужно */
 export function markStatusKnown(request) {
-  const phone = digits(request.client_phone);
-  const key = phone ? `wa:${phone}` : `wa:${request.client_chat_id}`;
-  db.setSetting(`wa_status:${key}`, statusSignature(request));
+  db.setSetting(`wa_status:${lineKey(request.client_phone, request.client_chat_id)}`, statusSignature(request));
 }
 
 /**
@@ -972,7 +997,7 @@ function repliedModel(c, body) {
 /** Кто пишет по номеру (staffSender.js): сотрудник, агент или клиент (null) */
 const writerOf = (c) => {
   try {
-    return senderOf({ channel: 'whatsapp', phone: c.phone, chatId: c.jid });
+    return senderOf({ channel: 'whatsapp', phone: c.phone, chatId: c.jid }) || (isWork(c.jid) ? workLine.partner(c.key) : null);
   } catch (err) {
     console.error(`WhatsApp bot: staff check of ${c.key} failed:`, err.message);
     return null;
@@ -993,8 +1018,10 @@ async function staffInbound(c, ui, body, who) {
   const agent = who.kind === 'agent';
   // Автопилот «Ответы сотрудникам и агентам»: отвечает сам; не знает — прежний путь, заявка команде
   try {
-    if (await staffDirect({ key: c.key, jid: c.jid, phone: c.phone, name: c.name }, body, who, { reply: (t) => wabotSend(c.jid, t), past: messagesOf(c.key, 12) })) return undefined;
+    if (await staffDirect({ key: c.key, jid: c.jid, phone: c.phone, name: c.name }, body, who, { reply: (t) => wabotSend(c.jid, t), past: [...workLine.past(c.key), ...messagesOf(c.key, 12)].sort((a, b) => Date.parse(a.at) - Date.parse(b.at)) })) return undefined;
   } catch (err) { console.error(`Autopilot staff: ${c.key} not answered:`, err.code || err.message); }
+  // Рабочий телефон: коллеге не отвечаем «передал команде» — вопрос уже на пульте (apStaff.js)
+  if (!agent && isWork(c.jid)) return undefined;
   // Только цифра или ответ на старое меню клиента — не вопрос команде: подсказка «напишите «тест»»,
   // заявку не создаём и в группу не шлём (агенту подсказки про «тест» нет — его цифра идёт менеджеру)
   if (!agent && !body.media && text && (isBareNumber(text) || pickChoice(c.key, text))) {
@@ -1270,17 +1297,26 @@ async function handleGroupReply(body) {
 /* ---------------------------------------------------- Внутренний API */
 
 export async function handleWabotInternal(req, res, url) {
+  // Прошлые переписки рабочего телефона: WhatsApp отдаёт их один раз, при привязке
+  if (url.pathname === '/internal/wabot/history') {
+    const body = await readJson(req, 256 * 1024);
+    if (body.line === 'work') (await import('./workPhone.js')).workHistory(body.items);
+    return sendJson(res, 200, { ok: true });
+  }
   if (url.pathname === '/internal/wabot/status') {
-    saveStatus(await readJson(req));
+    const body = await readJson(req, 64 * 1024);
+    if (body.line === 'work') await (await import('./workPhone.js')).workStatus(body); else saveStatus(body);
     return sendJson(res, 200, { ok: true });
   }
   // Сообщения дошли до клиентов («две галочки»)
   if (url.pathname === '/internal/wabot/delivered') {
-    markDelivered((await readJson(req)).ids);
+    const { ids, line } = await readJson(req);
+    markDelivered(line === 'work' && Array.isArray(ids) ? ids.map(onWork) : ids);
     return sendJson(res, 200, { ok: true });
   }
   if (url.pathname === '/internal/wabot/message') {
-    const body = await readJson(req);
+    const body = await readJson(req, 64 * 1024);
+    if (body.line === 'work') return (await import('./workPhone.js')).workMessage(body, res);
     if (['client', 'group', 'manual'].includes(body.kind)) count(`wa.in.${body.kind}`);
     if (body.kind === 'manual') {
       // Очередь WhatsApp-бота повторяет, если не дождалась ответа: второй раз не записываем
@@ -1301,42 +1337,45 @@ export async function handleWabotInternal(req, res, url) {
       workOn(inId, () => handleGroupReply(body)).catch((err) => console.error('WhatsApp group reply failed:', err.message));
       return undefined;
     }
-    if (body.kind === 'client') {
-      // Повторная доставка того же сообщения — уже ответили
-      if (body.id && !db.markEventProcessed(`wabot:${body.id}`)) {
-        console.log(`WhatsApp bot: message ${body.id} already handled`);
-        return sendJson(res, 200, { ok: true, read: false });
-      }
-      // Каждое сообщение клиента — в журнал переписки (даже если бот этому номеру не отвечает)
-      const key = waKey(body.phone, body.jid);
-      // Клиент написал с рекламы (карточка объявления): объявление и источник — для «Маркетинга» и агента
-      if (body.ad && typeof body.ad === 'object') {
-        try {
-          const code = rememberChatAd(key, body.ad);
-          console.log(`WhatsApp bot: ${key.slice(0, 6)}… came from an ad${body.ad.adId ? ` ${String(body.ad.adId).slice(0, 30)}` : ''} → source ${code || 'none (no «Реклама» source)'}`);
-        } catch (err) { console.error('WhatsApp bot: ad not saved:', err.message); }
-      }
-      if (body.jid) {
-        const logged = logClientIn({ channel: 'whatsapp', key, address: body.jid, name: body.name || '', phone: digits(body.phone) ? `+${digits(body.phone)}` : null, text: body.text || '', media: body.media || null, extId: body.id || null });
-        // Фото клиента — сохраняем, пока WhatsApp-бот его помнит (в портале — миниатюра)
-        if (body.media === 'photo' && body.id) attachImageLater(logged, () => waMedia(body.id), `photo from ${key}`);
-      }
-      const c = acceptClient(body);
-      // Ответ клиенту — следом; до него сообщение лежит в inbox: перезапуск сервера его не сотрёт
-      const inId = c ? keepIncoming('wa', `wa:${body.id || `${key}:${Date.now()}`}`, c.key, body) : null;
-      // Отвечаем сразу: что бот ответит клиенту, решено; сам ответ — следом
-      const late = Boolean(inId) && tooLate(body.ts);
-      sendJson(res, 200, { ok: true, read: Boolean(c) && !late });
-      // Пролежало больше 3 часов, пока сервер не работал: бот уже не отвечает, разговор — менеджерам
-      if (late) {
-        console.log(`WhatsApp bot: message ${body.id} waited since ${String(body.ts).slice(0, 16)} — left to people`);
-        lateIncoming(inId);
-      } else if (c && inId !== 0) takeClient(c, body, inId);
-      return undefined;
-    }
+    if (body.kind === 'client') return clientMessage(body, res);
     return sendJson(res, 400, { error: 'bad_kind' });
   }
   return sendJson(res, 404, { error: 'not_found' });
+}
+
+/** Сообщение клиента (любая из двух линий): в журнал переписки, потом — ответ */
+export function clientMessage(body, res) {
+  // Повторная доставка того же сообщения — уже ответили
+  if (body.id && !db.markEventProcessed(`wabot:${body.id}`)) {
+    console.log(`WhatsApp bot: message ${body.id} already handled`);
+    return sendJson(res, 200, { ok: true, read: false });
+  }
+  // Каждое сообщение клиента — в журнал переписки (даже если бот этому номеру не отвечает)
+  const key = waKey(body.phone, body.jid);
+  // Клиент написал с рекламы (карточка объявления): объявление и источник — для «Маркетинга» и агента
+  if (body.ad && typeof body.ad === 'object') {
+    try {
+      const code = rememberChatAd(key, body.ad);
+      console.log(`WhatsApp bot: ${key.slice(0, 6)}… came from an ad${body.ad.adId ? ` ${String(body.ad.adId).slice(0, 30)}` : ''} → source ${code || 'none (no «Реклама» source)'}`);
+    } catch (err) { console.error('WhatsApp bot: ad not saved:', err.message); }
+  }
+  if (body.jid) {
+    const logged = logClientIn({ channel: 'whatsapp', key, address: body.jid, name: body.name || '', phone: digits(body.phone) ? `+${digits(body.phone)}` : null, text: body.text || '', media: body.media || null, extId: body.id || null });
+    // Фото клиента — сохраняем, пока WhatsApp-бот его помнит (в портале — миниатюра)
+    if (body.media === 'photo' && body.id) attachImageLater(logged, () => waMedia(body.id), `photo from ${key}`);
+  }
+  const c = acceptClient(body);
+  // Ответ клиенту — следом; до него сообщение лежит в inbox: перезапуск сервера его не сотрёт
+  const inId = c ? keepIncoming('wa', `wa:${body.id || `${key}:${Date.now()}`}`, c.key, body) : null;
+  // Отвечаем сразу: что бот ответит клиенту, решено; сам ответ — следом
+  const late = Boolean(inId) && tooLate(body.ts);
+  sendJson(res, 200, { ok: true, read: Boolean(c) && !late });
+  // Пролежало больше 3 часов, пока сервер не работал: бот уже не отвечает, разговор — менеджерам
+  if (late) {
+    console.log(`WhatsApp bot: message ${body.id} waited since ${String(body.ts).slice(0, 16)} — left to people`);
+    lateIncoming(inId);
+  } else if (c && inId !== 0) takeClient(c, body, inId);
+  return undefined;
 }
 
 /* ------------------------------------------- Сайт сотрудников (Маркетинг) */

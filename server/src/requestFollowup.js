@@ -42,7 +42,7 @@ import { t, normalizeLanguage } from './i18n.js';
 import { config } from './config.js';
 import { escapeHtml, formatShortDate } from './format.js';
 import { sendMessage as tgSend, inlineKeyboard } from './telegram/api.js';
-import { wabotSend, wabotStatus, noteInWaGroup } from './wabot.js';
+import { wabotSend, waMayAuto, noteInWaGroup } from './wabot.js';
 import { noteInTgGroup } from './staff.js';
 import { chatForRequest, clientWrote, heldBy, logOut, quietOf } from './botChats.js';
 import { asksStop } from './stopText.js';
@@ -137,7 +137,7 @@ export function nextStep(notes, moved, now = Date.now(), { single = false } = {}
 function reachable(chat) {
   if (!chat?.address || !clientWrote(chat) || heldBy(chat.chat_key) || guardStops(chat.chat_key)) return false;
   if (chat.channel === 'telegram') return Boolean(config.telegram.token);
-  if (chat.channel !== 'whatsapp' || !wabotStatus().connected) return false;
+  if (chat.channel !== 'whatsapp' || !waMayAuto(chat.address)) return false;
   const phone = chat.phone || (/^wa:\d+$/.test(chat.chat_key) ? chat.chat_key.slice(3) : '');
   return allowedPhone(phone);
 }

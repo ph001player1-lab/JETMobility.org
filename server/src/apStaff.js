@@ -21,6 +21,7 @@ import { deliveryFee } from './apPay.js';
 import { activeStaff } from './access.js';
 import { tail9 } from './agentClients.js';
 import { senderOf } from './staffSender.js';
+import { isWork } from './waLine.js';
 import { quotedMessage } from './quotedReport.js';
 import { BOT_TALK } from './journal/parse.js';
 import { workTools, checkAnswer, noPhones, freeOnDates } from './apWork.js';
@@ -64,18 +65,21 @@ const ASK = /\?|？|\b(?:how much|how many|which|what|when|where|who|is there|ar
 /** Похоже на вопрос. Последнее слово — за ИИ: он может ответить SKIP */
 export const looksAsked = (text) => ASK.test(String(text || '')) && String(text).trim().length >= 3;
 
-/** Слова к конкретному человеку («@Джеки, заберёшь?») — не к боту. me — номер бота */
+/** Слова к конкретному человеку («@Джеки, заберёшь?») — не к боту. me — номер бота (или список: номер и LID) */
 export function toOther(text, me) {
   const tags = [...String(text || '').matchAll(/@[⁨\u2068]?\+?(\d{6,18}|[^\s@⁩\u2069]{2,40})/gu)].map((m) => m[1]);
   if (!tags.length) return false;
-  const own = digits(me);
-  return !tags.some((x) => (own && digits(x) === own) || /assistant|bot|бот/i.test(x));
+  const own = [me].flat().map(digits).filter(Boolean);
+  return !tags.some((x) => own.includes(digits(x)) || /assistant|bot|бот/i.test(x));
 }
 
 /* ------------------------------------------------------------ Ответ ИИ */
 
 const LANG_NAME = { th: 'Thai (natural, spoken, polite; short sentences)', en: 'English (simple words: many colleagues are Thai)', ru: 'Russian' };
-const system = (agent) => `You are the dispatcher of a scooter, motorcycle and car rental company in Phuket. ${agent
+/** Группа рабочего телефона (apGroups.js): кто там и как отвечать — слова владельца */
+const groupLine = (g) => `You answer in the WhatsApp group «${clip(g.subject, 120)}», where our company is one of the members. The owner's instruction for this group: ${clip(g.rule, 600) || 'answer questions about our rental'}
+Reply SKIP to everything that is not a question or a request to us.`;
+const system = (agent, group = null) => `You are the dispatcher of a scooter, motorcycle and car rental company in Phuket. ${group ? groupLine(group) : agent
     ? 'You answer a partner agent in a personal WhatsApp chat: what is free, prices, deposits, and bookings for the agent\'s own clients.'
     : 'You answer colleagues in WhatsApp: managers, mechanics, couriers and agents.'}
 Write like a calm colleague who knows the business: short, friendly, simple words. No headings, no bold, no «as an AI», no filler. One line is enough when one line answers. A list: one model per line, at most 12 lines.
@@ -91,10 +95,10 @@ Rules:
 ${agent ? '5. Never show plate numbers. Never tell about other clients or bookings: only free or busy, and the first free day.'
     : '5. A plate always goes with the model: «Honda ADV 350 #7032». nextBookingFrom means free until the day before it.'}
 6. Never tell: revenue, profit or cash of the company, terms of investors or agents, salaries, phone numbers of clients.
-7. You cannot change records from this chat${agent ? ' except a booking for the agent\'s client: call prepare_booking when the model, both dates, the client\'s name and phone are known; ask for what is missing in one message. The booking card is sent by the system, do not repeat it' : '. If they ask to book, cancel or change something, tell them to write the usual report in the group or do it in the portal'}.
+7. You cannot change records from this chat${group ? '. If they ask to book, cancel or change something, collect the model, both dates and the client\'s name, then reply UNSURE: <what they want> — a manager makes it' : agent ? ' except a booking for the agent\'s client: call prepare_booking when the model, both dates, the client\'s name and phone are known; ask for what is missing in one message. The booking card is sent by the system, do not repeat it' : '. If they ask to book, cancel or change something, tell them to write the usual report in the group or do it in the portal'}.
 
 Company rules:
-${kbText('staff')}`;
+${kbText(group ? 'client' : 'staff')}`;
 
 const nowLine = (now) => {
   const d = new Date(now + BANGKOK_MS);
@@ -107,18 +111,19 @@ export function setStaffAi(fn) { runAi = fn || (async (args) => (await import('.
 
 /**
  * Ответ на вопрос: { text } | { skip: true } | { unsure: '<чего не хватает>' }.
- * question — слова человека, quoted — на что он отвечает, history — разговор до вопроса
+ * question — слова человека, quoted — на что он отвечает, history — разговор до вопроса;
+ * group — { subject, rule } группа рабочего телефона: отвечаем по указанию владельца
  */
-export async function answerFor({ question, quoted = '', history = '', name = '', lang = 'en', agent = false, names = !agent, extra = [], now = Date.now() }) {
+export async function answerFor({ question, quoted = '', history = '', name = '', lang = 'en', agent = false, names = !agent, extra = [], group = null, now = Date.now() }) {
   const facts = [];
   const tools = workTools(facts, { agent, names, now, extra });
   const models = [...new Set((await getFleet()).units.map((u) => u.model).filter(Boolean))];
-  const known = `${kbText('staff')}\n${noPhones(quoted)}\n${noPhones(history)}`;
+  const known = `${kbText(group ? 'client' : 'staff')}\n${noPhones(quoted)}\n${noPhones(history)}`;
   const text = [`[${nowLine(now)}]`, `[Answer in ${LANG_NAME[lang] || LANG_NAME.en}]`, history ? `Earlier in the chat:\n${noPhones(history)}` : '',
     quoted ? `The person replies to this message:\n«${noPhones(quoted).slice(0, 1500)}»` : '', `${name || 'A colleague'} asks:\n${noPhones(question).slice(0, 3000)}`].filter(Boolean).join('\n\n');
   const messages = [{ role: 'user', content: [{ type: 'text', text }] }];
   for (let i = 0; i < 2; i += 1) {
-    const { text: said } = await runAi({ system: system(agent), messages, tools, purpose: 'staff_chat' });
+    const { text: said } = await runAi({ system: system(agent, group), messages, tools, purpose: 'staff_chat' });
     const answer = String(said || '').trim();
     if (!answer || /^SKIP\b/i.test(answer)) return { skip: true };
     if (/^UNSURE\b/i.test(answer)) return { unsure: clip(answer.replace(/^UNSURE\s*:?\s*/i, ''), 300) || 'в портале нет ответа' };
@@ -275,7 +280,8 @@ export function closeAnswered() {
 export async function staffDirect(chat, body, sender, { reply, load = null, past = [], now = Date.now() }) {
   const agent = sender.kind === 'agent';
   // Деньги на руках и расходы по чекам — свой модуль (apCash.js): работает и без этого
-  const talks = isOn(MODULE), cash = !agent && isOn('receipts');
+  // Рабочий телефон отвечает коллегам, пока включён его автопилот (workPhone.js)
+  const talks = isOn(MODULE) || isWork(chat.jid), cash = !agent && isOn('receipts');
   if (!talks && !cash) return false;
   const text = String(body.text || '').trim();
   const key = personKey(chat.phone) || String(chat.jid);

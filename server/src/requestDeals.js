@@ -31,7 +31,7 @@ import { getEvent, freeOnDates, cancelledBookings } from './vehicleStatus.js';
 import { getPortalSnapshot, getFleet, plateKey } from './fleet.js';
 import { formatShortDate, rentalDays, formatThb, escapeHtml } from './format.js';
 import { t, normalizeLanguage } from './i18n.js';
-import { wabotSend, wabotStatus } from './wabot.js';
+import { wabotSend, waLinked } from './wabot.js';
 import { sendMessage } from './telegram/api.js';
 import { chatForRequest, managerSign, logOut, holdChat, clientWrote } from './botChats.js';
 import { takeFromPortal, WorkError } from './requestWork.js';
@@ -532,7 +532,7 @@ function clientTarget(r) {
   return { channel: chat.channel, address: chat.address, key: chat.chat_key, label: chat.channel === 'telegram' ? 'Telegram' : `WhatsApp ${chat.phone || ''}`.trim() };
 }
 
-const canReach = (target) => Boolean(target) && (target.channel === 'telegram' ? Boolean(config.telegram.token) : wabotStatus().connected);
+const canReach = (target) => Boolean(target) && (target.channel === 'telegram' ? Boolean(config.telegram.token) : waLinked(target.address));
 
 /** Текст подтверждения на языке клиента: техника, даты, сумма, предоплата, остаток */
 function confirmText(r, booking) {

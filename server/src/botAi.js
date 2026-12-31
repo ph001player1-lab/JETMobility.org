@@ -22,6 +22,7 @@
  */
 
 import { hidePayNumbers } from './botOutgoing.js';
+import { isWorkKey, workLine } from './waLine.js';
 import { discountForAi } from './apDiscount.js';
 import { dealForAi } from './apDeal.js';
 import { bangkokDay as bkkToday, offHoursSince } from './util.js';
@@ -335,8 +336,10 @@ function conversation(chatKey) {
   const since = Date.now() - 3 * DAY_MS;
   // Удалённое менеджером (ошибся) клиент уже не видит — ИИ тоже
   // Номера счетов из наших сообщений ИИ не видит: повторить с ошибкой нечего
-  return talkLines(messagesOf(chatKey, HISTORY).filter((m) => Date.parse(m.at) >= since && !m.deleted && !(m.who === 'system' && GUARD_LINE.test(m.text)))
-    .map((m) => (m.who === 'client' ? m : { ...m, text: hidePayNumbers(m.text) })));
+  // Рабочий телефон: до бота с этим человеком говорили руками — продолжаем, а не знакомимся заново
+  const before = isWorkKey(chatKey) ? workLine.past(chatKey) : [];
+  return talkLines([...before, ...messagesOf(chatKey, HISTORY).filter((m) => Date.parse(m.at) >= since && !m.deleted && !(m.who === 'system' && GUARD_LINE.test(m.text)))]
+    .sort((a, b) => Date.parse(a.at) - Date.parse(b.at)).map((m) => (m.who === 'client' ? m : { ...m, text: hidePayNumbers(m.text) })));
 }
 
 /** Последнее сообщение клиента (для охранника: что именно насторожило ИИ) */

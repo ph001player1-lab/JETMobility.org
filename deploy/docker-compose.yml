@@ -6,6 +6,7 @@
 #   bot   — наш Node.js-сервер (папка server/)
 #   observer — наблюдатель рабочей группы WhatsApp (папка observer/)
 #   wabot — WhatsApp-бот для клиентов на номере компании (папка wabot/)
+#   workphone — тот же модуль на рабочем телефоне: чаты и группы, «Пульт» → «Рабочий телефон»
 #   stt   — распознавание голосовых клиентов на этом сервере (папка stt/)
 #   tv    — ролик и музыка для телевизора в офисе: собрать один раз и выйти (папка tv/)
 #
@@ -125,6 +126,22 @@ services:
     depends_on:
       - bot
 
+  # Рабочий телефон (автопилот): тот же модуль wabot на втором номере. Пока номер не привязан кодом
+  # в портале («Пульт» → «Рабочий телефон»), к WhatsApp не подключается.
+  workphone:
+    build: ../wabot
+    restart: unless-stopped
+    logging: *logging
+    environment:
+      LINE: work
+      DATA_DIR: /data
+      BOT_INTERNAL_URL: http://bot:3001
+      INTERNAL_SECRET: ${INTERNAL_SECRET:-}
+    volumes:
+      - workphone_data:/data
+    depends_on:
+      - bot
+
   # Распознавание голосовых клиентов (stt/): модель Whisper на процессоре этого
   # сервера, голос никуда не уходит. Без секретов и без портов наружу — к нему
   # обращается только бот. Модель скачивается при первом запуске в том stt_models.
@@ -161,5 +178,6 @@ volumes:
   site_uploads:
   observer_data:
   wabot_data:
+  workphone_data:
   stt_models:
   tv_media:

@@ -82,7 +82,9 @@ export const config = {
     port: Number(process.env.INTERNAL_PORT) || 3001,
     observerUrl: (process.env.OBSERVER_URL || 'http://observer:3100').replace(/\/+$/, ''),
     // WhatsApp-бот для клиентов (контейнер wabot, номер компании)
-    wabotUrl: (process.env.WABOT_URL || 'http://wabot:3200').replace(/\/+$/, '')
+    wabotUrl: (process.env.WABOT_URL || 'http://wabot:3200').replace(/\/+$/, ''),
+    // Рабочий телефон (контейнер workphone): тот же модуль, второй номер
+    workUrl: (process.env.WORKPHONE_URL || 'http://workphone:3200').replace(/\/+$/, '')
   },
 
   telegram: {

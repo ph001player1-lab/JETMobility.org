@@ -157,6 +157,7 @@ import { teamRoute, teamStatusRoute, teamAiRoute, teamRulesRoute, teamJobRoute, 
 import { logisticsRoute } from './logistics.js';
 import { staffBoardRoute, boardReadyRoute } from './monitor.js';
 import { autopilotRoute } from './autopilot.js';
+import { workPhoneRoute } from './workPhone.js';
 import { pultRoute, pultSayRoute, pultDoneRoute, pultActRoute } from './pult.js';
 import { factoryRoute } from './factory.js';
 import { noPlateRoute } from './analystQuestions.js';
@@ -2193,6 +2194,8 @@ const ROUTES = {
   'POST /api/staff/pult/act': signedIn(pultActRoute),
   'GET /api/staff/autopilot': signedIn(autopilotRoute),
   'POST /api/staff/autopilot': signedIn(autopilotRoute),
+  'GET /api/staff/workphone': signedIn(workPhoneRoute),
+  'POST /api/staff/workphone': signedIn(workPhoneRoute),
   // 🔎 Аналитик ⑦ — владелец и админ (проверка в analyst.js)
   'GET /api/staff/analyst': signedIn(analystRoute),
   'GET /api/staff/analyst/evidence': signedIn(analystEvidenceRoute),

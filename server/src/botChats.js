@@ -19,6 +19,7 @@
 
 import { digits, nowIso } from './util.js';
 import { samePhone } from './phoneMatch.js';
+import { lineKey, isWorkKey, workLine } from './waLine.js';
 import * as db from './db.js';
 import { t, normalizeLanguage } from './i18n.js';
 import { saveChatImage, saveChatFile } from './chatMedia.js';
@@ -88,7 +89,7 @@ const plain = (html) => String(html || '').replace(/<br\s*\/?>/g, '\n').replace(
   .replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, '&');
 
 /** Ключ диалога WhatsApp — как у бота: по телефону, иначе по адресу */
-export const waKey = (phone, jid) => (digits(phone) ? `wa:${digits(phone)}` : `wa:${jid}`);
+export const waKey = lineKey;
 
 /** Записать сообщение; ответ — его номер (к нему потом можно приложить фото) */
 function record(key, who, text, { media = null, staff = null, extId = null, extTo = null, image = null, file = null, auto = null } = {}) {
@@ -264,12 +265,22 @@ export const chatByKey = (key) => q.chat.get(String(key || '')) || null;
  */
 export const clientWrote = (chat) => Boolean(chat) && (chat.channel !== 'whatsapp' || Boolean(chat.last_client_at));
 
+/**
+ * Чат этого номера на любой из двух линий (номер компании, рабочий телефон): писал на обе — тот, где писал позже.
+ * Рабочий телефон не на связи — номер компании: иначе сообщение не уйдёт. Ответ уходит с той же линии (waLine.js)
+ */
+function eitherLine(n) {
+  const list = [chatByKey(`wa:${n}`), chatByKey(`wa:work:${n}`)].filter(Boolean);
+  const down = (c) => Number(isWorkKey(c.chat_key) && !workLine.connected());
+  return list.sort((a, b) => down(a) - down(b) || String(b.last_client_at || '').localeCompare(String(a.last_client_at || '')))[0] || null;
+}
+
 /** Чат WhatsApp по телефону клиента, где клиент сам писал на номер компании (местный 0XX… — с кодом 66) */
 export function writtenWaChat(phone) {
   const d = digits(phone);
   if (d.length < 8) return null;
   for (const n of new Set([d, /^0\d{8,9}$/.test(d) ? `66${d.slice(1)}` : d])) {
-    const chat = chatByKey(`wa:${n}`);
+    const chat = eitherLine(n);
     if (chat && clientWrote(chat)) return chat;
   }
   return null;
@@ -285,18 +296,19 @@ export function chatForRequest(r) {
   }
   const phone = digits(r.client_phone);
   if (!phone) return null;
-  const exact = chatByKey(`wa:${phone}`) || (/^0\d{8,9}$/.test(phone) ? chatByKey(`wa:66${phone.slice(1)}`) : null);
+  const exact = [phone, /^0\d{8,9}$/.test(phone) ? `66${phone.slice(1)}` : null].filter(Boolean)
+    .map(eitherLine).find(Boolean);
   if (exact) return exact;
   // Местный номер с сайта («081…», «81 …») — чат WhatsApp с кодом страны: по последним 9 цифрам
   if (phone.length < 8) return null;
-  return q.byTail.all(phone.slice(-9)).find((c) => samePhone(r.client_phone, c.chat_key.slice(3), { bIntl: true })) || null;
+  return q.byTail.all(phone.slice(-9)).find((c) => samePhone(r.client_phone, c.chat_key.replace(/^wa:(?:work:)?/, ''), { bIntl: true })) || null;
 }
 
 /** Кто отметил «Ответ не нужен», если это ИИ перед страховкой 30 минут (leadRoute.js) */
 export const NO_REPLY_AI = '@ai';
 
 export const chatView = (c, { contacts = true } = {}) => (c ? {
-  key: c.chat_key, channel: c.channel, name: c.name || '', phone: contacts ? c.phone || (c.chat_key.startsWith('wa:') && /^wa:\d+$/.test(c.chat_key) ? `+${c.chat_key.slice(3)}` : '') : '',
+  key: c.chat_key, channel: c.channel, ...(isWorkKey(c.chat_key) ? { line: 'work' } : {}), name: c.name || '', phone: contacts ? c.phone || (c.chat_key.startsWith('wa:') && /^wa:\d+$/.test(c.chat_key) ? `+${c.chat_key.slice(3)}` : '') : '',
   lastAt: c.last_at, lastWho: c.last_who, lastText: c.last_text || '', lastClientAt: c.last_client_at, lastHumanAt: c.last_human_at,
   heldBy: heldBy(c.chat_key),
   // Бот сам клиенту не пишет: почему и с какого времени

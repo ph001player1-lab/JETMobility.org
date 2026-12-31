@@ -206,3 +206,27 @@
   .pl-now > div { grid-template-columns: 22px minmax(0, 1fr); } .pl-now > div button { grid-column: 2; justify-self: start; } .pl-say { flex-wrap: wrap; } .pl-say button { width: 100%; }
 }
 @media (prefers-reduced-motion: reduce) { .pult *, .pult *::before { animation: none !important; } }
+
+/* Рабочий телефон: код для привязки и группы */
+.pl-link { display: grid; grid-template-columns: 250px minmax(0, 1fr); gap: 18px; align-items: start; }
+.pl-link.is-on { grid-template-columns: minmax(0, 1fr) auto; background: var(--p-up); border-radius: 10px; padding: 12px 14px; }
+.pl-link p { margin: 6px 0 0; max-width: 62ch; }
+.pl-link ol { margin: 0 0 8px; padding-left: 22px; display: grid; gap: 6px; max-width: 62ch; }
+.pl-link .is-ok { color: var(--p-ok); } .pl-link .is-bad { color: var(--p-red); }
+.pl-link form { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; max-width: 520px; }
+.pl-link form input { flex: 1 1 240px; }
+.pl-link input, .pl-group textarea { background: var(--p-bg); border: 1px solid #4a4f57; border-radius: 8px; padding: 0 12px; min-height: 42px; color: var(--p-ink); width: 100%; min-width: 0; font: inherit; }
+.pl-group textarea { padding: 9px 12px; font-size: 15px; line-height: 1.35; resize: vertical; field-sizing: content; }
+.pl-qr { background: #fff; color: #222; border-radius: 10px; aspect-ratio: 1; display: grid; place-items: center; padding: 10px; text-align: center; }
+.pl-qr img { width: 100%; height: 100%; display: block; }
+.pl-code { display: block; font-size: 30px; letter-spacing: .12em; margin-top: 8px; font-variant-numeric: tabular-nums; }
+.pl-groups { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 8px; }
+.pl-group { background: var(--p-up); border-radius: 10px; padding: 12px; display: grid; gap: 8px; align-content: start; border-left: 3px solid transparent; }
+.pl-group.is-ask { border-left-color: var(--p-or); } .pl-group.is-on { border-left-color: var(--p-ok); }
+.pl-group > div:first-child { display: grid; gap: 2px; } .pl-group p { margin: 0; }
+.pl-group label { display: grid; gap: 3px; font-size: 14px; color: var(--p-dim); }
+.pl-group .pl-seg { margin: 0; }
+@media (max-width: 700px) {
+  .pl-link { grid-template-columns: minmax(0, 1fr); } .pl-qr { max-width: 280px; width: 100%; justify-self: center; }
+  .pl-groups { grid-template-columns: minmax(0, 1fr); }
+}

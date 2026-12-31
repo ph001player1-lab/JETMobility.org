@@ -1935,7 +1935,8 @@ export const MIGRATIONS = [
   { version: 102, name: 'Выкуп машины у инвестора: до какого дня его аренда и расходы, за сколько', up: investorExitsTable },
   { version: 103, name: 'Инвесторы: день последней сверки – отчёт начинается с него', up: (db) => addColumns(db, 'access_staff', [['investor_checked_on', 'TEXT']]) },
   { version: 104, name: 'Автопилот: события пульта, оплаты по чекам и скидки', up: autopilotTables },
-  { version: 105, name: 'Автопилот: разговор с сотрудниками, черновики отчётов и деньги на руках', up: autopilotStaffTables }
+  { version: 105, name: 'Автопилот: разговор с сотрудниками, черновики отчётов и деньги на руках', up: autopilotStaffTables },
+  { version: 106, name: 'Автопилот: рабочий телефон — переписки до бота, кто пишет, группы с указаниями', up: workPhoneTables }
 ];
 
 /**
@@ -3740,5 +3741,52 @@ function autopilotStaffTables(db) {
       UNIQUE (message_id, n)
     );
     CREATE INDEX IF NOT EXISTS ap_cash_state ON ap_cash (state, ts);
+  `);
+}
+
+/**
+ * Рабочий телефон (workPhone.js, apGroups.js):
+ * wp_messages — сообщения телефона: прошлые переписки, группы и всё, что пришло при выключенном автопилоте. who — we (писали
+ *   с телефона) или them; author «bot» — ответил бот. chat — ключ переписки (wa:work:…) или группа (work/…@g.us)
+ * wp_chats — кто пишет в личный чат: client | partner | supplier | private | unclear; почему и кто решил
+ * wp_groups — группы: new | ask | on | off, что в ней происходит и как отвечать; cursor — до какого сообщения дочитали
+ */
+function workPhoneTables(db) {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS wp_messages (
+      n      INTEGER PRIMARY KEY AUTOINCREMENT,
+      id     TEXT NOT NULL UNIQUE,
+      chat   TEXT NOT NULL,
+      at     TEXT NOT NULL,
+      who    TEXT NOT NULL,
+      author TEXT,
+      name   TEXT,
+      text   TEXT,
+      media  TEXT
+    );
+    CREATE INDEX IF NOT EXISTS wp_messages_chat ON wp_messages (chat, at);
+
+    CREATE TABLE IF NOT EXISTS wp_chats (
+      key     TEXT PRIMARY KEY,
+      kind    TEXT NOT NULL,
+      name    TEXT,
+      why     TEXT,
+      by_name TEXT,
+      at      TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS wp_groups (
+      id         TEXT PRIMARY KEY,
+      subject    TEXT,
+      size       INTEGER,
+      state      TEXT NOT NULL DEFAULT 'new',
+      about      TEXT,
+      rule       TEXT,
+      last_at    TEXT,
+      tried_at   TEXT,
+      cursor     INTEGER NOT NULL DEFAULT 0,
+      by_name    TEXT,
+      decided_at TEXT
+    );
   `);
 }

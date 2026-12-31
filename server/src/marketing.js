@@ -20,6 +20,7 @@
  * ============================================================================
  */
 
+import { lineKey } from './waLine.js';
 import { randomInt } from 'node:crypto';
 import * as db from './db.js';
 import { requestOutcomes, requestRentals } from './crm.js';
@@ -567,7 +568,7 @@ export function sourceOfChat(chatKey) {
 db.setRequestSource((data) => {
   if (data.sender || data.clientChatId == null || !['whatsapp', 'telegram'].includes(data.channel)) return null;
   const phone = String(data.clientPhone || '').replace(/\D/g, '');
-  const keys = data.channel === 'telegram' ? [`tg:${data.clientChatId}`] : [phone && `wa:${phone}`, `wa:${data.clientChatId}`];
+  const keys = data.channel === 'telegram' ? [`tg:${data.clientChatId}`] : [phone && lineKey(phone, data.clientChatId), lineKey(null, data.clientChatId)];
   return keys.filter(Boolean).map(sourceOfChat).find(Boolean) || null;
 });
 

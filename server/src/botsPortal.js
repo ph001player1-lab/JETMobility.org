@@ -21,7 +21,7 @@ import { isOwnerOrAdmin } from './opPerms.js';
 import { config } from './config.js';
 import { sendMessage, sendPhoto, sendMediaGroup, sendDocument, tg } from './telegram/api.js';
 import { escapeHtml } from './format.js';
-import { wabotStatus, wabotSettings, wabotSend, wabotSendFiles, wabotDelete } from './wabot.js';
+import { wabotStatus, wabotSettings, wabotSend, wabotSendFiles, wabotDelete, waLinked } from './wabot.js';
 import { observerStatus } from './journal/observer.js';
 import { finMessages } from './finbot.js';
 import {
@@ -259,7 +259,7 @@ export async function botsChat(staff, req, res, url) {
   sendJson(res, 200, {
     chat: chatView(chat, { contacts }), messages, requests: requestsOf(chat), lead: leadView(chat, request, staff),
     // С номера компании в WhatsApp — только в переписку, где клиент сам писал (CLAUDE.md)
-    canWrite: clientWrote(chat) && ((chat.channel === 'whatsapp' && wabotStatus().connected) || (chat.channel === 'telegram' && Boolean(config.telegram.token))),
+    canWrite: clientWrote(chat) && ((chat.channel === 'whatsapp' && waLinked(chat.address)) || (chat.channel === 'telegram' && Boolean(config.telegram.token))),
     ...(clientWrote(chat) ? {} : { reason: 'not_written' }),
     tr: translationView(chat, messages, url.searchParams.get('tl'), staff),
     // 🛡 Охранник остановил бота или его заблокировали — решают владелец и админ

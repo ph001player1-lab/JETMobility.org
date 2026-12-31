@@ -16,6 +16,10 @@
  *   - сообщение, которое менеджер написал клиенту сам, передаёт боту-серверу —
  *     тогда бот в этом чате замолкает.
  *
+ * Второй экземпляр этого же модуля (контейнер workphone, LINE=work) ведёт рабочий телефон: передаёт боту-серверу
+ * личные чаты и все группы, кроме списка /skip; при привязке — прошлые переписки (history.js). Пока номер не привязан,
+ * к WhatsApp не подключается: код появляется, когда в портале открыли «Рабочий телефон» (/wake).
+ *
  * Связь с ботом — только внутри Docker-сети, с общим секретом INTERNAL_SECRET:
  *   wabot → бот:  http://bot:3001/internal/wabot/{message,status}
  *   бот → wabot:  http://wabot:3200/{status,send,delete,forward,react,config,pair,logout,relink}
@@ -35,6 +39,7 @@ import QRCode from 'qrcode';
 import { pickVersion, shouldResetRoute, parseGoodVersion, sameVersion, versionText } from './reconnect.js';
 import { createSpool, postTo } from './spool.js';
 import { deliveredIds } from './acks.js';
+import { packHistory, historyRow } from './history.js';
 
 const DATA_DIR = process.env.DATA_DIR || '/data';
 const AUTH_DIR = path.join(DATA_DIR, 'auth');
@@ -46,13 +51,17 @@ const SEED_GOOD_VERSION = [2, 3000, 1058857603];
 const BOT_URL = (process.env.BOT_INTERNAL_URL || 'http://bot:3001').replace(/\/+$/, '');
 const SECRET = process.env.INTERNAL_SECRET || '';
 const PORT = Number(process.env.PORT) || 3200;
+// Какой номер ведёт этот экземпляр: null — номер компании, work — рабочий телефон
+const LINE = process.env.LINE === 'work' ? 'work' : null;
 const HEARTBEAT_MS = 2 * 60 * 1000;
 // Сообщения старше этого (весь сервер был выключен) не берём. На то, что старше 3 часов, бот уже не ответит —
 // сервер отдаст разговор менеджерам (server/src/inbox.js)
 const MAX_AGE_MS = 2 * 86400 * 1000;
 // «+» в группе, который пришёл, пока бот перезапускался, ещё имеет смысл в течение 30 минут
 const GROUP_MAX_AGE_MS = 30 * 60 * 1000;
-const RATE_PER_MINUTE = 25;
+const RATE_PER_MINUTE = LINE ? 15 : 25;
+// Столько рабочий телефон ждёт привязки после того, как в портале открыли код
+const AWAKE_MS = 10 * 60 * 1000;
 
 /* ------------------------------------------------------------ Журнал */
 
@@ -108,7 +117,7 @@ let config = loadConfig();
 const bangkokDay = (ms) => new Date(ms + 7 * 3600000).toISOString().slice(0, 10);
 
 const state = {
-  status: 'starting', // starting | qr | connected | reconnecting | logged_out
+  status: 'starting', // starting | idle (рабочий телефон не привязан, код не просили) | qr | connected | reconnecting | logged_out
   qrSvg: null,
   pairingCode: null,
   me: null,
@@ -173,6 +182,7 @@ async function reportStatus() {
   statusBusy = false;
 }
 const statusNow = () => ({
+  ...(LINE ? { line: LINE, groups: state.groups, skip: config.skip || [] } : {}),
   connected: state.status === 'connected',
   status: state.status,
   me: state.me,
@@ -276,7 +286,7 @@ function noteDelivered(ids) {
 async function sendDelivered() {
   const ids = [...delivered].slice(0, 300);
   // Сервер не ответил — отправим вместе со следующими
-  if (await botRequest('/internal/wabot/delivered', { ids })) {
+  if (await botRequest('/internal/wabot/delivered', { ids, line: LINE })) {
     for (const id of ids) { delivered.delete(id); deliveredTold.add(id); }
     while (deliveredTold.size > 2000) deliveredTold.delete(deliveredTold.values().next().value);
   }
@@ -302,6 +312,8 @@ function firstTime(id) {
 // Похоже на «взять / не могу»: «+», «+14», «беру», «-», «не могу 14»… — такие сообщения
 // группы передаём боту-серверу и без ответа на карточку
 const TAKE_LIKE = /^\s*(\+|➕|✋|👍|-|—|➖|беру|взял|взяла|возьму|take|taken|mine|รับ|не могу|не смогу|can'?t|cannot)/i;
+/** Рабочий телефон читает все группы, кроме тех, что ведёт номер компании (/skip) */
+const hears = (jid) => LINE === 'work' && jid.endsWith('@g.us') && !(config.skip || []).includes(jid);
 const where = (jid) => (jid === config.groupId ? 'work group' : jid.endsWith('@g.us') ? 'other group' : 'client chat');
 
 async function handleMessage(msg, type) {
@@ -309,7 +321,7 @@ async function handleMessage(msg, type) {
   if (!jid || jid === 'status@broadcast' || jid.endsWith('@newsletter') || jid.endsWith('@broadcast')) return;
   // Не расшифровалось: Baileys сам попросит отправителя прислать ещё раз — тогда обработаем
   if (msg.messageStubType === WAMessageStubType.CIPHERTEXT && !msg.message) {
-    if (jid !== config.groupId && !isPersonal(jid)) return;
+    if (jid !== config.groupId && !isPersonal(jid) && !hears(jid)) return;
     if (!state.undecrypted.some((u) => u.id === msg.key.id)) {
       state.undecrypted.push({ id: msg.key.id, ts: new Date().toISOString(), where: where(jid) });
       if (state.undecrypted.length > 30) state.undecrypted.shift();
@@ -333,6 +345,18 @@ async function handleMessage(msg, type) {
 
   // Рабочая группа: ответы на сообщения и короткие «+», «+14», «беру», «-».
   // Другие группы из списка сервера (например, для скидок) — только ответы на сообщения бота
+  if (jid.endsWith('@g.us') && LINE) {
+    if (!hears(jid) || sentIds.has(msg.key.id) || Date.now() - ts > MAX_AGE_MS || !firstTime(msg.key.id)) return;
+    const own = Boolean(msg.key.fromMe);
+    const author = own ? null : await phoneOf(msg.key.participantAlt, msg.key.participant, msg.participant);
+    const group = state.groups.find((g) => g.id === jid);
+    if (!own) { state.lastInboundAt = new Date().toISOString(); countToday('received'); }
+    spool.add('/internal/wabot/message', {
+      line: LINE, kind: 'chatgroup', groupId: jid, subject: group?.subject || '', id: msg.key.id, ts: new Date(ts).toISOString(), own,
+      author, authorJid: msg.key.participant || null, authorName: msg.pushName || null, text: textOf(content).slice(0, 4000), media: MEDIA_NAMES[kind] || null
+    });
+    return;
+  }
   if (jid.endsWith('@g.us')) {
     const watched = jid !== config.groupId && (config.watch || []).includes(jid);
     if (jid !== config.groupId && !watched) return;
@@ -367,7 +391,7 @@ async function handleMessage(msg, type) {
     // Фото с телефона компании — сервер заберёт его для переписки в портале (/media)
     if (MEDIA_NAMES[kind] === 'photo') keepMessage(msg);
     // Текст — для журнала переписки в портале (вкладка «Боты»)
-    spool.add('/internal/wabot/message', { kind: 'manual', id: msg.key.id, ts: new Date(ts).toISOString(), jid, phone, text: textOf(content).slice(0, 4000), media: MEDIA_NAMES[kind] || null });
+    spool.add('/internal/wabot/message', { line: LINE, kind: 'manual', id: msg.key.id, ts: new Date(ts).toISOString(), jid, phone, text: textOf(content).slice(0, 4000), media: MEDIA_NAMES[kind] || null });
     return;
   }
   // «append» без fromMe — сообщение клиента, пришедшее, пока бот был не на связи
@@ -385,7 +409,7 @@ async function handleMessage(msg, type) {
   const quotedId = inner.contextInfo?.stanzaId || null;
   const quoted = quotedId ? normalizeMessageContent(inner.contextInfo?.quotedMessage) : null;
   const message = {
-    kind: 'client', id: msg.key.id, ts: new Date(ts).toISOString(), jid, phone,
+    line: LINE, kind: 'client', id: msg.key.id, ts: new Date(ts).toISOString(), jid, phone,
     name: msg.pushName || null, text: textOf(content).slice(0, 6000), media: MEDIA_NAMES[kind] || null,
     quotedId, quotedText: quoted ? textOf(quoted).slice(0, 300) : '',
     quotedPhoto: quoted ? getContentType(quoted) === 'imageMessage' : false,
@@ -621,6 +645,40 @@ function loadGoodVersion() {
     return SEED_GOOD_VERSION;
   }
 }
+/** Прошлые переписки рабочего телефона: WhatsApp присылает их частями сразу после привязки. Отдаём серверу одним разом */
+let historyRows = [];
+let historyTimer = null;
+function keepHistory({ messages = [], contacts = [] }) {
+  // Номера — из контактов: в переписках WhatsApp часто называет только внутренний адрес (LID)
+  for (const c of contacts || []) {
+    const ids = [c.id, c.lid, c.phoneNumber].filter(Boolean).map(String);
+    const lid = ids.find((j) => j.endsWith('@lid')), pn = ids.find((j) => j.endsWith('@s.whatsapp.net'));
+    if (lid && pn) lidToPhone.set(digits(lid), digits(pn));
+  }
+  for (const m of messages || []) {
+    const jid = m.key?.remoteJid || '';
+    if (!isPersonal(jid) && !hears(jid)) continue;
+    const content = normalizeMessageContent(m.message);
+    const kind = content && getContentType(content);
+    if (!kind || SKIP_TYPES.has(kind)) continue;
+    const row = historyRow(m, { text: textOf(content), media: MEDIA_NAMES[kind] || null, ts: toMs(m.messageTimestamp) });
+    if (row) historyRows.push(row);
+  }
+  historyRows = historyRows.length > 20000 ? packHistory(historyRows).flat() : historyRows;
+  clearTimeout(historyTimer);
+  historyTimer = setTimeout(async () => {
+    const list = historyRows;
+    historyRows = [];
+    let n = 0;
+    for (const items of packHistory(list)) {
+      for (const x of items) if (x.jid) x.phone = await phoneOf(x.jid, x.alt).catch(() => null);
+      n += items.length;
+      spool.add('/internal/wabot/history', { line: LINE, items: items.map(({ alt, ...x }) => x) });
+    }
+    if (n) log(`history: ${n} past message(s) handed over`);
+  }, 15000);
+}
+
 let goodVersion = loadGoodVersion();
 state.goodVersion = versionText(goodVersion);
 
@@ -706,7 +764,26 @@ async function currentWaVersion() {
   return waVersion;
 }
 
+/** Номер привязан: ключи входа на диске есть */
+const hasSession = () => { try { return Boolean(JSON.parse(fs.readFileSync(path.join(AUTH_DIR, 'creds.json'), 'utf8')).me); } catch { return false; } };
+let awakeUntil = 0;
+/** В портале открыли «Рабочий телефон»: пора показать код. Номер уже привязан — ничего не меняем */
+function wake() {
+  awakeUntil = Date.now() + AWAKE_MS;
+  if (hasSession() || ['connected', 'qr', 'starting'].includes(state.status)) return;
+  if (state.status === 'idle' || retryMs > 8000) {
+    retryMs = 2000;
+    state.status = 'starting';
+    scheduleStart(0);
+  }
+}
+
 async function start() {
+  // Рабочий телефон не привязан и код никто не ждёт: WhatsApp лишний раз не тревожим
+  if (LINE && !hasSession() && Date.now() > awakeUntil) {
+    if (state.status !== 'idle') { Object.assign(state, { status: 'idle', qrSvg: null, pairingCode: null }); reportStatus(); }
+    return;
+  }
   const gen = startGen;
   fs.mkdirSync(AUTH_DIR, { recursive: true });
   const { state: auth, saveCreds } = await useMultiFileAuthState(AUTH_DIR);
@@ -731,7 +808,7 @@ async function start() {
     ...(version ? { version } : {}),
     auth,
     logger: quiet,
-    browser: Browsers.ubuntu('Jet Mobility Bot'),
+    browser: Browsers.ubuntu(LINE ? 'Jet Mobility Work' : 'Jet Mobility Bot'),
     markOnlineOnConnect: false,
     syncFullHistory: false,
     generateHighQualityLinkPreview: false,
@@ -761,7 +838,7 @@ async function start() {
         status: 'connected', qrSvg: null, pairingCode: null, error: null, lastCode: null,
         attempts: 0, fallback: false, routeReset: false,
         connectedAt: new Date().toISOString(),
-        me: { id: digits(current.user?.id), name: current.user?.name || null }
+        me: { id: digits(current.user?.id), name: current.user?.name || null, ...(LINE ? { lid: digits(current.user?.lid) || null } : {}) }
       });
       log(`connected as ${state.me.id}${version ? ` (WhatsApp Web ${versionText(version)})` : ''}`);
       try { await current.sendPresenceUpdate('unavailable'); } catch { /* не важно */ }
@@ -812,6 +889,7 @@ async function start() {
     }
   });
 
+  if (LINE) current.ev.on('messaging-history.set', (h) => { try { keepHistory(h); } catch (err) { log('history failed:', err.message); } });
   current.ev.on('groups.upsert', (list) => { for (const g of list || []) if (g?.id) groupCache.set(g.id, g); scheduleGroups(); });
   // Сюда же приходит эхо нашего запроса списка групп (Baileys шлёт groups.update после
   // groupFetchAllParticipating) — новый запрос отсюда давал бесконечный круг раз в ~10 с,
@@ -927,6 +1005,18 @@ http.createServer(async (req, res) => {
       reportStatus();
       return send(res, 200, { ok: true, watch: config.watch });
     }
+    if (req.method === 'POST' && url.pathname === '/skip') {
+      // Рабочий телефон: группы, которые ведёт номер компании, — их сообщения не читаем
+      const { groups } = await readJson(req);
+      config.skip = (Array.isArray(groups) ? groups : []).map(String).filter((g) => g.endsWith('@g.us')).slice(0, 30);
+      saveConfig();
+      log(`not reading ${config.skip.length} group(s) of the company number`);
+      return send(res, 200, { ok: true });
+    }
+    if (req.method === 'POST' && url.pathname === '/wake') {
+      if (LINE) wake();
+      return send(res, 200, { ok: true });
+    }
     if (req.method === 'POST' && url.pathname === '/join') {
       // Вступить в группу по ссылке-приглашению (chat.whatsapp.com/…) — просит админ в портале
       const { invite } = await readJson(req);
@@ -980,6 +1070,7 @@ http.createServer(async (req, res) => {
     }
     if (req.method === 'POST' && (url.pathname === '/logout' || url.pathname === '/relink')) {
       // «Отвязать номер» (на связи) и «Привязать номер заново» (не входит): одно и то же — новый QR-код
+      awakeUntil = Date.now() + (url.pathname === '/logout' ? 0 : AWAKE_MS);
       await relink(url.pathname === '/logout' ? 'unlink' : 're-link');
       return send(res, 200, { ok: true });
     }
@@ -991,7 +1082,7 @@ http.createServer(async (req, res) => {
     log(`${url.pathname} failed:`, err.message);
     return send(res, 500, { error: 'internal_error' });
   }
-}).listen(PORT, () => log(`wabot listening on ${PORT}`));
+}).listen(PORT, () => log(`wabot listening on ${PORT}${LINE ? ` · line ${LINE}` : ''}`));
 
 if (!SECRET) log('WARNING: INTERNAL_SECRET is not set — the bot will not accept messages');
 setInterval(reportStatus, HEARTBEAT_MS).unref();

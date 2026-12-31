@@ -53,7 +53,7 @@ wait_health() {
 
 # Образы работающей версии помечены в этой выкатке (kokon-bot:previous и другие наши)
 image_saved=""
-images=(kokon-bot kokon-observer kokon-wabot)
+images=(kokon-bot kokon-observer kokon-wabot kokon-workphone)
 
 # Пометить образы работающей версии / вернуть их на место
 save_images() {

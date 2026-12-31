@@ -209,7 +209,7 @@
       const list = st.chats;
       const rows = !list ? `<div class="empty">${esc(t(st.failed ? 'app.loadFailed' : 'app.loading'))}</div>` : !list.length ? `<div class="empty">${esc(t('bt.noChats'))}</div>`
         : `<ul class="bt-chats">${list.map((c) => `<li><button type="button" class="bt-chat-row${c.waiting ? ' bt-chat-row--wait' : ''}" data-bt-chat="${esc(c.key)}">
-            <span class="bt-chat-row__top"><b>${chIcon(c.channel)} ${esc(c.name || c.phone || c.key)}</b>${c.phone && c.name ? ` <span class="muted">${esc(c.phone)}</span>` : ''}
+            <span class="bt-chat-row__top"><b>${chIcon(c.channel)} ${esc(c.name || c.phone || c.key)}</b>${c.line === 'work' ? ` <span class="muted">${esc(window.trRu('рабочий телефон'))}</span>` : ''}${c.phone && c.name ? ` <span class="muted">${esc(c.phone)}</span>` : ''}
               <span class="bt-chat-row__time muted">${esc(when(c.lastAt))}</span></span>
             <span class="bt-chat-row__text muted">${esc({ client: '👤', bot: '🤖', manager: '🧑‍💼' }[c.lastWho] || '')} ${esc(c.lastText)}</span>
             <span class="bt-chat-row__tags">${c.waiting ? `<span class="pill pill--rent">${esc(t('bt.waitsReply'))}</span>` : ''}${c.heldBy ? `<span class="pill">${esc(t('bt.handles', { name: c.heldBy.name }))}</span>` : ''}${c.request ? `<span class="pill">#${c.request}</span>` : ''}${c.ad ? `<span class="pill" title="${esc(t('rq.ad'))}">📣</span>` : ''}</span>
@@ -429,7 +429,7 @@
       const held = c.heldBy;
       const reqs = (d.requests || []).slice(0, 4).map((r) => `<span class="pill pill--taken">#${r.id} ${esc(r.what || (r.kind === 'question' ? t('bt.question') : ''))}${r.takenBy ? ` · ${esc(r.takenBy)}` : ''}</span>`).join(' ');
       return `<div class="sheet__head bt-head">
-          <div><div class="muted">${chIcon(c.channel)} ${esc(c.channel === 'telegram' ? 'Telegram' : 'WhatsApp')}${c.phone ? ` · ${esc(c.phone)}` : ''}</div><h2>${esc(c.name || c.phone || c.key)}</h2>
+          <div><div class="muted">${chIcon(c.channel)} ${esc(c.channel === 'telegram' ? 'Telegram' : c.line === 'work' ? `WhatsApp, ${window.trRu('рабочий телефон')}` : 'WhatsApp')}${c.phone ? ` · ${esc(c.phone)}` : ''}</div><h2>${esc(c.name || c.phone || c.key)}</h2>
             <div class="bt-head__state">${held ? `🧑‍💼 ${esc(t('bt.heldBy', { name: held.name, until: ctx.dateTime(held.until) }))}` : `🤖 ${esc(t('bt.botAnswers'))}`} · ${trState()}</div>
             ${reqs ? `<div class="bt-head__reqs">${reqs}</div>` : ''}
             ${c.quiet ? `<div class="md-status is-warn">${c.quiet.why === 'stop' ? '🔕' : '🚫'} ${esc(t(`bt.quiet.${c.quiet.why}`, { date: when(c.quiet.at) }))}</div>` : ''}${reqInfo(d.requests)}${adHead(d)}${poHead(d)}${guardLine(d)}</div>

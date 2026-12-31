@@ -14,6 +14,7 @@ import { listChats, heldBy, chatForRequest, needsReply } from './botChats.js';
 import { phoneKey } from './phoneMatch.js';
 import { lightDeals } from './requestDeals.js';
 import { senderOf } from './staffSender.js';
+import { isWorkKey, workLine } from './waLine.js';
 import { dealAt, bookingCards, bookingPaidThb } from './deals.js';
 import { courierTasks } from './courierTasks.js';
 import { activeStaff } from './access.js';
@@ -168,7 +169,7 @@ export function talksNow(ctx, now = Date.now()) {
   const out = [];
   for (const c of ctx.chats) {
     if (c.last_at < from) continue;
-    const who = senderOf({ channel: c.channel, phone: c.phone, chatId: c.address });
+    const who = senderOf({ channel: c.channel, phone: c.phone, chatId: c.address }) || (isWorkKey(c.chat_key) ? workLine.partner(c.chat_key) : null);
     const session = db.getSession(c.chat_key);
     const r = ctx.byChat.get(c.chat_key) || null;
     const deal = r ? ctx.deals.get(r.id) : null;
@@ -177,7 +178,7 @@ export function talksNow(ctx, now = Date.now()) {
     const issued = deal && ['rent', 'done'].includes(deal.stage);
     const held = heldBy(c.chat_key);
     out.push({
-      key: c.chat_key, channel: c.channel, name: c.name || '', kind: who ? who.kind : 'client', role: who?.note || '', step: who ? null : stepOf({ session, stages: ctx.stages.get(c.chat_key), deal, ap }),
+      key: c.chat_key, channel: c.channel, line: isWorkKey(c.chat_key) ? 'work' : null, name: c.name || '', kind: who ? who.kind : 'client', role: who?.note || '', step: who ? null : stepOf({ session, stages: ctx.stages.get(c.chat_key), deal, ap }),
       requestId: r?.id || null, model: r?.model || session?.model || session?.focus || '', from: from0, to: dayNo(r?.date_to || session?.dateTo || null, now),
       // Хочет на сегодня или завтра и ещё не получил — ему расчищаем дорогу первым
       today: !who && !issued && from0 === 0, tomorrow: !who && !issued && from0 === 1,

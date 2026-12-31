@@ -50,7 +50,8 @@
     const tr = (text, vars) => window.trRu(text, vars);
     const st = {
       d: null, asked: 0, okAt: 0, loading: false, msg: '', busy: '', drawn: {}, drift: 0, sel: null, talk: null, fly: null, pick: null, form: null, draft: {},
-      off: new Set(keep.get('off', [])), view: keep.get('view', 'day'), moves: new Set(keep.get('moves', [])), order: null
+      off: new Set(keep.get('off', [])), view: keep.get('view', 'day'), moves: new Set(keep.get('moves', [])), order: null,
+      phone: null, phoneAt: 0
     };
     const root = () => document.querySelector('.pult');
     const now = () => Date.now() + st.drift;
@@ -93,7 +94,7 @@
         const cls = m.working ? 'on' : m.missing.length ? 'wait' : 'man';
         return `<article class="pl-mod is-${cls}"><b>${esc(tr(name))}</b><p>${esc(tr(what))}</p><span class="pl-lamp">${esc(state)}</span>
           <div class="pl-modb"><button type="button" role="switch" aria-checked="${m.on}" data-pl-mod="${m.key}"${(!m.on && m.missing.length) || st.busy ? ' disabled' : ''} aria-label="${esc(`${tr('Автопилот')}: ${tr(name)}`)}"><i></i>${esc(tr('Автопилот'))}</button>
-          ${m.key === 'pay' ? btn('data-pl-form="pay"', tr('Реквизиты')) : ''}${m.key === 'alerts' ? btn('data-pl-form="who"', tr('Кому')) : ''}${m.key === 'staff' ? btn('data-pl-form="people"', tr('Языки')) : ''}</div></article>`;
+          ${m.key === 'pay' ? btn('data-pl-form="pay"', tr('Реквизиты')) : ''}${m.key === 'alerts' ? btn('data-pl-form="who"', tr('Кому')) : ''}${m.key === 'staff' ? btn('data-pl-form="people"', tr('Языки')) : ''}${m.key === 'phone' ? btn('data-pl-form="phone"', tr(m.missing.includes('phone') ? 'Подключить' : 'Телефон и группы'), m.missing.includes('phone') ? 'pl-go' : '') : ''}</div></article>`;
       }).join('')}</div>${form()}`;
     }
 
@@ -111,6 +112,36 @@
         <p class="pl-dim">${esc(tr('Первым бот пишет одному человеку не больше {n} раз в день, ночью молчит. Отказы и «не понял» – за неделю.', { n: st.d.autopilot.dayLimit }))}</p></div>`;
     }
 
+    /** Рабочий телефон: код для привязки, связь и группы. Что решено о группе — видно сразу, указание правится тут же */
+    const GSTATE = { ask: 'ждёт вашего решения', new: 'бот пока читает', on: 'бот отвечает', off: 'бот молчит' };
+    function phone() {
+      const p = st.phone;
+      if (!p) return `<div class="pl-form"><p class="pl-dim">${esc(tr('Загружаю…'))}</p></div>`;
+      const steps = ['На рабочем телефоне откройте WhatsApp, затем «Настройки» или меню ⋮ → «Связанные устройства» → «Привязка устройства».', 'Наведите камеру на этот код.', 'Подождите минуту: телефон появится здесь сам.'];
+      const wait = !p.reachable ? 'Телефонный модуль ещё запускается. Подождите минуту.' : 'Код готовится…';
+      const link = `<div class="pl-link"><div class="pl-qr">${p.qr ? `<img src="${esc(p.qr)}" alt="${esc(tr('Код для привязки телефона'))}">` : `<p>${esc(tr(wait))}</p>`}</div>
+        <div><ol>${steps.map((s) => `<li>${esc(tr(s))}</li>`).join('')}</ol>
+          <p>${esc(tr('Нужен рабочий телефон, на который пишут клиенты и сотрудники, а не номер бота. Сначала бот только читает и запоминает. Отвечать начнёт, когда вы включите «Автопилот».'))}</p>
+          ${p.code ? `<p>${esc(tr('Введите этот код на телефоне: «Связать по номеру телефона»'))}</p><b class="pl-code">${esc(String(p.code).replace(/^(.{4})(.{4})$/, '$1-$2'))}</b>`
+    : `<form class="pl-own" data-pl-pair data-nodraft><input name="phone" inputmode="tel" autocomplete="off" placeholder="${esc(tr('Без камеры: номер телефона с кодом страны'))}" aria-label="${esc(tr('Номер рабочего телефона'))}"><button type="submit"${p.qr ? '' : ' disabled'}>${esc(tr('Получить код'))}</button></form>`}</div></div>`;
+      const on = st.d.autopilot.modules.find((m) => m.key === 'phone')?.working;
+      const line = p.linked ? `<div class="pl-link is-on"><div><b>${esc(p.me?.name || tr('Рабочий телефон'))} …${esc(p.me?.tail || '')}</b> <span class="${p.connected ? 'is-ok' : 'is-bad'}">${esc(tr(p.connected ? 'на связи' : 'нет связи'))}</span>
+          <p>${esc(tr(on ? 'Бот отвечает. Если ответить с телефона самому, в этом разговоре бот молчит 20 минут.' : 'Бот читает и запоминает, никому не пишет. Отвечать начнёт, когда вы включите «Автопилот».'))}</p></div>
+          ${btn('data-pl-unlink', tr('Отвязать'))}</div>` : link;
+      const group = (g) => `<form class="pl-group is-${g.state}" data-pl-group="${esc(g.id)}" data-nodraft><div><b>${esc(g.subject || tr('Без названия'))}</b><span class="pl-dim">${esc([g.size ? tr('людей: {n}', { n: g.size }) : '', tr(GSTATE[g.state])].filter(Boolean).join(', '))}</span></div>
+          ${g.about ? `<p>${esc(g.about)}</p>` : ''}
+          <label>${esc(tr('Как отвечать'))}<textarea name="rule" maxlength="600" rows="2">${esc(g.rule)}</textarea></label>
+          <div class="pl-seg"><button type="button" data-pl-gset="on" aria-pressed="${g.state === 'on'}">${esc(tr('Отвечать'))}</button><button type="button" data-pl-gset="off" aria-pressed="${g.state === 'off'}">${esc(tr('Молчать'))}</button><button type="submit">${esc(tr('Сохранить указание'))}</button></div></form>`;
+      return `<div class="pl-form"><h4>${esc(tr('Рабочий телефон'))}</h4>${line}${p.linked && p.groups.length ? `<h4>${esc(tr('Группы на этом телефоне'))}: ${p.groups.length}</h4><div class="pl-groups">${p.groups.map(group).join('')}</div>` : ''}
+        ${p.linked && p.own ? `<p class="pl-dim">${esc(tr('Группы, где уже есть номер бота, этот телефон не трогает: {n}.', { n: p.own }))}</p>` : ''}</div>`;
+    }
+    async function loadPhone() {
+      st.phoneAt = Date.now();
+      try { st.phone = await api('/workphone'); } catch { /* связи нет — остаётся прошлое */ }
+      paint();
+    }
+    const setPhone = (body, done) => run(async () => { st.phone = await api('/workphone', { body }); }, done);
+
     /** Реквизиты и получатели тревог: форма раскрывается под модулями */
     function form() {
       if (st.form === 'who') {
@@ -119,6 +150,7 @@
           <p class="pl-dim">${esc(tr('Telegram привязывается в «Настройки» → «Отчёты».'))}</p></div>`;
       }
       if (st.form === 'people') return people();
+      if (st.form === 'phone') return phone();
       if (st.form !== 'pay') return '';
       const r = st.d.autopilot.requisites;
       const val = (way, k) => esc(st.draft[way]?.[k] ?? r[way]?.[k] ?? '');
@@ -231,7 +263,7 @@
     function talkHead() {
       const c = st.d.talks.find((x) => x.key === st.sel);
       if (!c) return '';
-      return `<h4>${esc(c.name || tr('Без имени'))}<span>${esc([c.channel === 'whatsapp' ? 'WhatsApp' : 'Telegram', c.step ? tr(STEPS[c.step]) : c.role, c.held ? tr('ведёт человек') : ''].filter(Boolean).join(', '))}</span></h4>`;
+      return `<h4>${esc(c.name || tr('Без имени'))}<span>${esc([c.line === 'work' ? tr('рабочий телефон') : c.channel === 'whatsapp' ? 'WhatsApp' : 'Telegram', c.step ? tr(STEPS[c.step]) : c.role, c.held ? tr('ведёт человек') : ''].filter(Boolean).join(', '))}</span></h4>`;
     }
     function talkBody() {
       const t = st.talk;
@@ -255,9 +287,10 @@
         return `<article class="pl-al"><b>${esc(e.title)}</b><p>${esc(e.text)}</p>${said?.wait === 'client' && said.text ? `<p class="pl-quote">«${esc(said.text.slice(0, 220))}»</p>` : ''}<div class="pl-acts">${alt.length && e.kind === 'clash' ? btn(`data-pl-car="${esc(e.plate)}"`, tr('Открыть технику'), 'pl-go') : ''}${e.chat ? btn(`data-pl-chat="${esc(e.chat)}"`, tr('Переписка'), 'pl-go') : ''}${e.request ? btn(`data-pl-req-open="${e.request}"`, tr('Заявка {n}', { n: e.request })) : ''}${decide(e)}${e.data?.acts ? '' : btn(`data-pl-done="r:${i}"`, tr('Принял'))}</div>${e.data?.own ? ownForm(e) : ''}</article>`;
       };
       const reds = st.d.reds.map(card).join('') || `<p class="pl-none">${esc(tr('Красного нет.'))}</p>`;
-      // Вопрос сотрудника, на который бот не знает ответа, и деньги, которые не сошлись: решаем прямо здесь
-      const asks = st.d.yellow.flatMap((g) => g.items).filter((e) => ['staff_ask', 'cash'].includes(e.kind)).map((e) => card(e, 0).replace('class="pl-al"', 'class="pl-al is-y"')).join('');
-      const yel = asks + st.d.yellow.map((g, i) => (['staff_ask', 'cash'].includes(g.kind) ? '' : `<article class="pl-al is-y"><b>${esc(g.items.length > 1 ? `${g.title}: ${g.items.length}` : g.title)}</b><p>${esc(g.items.map((e) => (['today', 'group', 'receipt'].includes(e.kind) ? `${e.title}. ${e.text}` : e.name)).join(', '))}</p><div class="pl-acts">${btn(`data-pl-done="y:${i}"`, tr('Принял'))}</div></article>`)).join('');
+      // Вопрос, на который бот не знает ответа, деньги, которые не сошлись, новая группа: есть кнопки – решаем прямо здесь
+      const own = (e) => ['staff_ask', 'cash'].includes(e.kind) || Boolean(e.data?.acts?.length);
+      const asks = st.d.yellow.flatMap((g) => g.items).filter(own).map((e) => card(e, 0).replace('class="pl-al"', 'class="pl-al is-y"')).join('');
+      const yel = asks + st.d.yellow.map((g, i) => (g.items.every(own) ? '' : `<article class="pl-al is-y"><b>${esc(g.items.length > 1 ? `${g.title}: ${g.items.length}` : g.title)}</b><p>${esc(g.items.map((e) => (['today', 'group', 'receipt'].includes(e.kind) ? `${e.title}. ${e.text}` : e.name)).join(', '))}</p><div class="pl-acts">${btn(`data-pl-done="y:${i}"`, tr('Принял'))}</div></article>`)).join('');
       return `<h3>${esc(tr('Нужны вы'))}</h3>${reds}${yel ? `<h3>${esc(tr('Подождёт'))}</h3>${yel}` : ''}`;
     }
     // Решение – там же, где вопрос: те же кнопки, что в Telegram
@@ -372,7 +405,7 @@
       if (!st.d) { put('state', `<p class="pl-dim">${esc(tr('Загружаю…'))}</p>`); return; }
       for (const [k, fn] of Object.entries(PARTS)) {
         // Пока вносят реквизиты, форму не перерисовываем
-        if (k === 'modules' && root().querySelector('.pl-req')?.parentElement.contains(document.activeElement) && st.drawn.modules) continue;
+        if (k === 'modules' && st.drawn.modules && document.activeElement?.closest('.pl-form') && /INPUT|SELECT|TEXTAREA/.test(document.activeElement.tagName)) continue;
         put(k, fn());
       }
     }
@@ -406,6 +439,8 @@
       if (st.order && st.order.left > 0) { st.order.left -= 1; if (st.order.left === 0) sendOrder(); }
       paint();
       if (Date.now() - st.asked > EVERY_MS) load();
+      // Пока телефон не привязан, код меняется сам — спрашиваем чаще
+      if (st.form === 'phone' && Date.now() - st.phoneAt > (st.phone?.linked ? EVERY_MS : 4000)) loadPhone();
     }
     setInterval(tick, 1000);
 
@@ -414,7 +449,8 @@
     const ERR = {
       not_ready: 'Не хватает данных: модуль не включён', not_written: 'Клиент ещё не писал: первыми не пишем', ai_failed: 'ИИ сейчас не отвечает, попробуйте готовую фразу', send_failed: 'Сообщение не ушло, попробуйте ещё раз',
       bad_account: 'Проверьте номер счёта: 10–12 цифр', bank_required: 'Укажите банк', bad_promptpay: 'PromptPay: 10 цифр телефона или 13 цифр номера', name_required: 'Укажите имя получателя', bad_card: 'В номере карты опечатка',
-      bad_phone: 'Телефон для СБП: 11 цифр, начиная с 7', bad_network: 'Выберите сеть', bad_address: 'В адресе кошелька опечатка', bad_rate: 'Курс похож на опечатку: проверьте число', gone: 'Уже решено'
+      bad_phone: 'Телефон для СБП: 11 цифр, начиная с 7', bad_network: 'Выберите сеть', bad_address: 'В адресе кошелька опечатка', bad_rate: 'Курс похож на опечатку: проверьте число', gone: 'Уже решено',
+      bad_phone_number: 'Проверьте номер: с кодом страны, например 66…', not_waiting_for_link: 'Код ещё готовится, попробуйте через несколько секунд', already_linked: 'Телефон уже привязан', wabot_unreachable: 'Телефонный модуль ещё запускается, попробуйте через минуту'
     };
     function say(text) {
       st.msg = text;
@@ -459,7 +495,9 @@
       const x = b.dataset;
       if ('plStop' in x) post({ stop: !st.d.autopilot.stopped });
       else if (x.plMod) post({ module: x.plMod, on: b.getAttribute('aria-checked') !== 'true' });
-      else if (x.plForm) { st.form = st.form === x.plForm ? null : x.plForm; st.drawn.modules = ''; paint(); }
+      else if (x.plForm) { st.form = st.form === x.plForm ? null : x.plForm; st.drawn.modules = ''; paint(); if (st.form === 'phone') loadPhone(); }
+      else if ('plUnlink' in x) { if (window.confirm(tr('Отвязать рабочий телефон? Бот перестанет читать его и отвечать.'))) setPhone({ logout: true }); }
+      else if (x.plGset) { const f = b.closest('[data-pl-group]'); setPhone({ group: { ...groupOf(f), state: x.plGset } }); }
       else if (x.plLang) { const [key, lang] = x.plLang.split(':'); post({ person: key, lang }); }
       else if (x.plWho) { const r = st.d.autopilot.recipients; post({ recipients: r.includes(x.plWho) ? r.filter((i) => i !== x.plWho) : [...r, x.plWho] }); }
       else if (x.plFly) { st.fly = Number(x.plFly); paint(); }
@@ -485,6 +523,9 @@
       else return b.type === 'button';
       return true;
     }
+    /** Группа и указание, которое сейчас стоит в поле */
+    const groupOf = (f) => { const g = st.phone.groups.find((i) => i.id === f.dataset.plGroup) || {}; return { id: g.id, subject: g.subject, size: g.size, rule: f.elements.rule.value.trim() }; };
+
     function onSubmit(event) {
       const f = event.target;
       if (!f.closest?.('.pult')) return false;
@@ -495,6 +536,14 @@
         st.draft[way] = body;
         document.activeElement?.blur();
         run(async () => { st.d.autopilot = await api('/autopilot', { body: { way, requisites: body } }); delete st.draft[way]; st.drawn.modules = ''; }, tr('Реквизиты сохранены'));
+      } else if ('plPair' in f.dataset) {
+        const number = f.elements.phone.value;
+        document.activeElement?.blur();
+        setPhone({ pair: number });
+      } else if (f.dataset.plGroup) {
+        const group = groupOf(f);
+        document.activeElement?.blur();
+        setPhone({ group }, tr('Указание сохранено'));
       } else if ('plSay' in f.dataset) {
         const text = f.elements.text.value.trim();
         if (text && st.sel && !st.order) { order(st.sel, { text }, text); f.reset(); }

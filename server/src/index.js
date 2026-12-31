@@ -71,6 +71,7 @@ import { startDeals } from './apDeal.js';
 import { startMoney } from './apMoney.js';
 import { startStaff } from './apStaff.js';
 import { startCash } from './apCash.js';
+import { startPhone } from './workPhone.js';
 import { startVehicleValues } from './vehicleValues.js';
 import { startVehicleCare } from './vehicleCare.js';
 import { startServiceJobs } from './serviceJobs.js';
@@ -313,6 +314,7 @@ server.listen(config.port, () => {
   startMoney();
   startStaff(staffLink);
   startCash();
+  startPhone();
   startVehicleValues();
   startVehicleCare();
   startServiceJobs();

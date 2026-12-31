@@ -177,6 +177,7 @@ export async function handleDiag(req, res, url) {
       const service = url.searchParams.get('service') || 'bot';
       if (service === 'bot') return sendText(res, serverLog(minutes, q, limit));
       if (service === 'wabot') return sendText(res, await containerLog(config.internal.wabotUrl, minutes, q, limit));
+      if (service === 'workphone') return sendText(res, await containerLog(config.internal.workUrl, minutes, q, limit));
       if (service === 'observer') return sendText(res, await containerLog(config.internal.observerUrl, minutes, q, limit));
       return sendJson(res, 400, { error: 'unknown_service' });
     }
