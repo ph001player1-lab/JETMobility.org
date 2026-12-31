@@ -12,6 +12,7 @@
  * ============================================================================
  */
 
+import { autopilotLeads } from './apDealStore.js';
 import * as db from './db.js';
 import { aiCan } from './access.js';
 import { checkoutTime } from './rentRules.js';
@@ -71,7 +72,7 @@ export async function clientBookings(chat, now = Date.now()) {
       const to = d.issue?.to || d.booking?.to || r.date_to || null;
       if (['done', 'lost'].includes(d.stage) && to && to < oldDay) continue;
       out.push({
-        number: r.id, stage: d.stage,
+        number: r.id, stage: d.stage, ...(autopilotLeads(r.id) ? { auto: true } : {}),
         model: d.booking?.vehicle || r.model || null, type: r.vehicle_type || null,
         from, to, contract: d.contract?.number || null,
         handover: r.handover === 'delivery' || r.handover === 'pickup' ? r.handover : null
@@ -121,7 +122,7 @@ export async function prepayOnlyLine(chat) {
 export function bookingsBlock(list) {
   if (list === null) return 'Bookings of this client: you cannot look them up. Any question about the client\'s own booking or rental → intent "manager".';
   if (!list.length) return 'Bookings of this client: none found for this chat, its phone number or Telegram nick. If the client asks about their booking → say you cannot find it by this number and hand over to a manager (intent "manager").';
-  const lines = list.map((b) => `- ${b.number ? `request #${b.number}` : 'booking made in the office'} | ${STAGE_EN[b.stage] || b.stage} | ${b.model || b.type || 'vehicle not chosen yet'}`
+  const lines = list.map((b) => `- ${b.number ? `request #${b.number}` : 'booking made in the office'} | ${b.auto ? 'the system is completing the booking, no manager is needed' : STAGE_EN[b.stage] || b.stage} | ${b.model || b.type || 'vehicle not chosen yet'}`
     + ` | ${dm(b.from)} → ${dm(b.to)}${b.stage === 'rent' || b.stage === 'booked' || b.stage === 'confirmed' ? ` | return by ${checkoutTime()} on ${dm(b.to)}` : ''}`
     + `${b.contract ? ` | contract ${b.contract}` : ''}${b.handover ? ` | ${b.handover === 'delivery' ? 'delivery' : 'pick-up at the office'}` : ''}`);
   return [

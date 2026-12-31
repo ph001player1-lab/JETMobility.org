@@ -1,0 +1,330 @@
+/**
+ * 🚨 Тревоги пульта (решение владельца 01.01.2027). Раз в минуту код смотрит на факты (pultFacts.js, monitor.js):
+ *   red    — нужен человек сейчас. Пульт — всегда, Telegram — когда у модуля «Тревоги» включён автопилот;
+ *   yellow — подождёт, только пульт.
+ * Одно событие — одно сообщение: повтор не присылаем, прошло само — закрывается само. Нового красного сразу больше
+ * трёх — одно общее сообщение, а не поток. Ночью (22:00–08:00) будит только авария, поломка и полиция.
+ * Выдача на сегодня: бот оформляет сам, диспетчеру сразу уходит сообщение с подробностями.
+ */
+
+import { autopilotLeads, dealOfRequest } from './apDealStore.js';
+import * as db from './db.js';
+import { config } from './config.js';
+import { bangkokDay, escapeHtml, DAY_MS } from './util.js';
+import { telegramMissing, recipients, isOn } from './autopilot.js';
+import { registerModule, onAction, actions } from './apRegistry.js';
+import { openEvent, keepOnly, closeEvent, eventById, saveSent, logEvent, liveEvents } from './apEvents.js';
+import { fleetRows, freeOn, insteadOf, AHEAD } from './pultFacts.js';
+import { chatByKey, chatForRequest } from './botChats.js';
+import { senderOf } from './staffSender.js';
+import { urgentWords } from './botHandoff.js';
+import { sendMessage, inlineKeyboard, answerCallback, telegramEnabled, tg } from './telegram/api.js';
+import { candidates } from './dailyReports.js';
+
+const MIN = 60000;
+const HOUR = 60 * MIN;
+const MODULE = 'alerts';
+/** Больше стольких новых красных за раз — одно общее сообщение */
+const FLOOD = 3;
+const NIGHT = { from: 22, to: 8 };
+
+registerModule(MODULE, (staff) => telegramMissing(staff));
+
+let Q = null;
+const q = () => Q || (Q = {
+  said: db.raw.prepare("SELECT chat_key, at, text FROM bot_messages WHERE who = 'client' AND at >= ? AND text IS NOT NULL ORDER BY at"),
+  requests: db.raw.prepare("SELECT * FROM requests WHERE created_at >= ? AND date_from = ? AND channel != 'test' AND merged_into IS NULL AND archived_at IS NULL AND kind != 'question'"),
+  group: db.raw.prepare('SELECT text FROM wa_messages WHERE ts >= ? AND text IS NOT NULL AND length(text) <= 200')
+});
+
+const name = (r) => `${r.model} ${r.plate}`.trim();
+const MONTHS = ['января', 'февраля', 'марта', 'апреля', 'мая', 'июня', 'июля', 'августа', 'сентября', 'октября', 'ноября', 'декабря'];
+const dayText = (o, now) => {
+  if (o === null || o === undefined) return 'даты нет';
+  if (o === 0) return 'сегодня';
+  if (o === 1) return 'завтра';
+  const d = new Date(Date.parse(`${bangkokDay(now)}T00:00:00Z`) + o * DAY_MS);
+  return `${d.getUTCDate()} ${MONTHS[d.getUTCMonth()]}`;
+};
+const isoOf = (o, now) => new Date(Date.parse(`${bangkokDay(now)}T00:00:00Z`) + o * DAY_MS).toISOString().slice(0, 10);
+const num = (n) => new Intl.NumberFormat('ru-RU').format(Math.round(n));
+const thb = (n) => `${num(n)} ฿`;
+const bkkHour = (now) => new Date(now + 7 * HOUR).getUTCHours();
+const isNight = (now) => { const h = bkkHour(now); return h >= NIGHT.from || h < NIGHT.to; };
+
+/* ------------------------------------------------------------ Беда у клиента */
+
+// «Если сломается», «что при аварии», «страховка от ДТП» — вопрос до аренды, а не беда
+const MAYBE = /(?<!\p{L})(?:если|вдруг|в\s+случае|при\s+(?:дтп|авари\p{L}*|поломк\p{L}*)|страхов\p{L}*|залог|депозит|if|in\s+case|what\s+happens|insur\p{L}*|deposit|cover\p{L}*|would|should)(?!\p{L})|如果|保险|ถ้า|ประกัน/iu;
+/** Клиент пишет, что беда уже случилась */
+export const saysTrouble = (text) => { const s = String(text || '').trim(); return Boolean(s) && s.length <= 600 && urgentWords(s) && !MAYBE.test(s); };
+
+/* ------------------------------------------------------------ Что сейчас не так */
+
+/** Все условия на сейчас: [{ kind, level, key, title, text, … }] — без записи в базу */
+export async function conditions(now = Date.now(), { rows = null, board = null } = {}) {
+  const cars = rows || await fleetRows(now);
+  const { staffBoard, saysReady } = await import('./monitor.js');
+  const b = board || await staffBoard(now);
+  const out = [];
+  const add = (kind, level, key, title, text, more = {}) => out.push({ kind, level, key: `${kind}:${key}`, title, text, ...more });
+  const byPlate = new Map(cars.map((c) => [c.plate, c]));
+
+  for (const r of cars) for (const { first, second } of r.clash) {
+    if (second.a > AHEAD) continue;
+    const alt = second.b === null ? [] : insteadOf(cars, r, Math.max(0, second.a), second.b);
+    const till = first.k === 'r' ? `в аренде до ${dayText(first.b, now)}` : `забронирована ${dayText(first.a, now)} – ${dayText(first.b, now)}`;
+    add('clash', second.a <= 3 ? 'red' : 'yellow', `${r.plate}:${isoOf(second.a, now)}`, `Два клиента на одну технику: ${name(r)}`,
+      `Она ${till}, а ${dayText(second.a, now)} её ждёт другой клиент${second.client?.name ? ` (${second.client.name})` : ''}.${alt.length ? ` Свободны на эти дни: ${alt.map(name).join(', ')}.` : ' Свободной замены такого типа нет.'}`,
+      { plate: r.plate, data: { vehicleId: r.id, from: isoOf(second.a, now), instead: alt } });
+  }
+
+  for (const c of b.returns) {
+    const r = byPlate.get(c.plate);
+    const waits = r && r.next !== null && r.next <= 1;
+    if (c.level >= 2) add('late', waits ? 'red' : 'yellow', `${c.plate}:${bangkokDay(c.at)}`, `Не вернули вовремя: ${c.model} ${c.plate}`,
+      `Срок был ${dayText(Math.round((Date.parse(`${bangkokDay(c.at)}T00:00:00Z`) - Date.parse(`${bangkokDay(now)}T00:00:00Z`)) / DAY_MS), now)}${waits ? `, а ${dayText(r.next, now)} её ждёт следующий клиент` : ', следующей брони рядом нет'}.`,
+      { plate: c.plate, data: { dealId: c.link?.deal || null, vehicleId: r?.id || null } });
+  }
+
+  for (const c of [...b.requests, ...b.pickups]) {
+    const link = c.link || {};
+    const what = [c.model === 'Question' ? '' : c.model, c.plate].filter(Boolean).join(' ');
+    if (c.say === 'here') add('here', c.level >= 2 ? 'red' : 'yellow', `${link.chat || link.request || c.plate}:${bangkokDay(now)}`, `Клиент ждёт в офисе: ${what || 'без заявки'}`,
+      `Пришёл ${Math.max(1, Math.floor((now - c.since) / MIN))} мин назад.`, { plate: c.plate || null, chatKey: link.chat || null, requestId: link.request || null, data: { dealId: link.deal || null } });
+    if (c.say === 'bot' || c.say === 'wait') add('call', c.level >= 2 ? 'red' : 'yellow', `${link.request || link.chat}:${bangkokDay(c.since)}`,
+      `${c.say === 'bot' ? 'Бот зовёт человека' : 'Клиент ждёт ответа'}: ${what || 'вопрос'}`, `${link.request ? `Заявка ${link.request}. ` : ''}Ждёт с ${new Date(c.since + 7 * HOUR).toISOString().slice(11, 16)}.`,
+      { chatKey: link.chat || (link.request ? chatForRequest(db.getRequest(link.request) || {})?.chat_key : null) || null, requestId: link.request || null });
+  }
+
+  const seen = new Set();
+  for (const m of q().said.all(new Date(now - 3 * HOUR).toISOString())) {
+    if (seen.has(m.chat_key) || !saysTrouble(m.text)) continue;
+    const chat = chatByKey(m.chat_key);
+    if (senderOf({ channel: chat?.channel, phone: chat?.phone, chatId: chat?.address })) continue;
+    seen.add(m.chat_key);
+    add('trouble', 'red', `${m.chat_key}:${bangkokDay(Date.parse(m.at))}`, `Авария или поломка у клиента${chat?.name ? `: ${chat.name}` : ''}`, `«${String(m.text).slice(0, 300)}»`, { chatKey: m.chat_key });
+  }
+
+  const ask = cars.filter((r) => r.group === 'ask');
+  for (const r of ask) {
+    const back = r.segs.find((s) => s.k === 'r' && s.b !== null && s.b < 0);
+    const out0 = r.segs.find((s) => s.k === 'b' && s.a < 0);
+    if (back) add('noreturn', 'yellow', `${r.plate}:${isoOf(back.b, now)}`, `Возврат не записан: ${name(r)}`, `Аренда закончилась ${dayText(back.b, now)}.`, { plate: r.plate, data: { vehicleId: r.id } });
+    else if (out0) add('noissue', 'yellow', `${r.plate}:${isoOf(out0.a, now)}`, `Выдача не записана: ${name(r)}`, `Бронь началась ${dayText(out0.a, now)}.`, { plate: r.plate, data: { vehicleId: r.id } });
+  }
+  for (const r of cars) {
+    if (r.tax && r.tax.level !== 'ok') add('tax', 'yellow', `${r.plate}:${r.tax.until}`, `${r.tax.level === 'expired' ? 'Налог и ОСАГО истекли' : 'Скоро кончаются налог и ОСАГО'}: ${name(r)}`,
+      r.tax.level === 'expired' ? `Срок был ${dayText(r.tax.days, now)}.` : `Осталось дней: ${r.tax.days}.`, { plate: r.plate, data: { vehicleId: r.id, days: r.tax.days } });
+    if (r.repairLate) add('repair', 'yellow', `${r.plate}:${isoOf(r.repairUntil, now)}`, `Срок ремонта прошёл: ${name(r)}`, `Обещали ${dayText(r.repairUntil, now)}.`, { plate: r.plate, data: { vehicleId: r.id } });
+    if (r.care && ['due', 'soon'].includes(r.care.level)) add('service', 'yellow', `${r.plate}:${r.care.nextKm || r.care.nextDate}`, `${r.care.level === 'due' ? 'Пора на ТО' : 'Скоро ТО'}: ${name(r)}`,
+      r.care.kmLeft !== null ? (r.care.kmLeft <= 0 ? `Просрочено на ${num(-r.care.kmLeft)} км.` : `По пробегу осталось ${num(r.care.kmLeft)} км.`) : (r.care.daysLeft <= 0 ? `Просрочено на дней: ${-r.care.daysLeft}.` : `Осталось дней: ${r.care.daysLeft}.`), { plate: r.plate, data: { vehicleId: r.id } });
+  }
+
+  // Накануне после 17:00 техника на завтра должна быть отмечена «готова» (фото или слово в группе)
+  if (bkkHour(now) >= 17) {
+    const said = q().group.all(new Date(now - DAY_MS).toISOString()).map((m) => m.text).filter(saysReady);
+    for (const r of cars) {
+      const s = r.segs.find((x) => x.k === 'b' && x.a === 1);
+      const digits = r.plate.replace(/\D/g, '');
+      if (s && r.status !== 'rent' && !said.some((t) => digits && new RegExp(`(?<!\\d)${digits.slice(-4)}(?!\\d)`).test(t))) add('ready', 'yellow', `${r.plate}:${isoOf(1, now)}`, `Нет отметки «готова» на завтра: ${name(r)}`, 'Механик или менеджер присылает фото и слово «ready» в рабочую группу.', { plate: r.plate, data: { vehicleId: r.id } });
+    }
+  }
+  return out;
+}
+
+/* ------------------------------------------------------------ Telegram */
+
+const portalUrl = (e) => {
+  if (!config.staff?.url) return null;
+  const open = e.chatKey ? `chat:${e.chatKey}` : e.requestId ? `request:${e.requestId}` : '';
+  return open ? `${config.staff.url}/?open=${encodeURIComponent(open)}` : `${config.staff.url}/#pult`;
+};
+
+/** Кнопки решения из самого события (data.acts, data.own) — те же, что на пульте */
+const decisions = (e) => [
+  ...(e.data?.acts || []).map((a) => [{ text: a.label, callback_data: `ap:${a.act}:${e.id}:${a.value}` }]),
+  ...(e.data?.own ? [[{ text: '✍️ Своя цифра', callback_data: `ap:own:${e.id}:` }]] : [])
+];
+
+/** Отправить событие получателям. Где нужно решение, «Принял» нет: закрыть, не решив, нельзя */
+async function deliver(e, { icon = '🔴' } = {}) {
+  const url = portalUrl(e);
+  const asks = decisions(e);
+  const last = [...(url ? [{ text: 'Открыть', url }] : []), ...(asks.length ? [] : [{ text: '✅ Принял', callback_data: `ap:ok:${e.id}` }])];
+  const rows = [...asks, ...(last.length ? [last] : [])];
+  const text = `${icon} <b>${escapeHtml(e.title)}</b>${e.text ? `\n${escapeHtml(e.text)}` : ''}`;
+  const sent = [];
+  for (const c of recipients()) {
+    try {
+      const m = await sendMessage(c.telegramId, text, { disable_web_page_preview: true, reply_markup: inlineKeyboard(rows) });
+      sent.push({ chat: String(c.telegramId), id: m?.message_id || null });
+    } catch (err) { console.error(`Autopilot: alert ${e.id} not delivered:`, err.message); }
+  }
+  if (sent.length) saveSent(e.id, [...(e.tg || []), ...sent]);
+  return sent.length;
+}
+
+/** Сообщение диспетчеру от другого модуля (скидка, деньги): событие уже открыто */
+export const notify = (e, options) => (telegramEnabled ? deliver(e, options) : Promise.resolve(0));
+
+/* ------------------------------------------------------------ Выдача на сегодня */
+
+const HOW = { delivery: 'доставка', pickup: 'заберёт в офисе' };
+/** Что произошло и что взять с собой — по заявке клиента на сегодня */
+export function sameDayText(r, row = null) {
+  return [
+    `Клиент: ${r.client_name || 'имя не назвал'}${r.client_phone ? `, ${r.client_phone}` : ''}`,
+    `Техника: ${row ? name(row) : r.model || 'модель не выбрана'}`,
+    `Аренда: ${r.date_from} – ${r.date_to}`,
+    `Как: ${HOW[r.handover] || 'не сказал'}${r.handover_time ? `, ${r.handover_time}` : ''}`,
+    r.estimate_thb ? `Сумма аренды: ${thb(r.estimate_thb)}` : null,
+    r.comment ? `Заметка: ${String(r.comment).slice(0, 400)}` : null,
+    'С собой: договор, документы на технику, ключи, шлемы по размеру.'
+  ].filter(Boolean).join('\n');
+}
+
+/** Новые заявки на сегодня: по одному сообщению на каждую, ночью тоже (клиент ждёт утром) */
+async function sameDay(now, cars) {
+  const out = [];
+  for (const r of q().requests.all(new Date(now - DAY_MS).toISOString(), bangkokDay(now))) {
+    // Оплату ведёт автопилот: о выдаче напишет, когда бронь встанет, — с чеком и суммой
+    if (r.sender === 'staff' || r.sender === 'b2b' || autopilotLeads(r.id) || dealOfRequest(r.id)?.state === 'booked') continue;
+    const units = String(r.free_units || '').split(',').map((x) => x.trim()).filter(Boolean);
+    const row = units.length === 1 ? cars.find((c) => c.plate === units[0]) : null;
+    const e = openEvent({ module: MODULE, kind: 'today', level: 'yellow', key: `today:${r.id}`, title: `Выдача на сегодня: заявка ${r.id}`, text: sameDayText(r, row), requestId: r.id, chatKey: chatForRequest(r)?.chat_key || null });
+    if (e.fresh) out.push(e);
+  }
+  return out;
+}
+
+/* ------------------------------------------------------------ Раз в минуту */
+
+let busy = false;
+/** Проверка: открыть новое, закрыть прошедшее, отправить красное. Возвращает, что отправлено */
+export async function alertsTick(now = Date.now()) {
+  if (busy) return null;
+  busy = true;
+  try {
+    const cars = await fleetRows(now);
+    const list = await conditions(now, { rows: cars });
+    const kinds = new Map(['clash', 'late', 'here', 'call', 'trouble', 'noreturn', 'noissue', 'tax', 'repair', 'service', 'ready'].map((k) => [k, []]));
+    const fresh = [];
+    for (const c of list) {
+      kinds.get(c.kind).push(c.key);
+      const e = openEvent({ module: MODULE, ...c });
+      if (!e.closed && c.level === 'red' && (e.fresh || !e.tg?.length)) fresh.push({ ...e, level: 'red' });
+    }
+    // Беду закрывает только человек: через три часа сообщение уходит из окна, а дело может быть не решено
+    for (const [kind, keys] of kinds) if (kind !== 'trouble') keepOnly(MODULE, kind, keys);
+    const today = await sameDay(now, cars);
+    if (!telegramEnabled || !isOn(MODULE)) return { sent: 0, fresh: fresh.length };
+    for (const e of today) await deliver(e, { icon: '🛵' });
+    const send = fresh.filter((e) => e.kind === 'trouble' || !isNight(now));
+    if (send.length > FLOOD) await deliverMany(send);
+    else for (const e of send) await deliver(e);
+    return { sent: send.length + today.length, fresh: fresh.length };
+  } finally { busy = false; }
+}
+
+async function deliverMany(list) {
+  const url = config.staff?.url ? `${config.staff.url}/#pult` : null;
+  const text = [`🔴 <b>Нужна ваша помощь: ${list.length}</b>`, ...list.slice(0, 12).map((e) => `• ${escapeHtml(e.title)}`), list.length > 12 ? `… и ещё ${list.length - 12}` : ''].filter(Boolean).join('\n');
+  for (const c of recipients()) {
+    try {
+      const m = await sendMessage(c.telegramId, text, { disable_web_page_preview: true, ...(url ? { reply_markup: inlineKeyboard([[{ text: 'Открыть пульт', url }]]) } : {}) });
+      for (const e of list) saveSent(e.id, [...(eventById(e.id)?.tg || []), { chat: String(c.telegramId), id: m?.message_id || null, many: true }]);
+    } catch (err) { console.error('Autopilot: alerts not delivered:', err.message); }
+  }
+}
+
+/* ------------------------------------------------------------ Кнопки в Telegram */
+
+const readSaid = (r) => (r && typeof r === 'object' ? { text: r.text || '', keep: Boolean(r.keep) } : { text: r || '', keep: false });
+
+// «Своя цифра»: ждём от этого человека сообщение с процентом или суммой
+const OWN_MS = 30 * MIN;
+const ownWait = new Map();
+onAction('own', async ({ event, query }) => {
+  if (!event || event.doneAt) return 'Уже решено';
+  const chat = String(query?.message?.chat?.id || query?.from?.id || '');
+  ownWait.set(chat, { id: event.id, until: Date.now() + OWN_MS });
+  await sendMessage(chat, `${escapeHtml(event.title)}\nНапишите процент («12 %») или сумму за весь срок («9 500»). «0» – отказать.`).catch(() => null);
+  return { text: 'Напишите свою цифру', keep: true };
+});
+
+/** Личное сообщение получателя тревог: своя цифра по скидке — после кнопки или ответом на само сообщение. true — разобрали здесь */
+export async function alertsTelegram(msg, now = Date.now()) {
+  const text = String(msg.text || '').trim();
+  const chat = String(msg.chat?.id || '');
+  if (!text || text.startsWith('/') || text.length > 60) return false;
+  const who = candidates().find((c) => c.telegramId === String(msg.from?.id || ''));
+  if (!who || !recipients().some((r) => r.id === who.id)) return false;
+  const wait = ownWait.get(chat);
+  const replied = msg.reply_to_message?.message_id;
+  const event = replied ? liveEvents().find((e) => e.data?.own && e.tg.some((m) => m.chat === chat && m.id === replied)) || (wait ? eventById(wait.id) : null)
+    : wait && wait.until > now ? eventById(wait.id) : null;
+  if (!event || event.doneAt || !event.data?.own) { ownWait.delete(chat); return false; }
+  // Ни цифры, ни отказа — человек пишет о другом
+  if (!/\d/.test(text) && !/^(?:нет|отказ\p{L}*|no)$/iu.test(text)) { ownWait.delete(chat); return false; }
+  const said = readSaid(await runAction(event.data.own, { event, value: `own:${text}`, who }));
+  if (!said.keep) ownWait.delete(chat);
+  await sendMessage(chat, escapeHtml(said.keep ? said.text : `✅ ${said.text}`)).catch(() => null);
+  return true;
+}
+
+/** Выполнить решение; ошибка — словами */
+export async function runAction(name, { event, value, who, query = null }) {
+  const fn = actions.get(name);
+  if (!fn) return null;
+  try { return await fn({ event, value, who, query }); } catch (err) {
+    console.error(`Autopilot: button ${name} failed:`, err.message);
+    return { text: 'Не получилось, откройте пульт', keep: true };
+  }
+}
+
+/** Решение с пульта: только то, что событие предлагает */
+export async function decideOnPult(id, { act, value }, staff) {
+  const event = eventById(id);
+  if (!event) return null;
+  const own = event.data?.own === act && String(value).startsWith('own:');
+  if (!own && !(event.data?.acts || []).some((a) => a.act === act && String(a.value) === String(value))) return null;
+  return readSaid(await runAction(act, { event, value: String(value), who: { name: staff?.name || staff?.email || '', email: staff?.email || null } }));
+}
+
+onAction('ok', ({ event, who }) => {
+  if (!event) return 'Уже решено';
+  if (event.data?.acts && !event.doneAt) return { text: 'Здесь нужно решение: выберите кнопку', keep: true };
+  return closeEvent(event.id, { by: who.name, answer: 'принял' }) ? 'Принято' : 'Уже решено';
+});
+
+/** Кнопка под сообщением: слушаем только выбранных получателей */
+export async function alertsCallback(query, value) {
+  const who = candidates().find((c) => c.telegramId === String(query.from?.id || ''));
+  if (!who || !recipients().some((r) => r.id === who.id)) return answerCallback(query);
+  const [action, id, ...rest] = String(value).split(':');
+  if (!actions.has(action)) return answerCallback(query);
+  const event = eventById(id);
+  const { text: said, keep } = readSaid(await runAction(action, { event, value: rest.join(':'), who, query }));
+  await answerCallback(query, said || 'Готово');
+  if (query.message && event && !keep) {
+    await tg('editMessageReplyMarkup', { chat_id: query.message.chat.id, message_id: query.message.message_id, reply_markup: { inline_keyboard: [[{ text: `✅ ${said || 'Готово'}`.slice(0, 60), callback_data: `ap:ok:${event.id}` }]] } }).catch(() => null);
+  }
+  return undefined;
+}
+
+/** Решили на пульте: закрыть событие от имени сотрудника */
+export function resolveEvent(id, staff, answer = 'решено на пульте') {
+  const e = eventById(id);
+  if (!e || !closeEvent(e.id, { by: staff?.name || staff?.email || null, answer })) return null;
+  logEvent({ module: e.module, kind: 'solved', title: `Решено: ${e.title}`, by: staff?.name || staff?.email || null, chatKey: e.chatKey, requestId: e.requestId, plate: e.plate });
+  return eventById(id);
+}
+
+export { freeOn, dayText };
+
+export function startAlerts() {
+  const tick = () => alertsTick().catch((err) => console.error('Autopilot: alerts failed:', err.message));
+  setTimeout(tick, 150000).unref?.();
+  setInterval(tick, 60000).unref?.();
+}

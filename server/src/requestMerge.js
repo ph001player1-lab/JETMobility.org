@@ -25,6 +25,7 @@
  * ============================================================================
  */
 
+import { autopilotLeads } from './apDealStore.js';
 import * as db from './db.js';
 import { digits } from './util.js';
 import { formatShortDate, formatStaffRequest, formatThb, rentalDays, vehicleTypeLabel } from './format.js';
@@ -328,6 +329,8 @@ export async function questionToOpen(who, note) {
     markWaiting(lead.chatKey, open.id);
     return open;
   }
+  // Оплату ведёт автопилот — вопрос в заявке, группу не дёргаем
+  if (autopilotLeads(open.id)) return open;
   // Заявку ещё никто не взял: её карточка уже в группе — вопрос только в портале (leadRoute.js)
   if (untakenNew(open)) return open;
   await announce(open, g('merge.questionGroup', { id: open.id, text }), { withCard: false });
@@ -351,7 +354,7 @@ export async function mediaToOpen(open, { what, caption = '', images = [] }) {
     return;
   }
   // Заявку ещё никто не взял — фото и файлы только в портале (карточка уже в группе); тест — тоже
-  if (untakenNew(open) || isTestRequest(open)) return;
+  if (untakenNew(open) || isTestRequest(open) || autopilotLeads(open.id)) return;
   await announce(open, g('merge.mediaGroup', { id: open.id, text }), { withCard: false });
   const r = db.getRequest(open.id) || open;
   for (const image of images.slice(0, 10)) {

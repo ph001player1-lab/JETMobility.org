@@ -156,6 +156,8 @@ import { dialogsRoute, dialogChatRoute, dialogsAnalyzeRoute } from './dialogs.js
 import { teamRoute, teamStatusRoute, teamAiRoute, teamRulesRoute, teamJobRoute, teamJobVersionRoute, teamJobSaveRoute, teamJobProposalRoute, teamGoalsRoute, teamGoalsSaveRoute } from './team.js';
 import { logisticsRoute } from './logistics.js';
 import { staffBoardRoute, boardReadyRoute } from './monitor.js';
+import { autopilotRoute } from './autopilot.js';
+import { pultRoute, pultSayRoute, pultDoneRoute, pultActRoute } from './pult.js';
 import { factoryRoute } from './factory.js';
 import { noPlateRoute } from './analystQuestions.js';
 import { analystRoute, analystApplyRoute, analystUndoRoute, analystDecideRoute, analystSettingsRoute, analystRunRoute, analystOn, analystCounts, analystActionRoute, analystQuestionRoute, undoAction, undoMergeOf } from './analyst.js';
@@ -2184,6 +2186,13 @@ const ROUTES = {
   // «📺 ТВ» — табло из офиса с нажимаемыми карточками (владелец, админ, менеджер)
   'GET /api/staff/board': signedIn(staffBoardRoute),
   'POST /api/staff/board/ready': signedIn(boardReadyRoute),
+  // 🧭 Автопилот: кнопки модулей, общая остановка, реквизиты, кому тревоги (только владелец и админ)
+  'GET /api/staff/pult': signedIn(pultRoute),
+  'POST /api/staff/pult/say': signedIn(pultSayRoute),
+  'POST /api/staff/pult/done': signedIn(pultDoneRoute),
+  'POST /api/staff/pult/act': signedIn(pultActRoute),
+  'GET /api/staff/autopilot': signedIn(autopilotRoute),
+  'POST /api/staff/autopilot': signedIn(autopilotRoute),
   // 🔎 Аналитик ⑦ — владелец и админ (проверка в analyst.js)
   'GET /api/staff/analyst': signedIn(analystRoute),
   'GET /api/staff/analyst/evidence': signedIn(analystEvidenceRoute),

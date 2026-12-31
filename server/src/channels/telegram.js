@@ -3,6 +3,7 @@
  * личных сообщений и нажатий кнопок в контекст чата.
  */
 
+import { dealReceipt } from '../apDeal.js';
 import * as db from '../db.js';
 import { escapeHtml } from '../format.js';
 import { tg, telegramEnabled, sendMessage, sendPhoto, inlineKeyboard, answerCallback, downloadFile } from '../telegram/api.js';
@@ -16,6 +17,7 @@ import { beginIncoming, doneIncoming, postponeIncoming, workOn } from '../inbox.
 import { logClientIn, logOut, heldBy, noteTranscript, attachImageLater } from '../botChats.js';
 import { clientWaits } from '../leadRoute.js';
 import { accountsTelegram } from '../accounts.js';
+import { alertsTelegram } from '../apAlerts.js';
 import { guardIntake, guardStops } from '../botGuard.js';
 import { noReplyNeeded } from '../thanksText.js';
 import { gReport as g } from '../groupTexts.js';
@@ -147,12 +149,18 @@ const answerBurst = (chat) => (parts, direct, ids) => {
   return direct ? go() : inChatOrder(chat.key, go);
 };
 
-/** Охранник отпустил бота («Пропустить»): ответить на то, что клиент написал, пока бот молчал (guardAfter.js) */
-export async function answerMissedTg({ address, name }, text) {
-  if (!telegramEnabled) return false;
+/** Чат клиента без его сообщения: автопилот пишет сам, в уже начатую клиентом переписку (apChat.js) */
+export async function clientChatTg({ address, name }) {
+  if (!telegramEnabled) return null;
   // Ник — у самого Telegram: он нужен заявке, а в переписке его нет
   const who = await tg('getChat', { chat_id: address }).catch(() => null);
-  const chat = telegramChat(Number(address), { id: Number(address), first_name: who?.first_name || name || '', username: who?.username || null });
+  return telegramChat(Number(address), { id: Number(address), first_name: who?.first_name || name || '', username: who?.username || null });
+}
+
+/** Охранник отпустил бота («Пропустить»): ответить на то, что клиент написал, пока бот молчал (guardAfter.js) */
+export async function answerMissedTg(row, text) {
+  const chat = await clientChatTg(row);
+  if (!chat) return false;
   collectBurst(chat.key, text, answerBurst(chat));
   return true;
 }
@@ -209,7 +217,11 @@ export async function handleTelegramPrivateMessage(msg, inId = null) {
   }
   // Владелец или админ пишет о деньгах на счетах одной фразой («передал в кассу 20 000») или отвечает на вопрос об остатках.
   // В режиме «тест» он — клиент
-  if (msg.text && !clientTestOf({ channel: 'telegram', chatId: msg.chat.id }) && await accountsTelegram(msg)) return undefined;
+  if (msg.text && !clientTestOf({ channel: 'telegram', chatId: msg.chat.id })) {
+    // Своя цифра по скидке: ждали её после кнопки (apAlerts.js) — раньше денег, «9 500» туда же не попадёт
+    if (await alertsTelegram(msg)) return undefined;
+    if (await accountsTelegram(msg)) return undefined;
+  }
   const chat = telegramChat(msg.chat.id, msg.from);
   refreshNick(chat);
   // Telegram присылает номер контакта без «+»: 66800000001 → +66800000001
@@ -260,6 +272,10 @@ export async function handleTelegramPrivateMessage(msg, inId = null) {
     return undefined;
   }
   await flushBurst(chat.key, true);
+  // Чек об оплате: бронь ставит автопилот (apDeal.js). Не чек — обычный путь
+  if (['photo', 'document'].includes(media) && await dealReceipt(chat, {
+    media, mime: msg.document?.mime_type || null, load: () => image || (msg.document ? downloadFile(msg.document.file_id) : null)
+  }).catch((err) => { console.error(`Autopilot: receipt from ${chat.key} failed:`, err.message); return false; })) return undefined;
   // Фото (права, паспорт), видео, файл, геопозиция при открытой заявке — «получили, передали менеджеру»
   if (['photo', 'video', 'document', 'location'].includes(media) && await mediaForManager(chat, { media, caption: msg.caption || '', image })) return undefined;
   return handleClientText(chat, msg.text || msg.caption || spoken || '', contact);

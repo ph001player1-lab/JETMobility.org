@@ -25,6 +25,7 @@
  * ============================================================================
  */
 
+import { autopilotLeads } from './apDealStore.js';
 import * as db from './db.js';
 import { t, normalizeLanguage } from './i18n.js';
 import { config } from './config.js';
@@ -335,7 +336,7 @@ async function optionsFor(r, model, plate, shot, pricing) {
 
 /** Заявка, у которой вообще может быть «вариант заняли»: открыта, есть модель и даты, даты не прошли */
 function candidate(r, deal, today) {
-  if (!r || r.merged_into || r.archived_at || r.kind === 'question' || notClient(r) || r.channel === 'test') return false;
+  if (!r || r.merged_into || r.archived_at || r.kind === 'question' || notClient(r) || r.channel === 'test' || autopilotLeads(r.id)) return false;
   if (!deal || !['new', 'work'].includes(deal.stage)) return false;
   if ((deal.booking && deal.booking.state !== 'cancelled') || deal.linked || deal.contract || deal.issue) return false;
   return Boolean(r.model && /^\d{4}-\d{2}-\d{2}$/.test(r.date_from || '') && /^\d{4}-\d{2}-\d{2}$/.test(r.date_to || '') && r.date_to >= today);

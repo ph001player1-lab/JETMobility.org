@@ -7,6 +7,7 @@ import { handleTelegramPrivateMessage, handleTelegramClientCallback } from '../c
 import { handleGroupMessage, handleStaffCallback, handleMyChatMember } from '../staff.js';
 import { answerCallback } from './api.js';
 import { accountsCallback } from '../accounts.js';
+import { alertsCallback } from '../apAlerts.js';
 
 /** inId — номер обновления в inbox.js (ещё не обработанные сообщения переживают перезапуск) */
 export async function handleUpdate(update, inId = null) {
@@ -26,11 +27,13 @@ async function handleCallbackQuery(query, inId) {
   const [action, ...rest] = String(query.data || '').split(':');
   const value = rest.join(':');
 
-  if (['lang', 'type', 'model', 'heard', 'back', 'pick', 'when', 'confirm', 'fu'].includes(action)) return handleTelegramClientCallback(query, action, value, inId);
+  if (['lang', 'type', 'model', 'heard', 'back', 'pick', 'when', 'confirm', 'fu', 'pay'].includes(action)) return handleTelegramClientCallback(query, action, value, inId);
   if (action === 'take' || action === 'decline') return handleStaffCallback(query, action, Number(value));
 
   // «↩ Отменить» под записью о счетах
   if (action === 'acc') return accountsCallback(query, value);
+  // Кнопки диспетчера под тревогой, скидкой и оплатой
+  if (action === 'ap') return alertsCallback(query, value);
 
   return answerCallback(query);
 }

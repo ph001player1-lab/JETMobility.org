@@ -60,7 +60,8 @@ export function addCashMove(m, staff) {
   const amount = num(m.amount);
   if (!(amount > 0)) throw new HttpError(400, 'bad_amount');
   const currency = /^[A-Z]{3}$/.test(String(m.currency || '')) ? m.currency : 'THB';
-  const thb = thbOf(amount, currency);
+  // m.thb — сумма в батах уже согласована с клиентом (предоплата 3 200 ฿, пришла рублями): курс её не меняет
+  const thb = num(m.thb) > 0 ? Math.round(num(m.thb)) : thbOf(amount, currency);
   const vehicle = m.vehicleId ? getVehicle(m.vehicleId) : null;
   // Время записи — сейчас; деньги за прошлый день («＋ Операция» с датой) — полдень того дня
   const at = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(String(m.at || '')) ? m.at : new Date().toISOString();

@@ -1933,7 +1933,8 @@ export const MIGRATIONS = [
   { version: 100, name: 'Бот споткнулся: повтор, нет ответа ИИ, «вы не поняли» — два подряд зовут менеджера', up: botStumblesTable },
   { version: 101, name: '📚 Правила компании: оплата, шлемы, детское кресло, поездки на острова', up: (db) => addRules(db, CLIENT_ANSWERS_RULES, 0) },
   { version: 102, name: 'Выкуп машины у инвестора: до какого дня его аренда и расходы, за сколько', up: investorExitsTable },
-  { version: 103, name: 'Инвесторы: день последней сверки – отчёт начинается с него', up: (db) => addColumns(db, 'access_staff', [['investor_checked_on', 'TEXT']]) }
+  { version: 103, name: 'Инвесторы: день последней сверки – отчёт начинается с него', up: (db) => addColumns(db, 'access_staff', [['investor_checked_on', 'TEXT']]) },
+  { version: 104, name: 'Автопилот: события пульта, оплаты по чекам и скидки', up: autopilotTables }
 ];
 
 /**
@@ -3591,5 +3592,89 @@ function botStumblesTable(db) {
     );
     CREATE INDEX IF NOT EXISTS bot_stumbles_chat ON bot_stumbles (chat_key, at);
     CREATE INDEX IF NOT EXISTS bot_stumbles_at ON bot_stumbles (at);
+  `);
+}
+
+/**
+ * Автопилот (решение владельца 01.01.2027).
+ * ap_events — события пульта: level red | yellow | info, key — одно открытое событие на один случай, tg — кому отправлено в Telegram;
+ * ap_deals — оплата заявки ботом: шаг, сумма, реквизиты, чек, деньги; receipt_ref — номер операции, второй раз его не принимаем;
+ * ap_discounts — скидка: что попросил клиент, что решили и ответил ли бот
+ */
+function autopilotTables(db) {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS ap_events (
+      id         INTEGER PRIMARY KEY AUTOINCREMENT,
+      at         TEXT NOT NULL,
+      module     TEXT NOT NULL,
+      kind       TEXT NOT NULL,
+      level      TEXT NOT NULL,
+      key        TEXT,
+      title      TEXT NOT NULL,
+      text       TEXT,
+      data       TEXT,
+      chat_key   TEXT,
+      request_id INTEGER,
+      plate      TEXT,
+      tg         TEXT,
+      done_at    TEXT,
+      done_by    TEXT,
+      answer     TEXT
+    );
+    CREATE UNIQUE INDEX IF NOT EXISTS ap_events_open ON ap_events (key) WHERE key IS NOT NULL AND done_at IS NULL;
+    CREATE INDEX IF NOT EXISTS ap_events_at ON ap_events (at);
+
+    CREATE TABLE IF NOT EXISTS ap_deals (
+      id          INTEGER PRIMARY KEY AUTOINCREMENT,
+      request_id  INTEGER NOT NULL UNIQUE,
+      chat_key    TEXT NOT NULL,
+      state       TEXT NOT NULL,
+      vehicle_id  INTEGER,
+      plate       TEXT,
+      model       TEXT,
+      date_from   TEXT NOT NULL,
+      date_to     TEXT NOT NULL,
+      rent_thb    INTEGER NOT NULL,
+      extras_thb  INTEGER NOT NULL DEFAULT 0,
+      prepay_thb  INTEGER NOT NULL,
+      way         TEXT,
+      pay_amount  REAL,
+      pay_cur     TEXT,
+      hold_until  TEXT,
+      approved_at TEXT,
+      approved_by TEXT,
+      receipt     TEXT,
+      receipt_ref TEXT,
+      receipt_at  TEXT,
+      op_id       INTEGER,
+      money       TEXT NOT NULL DEFAULT 'none',
+      money_at    TEXT,
+      money_by    TEXT,
+      data        TEXT,
+      created_at  TEXT NOT NULL,
+      updated_at  TEXT NOT NULL
+    );
+    CREATE UNIQUE INDEX IF NOT EXISTS ap_deals_ref ON ap_deals (receipt_ref) WHERE receipt_ref IS NOT NULL;
+    CREATE INDEX IF NOT EXISTS ap_deals_chat ON ap_deals (chat_key);
+
+    CREATE TABLE IF NOT EXISTS ap_discounts (
+      id          INTEGER PRIMARY KEY AUTOINCREMENT,
+      chat_key    TEXT NOT NULL,
+      state       TEXT NOT NULL,
+      model       TEXT,
+      date_from   TEXT,
+      date_to     TEXT,
+      list_thb    INTEGER,
+      asked       TEXT,
+      asked_thb   INTEGER,
+      given_thb   INTEGER,
+      session     TEXT,
+      decided_at  TEXT,
+      decided_by  TEXT,
+      told_at     TEXT,
+      created_at  TEXT NOT NULL,
+      updated_at  TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS ap_discounts_chat ON ap_discounts (chat_key, state);
   `);
 }

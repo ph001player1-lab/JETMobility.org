@@ -15,6 +15,7 @@
  *
  * Журнал: bot_handoffs (каждая передача и предложение), bot_unknown (вопросы без ответа).
  */
+import { nearest } from './journal/words.js';
 import * as db from './db.js';
 import { g } from './groupTexts.js';
 
@@ -50,7 +51,12 @@ export function handoffAnswer(text) {
 }
 
 export const asksHuman = (text) => ASK_HUMAN.test(String(text || ''));
-export const urgentWords = (text) => URGENT.test(String(text || ''));
+// Те же слова с опечаткой или с латинской буквой внутри («авaрию», «ававрия», «сломлася», «acident»)
+const URGENT_WORDS = ['авария', 'аварию', 'аварии', 'сломался', 'сломалась', 'сломалось', 'accident'];
+const CYR = { a: 'а', b: 'в', c: 'с', e: 'е', h: 'н', k: 'к', m: 'м', o: 'о', p: 'р', t: 'т', x: 'х', y: 'у' };
+const urgentTypo = (text) => (String(text).toLowerCase().match(/\p{L}{6,}/gu) || [])
+  .map((w) => (/[а-яё]/.test(w) ? w.replace(/[a-z]/g, (c) => CYR[c] || c) : w)).some((w) => nearest(w, URGENT_WORDS, 1));
+export const urgentWords = (text) => URGENT.test(String(text || '')) || urgentTypo(text || '');
 
 /**
  * Можно ли передать менеджеру сразу. reason — причина от ИИ; text — сообщение клиента;

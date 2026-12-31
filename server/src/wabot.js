@@ -22,6 +22,9 @@
  * ============================================================================
  */
 
+import { autopilotLeads, AUTO_ID } from './apDealStore.js';
+import { dealReceipt, dealReply } from './apDeal.js';
+import { discountReply } from './apDiscount.js';
 import { digits } from './util.js';
 import { config } from './config.js';
 import { HttpError, sendJson, readJson } from './http.js';
@@ -567,6 +570,25 @@ function inChat(key, task) {
   return next;
 }
 
+/** Очередь чата — и для сообщений, которые бот пишет сам (apChat.js) */
+export const inWaChat = inChat;
+
+/** Чат клиента без его сообщения: автопилот пишет сам, в уже начатую клиентом переписку (apChat.js) */
+export function clientChatWa(row) {
+  const phone = digits(row.phone) || (/^wa:\d+$/.test(row.chat_key) ? row.chat_key.slice(3) : '');
+  const c = { key: row.chat_key, jid: row.address, phone, name: row.name || '' };
+  const ui = wabotUi(c.key, async (text) => {
+    lastReply.set(c.key, { text, at: Date.now() });
+    await wabotSend(c.jid, text);
+  }, (photo, caption) => wabotSendImage(c.jid, photo.toString('base64'), caption));
+  return {
+    channel: 'whatsapp', key: c.key, id: c.jid, name: c.name, phone: phone ? `+${phone}` : null, ui, managerOption: true,
+    stopped: () => heldBy(c.key) || guardStops(c.key),
+    afterRequest: (request) => db.setSetting(`wa_status:${c.key}`, statusSignature(request)),
+    onManager: async (lang, ai = {}) => { await ui.send(await askManager(c, lang, ai)); }
+  };
+}
+
 /**
  * Несколько сообщений подряд — один ответ на все (burst.js): обычный текст копим, пока клиент
  * пишет; цифру варианта, «старт», ссылку с сайта, фото и голосовое — сразу, но после накопленного
@@ -731,6 +753,11 @@ async function forwardToGroup(c, thread, body, { bot = '', note = '', human = fa
     console.log(`WhatsApp bot: ${c.key} wrote to test request #${current.id} — not sent to the group`);
     return;
   }
+  // Оплату ведёт автопилот — группе знать не нужно; что бот не смог сам, остаётся в заявке
+  if (autopilotLeads(current.id)) {
+    if (note) botNote(current.id, g('merge.questionNote', { text: String(note).trim().slice(0, 300) }));
+    return;
+  }
   if (!first && untakenNew(current)) {
     if (note) botNote(current.id, g('merge.questionNote', { text: String(note).trim().slice(0, 300) }));
     console.log(`WhatsApp bot: ${c.key} wrote to new request #${current.id} — nobody took it yet, the message stays in the portal`);
@@ -782,6 +809,8 @@ export function markStatusKnown(request) {
  */
 /** Статус обращения — если для клиента это новость (первый раз или изменился); иначе '' */
 function statusNews(c, r, lang) {
+  // «Занимается Автопилот» клиенту не говорим
+  if (r.taken_by_id === AUTO_ID) return '';
   const signature = statusSignature(r);
   if (db.getSetting(`wa_status:${c.key}`) === signature) return '';
   db.setSetting(`wa_status:${c.key}`, signature);
@@ -1053,6 +1082,12 @@ async function handleClient(c, rawBody, more = null) {
     // Агент («Доступы» или «🤝 Это агент» в заявке) — без продаж и «Передать?»: сразу менеджеру
     const agent = staff ? null : agentOf(c);
     if (agent) return await staffInbound(c, ui, body, agent);
+    // Бот спросил про скидку: какую хотите, забронируете ли сегодня (apDiscount.js) — и при открытой заявке
+    if (text && await discountReply(chat, text)) return undefined;
+    // Автопилот ведёт оплату (apDeal.js): чек — фото или PDF, «оплатил», другой способ, «пришлите реквизиты ещё раз»
+    if (['photo', 'document'].includes(body.media) && await dealReceipt(chat, { media: body.media, mime: body.mime || null, load: () => (body.id ? waMedia(body.id) : null) })
+      .catch((err) => { console.error(`Autopilot: receipt from ${c.key} failed:`, err.message); return false; })) return undefined;
+    if (text && !body.media && await dealReply(chat, text)) return undefined;
     // Бот спросил «Передать менеджеру?»: «да» — заявка, иначе разговор идёт дальше (botHandoff.js)
     if (text && await pendingReply(chat, text)) return undefined;
     if (chat.repliedTo && await pickByReply(chat, chat.repliedTo, text)) return undefined;

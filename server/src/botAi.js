@@ -21,6 +21,9 @@
  * ============================================================================
  */
 
+import { hidePayNumbers } from './botOutgoing.js';
+import { discountForAi } from './apDiscount.js';
+import { dealForAi } from './apDeal.js';
 import { bangkokDay as bkkToday, offHoursSince } from './util.js';
 import { officeForAi } from './daysOff.js';
 import * as db from './db.js';
@@ -331,7 +334,9 @@ export function talkLines(list) {
 function conversation(chatKey) {
   const since = Date.now() - 3 * DAY_MS;
   // Удалённое менеджером (ошибся) клиент уже не видит — ИИ тоже
-  return talkLines(messagesOf(chatKey, HISTORY).filter((m) => Date.parse(m.at) >= since && !m.deleted && !(m.who === 'system' && GUARD_LINE.test(m.text))));
+  // Номера счетов из наших сообщений ИИ не видит: повторить с ошибкой нечего
+  return talkLines(messagesOf(chatKey, HISTORY).filter((m) => Date.parse(m.at) >= since && !m.deleted && !(m.who === 'system' && GUARD_LINE.test(m.text)))
+    .map((m) => (m.who === 'client' ? m : { ...m, text: hidePayNumbers(m.text) })));
 }
 
 /** Последнее сообщение клиента (для охранника: что именно насторожило ИИ) */
@@ -566,6 +571,8 @@ export async function aiLeadTurn(chat, { lang = null, text = '', state = {}, fre
     state.handoverTime ? `hand-over: ${state.handover || 'unclear'}, ${state.handoverTime}` : null,
     state.awaitingWhen ? 'the system has just asked the client how and when they want to get the vehicle (delivery: where and at about what time, or pick-up at the office: at about what time); waiting for the answer' : null,
     state.awaitingConfirm && state.model ? `the client now sees the request card for ${state.model} and has not confirmed it yet (to change the model or the dates use "book" or the new dates; the system asks again)` : null,
+    discountForAi(chat.key),
+    dealForAi(chat.key),
     state.step === 'combo' || state.combo ? `the combo offer for ${state.combo?.model || 'the model'} was already shown to the client (choices: 1 the combo suits me, 2 another model for all days, 3 other dates)` : null
   ].filter(Boolean).join('; ');
   let freeBlock = [];

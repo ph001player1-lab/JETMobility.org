@@ -1482,6 +1482,79 @@ async function newClient(form, staff) {
 }
 
 /**
+ * Бронь, которую оформил бот (автопилот, apDeal.js): те же правила, что у брони «＋ Операция», и тот же отчёт в рабочую группу.
+ * prepaid — предоплата по чеку клиента: в отчёте и расчёте она есть, а в «Финансы» её запишут, когда деньги подтвердят.
+ * Занята — 409 booking_busy: выбирать другую машину решает тот, кто вызвал. Возвращает { opId, eventId, form, done }
+ */
+export async function botBooking(f, staff, { prepaid = 0, method = 'transfer' } = {}) {
+  const vehicle = needVehicle(f.vehicleId);
+  const iso = (v) => (/^\d{4}-\d{2}-\d{2}$/.test(String(v || '')) ? v : null);
+  const from = iso(f.bookFrom), to = iso(f.bookTo);
+  if (!from || !to) throw new HttpError(400, 'booking_dates');
+  if (to < from) throw new HttpError(400, 'date_order');
+  if (from < todayIso()) throw new HttpError(400, 'booking_past');
+  const name = text(f.clientName, 100), phone = text(f.clientPhone, 40), total = int(f.total) || 0;
+  if (!name) throw new HttpError(400, 'client_required');
+  if (!phone) throw new HttpError(400, 'phone_required');
+  if (!total) throw new HttpError(400, 'total_required');
+  if (await vehicleFree(vehicle.id, from, to) !== true) throw new HttpError(409, 'booking_busy');
+  const form = { ...f, kind: 'booking', paid: '0', clientName: name, clientPhone: phone };
+  const plan = await bookingPrepay({ clientId: f.clientId, phone }, from, to, total);
+  form.prepay = { required: plan.required, why: plan.why, season: plan.season?.name || null, level: plan.level, standard: plan.standard, floor: plan.floor,
+    paid: prepaid, below: false, under: false, reason: null, comment: null, onsite: !prepaid };
+  form.priceSnap = priceSnap((await getFleet()).pricing, vehicle.plate, from, to);
+  const at = new Date().toISOString();
+  const opId = Number(q.draftNew.run(staff.email, 'booking', 'Автопилот', at, at).lastInsertRowid);
+  const row = q.draft.get(opId);
+  q.claim.run(at, opId);
+  const docs = [];
+  let done;
+  try {
+    const calc = bookingCalc({ form, from, to, quote: form.priceSnap, prepaid, prepaidMethod: prepaid ? method : null });
+    const report = bookingReport({ vehicle: vehicle.clientModel || vehicleName(vehicle), plate: vehicle.plate, from, to, form, prepaid, prepaidMethod: prepaid ? method : null,
+      clientName: name, clientPhone: phone, manager: staff.name || staff.email, agent: false, prepay: form.prepay, calc, combo: null });
+    const note = [`Total: ${moneyText(calc.total, 'THB')}`, prepaid ? `Receipt: ${moneyText(prepaid, 'THB')} (${PAY_EN[method]})` : '',
+      `To collect: ${moneyText(calc.collect, 'THB')}${calc.collectForeign ? ` + ${calc.collectForeign.amount} ${calc.collectForeign.cur}` : ''}`, text(f.note, 200)].filter(Boolean).join(' · ');
+    done = await opScope.run({ opId, docs }, async () => [await setStatus(vehicle, { kind: 'reserve', from, to, clientName: name, clientPhone: phone, note }, staff, [], [], report)]);
+  } catch (err) {
+    await rollbackOp({ ...row, form: JSON.stringify(form) }, docs, staff, `бронь автопилота не завершена: ${err.code || err.message}`)
+      .catch((e) => console.error(`Operation #${opId} rollback failed:`, e.message));
+    saveDraft(q.draft.get(opId), { status: 'cancelled', photos: '[]', form: JSON.stringify(form) });
+    throw err;
+  }
+  // Бронь уже стоит: ошибка с карточкой клиента или скидкой её не отменяет
+  try {
+    const known = await clientByContact(phone);
+    if (known?.id) form.clientId = known.id;
+    else { const added = await newClient(form, staff); if (added) { form.clientId = added.id; done.push(added); } }
+  } catch (err) { console.error(`Booking #${opId}: client not linked:`, err.message); }
+  try {
+    const base = form.priceSnap?.total || 0;
+    if (base && total < base * 0.98) {
+      const d = recordBookingDiscount({ opId, plate: vehicle.plate, model: vehicle.clientModel || vehicleName(vehicle), client: name, base, final: total,
+        reason: 'Согласовано', comment: text(f.discountComment, 200) || null }, staff);
+      if (d) done.push({ type: 'discount', id: d.id, percent: d.percent, status: d.status });
+    }
+  } catch (err) { console.error(`Booking #${opId}: discount not recorded:`, err.code || err.message); }
+  q.markDone.run(new Date().toISOString(), staff.name || staff.email, opId);
+  saveDraft(q.draft.get(opId), { status: 'done', form: JSON.stringify(form), result: JSON.stringify(done), photos: '[]' });
+  console.log(`Operation «booking» #${opId} (autopilot): #${vehicle.plate} ${from}–${to}`);
+  return { opId, eventId: done[0].eventId, done, form };
+}
+
+/** Предоплату по чеку подтвердили: запись в «Финансах» — на эту бронь; сумма в батах — согласованная с клиентом */
+export function botBookingPaid(opId, { thb, amount, currency, note }, staff) {
+  const row = q.draft.get(Number(opId) || 0);
+  if (!row || row.status !== 'done') throw new HttpError(404, 'not_found');
+  const form = parse(row.form, {}) || {};
+  const m = addCashMove({ dir: 'in', kind: 'booking', category: 'rent', amount: currency === 'THB' ? thb : amount, currency, thb, method: 'transfer',
+    vehicleId: form.vehicleId, party: form.clientName, note, opId: row.id }, staff);
+  saveDraft(row, { form: JSON.stringify({ ...form, paid: String(thb), payMethod: 'transfer' }) });
+  invalidateFleet();
+  return m;
+}
+
+/**
  * Бронь из Автопроката (перенос по скриншоту, wsImport.js; решение владельца 17.12): как бронь «＋ Операция»,
  * но без отчёта в рабочую группу и без новых денег — предоплата уже была, её ищут в «Финансах» (не нашли —
  * вопрос «Внести»). f — форма брони (vehicleId, bookFrom, bookTo, clientName, clientPhone, total, деньги, допы)

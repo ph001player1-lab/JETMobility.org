@@ -82,6 +82,7 @@ import { DEBT_OPTS, debtOf, debtText, readDebtAnswer } from './debtAsk.js';
 import { COST_OPTS, costOf, costText, readCostAnswer } from './costAsk.js';
 import { groupOptions, statusWords, fieldWords, valueWords, sourceWords, isDocField, readAnswer, aiAnswer, applyAnswer, OTHER_DATES, tagOf, accountantTag, moneyOf, accQuestionThai, accOptionsThai, ACC_KINDS, APPLY_PCT } from './analystAsk.js';
 import { hasDate } from './reportDates.js';
+import { payFinReply } from './apMoney.js';
 import { modelSaid, pickNow, plateByColour, vehicleFor } from './analystVehicle.js';
 import { colourName } from './vehicleNames.js';
 
@@ -2227,7 +2228,8 @@ export async function financeReply(body, now = Date.now()) {
   }
   const quoted = { id: body.id, participant: body.authorJid || undefined, text: clip(text) };
   const answer = async (msg) => post(await finGroupOf(), msg, quoted);
-  return await cashFinReply(qid, text, answer, now) || needReply(qid, text, answer, now);
+  // «Всё пришло?» по чекам клиентов (автопилот) — раньше остальных: в вопросе своя метка
+  return await payFinReply(qid, text, answer, now) || await cashFinReply(qid, text, answer, now) || needReply(qid, text, answer, now);
 }
 
 /* ------------------------------------------------------------ Ответ из портала */

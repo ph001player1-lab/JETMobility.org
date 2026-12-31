@@ -22,6 +22,38 @@ export const SAME_SHARE = 0.9;
 // Знак ฿ (U+0E3F) лежит среди тайских букв: ответ с четырьмя ценами — ещё не тайский
 const LETTERS = { ru: /[а-яё]/iu, th: /[\u0e01-\u0e3a\u0e40-\u0e4e]/u, zh: /[\u4e00-\u9fff]/u };
 
+/* ------------------------------------------------ Номера счетов, карт и кошельков */
+
+// От 9 цифр подряд (пробелы, дефисы, скобки не мешают) или адрес кошелька. Даты и цены короче
+const PAY_NUMBER = /\b(?:0x[0-9a-fA-F]{40}|T[1-9A-HJ-NP-Za-km-z]{33})\b|\+?\d(?:[\s().-]{0,2}\d){8,}/g;
+const LINK = /https?:\/\/\S+|\S+@\S+/g;
+// Ссылку на карту не портим: цифры в ней — не счёт
+const LINK_OR_NUMBER = new RegExp(`${LINK.source}|${PAY_NUMBER.source}`, 'g');
+const onlyDigits = (s) => String(s || '').replace(/\D/g, '');
+// Цены подряд («10 000 20 000 30 000») и номера машин подряд («350 1124 284 7037») — не счёт.
+// Карта — четыре группы по 4 цифры, телефон и счёт в перечень не попадают
+const PRICE_ROW = /^\d{1,3}(?: \d{3})+(?: \d{1,2}(?: \d{3})+)+$/;
+const justList = (n) => {
+  const t = n.trim();
+  if (PRICE_ROW.test(t)) return true;
+  const groups = t.split(' ');
+  return groups.length >= 4 && groups.every((g) => /^\d{3,4}$/.test(g)) && new Set(groups.map((g) => g.length)).size === 2;
+};
+
+/** Скрыть длинные номера: ИИ видит, что реквизиты отправлены, но сами номера ему не нужны */
+export const hidePayNumbers = (text) => String(text || '').replace(LINK_OR_NUMBER, (m) => (/^(?:https?:|\S+@)/.test(m) || justList(m) ? m : '[number hidden]'));
+
+/**
+ * Номера в ответе ИИ, которых нет ни в правилах компании, ни у самого клиента: реквизиты отправляет только система
+ * (apDeal.js), всё остальное ИИ придумал или повторил за обманщиком. known — тексты с разрешёнными номерами
+ */
+export function strangeNumbers(text, known = []) {
+  const ok = known.map((k) => onlyDigits(k)).join('|');
+  const found = String(text || '').replace(LINK, ' ').match(PAY_NUMBER) || [];
+  return found.filter((n) => !justList(n)).filter((n) => { const d = onlyDigits(n); return /^(?:0x|T)/.test(n.trim()) || !ok.includes(d.length > 9 ? d.slice(-9) : d); });
+}
+export const withoutNumbers = (text, numbers) => numbers.reduce((s, n) => s.split(n).join(''), String(text || '')).replace(/[ \t]{2,}/g, ' ').trim();
+
 /** Текст без разметки, эмодзи и знаков — для сравнения */
 export const bare = (text) => String(text || '').replace(/<[^>]+>/g, ' ').toLowerCase().normalize('NFKC').replace(/ё/g, 'е')
   .replace(/[^\p{L}\p{M}\p{N}]+/gu, ' ').trim();
@@ -156,13 +188,15 @@ export const forgetSaid = (key) => last.delete(key);
 /* ------------------------------------------------ Проверка черновика ИИ */
 
 /**
- * Что не так с ответом ИИ: [{ rule: 'repeat' | 'words' | 'language', … }]. Пусто — можно отправлять.
+ * Что не так с ответом ИИ: [{ rule: 'repeat' | 'words' | 'language' | 'number', … }]. Пусто — можно отправлять.
  * Приветствие сюда не входит: его код убирает сам (withoutGreeting)
  */
-export function draftFlaws(key, { reply = '', outro = '', pitches = [] }, lang, { allowed = null, repeat = true, now = Date.now() } = {}) {
+export function draftFlaws(key, { reply = '', outro = '', pitches = [] }, lang, { allowed = null, repeat = true, numbers = null, now = Date.now() } = {}) {
   const out = [];
   const all = [reply, outro, ...pitches].filter(Boolean).join('\n');
   if (!all) return out;
+  const strange = numbers ? strangeNumbers(all, numbers) : [];
+  if (strange.length) out.push({ rule: 'number', numbers: strange });
   const words = draftWords(all, lang, allowed);
   if (words) out.push(words === 'language' ? { rule: 'language' } : { rule: 'words', words });
   // Короткую подводку к фото («Вот варианты:») повторять можно — её не проверяем
@@ -176,6 +210,7 @@ export function fixNote(reply, flaws, lang) {
   const what = flaws.map((f) => ({
     repeat: 'the client has already received almost the same text from you: answer only what is new in the last client message, in other words and shorter, or ask the next question',
     words: `it mixes in English words (${(f.words || []).join(', ')}): write everything in ${NAMES[lang] || 'the client\'s language'}, only names of models and places stay as they are`,
+    number: 'it contains an account, card, phone or wallet number that is not in the company rules: never write such numbers, the system itself sends the payment details',
     language: `it is not in ${NAMES[lang] || 'the client\'s language'}, the client's language: write it in ${NAMES[lang] || 'that language'}`
   }[f.rule])).join('; ');
   return `Your draft was: «${String(reply || '').slice(0, 600)}». It was not sent, because ${what}. Give the same decision (intent, model, dates) with a corrected text.`;

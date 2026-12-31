@@ -22,7 +22,10 @@
  * ============================================================================
  */
 
+import { kbText } from './kb.js';
+import { dealStart, dealChoice, dealReply } from './apDeal.js';
 import * as db from './db.js';
+import { asksDiscount, discountStart, discountReply, discountPending, discountNote, agreedPrice } from './apDiscount.js';
 import { VEHICLE_TYPES, formatShortDate, formatThb, rentalDays } from './format.js';
 import { parseDateRange, todayIso } from './dates.js';
 import { findAvailableModels, sheetsEnabled, wantedModelOffer, modelInText, modelFreeRanges, modelNames } from './fleet.js';
@@ -44,7 +47,7 @@ import { markStage } from './dialogs.js';
 import { markRequestSender, isTestStart, isTestStop, isBareNumber, startClientTest, stopClientTest, TEST_HOURS } from './staffSender.js';
 import { followupChoice, followupText } from './requestFollowup.js';
 import { holdBurst, freeBurst } from './burst.js';
-import { talking, draftFlaws, fixNote, withoutGreeting, withoutQuestion, latinWords, recentMessages, alike, REPEAT_MS, scriptOf } from './botOutgoing.js';
+import { talking, draftFlaws, fixNote, withoutNumbers, withoutGreeting, withoutQuestion, latinWords, recentMessages, alike, REPEAT_MS, scriptOf } from './botOutgoing.js';
 import { namedModels, pickedModel, chooseModel as decideModel } from './botPick.js';
 import { cleanWhen, hasTime, joinWhen, whenForClient } from './botWhen.js';
 import { stumbleIn, noteStumble, noteCalled } from './botStumbles.js';
@@ -364,7 +367,7 @@ async function afterHeard(chat, lang, session, answer) {
  * посреди оформления вопрос сбивал клиента). Один раз на чат; источник уже известен (ссылка с кодом, агент,
  * ответ раньше) — не спрашиваем. Ответ — кнопкой, цифрой в WhatsApp или словами; не ответил — не переспрашиваем.
  */
-async function askHeardAfter(chat, lang, request) {
+export async function askHeardAfter(chat, lang, request) {
   if (!request?.id || request.source_ref || request.heard_from || chatSourceKnown(chat.key)) return;
   if (request.sender === 'staff') return;
   await showHeardLast(chat, lang, request.id);
@@ -605,6 +608,14 @@ const openLine = (lang, ui, r) => [
  */
 async function askConfirm(chat, lang, session, phone = chat.phone || null, name = chat.name, { reply = '' } = {}) {
   const { ui } = chat;
+  // Просил скидку, когда модель ещё не выбрал, — теперь она известна
+  if (await discountPending(chat, lang, session)) {
+    db.saveSession(chat.key, { ...session, step: 'ai', at: new Date().toISOString() });
+    return undefined;
+  }
+  // Согласованная руководством цена — одна на весь разговор и в заявке
+  const agreed = agreedPrice(chat.key, session);
+  if (agreed && session.estimateThb !== agreed.thb) session = { ...session, estimateThb: agreed.thb };
   const open = await openRequestOf(whoOfChat(chat)).catch((err) => { console.error(`Open request of ${chat.key} not checked:`, err.message); return null; });
   if (open && sameBooking(open, session)) {
     db.clearSession(chat.key);
@@ -817,9 +828,16 @@ async function finishRequest(chat, lang, session, phone, name = chat.name, mode 
     const line = questionsLine(unknownFor(chat.key));
     if (line) botNote(request.id, line);
   }
+  const deal = discountNote(chat.key, session);
+  if (deal && how !== 'same') botNote(request.id, deal);
   linkUnknown(chat.key, request.id);
   markStage(chat.key, 'request');
   db.clearSession(chat.key);
+
+  // Автопилот: оплата и бронь — ботом, менеджерам заявку не шлём (apDeal.js). Ошибка — обычный путь
+  let auto = false;
+  try { auto = await dealStart(chat, lang, request, session); } catch (err) { console.error(`Autopilot: request #${request.id} goes to managers:`, err.message); }
+  if (auto) { await chat.afterRequest?.(db.getRequest(request.id) || request); return; }
 
   const { ui } = chat;
   const typeLabel = t(lang, `type_${request.vehicle_type}`);
@@ -1079,6 +1097,8 @@ async function askModelDates(chat, lang, session, model, type = null) {
  */
 export async function handleClientText(chat, text, contact = null) {
   noteBotChat(chat);
+  // Бот спросил про скидку: какую хотите, забронируете ли сегодня (WhatsApp разбирает это раньше, в wabot.js)
+  if (chat.channel === 'telegram' && (await discountReply(chat, text) || await dealReply(chat, text))) return undefined;
   // Код источника из ссылки на бота («/start ref_КОД», «[ref:КОД]») — для вкладки «Маркетинг»
   try { rememberChatRef(chat.key, text); } catch (err) { console.error('Chat ref failed:', err.message); }
   // Бот спросил «Передать менеджеру?»: «да» — заявка; другое — разговор идёт дальше (botHandoff.js)
@@ -1378,6 +1398,15 @@ export async function questionForManager(chat, full, { lang = db.getChatLanguage
  */
 async function managerTurn(chat, lang, r, keep, { text = '', thread: given = null } = {}) {
   const { ui } = chat;
+  // 💸 Скидка на автопилоте: решает руководство, а не менеджер (apDiscount.js)
+  if (r.handoffReason === 'bargain' || asksDiscount(text)) {
+    const state = keep || leadState(db.getSession(chat.key));
+    if (await discountStart(chat, lang, { text, state: { ...state, model: state.model || r.model || null } })) {
+      db.saveSession(chat.key, { ...state, step: 'ai', at: new Date().toISOString() });
+      chat.lastIntent = 'answer';
+      return 'offer';
+    }
+  }
   // WhatsApp: консультация внутри открытого вопроса (leadInThread) — он уже у менеджеров
   const thread = given || chat.inThread || null;
   const offered = chat.offered || null;
@@ -1643,14 +1672,23 @@ async function careful(chat, ask, { current, text }) {
   let r = await think(chat, ask(null));
   if (!r || r.guarded) return r;
   const allowed = await latinOf(chat, text);
+  // Разрешённые номера: из правил компании, телефон клиента и то, что он написал сам
+  const numbers = [kbText('client'), chat.phone, text, ...recentMessages(chat.key, 20).filter((m) => m.who === 'client').map((m) => m.text)];
   const check = () => draftFlaws(chat.key, { reply: r.reply, outro: r.outro || '', pitches: (r.options || []).map((o) => o.pitch) }, turnLanguage(current, r.language, text),
-    { allowed, repeat: !['show', 'search', 'photos', 'dates', 'combo', 'restart'].includes(r.intent) });
+    { allowed, numbers, repeat: !['show', 'search', 'photos', 'dates', 'combo', 'restart'].includes(r.intent) });
   let flaws = check();
   if (flaws.length) {
     console.log(`Client bot AI: ${chat.key} — draft not sent (${flaws.map((f) => f.rule + (f.words ? `: ${f.words.join(', ')}` : '')).join('; ')}), asking the AI to rewrite`);
     const again = await think(chat, ask(fixNote(r.reply, flaws, turnLanguage(current, r.language, text))));
     if (again?.guarded) return again;
     if (again) { r = again; flaws = check(); }
+  }
+  // Чужой номер счёта клиенту не уйдёт, даже если ИИ повторил его второй раз
+  const strange = flaws.find((f) => f.rule === 'number');
+  if (strange) {
+    r.reply = withoutNumbers(r.reply, strange.numbers);
+    if (r.outro) r.outro = withoutNumbers(r.outro, strange.numbers);
+    r.options = (r.options || []).map((o) => ({ ...o, pitch: withoutNumbers(o.pitch, strange.numbers) }));
   }
   // И со второго раза почти то же самое — бот застрял: два раза подряд — зовём человека
   chat.stuck = flaws.some((f) => f.rule === 'repeat') && noteStumble(chat.key, 'repeat', r.reply);
@@ -1806,10 +1844,11 @@ async function freeFor(state, prefer = [], { role = true, chat = null } = {}) {
     const list = [...all.filter((o) => wanted.has(o.model.toLowerCase())), ...all.filter((o) => !wanted.has(o.model.toLowerCase()))].slice(0, MAX_FREE_FOR_AI);
     const free = await Promise.all(list.map(async (o) => {
       const info = await modelInfo(o.model);
+      const agreed = chat ? agreedPrice(chat.key, { model: o.model, dateFrom: state.dateFrom, dateTo: state.dateTo }) : null;
       return {
         model: o.model, days,
-        total: access.price ? o.price?.total || null : null,
-        perDay: access.price ? o.price?.perDay || o.price?.fromPerDay || null : null,
+        total: access.price ? agreed?.thb || o.price?.total || null : null,
+        perDay: access.price ? (agreed ? Math.round(agreed.thb / days) : o.price?.perDay || o.price?.fromPerDay || null) : null,
         // Залог — как в калькуляторе «Прайса»: по сезону дня выдачи; нет в прайсе — с карточки модели
         deposit: access.price ? o.price?.deposit || info?.deposit || null : null,
         units: o.units ?? o.freePlates.length,
@@ -1841,6 +1880,11 @@ async function aiLead(chat, text, session) {
   if (await atOffice(chat, text)) return true;
   // «Вы меня не поняли» второй раз подряд — зовём менеджера, а не пробуем снова
   if (await stumbledAgain(chat, text)) return true;
+  // Просит скидку на выбранную модель — отвечает код, без ИИ (модель или даты неизвестны — сначала их выясняет ИИ)
+  if (String(text).length <= 120 && asksDiscount(text) && chatLanguage(chat)) {
+    const state = leadState(session);
+    if ((state.model || state.focus) && validDates(state.dateFrom, state.dateTo) && await discountStart(chat, normalizeLanguage(chatLanguage(chat)), { text, state })) return true;
+  }
   chat.unknown = null;
   chat.handed = false;
   const ok = await withAll(chat, text, (said) => leadTurn(chat, said, session));
@@ -2137,6 +2181,12 @@ async function bookModel(chat, lang, state, pick, r) {
   return true;
 }
 
+/** Автопилот решил за человека (скидка) — разговор сразу идёт к оформлению этой модели */
+export function continueBooking(chat, lang, state, said) {
+  const { ui } = chat;
+  return askConfirm(chat, lang, { ...state, step: 'ai' }, chat.phone || state.confirmPhone || null, chat.name || state.confirmName || null, { reply: ui.esc(said) });
+}
+
 /** Заявка менеджерам — после подтверждения клиента (телефон не спрашиваем: в WhatsApp он известен, в Telegram — ник и чат в портале) */
 function finishLead(chat, lang, state) {
   return askConfirm(chat, lang, state, chat.phone || null);
@@ -2242,6 +2292,8 @@ export async function handleClientChoice(chat, action, value) {
   if (action === 'lang') return chooseLanguage(chat, value);
   // Ответ на вопрос бота по тихой заявке «аренда ещё актуальна?» (requestFollowup.js)
   if (action === 'fu') return followupChoice(chat, value);
+  // Способ оплаты (автопилот)
+  if (action === 'pay') return dealChoice(chat, value);
 
   const lang = chatLanguage(chat);
   if (!lang) return askLanguage(chat);

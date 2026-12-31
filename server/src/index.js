@@ -65,6 +65,10 @@ import { startFinBot } from './finbot.js';
 import { startFinDaily } from './finDaily.js';
 import { startBalance } from './balance.js';
 import { startAccounts } from './accounts.js';
+import { startAlerts } from './apAlerts.js';
+import { startDiscounts } from './apDiscount.js';
+import { startDeals } from './apDeal.js';
+import { startMoney } from './apMoney.js';
 import { startVehicleValues } from './vehicleValues.js';
 import { startVehicleCare } from './vehicleCare.js';
 import { startServiceJobs } from './serviceJobs.js';
@@ -300,6 +304,11 @@ server.listen(config.port, () => {
   startBalance();
   // 🏦 Счета: по понедельникам спросить владельца об остатках
   startAccounts();
+  // 🧭 Пульт: раз в минуту — где нужен человек (в Telegram — только при включённом модуле «Тревоги»)
+  startAlerts();
+startDiscounts();
+startDeals();
+startMoney();
   startVehicleValues();
   startVehicleCare();
   startServiceJobs();

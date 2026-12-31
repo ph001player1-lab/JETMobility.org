@@ -36,6 +36,7 @@
  * ============================================================================
  */
 
+import { autopilotLeads } from './apDealStore.js';
 import * as db from './db.js';
 import { t, normalizeLanguage } from './i18n.js';
 import { config } from './config.js';
@@ -103,7 +104,7 @@ const setStage = (id, stage, reason = null, why = null, at = Date.now()) => {
 };
 
 /** Клиентская заявка, которую бот вообще может вести: не сотрудник, не B2B, не агент */
-const forClient = (r) => r && !r.merged_into && !notClient(r) && r.sender !== 'agent' && !['agent', 'partner', 'test'].includes(r.channel);
+const forClient = (r) => r && !autopilotLeads(r.id) && !r.merged_into && !notClient(r) && r.sender !== 'agent' && !['agent', 'partner', 'test'].includes(r.channel);
 
 /**
  * Последнее движение по заявке: создали, взяли, меняли этап, клиент или сотрудник писал в переписке,

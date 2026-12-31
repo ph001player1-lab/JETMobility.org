@@ -236,7 +236,7 @@ function deskCard(x, now, { colours, isReady, here, phoneOf }) {
 const urgent = (a, b) => b.level - a.level || a.order - b.order;
 
 /** Фото модели из каталога сайта — уменьшенное */
-async function photosNow() {
+export async function photosNow() {
   const { models = [] } = await getCatalog().catch(() => ({}));
   const map = new Map();
   for (const m of models) { const src = m.gallery?.[0]?.thumb || m.photo; if (src) map.set(String(m.model).trim().toLowerCase(), src); }

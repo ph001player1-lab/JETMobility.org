@@ -116,7 +116,9 @@
   ICONS.home = '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M10 20v-6h4v6h5v-8h3L12 3 2 12h3v8h5z"/></svg>';
   // экран на ножке — «📺 ТВ» (табло из офиса)
   ICONS.board = '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M21 3H3a2 2 0 0 0-2 2v11a2 2 0 0 0 2 2h6v2H7v2h10v-2h-2v-2h6a2 2 0 0 0 2-2V5a2 2 0 0 0-2-2zm0 13H3V5h18v11zM5 7h4v7H5V7zm5 0h4v5h-4V7zm5 0h4v3h-4V7z"/></svg>';
-  const ALL_TABS = ['home', 'cabinet', 'invest', 'overview', 'board', 'fleet', 'price', 'journal', 'calendar', 'requests', 'service', 'docs', 'ops', 'crm', 'marketing', 'game', 'finance', 'bots', 'team', 'logistics', 'analyst', 'scheme', 'server', 'rules', 'settings', 'access', 'tickets', 'factory'];
+  // круг с лучом — «🧭 Пульт» (диспетчерский экран: владелец и админ)
+  ICONS.pult = '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 2a10 10 0 1 0 10 10h-2a8 8 0 1 1-8-8v3a5 5 0 1 0 5 5h-2a3 3 0 1 1-3-3v3l7.800-7.800A10 10 0 0 0 12 2z"/></svg>';
+  const ALL_TABS = ['home', 'cabinet', 'invest', 'overview', 'pult', 'board', 'fleet', 'price', 'journal', 'calendar', 'requests', 'service', 'docs', 'ops', 'crm', 'marketing', 'game', 'finance', 'bots', 'team', 'logistics', 'analyst', 'scheme', 'server', 'rules', 'settings', 'access', 'tickets', 'factory'];
   // Экраны без кнопки в полосе вкладок: «🏭 Завод» открывается из «Обзора» (на нём и подсвечена вкладка)
   const NO_BUTTON = { factory: 'overview' };
   // Внизу на телефоне помещается 6 кнопок; если вкладок больше — последние уходят в «Ещё»
@@ -127,7 +129,7 @@
   // «Ещё» на телефоне: если спрятанных вкладок много (у владельца и админа — около 20), они идут
   // плитками по группам, а окно прокручивается — иначе список не помещается на экран
   const MORE_GROUPS = [
-    ['sales', ['home', 'board', 'requests', 'crm', 'ops', 'docs', 'price', 'marketing', 'cabinet']],
+    ['sales', ['home', 'pult', 'board', 'requests', 'crm', 'ops', 'docs', 'price', 'marketing', 'cabinet']],
     ['fleet', ['overview', 'fleet', 'calendar', 'service', 'logistics', 'journal']],
     ['money', ['finance', 'invest']],
     ['team', ['team', 'analyst', 'bots', 'game', 'rules']],
@@ -249,7 +251,7 @@
     }
     if (back) back.hidden = !show;
   }
-  const tabs = () => ALL_TABS.filter((id) => (!isGuest() || window.STAFF_GUEST.TABS.includes(id)) && (id === 'home' ? Boolean(state.user?.home) : id === 'cabinet' ? cabinetVisible() : id === 'invest' ? investVisible() : id === 'requests' ? Boolean(state.user) : id === 'rules' ? Boolean(state.user) && state.user.role !== 'investor' : id === 'game' ? gameOn() : id === 'team' || id === 'logistics' || id === 'analyst' || id === 'factory' ? ['owner', 'admin'].includes(state.user?.role) : id === 'board' ? ['owner', 'admin', 'manager'].includes(state.user?.role) : TAB_PERMISSION[id].some(can)))
+  const tabs = () => ALL_TABS.filter((id) => (!isGuest() || window.STAFF_GUEST.TABS.includes(id)) && (id === 'home' ? Boolean(state.user?.home) : id === 'cabinet' ? cabinetVisible() : id === 'invest' ? investVisible() : id === 'requests' ? Boolean(state.user) : id === 'rules' ? Boolean(state.user) && state.user.role !== 'investor' : id === 'game' ? gameOn() : id === 'team' || id === 'logistics' || id === 'analyst' || id === 'factory' || id === 'pult' ? ['owner', 'admin'].includes(state.user?.role) : id === 'board' ? ['owner', 'admin', 'manager'].includes(state.user?.role) : TAB_PERMISSION[id].some(can)))
     .map((id) => ({ id, title: tabTitle(id) }));
   /** У курьера свой экран называется «🏠 Мой маршрут» */
   const tabTitle = (id) => (id === 'home' && state.user?.home === 'delivery' ? t('tab.homeRoute') : t(`tab.${id}`));
@@ -678,6 +680,7 @@
     if (state.tab === 'logistics') logistics.load();
     if (state.tab === 'factory' || (state.tab === 'overview' && seesFactory())) factory.load();
     if (state.tab === 'board') tvBoard.load();
+    if (state.tab === 'pult') pult.load();
     if (state.tab === 'analyst') analyst.load();
     if (state.tab === 'home') myDay.load();
     // «📚 Правила»: грузим сразу у всех — значок «🆕», если правила поменялись
@@ -1576,6 +1579,7 @@
     if (tab === 'logistics') logistics.load();
     if (tab === 'factory' || (tab === 'overview' && seesFactory())) factory.load();
     if (tab === 'board') tvBoard.load();
+    if (tab === 'pult') pult.load();
     if (tab === 'analyst') analyst.load();
     if (tab === 'home') myDay.load();
     if (tab === 'rules') rules.load();
@@ -1739,11 +1743,11 @@
     if (background && formsDirty()) return;
     const view = $('#view');
     // «Игра» — на всю ширину экрана
-    view.classList.toggle('view--wide', state.tab === 'game' || state.tab === 'scheme' || state.tab === 'factory' || state.tab === 'board');
+    view.classList.toggle('view--wide', state.tab === 'game' || state.tab === 'scheme' || ['factory', 'board', 'pult'].includes(state.tab));
     // В «Игре» кнопки справа внизу — компактные, не закрывают приборы
     document.body.classList.toggle('in-game', state.tab === 'game');
     document.body.classList.toggle('in-scheme', state.tab === 'scheme');
-    document.body.classList.toggle('in-factory', state.tab === 'factory' || state.tab === 'board');
+    document.body.classList.toggle('in-factory', ['factory', 'board', 'pult'].includes(state.tab));
     syncGameDock();
     if (state.tab === 'overview') view.innerHTML = renderOverview();
     if (state.tab === 'fleet') {
@@ -1775,6 +1779,8 @@
     if (state.tab === 'logistics' && (!view.querySelector('.lg') || logistics.canRefresh())) view.innerHTML = logistics.render();
     // «ТВ»: карточки экран обновляет сам (tvboard.js), общее обновление его не перерисовывает
     if (state.tab === 'board' && (!background || !view.querySelector('.tvb'))) view.innerHTML = tvBoard.render();
+    // «Пульт» обновляет себя сам (pult.js)
+    if (state.tab === 'pult' && (!background || !view.querySelector('.pult'))) view.innerHTML = pult.render();
     // «Завод»: пока вписывают свои даты — фоновое обновление экран не трогает
     if (state.tab === 'factory' && (!view.querySelector('.fa') || factory.canRefresh())) view.innerHTML = factory.render();
     // «Аналитик»: пока раскрыт список или идёт действие — фоновое обновление вкладку не трогает
@@ -2265,6 +2271,22 @@
     openDeal: (id) => deals.open(Number(id)),
     dealAct: (id, action) => deals.act(Number(id), action).catch(() => deals.open(Number(id))),
     cancelDeal: (id) => deals.cancel(Number(id)),
+    openVehicle: (plate) => openVehicle(plate)
+  });
+
+  /* ---------------------------------------------------- «🧭 Пульт» — диспетчерский экран */
+
+  const pult = window.STAFF_PULT.create({
+    api, esc,
+    photo: (src) => src,
+    openRequest: (id) => {
+      if (reqcrm.has(id)) return reqcrm.openCard(id);
+      setTab('requests');
+      reqcrm.setSearch(`#${id}`);
+      return render();
+    },
+    openChat: (target) => bots.openChat(target),
+    openDeal: (id) => deals.open(Number(id)),
     openVehicle: (plate) => openVehicle(plate)
   });
 
@@ -4992,6 +5014,7 @@
       if (state.tab === 'logistics' && logistics.onClick(event)) return;
       if (['factory', 'overview'].includes(state.tab) && factory.onClick(event)) return;
       if (state.tab === 'board' && tvBoard.onClick(event)) return;
+      if (state.tab === 'pult' && pult.onClick(event)) return;
       if (state.tab === 'home' && myDay.onClick(event)) return;
       if (state.tab === 'analyst' && analyst.onClick(event)) return;
       if (state.tab === 'rules' && rules.onClick(event)) return;
@@ -5270,10 +5293,12 @@
       if (state.tab === 'journal') journal.load();
       if (state.tab === 'factory') factory.load(true);
       if (state.tab === 'board') tvBoard.load();
+      if (state.tab === 'pult') pult.load();
     });
     document.addEventListener('submit', (event) => {
       if (reqcrm.onSubmit(event)) return;
       if (state.tab === 'factory' && factory.onSubmit(event)) return;
+      if (state.tab === 'pult' && pult.onSubmit(event)) return;
       const noteForm = event.target.closest?.('[data-req-note-form]');
       if (noteForm) {
         event.preventDefault();
