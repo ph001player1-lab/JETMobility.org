@@ -407,6 +407,7 @@ window.STAFF_I18N.en = {
   'login.cookieLost': 'Sign-in was not kept: the browser on this phone did not accept the sign-in file (cookie). Open the portal in Chrome — not inside LINE, Facebook or another app — allow cookies for the site in the browser settings and sign in again.',
 
   'app.sections': 'Sections',
+  'app.sectionsSide': 'Sections with names',
   'app.refresh': 'Refresh',
   'app.logout': 'Sign out',
   'app.dataAt': 'Fleet data at {time}',

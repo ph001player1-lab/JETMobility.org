@@ -790,6 +790,8 @@
     const top = document.querySelector('.tabs--top');
     const bar = top?.closest('.topbar');
     if (!bar || getComputedStyle(top).display === 'none') return;
+    // Левый столбик начинается сразу под полосой
+    if (bar.offsetHeight) document.body.style.setProperty('--topbar-h', `${bar.offsetHeight}px`);
     const right = bar.querySelector('.topbar__right');
     const brand = bar.querySelector('.brand');
     const fits = () => {
@@ -889,6 +891,7 @@
     const top = document.querySelector('.tabs--top');
     top.innerHTML = html;
     fitTopTabs();
+    renderSide(list, button);
     const bottom = document.querySelector('.tabs--bottom');
     // «Установить приложение» — пункт меню «Ещё» (пока портал не установлен)
     const extras = installOffered() ? [`
@@ -918,6 +921,30 @@
     }
     // Открытое «Ещё» поверх строки помощника и круглых кнопок (они ниже по слою)
     document.body.classList.toggle('more-open', Boolean(state.moreOpen && bottom.querySelector('.tabs-more')));
+  }
+
+  /**
+   * Компьютер: слева — все те же вкладки, что в верхней полосе, со словами (решение владельца 31.12: значки знают не
+   * все). Много вкладок — разделами, как в «Ещё» на телефоне. На узком экране и в «Игре» столбик спрятан (staff.css)
+   */
+  let sideHtml = '';
+  let sideTab = '';
+  function renderSide(list, button) {
+    const side = document.querySelector('.tabs--side');
+    if (!side) return;
+    const groups = list.length > MORE_FLAT_MAX
+      ? [...MORE_GROUPS, ['other', list.map((x) => x.id).filter((id) => !MORE_GROUPS.some(([, ids]) => ids.includes(id)))]]
+        .map(([g, ids]) => [t(`tab.grp.${g}`), list.filter((x) => ids.includes(x.id))]).filter(([, x]) => x.length)
+      : [['', list]];
+    const html = groups.map(([title, items]) => `<div class="side__group"${title ? ` role="group" aria-label="${esc(title)}"` : ''}>
+        ${title ? `<div class="side__title">${esc(title)}</div>` : ''}${items.map(button).join('')}</div>`).join('');
+    if (sideHtml === html) return;
+    const moved = sideTab !== state.tab;
+    sideHtml = html;
+    sideTab = state.tab;
+    side.innerHTML = html;
+    // Столбик не поместился по высоте — открытая вкладка всё равно на виду
+    if (moved) side.querySelector('[aria-current="page"]')?.scrollIntoView({ block: 'nearest' });
   }
 
   /** Окно «Ещё»: короткий список — строками, длинный — плитками по группам */
