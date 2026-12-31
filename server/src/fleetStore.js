@@ -365,6 +365,16 @@ export function setVehicleField(id, field, value, by) {
   return true;
 }
 
+/** Машина больше не инвестора: компания её выкупила (investor.js, buyFromInvestor). Инвестор, его доля и правило минуса — убраны */
+export function releaseInvestor(id, by) {
+  const old = q.vehicle.get(Number(id) || 0);
+  if (!old?.investor_id) return false;
+  q.setInvestor.run(null, null, old.id);
+  q.setNegative.run(null, old.id);
+  q.log.run(nowIso(), by, old.plate, 'investor', JSON.stringify({ investor: `${old.investor_id} → —`, percent: `${old.investor_percent ?? '—'} → —` }));
+  return true;
+}
+
 /** Состояние «ремонт» из смены статуса (В ремонт / Свободна) — без остальных полей карточки */
 /** Пробег и ТО из «＋ Операция»: { mileage, serviceDate, serviceKm } — что передали. Пробег назад не идёт */
 export function updateVehicleStats(id, stats, by) {

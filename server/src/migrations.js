@@ -1931,7 +1931,8 @@ export const MIGRATIONS = [
   { version: 98, name: 'Объединение заявок: как было — для «Разъединить»; «вариант заняли» той же поездкой', up: requestMergesTable },
   { version: 99, name: 'История кассы Автопроката: справка для Аналитика, в расчёты не входит', up: cashHistoryTable },
   { version: 100, name: 'Бот споткнулся: повтор, нет ответа ИИ, «вы не поняли» — два подряд зовут менеджера', up: botStumblesTable },
-  { version: 101, name: '📚 Правила компании: оплата, шлемы, детское кресло, поездки на острова', up: (db) => addRules(db, CLIENT_ANSWERS_RULES, 0) }
+  { version: 101, name: '📚 Правила компании: оплата, шлемы, детское кресло, поездки на острова', up: (db) => addRules(db, CLIENT_ANSWERS_RULES, 0) },
+  { version: 102, name: 'Выкуп машины у инвестора: до какого дня его аренда и расходы, за сколько', up: investorExitsTable }
 ];
 
 /**
@@ -3549,6 +3550,29 @@ function requestMergesTable(db) {
     CREATE INDEX IF NOT EXISTS request_merges_other ON request_merges (other_id);
   `);
   if (db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'request_snatched'").get()) addColumns(db, 'request_snatched', [['same_trip', 'INTEGER NOT NULL DEFAULT 0']]);
+}
+
+/**
+ * Компания выкупила машину у инвестора (investor.js): percent — его доля, rent_to — последний день его аренды, costs_to — его расходов,
+ * day и thb — когда и за сколько. Сама машина с этого дня наша (fleet_vehicles.investor_id пусто)
+ */
+function investorExitsTable(db) {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS investor_exits (
+      id         INTEGER PRIMARY KEY AUTOINCREMENT,
+      staff_id   INTEGER NOT NULL,
+      plate_key  TEXT NOT NULL,
+      percent    REAL NOT NULL,
+      day        TEXT NOT NULL,
+      thb        REAL NOT NULL,
+      rent_to    TEXT NOT NULL,
+      costs_to   TEXT NOT NULL,
+      note       TEXT,
+      by_name    TEXT,
+      created_at TEXT NOT NULL,
+      UNIQUE (staff_id, plate_key)
+    );
+  `);
 }
 
 /** Сбои клиентского бота (botStumbles.js): kind — что случилось, called — после этого позвали менеджера (заявка request_id) */

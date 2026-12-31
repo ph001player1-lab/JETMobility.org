@@ -140,9 +140,9 @@
     clean: ['✨', 'Химчистка'], fuel: ['⛽', 'Топливо'], delivery: ['🚕', 'Такси'], loan: ['🏦', 'Кредит за машину'], overtime: ['👷', 'Переработка']
   };
   const EXTRA_ICON = { delivery: '🚚', damage: '💥', wash: '🧽', fuel: '⛽' };
-  const iconOf = (x) => (x.type === 'rent' ? '🔑' : x.type === 'cost' ? COST[x.cat]?.[0] || '📦' : EXTRA_ICON[x.cat] || '➕');
+  const iconOf = (x) => (x.type === 'rent' ? '🔑' : x.type === 'sale' ? '🤝' : x.type === 'cost' ? COST[x.cat]?.[0] || '📦' : EXTRA_ICON[x.cat] || '➕');
   /** Статья: у расходов — короткое название; допы сервер называет сам на языке портала */
-  const nameOf = (x) => (x.type === 'cost' ? tr(COST[x.cat]?.[1] || x.label || x.cat) : x.type === 'damage' ? tr('Клиент оплатил повреждение') : x.label);
+  const nameOf = (x) => (x.type === 'sale' ? tr('Выкуп машины') : x.type === 'cost' ? tr(COST[x.cat]?.[1] || x.label || x.cat) : x.type === 'damage' ? tr('Клиент оплатил повреждение') : x.label);
   const signed = (n) => (Math.round(n || 0) ? `${n > 0 ? '+' : ''}${money(n)}` : '');
   const cell = (esc, n) => `<b class="iv-n${Math.round(n || 0) < 0 ? ' iv-n--bad' : ''}">${esc(signed(n))}</b>`;
   // «По дням» или «По статьям» — выбор общий для «Финансов» и кабинета
@@ -200,13 +200,25 @@
     if (x.type === 'extras' && x.parts) { const e = extrasText(x); return `${e.icon} ${esc(e.text)}`; }
     return x.type === 'rent' ? rentHtml(esc, x) : `${iconOf(x)} ${esc(nameOf(x))}`;
   }
+  /** Чем закрыт месяц: деньгами или прежним долгом инвестора. «Выплачено» пишем только про деньги */
+  const closedBy = (m) => {
+    const part = m.status === 'paid' || m.status === 'debt' ? Math.max(0, m.amount - m.left) : 0;
+    const offset = Math.min(part, m.offset || 0);
+    return { paid: part - offset, offset };
+  };
+  function closedText(m) {
+    const { paid, offset } = closedBy(m);
+    if (m.status === 'paid' && (paid < 1 || offset < 1)) return paid >= 1 ? tr('выплачено') : offset >= 1 ? tr('зачтено в счёт долга') : '';
+    return [paid >= 1 ? tr('выплачено {sum}', { sum: money(paid) }) : '', offset >= 1 ? tr('в счёт долга {sum}', { sum: money(offset) }) : ''].filter(Boolean).join(' · ');
+  }
   /** Пояснение под строкой: сколько заплатил клиент, что именно сделали */
   function noteOf(x, own) {
+    if (x.type === 'sale') return tr(own ? 'Аренда по {rent} и расходы по {costs} – ваши, дальше машина компании' : 'Аренда по {rent} и расходы по {costs} – инвестора, дальше машина наша', { rent: fullDate(x.rentTo), costs: fullDate(x.costsTo) });
     if (x.type === 'rent') {
       // Пересадка: оплату делим по дням между прежней и новой машиной; с какой машиной — видят владелец и админ
       if (x.swap) return [tr('{n} из {all} дн. оплаты, {sum}', { n: x.swap.days, all: x.swap.all, sum: money(Math.abs(x.gross)) }), x.swap.other].filter(Boolean).join(' · ');
       if (own) return x.back ? '' : tr('ваши {n} % от {sum}', { n: x.percent, sum: money(x.gross) });
-      return x.back ? tr('вернули клиенту {sum}', { sum: money(-x.gross) }) : tr('клиент заплатил {sum}', { sum: money(x.gross) });
+      return [x.back ? tr('вернули клиенту {sum}', { sum: money(-x.gross) }) : tr('клиент заплатил {sum}', { sum: money(x.gross) }), x.bought ? tr('машину уже выкупили – аренда наша') : ''].filter(Boolean).join(' · ');
     }
     // «TAXI» под «Такси» ничего не добавляет
     const text = /^(taxi|fuel|(car )?wash)$/i.test((x.text || '').trim()) ? '' : x.text || '';
@@ -218,7 +230,7 @@
     const groups = new Map();
     for (const x of lines) {
       const id = x.type === 'rent' ? 'rent' : `${x.type}:${x.cat}`;
-      const g = groups.get(id) || groups.set(id, { icon: iconOf(x), name: x.type === 'rent' ? '' : nameOf(x), rent: x.type === 'rent', rank: x.type === 'rent' ? 0 : x.type === 'cost' ? 2 : 1, investor: 0, ours: 0, items: [] }).get(id);
+      const g = groups.get(id) || groups.set(id, { icon: iconOf(x), name: x.type === 'rent' ? '' : nameOf(x), rent: x.type === 'rent', rank: { rent: 0, cost: 2, sale: 3 }[x.type] ?? 1, investor: 0, ours: 0, items: [] }).get(id);
       g.investor += x.investor || 0;
       g.ours += x.ours || 0;
       g.items.push(x);
@@ -510,6 +522,7 @@
           ${tile(esc, tr('Аренда'), money(t.rent))}
           ${tile(esc, new Set(d.rows.map((r) => r.percent)).size === 1 ? tr('Ваши {n} %', { n: d.rows[0].percent }) : tr('Ваша доля'), money(t.share))}
           ${tile(esc, tr('Ваши расходы'), minus(t.costs), t.costs > 0 ? 'bad' : '')}
+          ${t.sale ? tile(esc, tr('Выкуп машины'), money(t.sale)) : ''}
           ${tile(esc, open ? tr('Ожидается') : tr('По расчёту'), money(t.amount), t.amount < 0 ? 'main-bad' : 'main')}
         </div>
         ${d.rows.length ? `<div class="iv-bar-row">${viewChips(esc)}${legendOf(esc, d.rows)}</div><div class="iv-cars">${d.rows.map((r) => carCard(esc, r, { own: true, rows: d.rows, period: d.period })).join('')}</div>` : `<div class="card empty">${esc(tr('Машины ещё не закреплены.'))}</div>`}
@@ -523,7 +536,7 @@
       if (!months.length && !d.payouts.length && !d.money.opening) return '';
       const rows = months.map((m) => line(esc, tr('{month}, по расчёту', { month: cap(monthOf(m.month)) }), money(m.amount), {
         cls: m.amount < 0 ? 'bad' : '',
-        sub: m.status === 'paid' && m.amount > 0 ? tr('выплачено') : m.status === 'debt' && m.left < m.amount ? tr('выплачено {sum}', { sum: money(m.amount - m.left) }) : ''
+        sub: [m.sale ? tr('вместе с выкупом машины {sum}', { sum: money(m.sale) }) : '', closedText(m)].filter(Boolean).join(' · ')
       })).join('');
       return `<section class="card iv-card"><h4>${esc(tr('Прошлые месяцы'))}</h4>${rows}
         ${d.payouts.length || d.money.opening ? `<h4>💸 ${esc(tr('Выплаты'))}</h4>${openingLine(esc, d.money.opening, d.investor.start)}${d.payouts.length ? line(esc, tr('Выплачено за всё время'), money(d.money.paid)) + payoutList(esc, d.payouts, false) : ''}` : ''}
@@ -631,11 +644,13 @@
 
     function monthLine(m) {
       const month = cap(monthOf(m.month, m.month.slice(0, 4) !== st.data.current.slice(0, 4)));
-      if (m.status === 'open') return line(esc, tr('{month}: ожидается', { month }), money(m.amount), { cls: tone(m.amount) });
+      if (m.status === 'open') return line(esc, tr('{month}: ожидается', { month }), money(m.amount), { cls: tone(m.amount), sub: m.sale ? tr('вместе с выкупом машины {sum}', { sum: money(m.sale) }) : '' });
       if (m.status === 'compare') return line(esc, tr('{month}: для сравнения', { month }), money(m.amount), { cls: 'muted' });
-      if (m.status === 'debt') return line(esc, tr('{month}: задолженность', { month }), money(m.left), { cls: 'debt', sub: m.left !== m.amount ? tr('по расчёту {sum}', { sum: money(m.amount) }) : '' });
+      if (m.status === 'debt') return line(esc, tr('{month}: задолженность', { month }), money(m.left), { cls: 'debt', sub: [m.sale ? tr('вместе с выкупом машины {sum}', { sum: money(m.sale) }) : '', m.left !== m.amount ? tr('по расчёту {sum}', { sum: money(m.amount) }) : ''].filter(Boolean).join(' · ') });
       if (m.status === 'minus') return line(esc, tr('{month}: минус перешёл дальше', { month }), money(m.amount), { cls: 'bad' });
-      return line(esc, m.amount > 0 ? tr('{month}: выплачено', { month }) : tr('{month}: платить нечего', { month }), money(m.amount), { cls: 'muted' });
+      const { paid, offset } = closedBy(m);
+      const label = m.amount <= 0 ? '{month}: платить нечего' : paid < 1 && offset >= 1 ? '{month}: зачтено в счёт долга' : '{month}: выплачено';
+      return line(esc, tr(label, { month }), money(m.amount), { cls: 'muted', sub: [m.sale ? tr('вместе с выкупом машины {sum}', { sum: money(m.sale) }) : '', paid >= 1 && offset >= 1 ? closedText(m) : ''].filter(Boolean).join(' · ') });
     }
 
     /** «Выплачено»: нажали — каждая выплата: когда, сколько, как и откуда запись */
@@ -667,7 +682,7 @@
         <header class="iv-top"><h3>${esc(p.name)} · ${p.percent} %${startText(p) ? ` <small class="muted">${esc(startText(p))}</small>` : ''}</h3>${p.upcoming ? '' : `<b class="iv-sum iv-sum--${tone(t.amount)}">${esc(money(t.amount))}</b>`}</header>
         ${p.upcoming ? `<p class="cab-tip">${esc(tr('До {date} машины работают на нас: доли и долга нет, цифры ниже — только для сравнения.', { date: fullDayName(p.start) }))}</p>` : ''}
         ${open ? '' : `<p class="muted jr-small">${esc(p.rows.map((r) => `${r.model} #${r.plate}`).join(', '))}</p>`}
-        <p class="jr-small">${esc([period1 ? tr('Аренда за {month} {sum}', { month: period1, sum: money(t.rent) }) : tr('Аренда {sum}', { sum: money(t.rent) }), tr('доля {sum}', { sum: money(t.share) }), tr('расходы {sum}', { sum: minus(t.costs) })].join(' · '))}${why && !open ? `<small class="muted">${esc(why)}</small>` : ''}</p>
+        <p class="jr-small">${esc([period1 ? tr('Аренда за {month} {sum}', { month: period1, sum: money(t.rent) }) : tr('Аренда {sum}', { sum: money(t.rent) }), tr('доля {sum}', { sum: money(t.share) }), tr('расходы {sum}', { sum: minus(t.costs) }), t.sale ? tr('выкуп машины {sum}', { sum: money(t.sale) }) : ''].filter(Boolean).join(' · '))}${why && !open ? `<small class="muted">${esc(why)}</small>` : ''}</p>
         ${left}
         ${p.debtFrom ? `<p class="cab-tip">${esc(tr('Долг за время до {date} в балансе компании не учтён.', { date: fullDayName(p.debtFrom) }))}</p>` : ''}
         ${p.upcoming || d.period.from >= p.start ? '' : d.period.to < p.start ? `<p class="cab-tip">${esc(tr('Этот период — только для сравнения, в задолженность не входит.'))}</p>` : mixedTip(esc, p.start)}
@@ -831,7 +846,7 @@
       const inv = d?.investor;
       return `<div class="sheet__body iv-report${st.loading && d ? ' fin--loading' : ''}">
         <div class="sheet__head"><div><p class="muted jr-small">📊 ${esc(tr('Отчёт по машине'))}</p><h2>${esc(d?.model || st.title)} <span class="car__plate">#${esc(d?.plate || st.plate)}</span></h2>
-          ${inv || d?.investorFrom ? `<p class="muted jr-small">📈 ${esc([tr('Инвестор: {name} · {n} % от аренды', { name: (inv || d.investorFrom).name, n: (inv || d.investorFrom).percent }), d.investorFrom ? tr('расчёт с {date}', { date: fullDayName(d.investorFrom.start) }) : ''].filter(Boolean).join(' · '))}</p>` : ''}</div>
+          ${inv || d?.investorFrom ? `<p class="muted jr-small">📈 ${esc([tr('Инвестор: {name} · {n} % от аренды', { name: (inv || d.investorFrom).name, n: (inv || d.investorFrom).percent }), d.bought ? tr('выкуплена {date}', { date: fullDate(d.bought.day) }) : '', d.investorFrom ? tr('расчёт с {date}', { date: fullDayName(d.investorFrom.start) }) : ''].filter(Boolean).join(' · '))}</p>` : ''}</div>
           <button type="button" class="btn btn--small" data-iv-close aria-label="${esc(tr('Закрыть'))}">✕</button></div>
         ${period.html(esc, d?.period)}
         ${st.failed ? `<div class="empty">${esc(tr('Не удалось загрузить отчёт. Проверьте связь и попробуйте ещё раз.'))}</div>` : !d ? `<div class="empty">${esc(tr('Загружаем…'))}</div>` : body(d)}

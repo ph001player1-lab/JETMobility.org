@@ -35,7 +35,7 @@ import { saveCashHistory } from './cashHistory.js';
 import { invalidateStatuses, statusHistories, closeHiddenRent, clearStatusFix, setStatusFix, setEventWa, addCheck, addStatusEvent, addPastRent, storeOldCheck, storeWsRepair } from './vehicleStatus.js';
 import { getWsSnapshot } from './ws/sync.js';
 import { checkoutTime } from './rentRules.js';
-import { catalogEntry, getVehicle, listVehicles, saveVehicle, setCatalogFields, setVehicleDocs, setVehicleField } from './fleetStore.js';
+import { catalogEntry, getVehicle, keyOf, listVehicles, saveVehicle, setCatalogFields, setVehicleDocs, setVehicleField } from './fleetStore.js';
 import { changePlate } from './plateAlias.js';
 import { archivePhotos } from './vehicleMedia.js';
 
@@ -2222,6 +2222,34 @@ export async function investorSheets747(file = new URL('./sealed/investors747.tx
 }
 
 /**
+ * Компания выкупила машину у инвестора (решение владельца 31.12). Машина, дата и цена — только в зашифрованном файле:
+ * [{ plate, day, thb, rentTo, costsTo, note, value: { thb, note } }]. Прошлые месяцы остаются в расчёте инвестора, машина — наша;
+ * value — наша оценка для баланса, если свою ещё не ставили. Уже выкупленную второй раз не трогаем
+ */
+export async function investorBuyout806(file = new URL('./sealed/buyout806.txt', import.meta.url)) {
+  const FLAG = 'fix:investor-buyout-806';
+  if (db.getSetting(FLAG)) return;
+  let data;
+  try { data = JSON.parse(openSealed(fs.readFileSync(file, 'utf8').trim())); } catch (err) {
+    console.log(`One-off: vehicle buyout is not for this server (${err.message})`);
+    return;
+  }
+  const { buyFromInvestor } = await import('./investor.js');
+  const { setOwnValue, ownValues } = await import('./vehicleValues.js');
+  const done = db.raw.prepare('SELECT 1 FROM investor_exits WHERE plate_key = ?');
+  let count = 0;
+  for (const x of data) {
+    if (!done.get(keyOf(x.plate))) { buyFromInvestor(x, FIXER); count += 1; }
+    if (x.value && !ownValues().has(keyOf(x.plate))) setOwnValue({ plate: x.plate, ...x.value }, FIXER);
+  }
+  db.setSetting(FLAG, `done ${new Date().toISOString()}: ${count}`);
+  console.log(`One-off: vehicles bought out from investors — ${count}`);
+  await resetAll();
+  const { refreshInvestorSheets } = await import('./investorBook.js');
+  await refreshInvestorSheets().catch((err) => console.error('Investor sheets failed:', err.message));
+}
+
+/**
  * «We will change with Xmax300 #4596 on 01 Jan» (решение владельца 29.12, вопрос №609): бронь 7032 → 4596 — двумя частями, вопрос
  * закрыть молча с ответом 1. Только если отчёт никто не поправил, на вопрос не ответили иначе и деньги отчёта не меняются
  */
@@ -2338,7 +2366,7 @@ export function closeIdea799() {
 
 const FIXES = [fixRequest47, mergeRequests48to50, presetAvatars, markRequest83Staff, glueRepeats, fixAnalystIssued, closeTestRequest82, fixPlate9534,
   fixBooking4039Parts, fixJolionPeak, rereadMultiBlockReports, adsAgentSource, agentCommission10, markRent198Agent, mergeAgentDuplicates75,
-  fixAgentAdvance5257, markPartners434, linkAgentMarks437, reapplyBookingAnswers440, fixBooking3961Moved, restoreContacts475, fixTwoOrders479, fixOldTwoOrders483, archiveMoneyRequests484, fixSwap486, rereadReports488, forgetBotQuestions489, provenReports494, delivery1367Euro499, rental3961ToRequest107, reportQuestions514, aiLimit100, booking1788Note519, rent744November525, splitRent276On527, returnFiveRents528, inventoryQuestion550, stockCheck554, swapBookings558, portalTagPlates568, linkMoney575, rent4198Zero581, dupExpense3954, fixMileageScore616, fixMileage3652, askDebt3782, askCost188, returnExpenseNotes735, withdrawCostAsk188, cancelBooking9546On636, rent4198Reread643, wsStatusesToPortal643, correctionQuestions647, swap3954To284On654, twoCarsOrder660, requestSources663, catalogSpecs670, deposit9321Reread715, twin1455712, investorLedger716, investorSheets747, swapPlan752, taxDates753, splitRequest756, cashHistory778, closeIdea799];
+  fixAgentAdvance5257, markPartners434, linkAgentMarks437, reapplyBookingAnswers440, fixBooking3961Moved, restoreContacts475, fixTwoOrders479, fixOldTwoOrders483, archiveMoneyRequests484, fixSwap486, rereadReports488, forgetBotQuestions489, provenReports494, delivery1367Euro499, rental3961ToRequest107, reportQuestions514, aiLimit100, booking1788Note519, rent744November525, splitRent276On527, returnFiveRents528, inventoryQuestion550, stockCheck554, swapBookings558, portalTagPlates568, linkMoney575, rent4198Zero581, dupExpense3954, fixMileageScore616, fixMileage3652, askDebt3782, askCost188, returnExpenseNotes735, withdrawCostAsk188, cancelBooking9546On636, rent4198Reread643, wsStatusesToPortal643, correctionQuestions647, swap3954To284On654, twoCarsOrder660, requestSources663, catalogSpecs670, deposit9321Reread715, twin1455712, investorLedger716, investorSheets747, swapPlan752, taxDates753, splitRequest756, cashHistory778, closeIdea799, investorBuyout806];
 export const _oneOffFixes = FIXES;
 
 export function startOneOffFixes() {

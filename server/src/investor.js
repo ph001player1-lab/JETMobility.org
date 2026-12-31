@@ -26,6 +26,8 @@
  *   - инвестор видит аренды, брони и расходы своих машин по дням (календарь — из карточек, deals.js) — без клиентов,
  *     сумм броней, допов и комментариев; «👁 Глазами инвестора» у владельца и админа — ровно тот же ответ;
  *   - владелец и админ в «Финансах» видят все движения машины: сколько инвестору и сколько нам;
+ *   - выкупили машину у инвестора (решение владельца 31.12) — investor_exits: до какого дня аренда и до какого расходы его, дальше машина
+ *     наша. Прошлые месяцы остаются в его расчёте. Цена выкупа — не аренда и не расход: отдельной строкой в расчётах, в месяце выкупа;
  *   - писем и уведомлений инвесторам НЕТ — тестовый режим, решение владельца;
  *   - выплаты: кнопка «Записать выплату» (владелец, админ) и сами — Аналитик находит их в
  *     записях бухгалтера (investorPayouts.js); одна и та же выплата считается один раз.
@@ -43,7 +45,7 @@ import * as db from './db.js';
 import { HttpError, sendJson, readJson } from './http.js';
 import { isOwnerOrAdmin } from './opPerms.js';
 import { investors, staffById } from './access.js';
-import { listVehicles } from './fleetStore.js';
+import { listVehicles, releaseInvestor } from './fleetStore.js';
 import { getPortalSnapshot, plateKey } from './fleet.js';
 import { isSold } from './sold.js';
 import { canonKey } from './plateAlias.js';
@@ -78,7 +80,10 @@ const q = {
   linkPayout: db.raw.prepare('UPDATE investor_payouts SET src = ? WHERE id = ?'),
   addLink: db.raw.prepare('INSERT OR REPLACE INTO investor_payout_links (src, payout_id, at) VALUES (?, ?, ?)'),
   dropLinks: db.raw.prepare('DELETE FROM investor_payout_links WHERE payout_id = ?'),
-  deletePayout: db.raw.prepare('DELETE FROM investor_payouts WHERE id = ?')
+  deletePayout: db.raw.prepare('DELETE FROM investor_payouts WHERE id = ?'),
+  exits: db.raw.prepare('SELECT * FROM investor_exits WHERE staff_id = ? ORDER BY day, id'),
+  exitsOfPlate: db.raw.prepare('SELECT * FROM investor_exits WHERE plate_key = ? ORDER BY costs_to, id'),
+  addExit: db.raw.prepare('INSERT INTO investor_exits (staff_id, plate_key, percent, day, thb, rent_to, costs_to, note, by_name, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
 };
 
 const round = (n) => Math.round(Number(n) || 0);
@@ -97,8 +102,47 @@ const daysCount = (from, to) => Math.round((Date.parse(`${to}T00:00:00Z`) - Date
 const nameOf = (v) => v.clientModel || `${v.brand} ${v.model}`.trim();
 const carName = (key) => { const v = listVehicles().find((x) => canonKey(x.plate) === key); return v ? `${nameOf(v)} ${v.plate}` : String(key); };
 const vehiclesOf = (staffId) => listVehicles().filter((v) => v.investorId === Number(staffId));
+/**
+ * Машины, которые мы выкупили у инвестора: Map(ключ номера → выкуп). Ту же машину снова отдали ему — она опять его,
+ * и прежний выкуп на расчёт не влияет
+ */
+function exitsOf(staffId) {
+  const own = new Set(vehiclesOf(staffId).map((v) => canonKey(v.plate)));
+  return new Map(q.exits.all(Number(staffId) || 0).filter((x) => !own.has(canonKey(x.plate_key))).map((x) => [canonKey(x.plate_key), x]));
+}
+/** Последний месяц выкупленной машины в расчёте: месяц последних расходов инвестора или самого выкупа */
+const lastMonthOf = (x) => (x.day > x.costs_to ? x.day : x.costs_to).slice(0, 7);
+/** Выкупы инвестора за [from, to]: [{ plate, model, day, thb }] */
+export const salesOf = (staffId, from, to) => [...exitsOf(staffId)].filter(([, x]) => x.day >= from && x.day <= to).map(([key, x]) => {
+  const v = listVehicles().find((y) => canonKey(y.plate) === key);
+  return { key, plate: v?.plate || key, model: v ? nameOf(v) : key, day: x.day, thb: x.thb, rentTo: x.rent_to, costsTo: x.costs_to };
+});
+
+/**
+ * Компания выкупила машину у инвестора: rentTo — последний день, когда аренда его, costsTo — расходы. Прошлые месяцы остаются
+ * в его расчёте, машина с этого дня наша. Ошибка — лучше не записать ничего. Вернёт запись
+ */
+export function buyFromInvestor({ plate, day, thb, rentTo, costsTo, note = '' }, by = {}) {
+  const v = listVehicles().find((x) => canonKey(x.plate) === canonKey(plate));
+  const person = v?.investorId ? staffById(v.investorId) : null;
+  if (!person || person.investorPercent === null) throw new HttpError(400, 'not_investor_car');
+  const sum = Number(thb);
+  if (![day, rentTo, costsTo].every(isIso) || rentTo > costsTo || !(sum > 0) || sum > 100000000) throw new HttpError(400, 'bad_request');
+  if (exitsOfPlate(plate).some((x) => x.staff_id === person.id)) throw new HttpError(409, 'already_bought');
+  const percent = v.investorPercent ?? person.investorPercent;
+  db.raw.exec('BEGIN');
+  try {
+    q.addExit.run(person.id, canonKey(v.plate), percent, day, sum, rentTo, costsTo, clean(note, 300) || null, by.name || by.email || null, new Date().toISOString());
+    releaseInvestor(v.id, by.email || by.name || 'portal');
+    db.raw.exec('COMMIT');
+  } catch (err) { db.raw.exec('ROLLBACK'); throw err; }
+  console.log(`Investor #${person.id}: vehicle bought out on ${day}`);
+  return { staffId: person.id, plate: v.plate, percent };
+}
+const exitsOfPlate = (plate) => q.exitsOfPlate.all(canonKey(plate));
+
 /** Инвесторы, у которых есть (или были в закрытых месяцах) машины: доля без машин — не инвестор */
-const activeInvestors = () => investors().filter((p) => vehiclesOf(p.id).length || q.terms.all(p.id).length);
+const activeInvestors = () => investors().filter((p) => vehiclesOf(p.id).length || q.terms.all(p.id).length || q.exits.all(p.id).length);
 
 /* -------------------------------------------------------- Условия по месяцам */
 
@@ -116,8 +160,23 @@ const oursBefore = (person, now) => Boolean(person.createdAt) && dayOf(Date.pars
 /** С какого дня месяца считать: первый месяц может быть неполным */
 const monthStart = (month, start) => (start.slice(0, 7) === month ? start : `${month}-01`);
 
-/** Условия месяца: закрытый — как запомнили при закрытии, остальные — как сейчас. [{ vehicleId, plate, model, type, percent, rule, ruleFrom }] */
+/**
+ * Условия месяца: закрытый — как запомнили при закрытии, остальные — как сейчас. [{ vehicleId, plate, model, type, percent, rule, ruleFrom, exit? }]
+ * Выкупленная машина (exit) — в расчёте до месяца, по который расходы на инвесторе; позже её нет, даже если месяц закрыли с ней
+ */
 function termsOf(person, month) {
+  const gone = exitsOf(person.id);
+  if (!gone.size) return baseTerms(person, month);
+  const out = baseTerms(person, month).filter((t) => { const x = gone.get(canonKey(t.plate)); return !x || month <= lastMonthOf(x); });
+  for (const [key, x] of gone) {
+    if (month > lastMonthOf(x) || out.some((t) => canonKey(t.plate) === key)) continue;
+    const v = listVehicles().find((y) => canonKey(y.plate) === key);
+    out.push({ vehicleId: v?.id || null, plate: v?.plate || key, model: v ? nameOf(v) : key, type: v?.type || null, sold: isSold(v?.plate || key), percent: x.percent, rule: person.investorNegative || 'carry', ruleFrom: 'investor' });
+  }
+  return out.map((t) => { const x = gone.get(canonKey(t.plate)); return x ? { ...t, exit: x } : t; });
+}
+
+function baseTerms(person, month) {
   const list = vehiclesOf(person.id).map((v) => ({
     vehicleId: v.id, plate: v.plate, model: nameOf(v), type: v.type, sold: isSold(v.plate),
     percent: v.investorPercent ?? person.investorPercent ?? 0,
@@ -138,12 +197,12 @@ function termsOf(person, month) {
 
 /* ------------------------------------------------------------ Расчёт машины */
 
-/** Машина за дни [from, to] внутри одного месяца: аренда, доля, расходы инвестора, итог */
+/** Машина за дни [from, to] внутри одного месяца: аренда, доля, расходы инвестора, итог. Выкупили — аренда и расходы до своих последних дней */
 function carPart(term, from, to) {
   const { income, costs } = vehicleEvents(term.plate);
   const inside = (x) => x.day >= from && x.day <= to;
-  const rents = income.filter((x) => x.type === 'rent' && inside(x));
-  const mine = costs.filter((x) => x.payer === 'investor' && inside(x));
+  const rents = income.filter((x) => x.type === 'rent' && inside(x) && !(x.day > term.exit?.rent_to));
+  const mine = costs.filter((x) => x.payer === 'investor' && inside(x) && !(x.day > term.exit?.costs_to));
   const rent = sum(rents, (x) => x.thb);
   const share = cents((rent * term.percent) / 100);
   const spent = sum(mine, (x) => x.thb - x.covered);
@@ -160,7 +219,13 @@ function nowOf(spans, now) {
 }
 
 /** Занятость машины за период: полосы календаря, дни аренды, загрузка. Номер карточки — только владельцу и админу */
-function calendarOf(spans, from, to, now, full) {
+function calendarOf(spans, from, to, now, full, exit = null) {
+  // Выкупленную машину инвестор видит по последний день своей аренды: дальше — не его аренды
+  if (exit && !full) {
+    if (from > exit.rent_to) return { days: 0, noData: null, rentedDays: 0, utilization: 0, now: { kind: 'free', until: null, booking: null }, spans: [] };
+    const own = spans.filter((x) => x.from <= exit.rent_to).map((x) => ({ ...x, active: false, to: x.to > exit.rent_to ? exit.rent_to : x.to }));
+    return calendarOf(own, from, to > exit.rent_to ? exit.rent_to : to, now, false);
+  }
   // Дни, за которые дат аренд в портале нет: не «свободна», а «нет данных», и в загрузку не идут
   const known = knownSince(spans);
   const noData = known > from ? (known > to ? to : dayOf(Date.parse(`${known}T00:00:00Z`) - 86400000)) : null;
@@ -198,10 +263,19 @@ function linesOf(term, part, from, to, spans, full, lang) {
     if (full) line.ours = cents(line.gross - line.investor);
     out.push(line);
   }
+  // Аренда после выкупа — целиком наша: владельцу и админу видно, почему её нет в доле инвестора
+  if (full && term.exit) {
+    for (const x of income) {
+      if (x.type !== 'rent' || !inside(x) || x.day <= term.exit.rent_to) continue;
+      const r = rentalOf(x, spans);
+      out.push({ day: x.day, type: 'rent', back: x.thb < 0, from: r.from, to: r.to, gross: x.thb, percent: 0, cardId: r.id, investor: 0, ours: x.thb, bought: true });
+    }
+  }
   if (full) for (const x of income) if (x.type !== 'rent' && inside(x)) out.push({ day: x.day, type: x.type, cat: x.cat, label: payCategoryName(x.cat, lang) || x.cat, investor: 0, ours: x.thb });
   for (const x of costs) {
     if (!inside(x) || (x.payer !== 'investor' && !(full && ['us', 'logistic'].includes(x.payer)))) continue;
-    const mine = x.payer === 'investor';
+    const mine = x.payer === 'investor' && !(x.day > term.exit?.costs_to);
+    if (!mine && !full) continue;
     out.push({
       day: x.day, type: 'cost', cat: x.cat, label: CATEGORY_LABEL[x.cat] || x.cat, investor: mine ? x.covered - x.thb : 0, covered: x.covered, ...(x.monthly ? { monthly: true } : {}),
       // Ремонт, который оплатил клиент, прошёл через нас: его деньги — отдельной строкой «Повреждения»
@@ -221,7 +295,7 @@ async function periodRows(person, from, to, { calendars, now = Date.now(), full 
     for (const term of termsOf(person, month)) {
       const p = carPart(term, a, b);
       const key = canonKey(term.plate);
-      const row = rows.get(key) || rows.set(key, { ...term, percents: new Set(), rent: 0, share: 0, costs: 0, net: 0, amount: 0, lines: [], ...(full ? { ours: 0 } : {}), cal: await calendars({ id: term.vehicleId, plate: term.plate }) }).get(key);
+      const row = rows.get(key) || rows.set(key, { ...term, percents: new Set(), rent: 0, share: 0, costs: 0, sale: 0, net: 0, amount: 0, lines: [], ...(full ? { ours: 0 } : {}), cal: await calendars({ id: term.vehicleId, plate: term.plate }) }).get(key);
       Object.assign(row, { percent: term.percent, rule: term.rule, ruleFrom: term.ruleFrom });
       row.percents.add(term.percent);
       for (const k of ['rent', 'share', 'costs', 'net', 'amount']) row[k] += p[k];
@@ -229,19 +303,33 @@ async function periodRows(person, from, to, { calendars, now = Date.now(), full 
       row.lines.push(...lines);
       // Минус, который мы обнулили по условию, — наш
       if (full) row.ours += sum(lines, (x) => x.ours) - (p.amount - p.net);
+      // Цена выкупа — поверх доли и расходов, правило минуса её не касается; для нас это покупка, а не расход
+      if (term.exit && term.exit.day >= a && term.exit.day <= b) {
+        const { day, thb, rent_to: rentTo, costs_to: costsTo } = term.exit;
+        for (const k of ['sale', 'net', 'amount']) row[k] += thb;
+        row.lines.push({ day, type: 'sale', investor: thb, ...(full ? { ours: 0 } : {}), rentTo, costsTo });
+        row.lines.sort((x, y) => x.day.localeCompare(y.day));
+      }
     }
   }
-  return [...rows.values()].map(({ percents, cal, vehicleId, ...r }) => ({ ...r, percents: [...percents], revenue: r.rent, ...calendarOf(cal, from, to, now, full) }));
+  return [...rows.values()].map(({ percents, cal, vehicleId, exit, ...r }) => ({ ...r, percents: [...percents], revenue: r.rent, ...calendarOf(cal, from, to, now, full, exit) }));
 }
 
 const monthNet = (person, month, start = `${month}-01`) => {
-  const parts = termsOf(person, month).map((t) => carPart(t, monthStart(month, start), lastDay(month)));
-  return { rent: sum(parts, (p) => p.rent), share: sum(parts, (p) => p.share), costs: sum(parts, (p) => p.costs), amount: sum(parts, (p) => p.amount) };
+  const [a, b] = [monthStart(month, start), lastDay(month)];
+  const parts = termsOf(person, month).map((t) => carPart(t, a, b));
+  // Выкупили машину — инвестору причитается её цена: в счёте она в месяце выкупа, поверх доли и расходов
+  const sale = sum(salesOf(person.id, a, b), (x) => x.thb);
+  return { rent: sum(parts, (p) => p.rent), share: sum(parts, (p) => p.share), costs: sum(parts, (p) => p.costs), sale, amount: sum(parts, (p) => p.amount) + sale };
 };
+
+/** Месяц счёта для экрана: выкуп и «в счёт долга» — только если были */
+const monthOut = (m) => ({ month: m.month, amount: round(m.amount), left: m.left, status: m.status, ...(m.sale ? { sale: round(m.sale) } : {}), ...(m.offset ? { offset: m.offset } : {}) });
 
 /**
  * Счёт инвестора: месяцы с начала (since), выплаты гасят их по порядку, минус месяца уменьшает следующие.
- * { since, start, compare, current, months: [{ month, rent, share, costs, amount, left, status }], debt, advance, expected, paid, balance }
+ * { since, start, compare, current, months: [{ month, rent, share, costs, amount, left, offset, status }], debt, advance, expected, paid, balance }
+ * offset — сколько из месяца ушло в счёт долга инвестора, а не выплачено деньгами
  * status: compare (до начала — для сравнения) | debt | paid | minus | open (месяц идёт)
  */
 export function investorAccount(person, now = Date.now()) {
@@ -256,6 +344,9 @@ export function investorAccount(person, now = Date.now()) {
   let credit = paid - opening;
   // Сколько из «в зачёт» — минус прошлых месяцев и прежний долг инвестора, а не деньги, выплаченные вперёд
   let minus = Math.max(0, -opening);
+  // Счёт перед месяцем: прежний остаток и месяцы до него минус уже выплаченное. Меньше нуля — месяц идёт в счёт долга, а не выплачен
+  let before = opening;
+  const paidBefore = (day) => sum(payouts.filter((p) => p.paid_on >= start && p.paid_on < day), (p) => p.amount);
   const months = [];
   for (let m = since; m <= current; m = shiftMonth(m, 1)) {
     const x = monthNet(person, m, start);
@@ -263,7 +354,9 @@ export function investorAccount(person, now = Date.now()) {
     let left = 0;
     if (x.amount < 0) { credit -= x.amount; minus -= x.amount; }
     else { const part = Math.min(credit, x.amount); credit -= part; minus = Math.max(0, minus - part); left = x.amount - part; }
-    months.push({ month: m, ...x, left: round(left), status: x.amount < 0 ? 'minus' : left >= 1 ? 'debt' : 'paid' });
+    const offset = Math.min(Math.max(0, x.amount), Math.max(0, paidBefore(`${m}-01`) - before));
+    before += x.amount;
+    months.push({ month: m, ...x, left: round(left), offset: round(offset), status: x.amount < 0 ? 'minus' : left >= 1 ? 'debt' : 'paid' });
   }
   const debt = round(sum(months, (m) => m.left));
   const open = months.find((m) => m.status === 'open');
@@ -335,10 +428,12 @@ export function wsOwnerRows(fromIso) {
   });
 }
 
-/** Номера машин инвесторов (ключи) — в баланс компании их стоимость не входит */
-export function investorPlateKeys() {
-  const ids = new Set(investors().map((p) => p.id));
-  return new Set(listVehicles().filter((v) => ids.has(v.investorId)).map((v) => canonKey(v.plate)));
+/** Номера машин инвесторов (ключи) — в баланс компании их стоимость не входит. day — на этот день: до выкупа машина ещё не наша */
+export function investorPlateKeys(day = null) {
+  const people = investors();
+  const ids = new Set(people.map((p) => p.id));
+  const bought = day ? people.flatMap((p) => [...exitsOf(p.id)].filter(([, x]) => day < x.day).map(([key]) => key)) : [];
+  return new Set([...listVehicles().filter((v) => ids.has(v.investorId)).map((v) => canonKey(v.plate)), ...bought]);
 }
 
 /** Чьи машины: Map(ключ номера → { id, name }) — для поиска выплат в записях бухгалтера */
@@ -415,7 +510,7 @@ function periodOf(url, min, now) {
 }
 
 const langOf = (url) => (['ru', 'en', 'th'].includes(url.searchParams.get('lang')) ? url.searchParams.get('lang') : 'ru');
-const totalsOf = (rows) => Object.fromEntries(['rent', 'share', 'costs', 'net', 'amount'].map((k) => [k, round(sum(rows, (r) => r[k]))]));
+const totalsOf = (rows) => Object.fromEntries(['rent', 'share', 'costs', 'sale', 'net', 'amount'].map((k) => [k, round(sum(rows, (r) => r[k]))]));
 /**
  * Откуда выплата — для владельца и админа: записи, в которых она есть, и кто её внёс, если внесли руками.
  * [{ kind, day, id?, by?, text? }]; kind: expense — расход портала, cashbook — касса Автопроката, accountant — таблица
@@ -471,7 +566,7 @@ export async function investorCabinetData(staff, url, now = Date.now()) {
     return { plate: v.plate, model: nameOf(v), type: v.type, status: c?.status || 'free', freeFrom: c?.freeFrom || null, until: c?.until || null, freeWeek: c?.freeWeek ?? true, nextBooking: c?.nextBooking || null };
   });
   const months = acc.months.filter((m) => m.status !== 'compare')
-    .map((m) => ({ month: m.month, amount: round(m.amount), left: m.left, status: m.status })).reverse();
+    .map((m) => monthOut(m)).reverse();
   return {
     preview, upcoming,
     investor: { id: person.id, name: person.name, percent: person.investorPercent, negative: person.investorNegative, since: acc.since, start: acc.start },
@@ -524,7 +619,7 @@ export async function investorsSummary(staff, req, res, url, now = Date.now()) {
     list.push({
       id: p.id, name: p.name, percent: p.investorPercent, since: acc.since, start: acc.start, upcoming: isUpcoming(p, now), rows, totals: totalsOf(rows),
       debt: acc.debt, debtFrom: acc.debtFrom, advance: acc.advance, minus: acc.minus, opening: acc.opening, paid: acc.paid, expected: acc.expected, openAmount: acc.openAmount, balance: acc.balance,
-      months: acc.months.map((m) => ({ month: m.month, amount: round(m.amount), left: m.left, status: m.status })).reverse(),
+      months: acc.months.map((m) => monthOut(m)).reverse(),
       payouts: q.payouts.all(p.id).map((x) => payoutView(x, true))
     });
   }
@@ -558,7 +653,7 @@ export function investorsDebt(now = Date.now()) {
 
 // Для книги Excel и Google-таблицы (investorBook.js)
 export const reportPeople = () => activeInvestors();
-export { termsOf, carPart, startDayOf, debtStartOf, periodOf, monthsBetween, need as needBoss, nameOf };
+export { termsOf, carPart, startDayOf, debtStartOf, periodOf, monthsBetween, need as needBoss, nameOf, exitsOf };
 
 const EXPENSE_PAYERS = ['us', 'investor', 'logistic'];
 
@@ -566,12 +661,14 @@ const EXPENSE_PAYERS = ['us', 'investor', 'logistic'];
 export async function vehicleReport(plate, from, to, now = Date.now(), lang = 'ru') {
   const key = canonKey(plate);
   const v = listVehicles().find((x) => canonKey(x.plate) === key);
-  const person = v?.investorId ? staffById(v.investorId) : null;
+  // Машину выкупили у инвестора: за время до выкупа отчёт — с его долей и расходами, после — наша целиком
+  const exit = v?.investorId ? null : exitsOfPlate(plate).find((x) => from <= x.costs_to) || null;
+  const person = v?.investorId ? staffById(v.investorId) : exit ? staffById(exit.staff_id) : null;
   const hasInvestor = Boolean(person && person.investorPercent !== null);
   // Инвестора завели заранее — до начала расчётов машина наша: ни доли, ни его расходов
   const start = hasInvestor && oursBefore(person, now) ? startDayOf(person, now) : '';
-  const theirs = (day) => hasInvestor && day >= start;
-  const isInvestor = theirs(to);
+  const theirs = (day) => hasInvestor && day >= start && !(day > exit?.costs_to);
+  const isInvestor = hasInvestor && to >= start;
   const { income, costs } = vehicleEvents(plate);
   const inside = (x) => x.day >= from && x.day <= to;
   const inc = income.filter(inside);
@@ -607,6 +704,7 @@ export async function vehicleReport(plate, from, to, now = Date.now(), lang = 'r
     c.covered += x.covered;
     c.items.push({ day: x.day, thb: x.thb, covered: x.covered, text: x.text, ...(x.monthly ? { monthly: true } : {}) });
   }
+  if (exit && exit.day >= from && exit.day <= to) byCat.set('capital:buyout', { cat: 'buyout', label: 'Выкуп у инвестора', payer: 'capital', thb: exit.thb, covered: 0, items: [{ day: exit.day, thb: exit.thb, covered: 0, text: '' }] });
   const cats = [...byCat.values()].sort((a, b) => b.thb - a.thb);
   const of = (who) => cats.filter((c) => c.payer === who);
   const logistic = sum(of('logistic'), (c) => c.thb);
@@ -635,6 +733,7 @@ export async function vehicleReport(plate, from, to, now = Date.now(), lang = 'r
     plate: v?.plate || plate, model: v ? nameOf(v) : '', type: v?.type || null,
     period: { from, to, days: daysCount(from, to), open: to >= today(now) },
     investor: isInvestor ? { id: person.id, name: person.name, percent, share: round(share), costs: round(invCosts), net: round(investorNet), since: sinceOf(person, now), covered: round(coveredByClient) } : null,
+    ...(exit ? { bought: { day: exit.day, thb: exit.thb, rentTo: exit.rent_to, costsTo: exit.costs_to } } : {}),
     // До начала расчётов — машина ещё наша: кто инвестор и с какого дня
     investorFrom: hasInvestor && start > from ? { name: person.name, percent: v.investorPercent ?? person.investorPercent, start } : null,
     // Календарь: полосы аренд, броней и ремонтов, дни аренды

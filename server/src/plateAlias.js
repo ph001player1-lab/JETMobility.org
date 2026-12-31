@@ -91,7 +91,7 @@ const COLUMNS = [
   ['status_deletes', 'plate_key', 'key'], ['status_deletes', 'plate', 'text'],
   ['ws_rent_history', 'plate_key', 'key'], ['ws_rent_history', 'plate', 'text'],
   ['group_contracts', 'plate_key', 'key'],
-  ['vehicle_value_own', 'plate_key', 'key'],
+  ['vehicle_value_own', 'plate_key', 'key'], ['investor_exits', 'plate_key', 'key'],
   ['ws_car_state', 'plate', 'text'], ['ws_history', 'plate', 'text'],
   ['cash_moves', 'plate', 'text'], ['discounts', 'plate', 'text'], ['fleet_proposals', 'plate', 'text'],
   ['vehicle_media', 'plate', 'text'], ['service_jobs', 'plate', 'text'], ['inspector_notes', 'plate', 'text'],

@@ -131,7 +131,7 @@ export async function computeBalance(day, now = Date.now(), { current = true } =
   // ПАССИВЫ
   const dep = depositsHeldOn(day, rates);
   // Машин инвесторов в балансе нет — нет и их кредитов: платёж вычитается из доли инвестора
-  const theirs = investorPlateKeys();
+  const theirs = investorPlateKeys(day);
   const loans = loanDetails(day, now).filter((l) => (l.remaining > 0 || l.monthly > 0) && !theirs.has(canonKey(l.plate)));
   const liab = {
     deposits: round(dep.held), depositCars: dep.cars, depositList: dep.list,

@@ -128,7 +128,7 @@ function latestByKey(month) {
  */
 export function fleetValue(now = Date.now(), month = monthOf(now)) {
   // Машины инвесторов — не имущество компании: в сумме их нет, показываем отдельной строкой
-  const theirs = investorPlateKeys();
+  const theirs = investorPlateKeys(`${month}-31`);
   const own = ownValues();
   const market = latestByKey(month);
   const list = fleet().map((v) => {
