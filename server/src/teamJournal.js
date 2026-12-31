@@ -106,7 +106,8 @@ export async function journalEvents(fromMs, toMs) {
     // Остановил охранник (скрипт); пропустил или заблокировал — владелец или админ.
     // Подробность — только число (сколько сообщений, знаков): текст клиента в журнал не идёт
     const d = /^\d+$/.test(String(r.detail || '')) ? r.detail : '';
-    if (r.action === 'held') push('script:guard', { id: `gl${r.id}`, at: r.at, type: 'guard_held', reason: r.reason, d, channel: channelOf(r.chat_key) });
+    if (r.action === 'asked') push('script:guard', { id: `gl${r.id}`, at: r.at, type: 'guard_asked', channel: channelOf(r.chat_key), requestId: Number(r.detail) || null });
+    else if (r.action === 'held') push('script:guard', { id: `gl${r.id}`, at: r.at, type: 'guard_held', reason: r.reason, d, channel: channelOf(r.chat_key) });
     else push(person(null, r.by_name), { id: `gl${r.id}`, at: r.at, type: 'guard_decide', action: r.action, channel: channelOf(r.chat_key) });
   }
   for (const r of q.botReplies.all(...a)) push('ai:client', { id: `br${r.id}`, at: r.at, type: 'bot_reply', channel: channelOf(r.chat_key), n: r.n });
@@ -137,7 +138,7 @@ export async function robotEvents(fromMs, toMs, limit = 300) {
   const add = (robot, e) => out.push({ type: 'robot', robot, ...e });
   for (const r of q.botReplies.all(...a)) add('client', { id: `br${r.id}`, at: r.at, act: 'reply', channel: channelOf(r.chat_key) });
   for (const r of q.botErrors.all(...a)) add('client', { id: `be${r.id}`, at: r.at, act: 'error' });
-  for (const r of q.guard.all(...a)) add('guard', { id: `gl${r.id}`, at: r.at, act: r.action === 'held' ? 'held' : r.action === 'release' ? 'released' : 'blocked' });
+  for (const r of q.guard.all(...a)) add('guard', { id: `gl${r.id}`, at: r.at, act: r.action === 'held' || r.action === 'asked' ? 'held' : r.action === 'release' ? 'released' : 'blocked' });
   for (const r of q.kmAuto.all(...a)) add('inspector', { id: `fl${r.id}`, at: r.at, act: 'km', plate: r.plate || null });
   for (const r of analystEvents(a[0], a[1], limit)) add('analyst', { id: r.id, at: r.at, act: 'task' });
   for (const r of q.aiTasks.all(...a)) {

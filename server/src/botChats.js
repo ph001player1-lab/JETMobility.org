@@ -82,7 +82,7 @@ const q = {
   noReply: db.raw.prepare('UPDATE bot_chats SET no_reply_at = last_client_at, no_reply_by = ?, no_reply_note = ? WHERE chat_key = ? AND last_who = \'client\'')
 };
 
-const clean = (text, max = 4000) => String(text ?? '').replace(/[\u0000-\u0008\u000b-\u001f\u007f]+/g, ' ').trim().slice(0, max);
+const clean = (text, max = 6000) => String(text ?? '').replace(/[\u0000-\u0008\u000b-\u001f\u007f]+/g, ' ').trim().slice(0, max);
 /** HTML Telegram → обычный текст для журнала */
 const plain = (html) => String(html || '').replace(/<br\s*\/?>/g, '\n').replace(/<[^>]+>/g, '')
   .replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, '&');

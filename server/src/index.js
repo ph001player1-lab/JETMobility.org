@@ -53,7 +53,7 @@ import { startAnalystQuestions } from './analystQuestions.js';
 import { startInventory } from './inventory.js';
 import { startGroupContracts } from './groupContracts.js';
 import { startInvestors } from './investor.js';
-import { startInvestorSheet } from './investorBook.js';
+import { startInvestorSheet, updateInvestorSheets } from './investorBook.js';
 import { startItSettings } from './itSettings.js';
 import { startBackups } from './backup.js';
 import { startNightCopies } from './backupNight.js';
@@ -77,6 +77,7 @@ import { startSnatched } from './requestSnatched.js';
 import { startPush } from './push.js';
 import { startProblemPush } from './problemPush.js';
 import { startLeadRoute } from './leadRoute.js';
+import { startGuardAfter } from './guardAfter.js';
 import { startOneOffFixes } from './oneOffFixes.js';
 import { firstDaysOff } from './daysOff.js';
 import { count, noteSlow, stopwatch, startMetrics, watchRequest } from './metrics.js';
@@ -314,8 +315,11 @@ server.listen(config.port, () => {
   startProblemPush();
   // Сообщения клиентов взятых заявок — ведущему лично; страховка «30 минут без ответа» — в группу
   startLeadRoute();
+  // Охранник остановил бота, решения нет 15 минут — вопрос клиента уходит менеджеру
+  startGuardAfter();
   try { const set = firstDaysOff(); if (set.length) console.log(`Days off: ${set.join(', ')} set, the bot tells clients the office is closed`); } catch (err) { console.error('Days off failed:', err.message); }
-  startOneOffFixes();
+  // Таблицы инвесторов — сразу после разовых правок: ждать запасного таймера не нужно
+  startOneOffFixes(updateInvestorSheets);
 
   if (telegramEnabled) {
     // Сразу после запуска контейнера сеть бывает ещё не готова — пробуем ещё 5 раз

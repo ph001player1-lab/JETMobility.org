@@ -133,7 +133,7 @@
         const r = await api('/bots/guard/decide', { body: { key, action } });
         if (st.data) st.data.guard = { held: r.held, blocked: r.blocked, trusted: r.trusted };
         if (st.chat?.chat?.key === key) st.chat = { ...st.chat, guard: r.guard };
-        const msg = { kind: 'ok', text: t(action === 'release' ? 'bt.g.releasedOk' : 'bt.g.blockedOk') };
+        const msg = { kind: 'ok', text: t(action === 'release' ? `bt.g.released.${r.after || 'none'}` : 'bt.g.blockedOk') };
         if (inChat) st.chatGuardMsg = msg; else st.guardMsg = msg;
         // 🔔 и число на вкладке браузера — сразу
         if (ctx.attentionChanged) ctx.attentionChanged();

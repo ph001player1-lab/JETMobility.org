@@ -18,6 +18,7 @@ import { hasTime, joinWhen, whenForClient } from './botWhen.js';
 import { askedAgain, saysNotUnderstood, stumblesSince } from './botStumbles.js';
 import { handoffAnswer } from './botHandoff.js';
 import { weekOf } from './errorLog.js';
+import { GUARD_DEFAULTS, textHit, repeatHit, missedMessages } from './botGuard.js';
 
 export const DIALOG_FAULTS = ['repeat', 'hello', 'language'];
 /** Диалогов с ошибкой на 100: ниже — разговору можно доверять */
@@ -74,6 +75,9 @@ export function solve(c) {
     case 'answer': return handoffAnswer(c.text);
     case 'not_understood': return saysNotUnderstood(c.text);
     case 'again': return askedAgain(c.text, c.messages.map((m, i) => ({ at: new Date(Date.now() - i * 30000).toISOString(), ...m })));
+    // Охранник: останавливать ли бота на этом сообщении (texts — что клиент написал за час) и на что клиенту не ответили
+    case 'guard': return (textHit(c.text, GUARD_DEFAULTS) || repeatHit(c.texts || [c.text], c.text, GUARD_DEFAULTS))?.reason || null;
+    case 'missed': return missedMessages(c.messages, c.stopped).map((m) => m.text);
     default: throw new Error(`unknown rule ${c.rule}`);
   }
 }

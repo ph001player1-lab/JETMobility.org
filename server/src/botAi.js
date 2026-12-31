@@ -311,12 +311,27 @@ const bkkTime = (ms = Date.now()) => new Date(ms + 7 * 3600000).toISOString().sl
 const weekday = (iso) => new Date(`${iso}T00:00:00Z`).toLocaleDateString('en-GB', { weekday: 'long', timeZone: 'UTC' });
 const short = (iso) => new Date(Date.parse(iso) + BKK_MS).toISOString().slice(5, 16).replace('T', ' ');
 
+// Сколько знаков одного сообщения видит ИИ: новое сообщение клиента — целиком (список вопросов бывает на 2 000 знаков),
+// уже отвеченные — коротко
+const NEW_CHARS = 6000;
+const OLD_CHARS = 700;
+// Служебные строки охранника — для владельца: клиенту про них говорить нельзя, значит, и ИИ их не видит
+const GUARD_LINE = /^(🛡|⛔|✅) Охранник/u;
+
+/** С какого сообщения начинается то, на что ещё не ответили (ни бот, ни сотрудник) */
+const newFrom = (list) => list.reduce((at, m, i) => (m.who === 'bot' || m.who === 'manager' ? i + 1 : at), 0);
+
+/** Переписка для ИИ, строка на сообщение. list — [{ at, who, by, media, text }], старые первыми */
+export function talkLines(list) {
+  const fresh = newFrom(list);
+  const who = { client: 'Client', bot: 'Bot', manager: 'Manager', system: 'System' };
+  return list.map((m, i) => `[${short(m.at)}] ${who[m.who] || m.who}${m.who === 'manager' && m.by ? ` (${m.by})` : ''}: ${m.media ? `[${m.media}] ` : ''}${String(m.text || '').slice(0, m.who === 'client' && i >= fresh ? NEW_CHARS : OLD_CHARS)}`);
+}
+
 function conversation(chatKey) {
   const since = Date.now() - 3 * DAY_MS;
   // Удалённое менеджером (ошибся) клиент уже не видит — ИИ тоже
-  const list = messagesOf(chatKey, HISTORY).filter((m) => Date.parse(m.at) >= since && !m.deleted);
-  const who = { client: 'Client', bot: 'Bot', manager: 'Manager', system: 'System' };
-  return list.map((m) => `[${short(m.at)}] ${who[m.who] || m.who}${m.who === 'manager' && m.by ? ` (${m.by})` : ''}: ${m.media ? `[${m.media}] ` : ''}${String(m.text || '').slice(0, 700)}`);
+  return talkLines(messagesOf(chatKey, HISTORY).filter((m) => Date.parse(m.at) >= since && !m.deleted && !(m.who === 'system' && GUARD_LINE.test(m.text))));
 }
 
 /** Последнее сообщение клиента (для охранника: что именно насторожило ИИ) */
@@ -354,7 +369,7 @@ export async function aiTurn(chat, { session = null, lang = null, text = '', thr
   const today = bkkToday();
   const history = conversation(chat.key);
   // Сообщение клиента уже в журнале (последним); если журнал пуст — добавим его сами
-  if (!history.length || !history[history.length - 1].includes('Client:')) history.push(`[now] Client: ${String(text).slice(0, 700)}`);
+  if (!history.length || !history[history.length - 1].includes('Client:')) history.push(`[now] Client: ${String(text).slice(0, NEW_CHARS)}`);
   const content = [{
     type: 'text',
     text: [
@@ -541,7 +556,7 @@ export async function aiLeadTurn(chat, { lang = null, text = '', state = {}, fre
   const access = aiAccess();
   const today = bkkToday();
   const history = conversation(chat.key);
-  if (!history.length || !history[history.length - 1].includes('Client:')) history.push(`[now] Client: ${String(text).slice(0, 700)}`);
+  if (!history.length || !history[history.length - 1].includes('Client:')) history.push(`[now] Client: ${String(text).slice(0, NEW_CHARS)}`);
   const shown = new Set((state.shown || []).map((m) => m.toLowerCase()));
   const known = [
     state.vehicleType ? `vehicle type ${state.vehicleType}` : 'vehicle type unknown',

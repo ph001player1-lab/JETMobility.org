@@ -88,9 +88,10 @@
       st.guardBusy = true;
       ctx.rerender();
       try {
-        await api('/bots/guard/decide', { body: { key, action } });
+        const r = await api('/bots/guard/decide', { body: { key, action } });
         ctx.attentionChanged();
         await load();
+        st.msg = { ok: true, text: t(action === 'release' ? `bt.g.released.${r.after || 'none'}` : 'bt.g.blockedOk') };
       } catch {
         st.msg = { ok: false, text: t('bt.failed') };
       }

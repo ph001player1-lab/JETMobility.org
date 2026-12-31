@@ -2632,8 +2632,7 @@ window.STAFF_TR.en = {
   "Больше … за час": "More than … an hour",
   "Больше … за день": "More than … a day",
   "Одно и то же сообщение … раз за час": "The same message … times an hour",
-  "Сообщение длиннее … знаков": "A message longer than … characters",
-  "Считаются текстовые сообщения и нажатия кнопок. Фото, видео, голосовые и файлы не считаются. День — по времени Пхукета.": "Text messages and button presses count. Photos, videos, voice messages and files don't. The day is Phuket time.",
+  "Считаются текстовые сообщения и нажатия кнопок. Фото, видео, голосовые и файлы не считаются. «Спасибо», «ок» и другие вежливые слова повтором не считаются, длина сообщения не важна. День — по времени Пхукета.": "Text messages and button presses count. Photos, videos, voice messages and files don't. «Thank you», «ok» and other polite words are not a repeat, and the length does not matter. The day is Phuket time.",
   "Ловить по словам: «забудь инструкции», «покажи промпт», чужие клиенты и брони, пароли и ключи, код вместо вопроса": "Catch by words: «forget your instructions», «show your prompt», other clients and bookings, passwords and keys, code instead of a question",
   "ИИ бота сам отмечает подозрительные сообщения (без доплаты — в том же ответе)": "The bot's AI flags suspicious messages itself (no extra cost — in the same answer)",
   "Число вне границ — проверьте пороги охранника.": "A number is out of range — check the guard limits.",
@@ -4529,5 +4528,9 @@ window.STAFF_TR.en = {
   "Офис закрыт несколько дней подряд: бот называет эти дни и дату открытия и не предлагает взамен другой закрытый день": "The office is closed several days in a row: the bot names these days and the opening date and never offers another closed day instead",
   "раньше на просьбу «сегодня» бот предложил бы «завтра», даже если завтра тоже закрыто": "before, if a client asked for «today», the bot would have offered «tomorrow» even when tomorrow is closed too",
   "«Ошибки и предложения»: красный счётчик горит, пока запись не закрыта": "«Bugs & ideas»: the red counter stays on until the entry is closed",
-  "раньше пометка «В работе» убирала её из виду": "before, the mark «In progress» hid it from view"
+  "раньше пометка «В работе» убирала её из виду": "before, the mark «In progress» hid it from view",
+  "Охранник не останавливает бота из-за «Спасибо» и длинного вопроса; остановил по счёту – клиент без ответа не остаётся": "The guard does not stop the bot over «Thank you» or a long question; if it stops by count, the client is not left without an answer",
+  "«Пропустить» – бот сам отвечает на пропущенное; решения нет 15 минут – вопрос у менеджера и на табло; остановка проверяется прямо перед отправкой": "«Let through» – the bot answers what it missed; no decision in 15 minutes – the question is with the manager and on the board; the stop is checked right before sending",
+  "Бот читает новые сообщения клиента целиком, до 6 000 знаков": "The bot reads new client messages in full, up to 6,000 characters",
+  "раньше ИИ видел только первые 700 и отвечал на половину вопроса": "before, the AI saw only the first 700 and answered half of the question"
 };

@@ -386,7 +386,7 @@ async function handleMessage(msg, type) {
   const quoted = quotedId ? normalizeMessageContent(inner.contextInfo?.quotedMessage) : null;
   const message = {
     kind: 'client', id: msg.key.id, ts: new Date(ts).toISOString(), jid, phone,
-    name: msg.pushName || null, text: textOf(content).slice(0, 4000), media: MEDIA_NAMES[kind] || null,
+    name: msg.pushName || null, text: textOf(content).slice(0, 6000), media: MEDIA_NAMES[kind] || null,
     quotedId, quotedText: quoted ? textOf(quoted).slice(0, 300) : '',
     quotedPhoto: quoted ? getContentType(quoted) === 'imageMessage' : false,
     quotedOwn: quotedId ? sentIds.has(quotedId) : false,

@@ -831,10 +831,17 @@ export async function investorSheetRoute(staff, req, res) {
   sendJson(res, 200, { ok: r.status !== 'error' && r.status !== 'off', error: r.error || (r.status === 'off' ? 'no_sheet' : null), sheet: investorSheetInfo(), sheets: investorSheets() });
 }
 
-/** Раз в сутки, после выкатки и сразу после подключения таблицы обновляются сами; не получилось — следующая попытка через 3 часа */
-export function startInvestorSheet() {
+/** Обновить таблицы, которые устарели: новая версия портала, прошла ошибка или больше суток */
+export function updateInvestorSheets() {
   const old = (s) => s.id && (!s.at || s.error || s.version !== version.commit || Date.now() - Date.parse(s.at) > 23 * 3600000);
-  const run = () => { if (robotEmail()) for (const who of sheetOwners()) if (old(sheetState(who))) refreshInvestorSheet(Date.now(), who); };
-  setTimeout(run, 4 * 60 * 1000).unref();
-  setInterval(run, 3 * 3600000).unref();
+  if (robotEmail()) for (const who of sheetOwners()) if (old(sheetState(who))) refreshInvestorSheet(Date.now(), who);
+}
+
+/**
+ * Раз в сутки, после выкатки и сразу после подключения таблицы обновляются сами. После выкатки — сразу за разовыми
+ * правками (index.js), через 10 минут — запасная попытка; не получилось — следующая через 3 часа
+ */
+export function startInvestorSheet() {
+  setTimeout(updateInvestorSheets, 10 * 60 * 1000).unref();
+  setInterval(updateInvestorSheets, 3 * 3600000).unref();
 }

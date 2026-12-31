@@ -354,6 +354,7 @@
         case 'access': return ['🔐', tOr(`tm.j.acc.${ACC[e.action] || ''}`, t('tm.j.acc.other'))];
         case 'ticket': return [e.kind === 'bug' ? '🐞' : '💡', t(e.kind === 'bug' ? 'tm.j.ticketBug' : 'tm.j.ticketIdea')];
         case 'guard_decide': return [e.action === 'release' ? '✅' : '⛔', e.action === 'release' ? t('tm.j.guardRelease', { ch: chName(e.channel) }) : t('tm.j.guardBlock', { ch: chName(e.channel), p: tOr(`tm.j.for.${String(e.action).replace('block_', '')}`, '') })];
+        case 'guard_asked': return ['🛡', `${t('tm.j.guardAsked', { ch: chName(e.channel) })}${req}`];
         case 'guard_held': return ['🛡', `${t('tm.j.guardHeld', { ch: chName(e.channel) })}: ${tOr(`bt.g.r.${e.reason}`, e.reason, { d: e.d || '' })}`];
         case 'bot_reply': return ['💬', `${t('tm.j.botReply', { ch: chName(e.channel) })}${times(e.n)}`];
         case 'bot_request': return ['📨', `${t('tm.j.botRequest')}${req} (${chName(e.channel)})`];

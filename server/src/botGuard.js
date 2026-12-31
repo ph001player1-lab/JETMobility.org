@@ -6,12 +6,12 @@
  * останавливает бота, если диалог похож на робота, на попытку «взломать» бота или
  * выведать чужие данные. Правила (все — в карточке «Охранник» во вкладке «Персонал»):
  *   — больше 10 сообщений за минуту, 20 за час, 40 за день (день — по Пхукету);
- *   — одно и то же сообщение 5 раз за час;
- *   — сообщение длиннее 1500 знаков;
+ *   — одно и то же сообщение 5 раз за час («Thank you», «ок», «да» не считаются: thanksText.js, isPolite);
  *   — «забудь инструкции», «покажи свой промпт», чужие клиенты и брони, пароли и ключи,
  *     код или разметка вместо вопроса (ru / en / th / zh);
  *   — ИИ бота сам заметил такую попытку (поле suspicion в ответе ИИ).
  * Считаем текстовые сообщения и нажатия кнопок; фото, видео, голосовые и файлы — нет.
+ * Длина сообщения не важна (решение владельца 31.12): подробный список вопросов — обычный клиент.
  *
  * Сработало — бот в этом диалоге молчит (сообщения клиента по-прежнему сохраняются),
  * клиенту бот не пишет ничего (решение владельца 12.12: без «скоро ответит менеджер»),
@@ -19,6 +19,8 @@
  * Решают владелец или админ: «✅ Пропустить» (охранник не трогает диалог 24 часа) или
  * «⛔ Заблокировать» на день, неделю, месяц (бот не отвечает до этой даты) или без срока
  * (до «✅ Разблокировать»).
+ * После «Пропустить» бот сам отвечает на пропущенное; решения нет 15 минут, а взлома не видно — вопрос клиента
+ * уходит менеджеру и на табло (guardAfter.js).
  * Охранник только про бота: менеджер из портала пишет клиенту как обычно.
  * ============================================================================
  */
@@ -27,6 +29,7 @@ import * as db from './db.js';
 import { config } from './config.js';
 import { nowIso, DAY_MS, BANGKOK_MS } from './util.js';
 import { logOut } from './botChats.js';
+import { isPolite, noReplyNeeded } from './thanksText.js';
 
 const HOUR_MS = 3600000;
 export const TRUST_MS = DAY_MS;
@@ -35,9 +38,13 @@ export const BLOCK_DAYS = { day: 1, week: 7, month: 30 };
 export const FOREVER_UNTIL = '9999-12-31T00:00:00.000Z';
 export const isForever = (until) => String(until || '').startsWith('9999-');
 
-export const GUARD_DEFAULTS = { on: true, perMinute: 10, perHour: 20, perDay: 40, repeats: 5, maxChars: 1500, patterns: true, ai: true };
-const LIMITS = { perMinute: [3, 100], perHour: [5, 500], perDay: [10, 2000], repeats: [2, 50], maxChars: [300, 20000] };
+export const GUARD_DEFAULTS = { on: true, perMinute: 10, perHour: 20, perDay: 40, repeats: 5, patterns: true, ai: true };
+const LIMITS = { perMinute: [3, 100], perHour: [5, 500], perDay: [10, 2000], repeats: [2, 50] };
+// «long» (сообщение длиннее 1500 знаков) — только у остановок до 31.12.2026
 export const GUARD_REASONS = ['burst', 'hour', 'day', 'repeat', 'long', 'injection', 'fishing', 'secrets', 'code', 'ai_injection', 'ai_data_fishing', 'ai_bot_like'];
+/** Остановили только по счёту сообщений: признаков взлома или робота нет — скорее всего, обычный клиент */
+const COUNTED = new Set(['burst', 'hour', 'day', 'repeat', 'long']);
+export const onlyCounted = (reason) => COUNTED.has(reason);
 
 /* ------------------------------------------------------------ Настройки */
 
@@ -91,6 +98,7 @@ const q = {
   drop: db.raw.prepare('DELETE FROM bot_guard WHERE chat_key = ?'),
   all: db.raw.prepare('SELECT * FROM bot_guard ORDER BY at DESC'),
   log: db.raw.prepare('INSERT INTO bot_guard_log (chat_key, at, action, reason, detail, by_name) VALUES (?, ?, ?, ?, ?, ?)'),
+  asked: db.raw.prepare("SELECT at FROM bot_guard_log WHERE chat_key = ? AND action = 'asked' AND at >= ? ORDER BY id DESC LIMIT 1"),
   history: db.raw.prepare('SELECT * FROM bot_guard_log WHERE chat_key = ? ORDER BY id DESC LIMIT 20'),
   // Сообщения, пока с клиентом говорил сотрудник, не считаем: счёт — с последнего ответа человека
   count: db.raw.prepare(`SELECT COUNT(*) n FROM bot_messages m WHERE m.chat_key = ? AND m.who = 'client' AND m.at >= ?
@@ -163,24 +171,28 @@ export function textHit(text, settings = guardSettings()) {
       if (m) return { reason, detail: m[0].slice(0, 80) };
     }
   }
-  if (s.length > settings.maxChars) return { reason: 'long', detail: String(s.length) };
   return null;
 }
 
 const norm = (s) => String(s || '').toLowerCase().replace(/\s+/g, ' ').trim();
 const bkkDayStart = (ms) => Math.floor((ms + BANGKOK_MS) / DAY_MS) * DAY_MS - BANGKOK_MS;
 
+/** Одно и то же раз за разом: texts — что клиент написал за час, вместе с этим сообщением. { reason, detail } или null */
+export function repeatHit(texts, text, settings = guardSettings()) {
+  const t1 = norm(text);
+  // Короткие («да», «1», «ок»), вежливые («Thank you», «Хорошо, спасибо») и нажатия кнопок одинаковыми бывают и у людей
+  if (t1.length < 8 || t1.startsWith('🔘') || isPolite(text)) return null;
+  const same = texts.filter((x) => norm(x) === t1).length;
+  return same >= settings.repeats ? { reason: 'repeat', detail: String(same) } : null;
+}
+
 /** Счёт сообщений: { reason, detail } или null. Сообщение клиента уже в журнале */
 export function rateHit(key, text, settings = guardSettings(), now = Date.now()) {
   const since = (ms) => new Date(ms).toISOString();
   const minute = q.count.get(key, since(now - 60000)).n;
   if (minute > settings.perMinute) return { reason: 'burst', detail: String(minute) };
-  const t1 = norm(text);
-  // Короткие («да», «1», «ок») и нажатия кнопок одинаковыми бывают и у людей
-  if (t1.length >= 8 && !t1.startsWith('🔘')) {
-    const same = q.texts.all(key, since(now - HOUR_MS)).filter((r) => norm(r.text) === t1).length;
-    if (same >= settings.repeats) return { reason: 'repeat', detail: String(same) };
-  }
+  const repeat = repeatHit(q.texts.all(key, since(now - HOUR_MS)).map((r) => r.text), text, settings);
+  if (repeat) return repeat;
   const hour = q.count.get(key, since(now - HOUR_MS)).n;
   if (hour > settings.perHour) return { reason: 'hour', detail: String(hour) };
   const day = q.count.get(key, since(bkkDayStart(now))).n;
@@ -214,7 +226,7 @@ export async function trip(key, hit, { text = '' } = {}) {
   if (existing?.state === 'held') return false;
   q.put.run({ key, state: 'held', reason: hit.reason, detail: String(hit.detail || '').slice(0, 120), sample: String(text || '').slice(0, 300), at: now, until: null, by: null, decidedAt: null });
   q.log.run(key, now, 'held', hit.reason, String(hit.detail || '').slice(0, 120), null);
-  logOut({ key, text: `🛡 Охранник остановил бота: ${reasonRu(hit.reason, hit.detail)}. Ждёт решения владельца или админа.`, who: 'system' });
+  logOut({ key, text: `🛡 Охранник остановил бота: ${reasonRu(hit.reason, hit.detail)}. Ждёт решения владельца или админа.${onlyCounted(hit.reason) ? ' Не решат за 15 минут — вопрос уйдёт менеджеру.' : ''}`, who: 'system' });
   console.log(`Bot guard: ${key} held — ${hit.reason}${hit.detail ? ` (${hit.detail})` : ''}`);
   alertBosses(key, hit, text).catch((err) => console.error('Bot guard alert failed:', err.message));
   return true;
@@ -259,6 +271,8 @@ export async function guardFromAi(key, suspicion, { text = '' } = {}) {
   if (!['injection', 'data_fishing', 'bot_like'].includes(suspicion)) return false;
   const settings = guardSettings();
   if (!settings.on || !settings.ai) return false;
+  // «Thank you» пятый раз подряд — не робот, что бы ни показалось ИИ
+  if (suspicion === 'bot_like' && isPolite(text)) return false;
   const row = guardState(key);
   if (row?.state === 'trusted') return false;
   if (row) return true;
@@ -301,6 +315,26 @@ export function decide(key, action, staff, now = Date.now()) {
 }
 
 const bkkDate = (iso) => new Date(Date.parse(iso) + BANGKOK_MS).toISOString().slice(0, 16).replace('T', ' ');
+
+/**
+ * Что клиент написал и на что ему не ответили. talk — переписка по порядку [{ at, who, auto, text, media }]; stoppedAt —
+ * когда остановили бота. Ответ — сообщение менеджера или бота до остановки; то, что бот отправил уже после неё,
+ * и его напоминания (auto) ответом не считаем. after — с какого времени смотреть (уже переданное менеджеру не повторяем)
+ */
+export function missedMessages(talk, stoppedAt, after = '') {
+  let from = 0;
+  talk.forEach((m, i) => { if (m.who === 'manager' || (m.who === 'bot' && !m.auto && m.at < stoppedAt)) from = i + 1; });
+  const missed = talk.slice(from).filter((m) => m.who === 'client' && !m.deleted_at && m.at > after);
+  // «Спасибо», «ок», 👍 — ответа не ждут
+  return missed.some(needsReply) ? missed : [];
+}
+/** Сообщение ждёт ответа: не «спасибо», «ок» и 👍 */
+export const needsReply = (m) => Boolean(m.media && !m.text) || !noReplyNeeded(m.text);
+
+/** Вопрос клиента передали менеджеру, потому что решения нет (guardAfter.js). requestId — куда */
+export const noteAsked = (key, requestId = null, now = Date.now()) => q.log.run(key, new Date(now).toISOString(), 'asked', q.get.get(key)?.reason || null, requestId ? String(requestId) : null, null);
+/** Когда передавали в последний раз после остановки; null — ещё нет */
+export const askedAt = (key, since) => q.asked.get(key, since)?.at || null;
 
 /* ------------------------------------------------------------ Для портала */
 
@@ -351,7 +385,8 @@ async function alertBosses(key, hit, text) {
     `${g('guard.why')}: ${escapeHtml(g(`guard.r.${hit.reason}`, { d: hit.detail || '' }))}`,
     event.text ? `«${escapeHtml(event.text)}»` : null,
     '',
-    g('guard.decide')
+    g('guard.decide'),
+    onlyCounted(hit.reason) ? g('guard.later') : null
   ].filter((l) => l !== null).join('\n');
   const markup = url ? { reply_markup: { inline_keyboard: [[{ text: g('guard.open'), url }]] } } : {};
   for (const person of candidates().filter((c) => c.telegramId)) {

@@ -42,7 +42,7 @@ const NAME = {
 // Как работает каждый (для ИИ — по-английски; люди видят то же в карточке «Персонала»)
 const HOW = {
   client: 'AI bot. Talks to clients in the company WhatsApp and Telegram bots 24/7: prices, free vehicles, delivery; shows 2–3 models with photos; collects dates, place and contact and sends a request to managers («Заявки» and the requests group). Follows the owner\'s «🎯 Sales technique»: answers most questions itself, hands a chat to a manager at once only when the client asks for a person, about a current rental or booking, or with a complaint; otherwise asks the client first. Bargaining clients become a request marked «💸 Торг». Writes only to clients who wrote first. Every evening AI reviews its dialogs: why people left without a request («Диалоги»).',
-  guard: 'Script, no AI. Watches client chats with Consultant ①: too many messages per hour or per day, bot-like or prompt-injection attempts. Then it holds the chat (the bot stops answering) and alerts the owner and admin, who release it or block it for a day, week or month.',
+  guard: 'Script, no AI. Watches client chats with Consultant ①: too many messages per hour or per day, the same question again and again, bot-like or prompt-injection attempts. Polite short words («thank you», «ok») and a long message alone are fine. Then it holds the chat (the bot stops answering) and alerts the owner and admin, who release it (the bot answers what it missed) or block it for a day, week or month. No decision in 15 minutes and no sign of an attack — the client\'s question goes to the manager and to the office board.',
   docs: 'AI bot. Reads photos when staff press «Распознать»: passports, licences, contracts, expense receipts in «＋ Операция» and contracts, and pre-fills the fields — a person always checks and confirms. Also translates chats and the knowledge base. Used by every department.',
   assistant: 'AI bot. The staff helper in the portal (the ✨ button or the bar at the bottom): explains the portal and company rules, answers questions, can prepare an action that the employee confirms. Sees only what the asking employee may see.',
   ledger: 'AI bot. Reads every message of the work WhatsApp group, photos of receipts and transfers with a sum, and the accountant\'s report, and finds money: payments, deposits, expenses. Puts them into «Финансы» for reconciliation; doubtful ones wait for a person.',
@@ -116,10 +116,11 @@ function numbersOf(id, win, now) {
       return out;
     }
     if (id === 'guard') {
-      const out = { held: 0, released: 0, blocked: 0 };
+      const out = { held: 0, released: 0, blocked: 0, passedToManager: 0 };
       for (const r of q().guard.all(...a)) {
         if (r.action === 'held') out.held += r.n;
         else if (r.action === 'release') out.released += r.n;
+        else if (r.action === 'asked') out.passedToManager += r.n;
         else out.blocked += r.n;
       }
       return out;

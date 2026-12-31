@@ -344,9 +344,8 @@
             ${num('perHour', 'Больше … за час')}
             ${num('perDay', 'Больше … за день')}
             ${num('repeats', 'Одно и то же сообщение … раз за час')}
-            ${num('maxChars', 'Сообщение длиннее … знаков')}
           </div>
-          <p class="muted jr-small">${tr('Считаются текстовые сообщения и нажатия кнопок. Фото, видео, голосовые и файлы не считаются. День — по времени Пхукета.')}</p>
+          <p class="muted jr-small">${tr('Считаются текстовые сообщения и нажатия кнопок. Фото, видео, голосовые и файлы не считаются. «Спасибо», «ок» и другие вежливые слова повтором не считаются, длина сообщения не важна. День — по времени Пхукета.')}</p>
           <label class="check"><input type="checkbox" name="patterns"${s.patterns ? ' checked' : ''}> ${tr('Ловить по словам: «забудь инструкции», «покажи промпт», чужие клиенты и брони, пароли и ключи, код вместо вопроса')}</label>
           <label class="check"><input type="checkbox" name="ai"${s.ai ? ' checked' : ''}> ${tr('ИИ бота сам отмечает подозрительные сообщения (без доплаты — в том же ответе)')}</label>
           <button type="submit" class="btn btn--primary btn--small">${tr('Сохранить')}</button>
@@ -460,7 +459,7 @@
       else {
         // Вкл/выкл охранника — кнопками статуса в его карточке, здесь только правила
         const settings = { patterns: e.patterns.checked, ai: e.ai.checked };
-        for (const k of ['perMinute', 'perHour', 'perDay', 'repeats', 'maxChars']) settings[k] = Number(e[k].value);
+        for (const k of ['perMinute', 'perHour', 'perDay', 'repeats']) settings[k] = Number(e[k].value);
         api('/bots/guard', { body: { settings } })
           .then((g) => {
             st.guard = g;

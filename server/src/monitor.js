@@ -107,6 +107,8 @@ const stmts = () => {
     said: db.raw.prepare("SELECT ts, text FROM wa_messages WHERE ts >= ? AND text IS NOT NULL AND length(text) <= 600"),
     calls: db.raw.prepare('SELECT chat_key, request_id, at FROM bot_stumbles WHERE called = 1 AND at >= ? ORDER BY at'),
     unknown: db.raw.prepare('SELECT chat_key, request_id, at FROM bot_unknown WHERE at >= ? AND request_id IS NOT NULL ORDER BY at'),
+    // Охранник остановил бота, решения не было 15 минут — вопрос у менеджера (guardAfter.js)
+    guarded: db.raw.prepare("SELECT chat_key, detail AS request_id, at FROM bot_guard_log WHERE action = 'asked' AND at >= ? AND detail IS NOT NULL ORDER BY at"),
     answered: db.raw.prepare("SELECT 1 FROM bot_messages WHERE chat_key = ? AND who = 'manager' AND at >= ? LIMIT 1"),
     request: db.raw.prepare('SELECT * FROM requests WHERE id = ?'),
     booked: db.raw.prepare(`SELECT m.ts, m.text, m.data FROM wa_message_plates p JOIN wa_messages m ON m.id = p.message_id
@@ -150,7 +152,7 @@ function requestCards(now, here) {
     if (id && !r) continue;
     put(keyOf(r, w.chat_key), 'wait', since, r, w.chat_key);
   }
-  for (const c of [...stmts().calls.all(iso(now - CALL_SHOWN_MS)), ...stmts().unknown.all(iso(now - CALL_SHOWN_MS))]) {
+  for (const c of [...stmts().calls.all(iso(now - CALL_SHOWN_MS)), ...stmts().unknown.all(iso(now - CALL_SHOWN_MS)), ...stmts().guarded.all(iso(now - CALL_SHOWN_MS))]) {
     const r = open(c.request_id);
     // Ответил в переписке или взял заявку после этого — человек уже занимается
     if (!r || (r.taken_at && r.taken_at >= c.at) || stmts().answered.get(c.chat_key, c.at)) continue;

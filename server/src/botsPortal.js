@@ -48,6 +48,7 @@ import { STAFF_LANGS, translationsFor, replyLangOf, translateForClient, remember
 import { AiError } from './ai/claude.js';
 import { draftsByRequest } from './siteDrafts.js';
 import { adOfChat } from './marketing.js';
+import { answerAfterRelease } from './guardAfter.js';
 import { guardSettings, saveGuardSettings, guardLimits, guardList, guardView, guardState, decide, GUARD_REASONS } from './botGuard.js';
 
 const STYLE_KEY = 'bots.client.style';
@@ -443,6 +444,8 @@ export async function botsGuardDecide(staff, req, res) {
   const body = await readJson(req);
   const key = String(body.key || '');
   if (!chatByKey(key)) throw new HttpError(404, 'not_found');
+  // Что было до решения: «Пропустить» остановленный диалог — бот ответит на пропущенное сам
+  const stop = guardState(key);
   let view;
   try {
     view = decide(key, String(body.action || ''), staff);
@@ -450,7 +453,9 @@ export async function botsGuardDecide(staff, req, res) {
     if (err.code === 'bad_action') throw new HttpError(400, 'bad_action');
     throw err;
   }
-  sendJson(res, 200, { ok: true, guard: view, ...guardList() });
+  // after: 'bot' — отвечает бот, 'manager' — вопрос у менеджера, 'none' — отвечать не на что
+  const after = body.action === 'release' ? await answerAfterRelease(stop).catch((err) => { console.error(`Bot guard: the missed messages of ${key} got no answer:`, err.message); return 'none'; }) : null;
+  sendJson(res, 200, { ok: true, after, guard: view, ...guardList() });
 }
 
 /**

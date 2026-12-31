@@ -2379,7 +2379,8 @@ const FIXES = [fixRequest47, mergeRequests48to50, presetAvatars, markRequest83St
   fixAgentAdvance5257, markPartners434, linkAgentMarks437, reapplyBookingAnswers440, fixBooking3961Moved, restoreContacts475, fixTwoOrders479, fixOldTwoOrders483, archiveMoneyRequests484, fixSwap486, rereadReports488, forgetBotQuestions489, provenReports494, delivery1367Euro499, rental3961ToRequest107, reportQuestions514, aiLimit100, booking1788Note519, rent744November525, splitRent276On527, returnFiveRents528, inventoryQuestion550, stockCheck554, swapBookings558, portalTagPlates568, linkMoney575, rent4198Zero581, dupExpense3954, fixMileageScore616, fixMileage3652, askDebt3782, askCost188, returnExpenseNotes735, withdrawCostAsk188, cancelBooking9546On636, rent4198Reread643, wsStatusesToPortal643, correctionQuestions647, swap3954To284On654, twoCarsOrder660, requestSources663, catalogSpecs670, deposit9321Reread715, twin1455712, investorLedger716, investorSheets747, swapPlan752, taxDates753, splitRequest756, cashHistory778, closeIdea799, investorBuyout806, batteryVehicle817];
 export const _oneOffFixes = FIXES;
 
-export function startOneOffFixes() {
+/** after — что сделать, когда все правки внесены (таблицы инвесторов берут уже исправленные данные) */
+export function startOneOffFixes(after = null) {
   setTimeout(async () => {
     for (const fix of FIXES) {
       try {
@@ -2388,5 +2389,6 @@ export function startOneOffFixes() {
         console.error(`One-off fix ${fix.name} failed:`, err.message);
       }
     }
+    try { after?.(); } catch (err) { console.error('After the one-off fixes:', err.message); }
   }, START_DELAY_MS).unref?.();
 }

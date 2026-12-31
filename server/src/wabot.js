@@ -641,6 +641,17 @@ export const wabotInbox = {
   }
 };
 
+/**
+ * Охранник отпустил бота («Пропустить»): ответить на то, что клиент написал, пока бот молчал (guardAfter.js).
+ * false — бот этому номеру не отвечает (выключен или режим проверки)
+ */
+export function answerMissedWa(chat, text) {
+  const c = acceptClient({ jid: chat.address, phone: chat.phone, name: chat.name });
+  if (!c) return false;
+  receiveClient(c, { jid: c.jid, phone: c.phone, name: c.name, text });
+  return true;
+}
+
 const whoOf = (c) => [c.name, c.phone ? `+${c.phone}` : null].filter(Boolean).join(' · ') || c.jid;
 /** «Заявка» / «Вопрос» (и «Заявку» — для «уже взял(а)») */
 export const wordOf = (r, acc = false) => g(r?.kind === 'question' ? (acc ? 'word.questionAcc' : 'word.question') : (acc ? 'word.requestAcc' : 'word.request'));
@@ -983,7 +994,15 @@ async function handleClient(c, rawBody, more = null) {
   if (heard !== rawBody && await guardTranscript(c.key, { text: heard.text })) return undefined;
   // Своя копия: клиент может дописать, пока ИИ думает (absorb), — тогда здесь будет весь текст
   const body = { ...heard };
+  // Пока ИИ думал и пока мы собирали ответ, разговор мог взять менеджер или бота остановил охранник — бот молчит
+  const stopped = () => heldBy(c.key) || (guardStops(c.key) && !staffOf(c));
+  const hushed = () => {
+    if (!stopped()) return false;
+    console.log(`WhatsApp bot: the answer to ${c.key} is not sent — the bot was stopped in this chat`);
+    return true;
+  };
   const ui = wabotUi(c.key, async (text) => {
+    if (hushed()) return;
     const last = lastReply.get(c.key);
     // Тот же вопрос дважды подряд не повторяем (кроме «передал менеджеру» — его клиент ждёт на каждое сообщение)
     if (!ui.allowRepeat && last && alike(last.text, text) >= 0.97 && Date.now() - last.at < REPEAT_MS) {
@@ -993,7 +1012,7 @@ async function handleClient(c, rawBody, more = null) {
     lastReply.set(c.key, { text, at: Date.now() });
     if (lastReply.size > 2000) lastReply.delete(lastReply.keys().next().value);
     await wabotSend(c.jid, text);
-  }, (photo, caption) => wabotSendImage(c.jid, photo.toString('base64'), caption));
+  }, async (photo, caption) => (hushed() ? null : wabotSendImage(c.jid, photo.toString('base64'), caption)));
   const chat = {
     channel: 'whatsapp', key: c.key, id: c.jid, name: c.name, phone: c.phone ? `+${c.phone}` : null, ui,
     managerOption: true,
@@ -1008,8 +1027,7 @@ async function handleClient(c, rawBody, more = null) {
       body.text = [String(body.text || '').trim(), extra].filter(Boolean).join('\n');
       return extra;
     },
-    // Пока ИИ думал, разговор взял менеджер или охранник остановил бота — бот молчит
-    stopped: () => heldBy(c.key) || (guardStops(c.key) && !staffOf(c)),
+    stopped,
     // Новая заявка: клиент только что получил её номер — статус «ждёт менеджера» не повторяем
     afterRequest: (request) => db.setSetting(`wa_status:${c.key}`, statusSignature(request)),
     // Сотрудник начал или закончил «тест»: старое меню не в счёт
