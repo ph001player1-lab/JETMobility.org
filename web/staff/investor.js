@@ -285,7 +285,7 @@
    * и ремонты, под днями — значки расходов (marks: { day, icon, ours, title }). Широкой карточке — все числа и полные даты,
    * узкой (телефон) — числа через пять дней и короткие подписи: какие показать, решает ширина самого календаря (staff.css).
    */
-  function calendar(esc, { spans, marks, from, to, noData = null }) {
+  function calendar(esc, { spans, marks, from, to, noData = null, why = tr('нет данных') }) {
     const today = todayIso();
     const months = [];
     for (let m = from.slice(0, 7); m <= to.slice(0, 7); m = shift(m, 1)) months.push(m);
@@ -301,7 +301,7 @@
       }).join('');
       const blank = !noData || first > noData ? '' : (() => {
         const b = noData < last ? dayNo(noData) : n;
-        return `<span class="iv-bar iv-bar--none" style="left:0;width:${x(b)}" title="${esc(tr('нет данных'))}">${b >= 6 ? esc(tr('нет данных')) : ''}</span>`;
+        return `<span class="iv-bar iv-bar--none" style="left:0;width:${x(b)}" title="${esc(why)}">${b >= 6 ? esc(why) : ''}</span>`;
       })();
       const mine = spans.filter((s) => s.from <= last && s.to >= first && s.from <= to && s.to >= from).sort((a, b) => RANK[a.kind] - RANK[b.kind] || a.from.localeCompare(b.from));
       const bars = mine.map((s, i) => {
@@ -383,13 +383,16 @@
   const startText = (p) => (p.upcoming ? tr('расчёт с {date}', { date: fullDayName(p.start) }) : p.start && p.start.slice(8) !== '01' ? tr('расчёт с {date}', { date: p.start.slice(0, 4) === todayIso().slice(0, 4) ? dayName(p.start) : fullDayName(p.start) }) : '');
   /** Период захватывает и время до начала расчётов */
   const mixedTip = (esc, start) => `<p class="cab-tip">${esc(tr('В этот период входит и время до {date} — оно только для сравнения, в задолженность не входит.', { date: dayName(start) }))}</p>`;
+  /** Есть остаток на начало — раньше первого дня расчёта ничего не показываем: всё уже в этом остатке */
+  const closedTip = (esc, start) => `<p class="cab-tip">${esc(tr('Расчёт — с {date}. Аренда и расходы до этого дня уже в остатке на начало, поэтому здесь их нет.', { date: fullDayName(start) }))}</p>`;
 
+  const dayBefore = (iso) => new Date(Date.parse(`${iso}T00:00:00Z`) - 86400000).toISOString().slice(0, 10);
   /** Машина за период: календарь и движения. own — глазами инвестора, иначе — «Инвестору» и «Нам» */
   function carCard(esc, r, { own, rows, period, totalLabel = '' }) {
     const other = paidOther(r);
     return `<article class="iv-car${own ? ' card' : ''}">
       <header><h4>${TYPE_ICON[r.type] || ''} ${esc(r.model)} <span class="car__plate">#${esc(r.plate)}</span></h4><p class="muted jr-small">${esc(useText(r, period.open))}</p></header>
-      ${calendar(esc, { spans: r.spans, marks: marksOf(r), from: period.from, to: period.to, noData: r.noData })}
+      ${calendar(esc, { spans: r.spans, marks: marksOf(r), from: r.from || period.from, to: period.to, ...(r.closed ? { noData: dayBefore(r.closed), why: tr('до начала расчёта') } : { noData: r.noData }) })}
       ${other ? `<p class="muted jr-small">${esc(other)}</p>` : ''}
       ${own ? ownMoves(esc, r, rows) : bothMoves(esc, r, rows, totalLabel)}
     </article>`;
@@ -678,6 +681,9 @@
       const past = p.months.filter((m) => m.month !== d.period.month);
       const why = costsText(p.rows);
       const left = leftBlock(p);
+      // Наш долг за время до начала расчёта: пока не отдали — на виду, как долг за месяц
+      const before = p.openingLeft > 0 && !left ? line(esc, tr('Долг компании инвестору до {date}', { date: fullDayName(p.start) }), money(p.openingLeft), { cls: 'debt', sub: p.openingLeft < p.opening ? tr('было {sum}', { sum: money(p.opening) }) : '' }) : '';
+      const opening = open && !before ? openingLine(esc, p.opening, p.start) : '';
       return `<article class="card iv-card${open ? ' iv-card--open' : ''}" data-iv-card="${p.id}">
         <header class="iv-top"><h3>${esc(p.name)} · ${p.percent} %${startText(p) ? ` <small class="muted">${esc(startText(p))}</small>` : ''}</h3>${p.upcoming ? '' : `<b class="iv-sum iv-sum--${tone(t.amount)}">${esc(money(t.amount))}</b>`}</header>
         ${p.upcoming ? `<p class="cab-tip">${esc(tr('До {date} машины работают на нас: доли и долга нет, цифры ниже — только для сравнения.', { date: fullDayName(p.start) }))}</p>` : ''}
@@ -685,7 +691,7 @@
         <p class="jr-small">${esc([period1 ? tr('Аренда за {month} {sum}', { month: period1, sum: money(t.rent) }) : tr('Аренда {sum}', { sum: money(t.rent) }), tr('доля {sum}', { sum: money(t.share) }), tr('расходы {sum}', { sum: minus(t.costs) }), t.sale ? tr('выкуп машины {sum}', { sum: money(t.sale) }) : ''].filter(Boolean).join(' · '))}${why && !open ? `<small class="muted">${esc(why)}</small>` : ''}</p>
         ${left}
         ${p.debtFrom ? `<p class="cab-tip">${esc(tr('Долг за время до {date} в балансе компании не учтён.', { date: fullDayName(p.debtFrom) }))}</p>` : ''}
-        ${p.upcoming || d.period.from >= p.start ? '' : d.period.to < p.start ? `<p class="cab-tip">${esc(tr('Этот период — только для сравнения, в задолженность не входит.'))}</p>` : mixedTip(esc, p.start)}
+        ${p.upcoming || d.period.from >= p.start ? '' : p.opening ? closedTip(esc, p.start) : d.period.to < p.start ? `<p class="cab-tip">${esc(tr('Этот период — только для сравнения, в задолженность не входит.'))}</p>` : mixedTip(esc, p.start)}
         <div class="iv-actions"><button type="button" class="btn btn--small iv-eye" data-iv-eye="${p.id}">👁 ${esc(tr('Глазами инвестора'))}</button>
           <button type="button" class="btn btn--small" data-iv-open="${p.id}" aria-expanded="${open}">${esc(open ? tr('Свернуть') : tr('Подробнее'))}</button>
           <button type="button" class="btn btn--small" data-iv-excel="${p.id}">⬇ ${esc(tr('Excel для инвестора'))}</button>
@@ -694,9 +700,9 @@
         ${pay.form(p.id)}
         ${open ? `<div class="iv-bar-row">${viewChips(esc)}${legendOf(esc, p.rows)}</div>
         <div class="iv-cars">${p.rows.map((r) => carCard(esc, r, { own: false, rows: p.rows, period: d.period, totalLabel: period1 ? tr('Итого за {month}', { month: period1 }) : tr('Итого за период') })).join('')}</div>` : ''}
-        <div class="iv-months">${(open ? past : past.slice(0, 3)).map(monthLine).join('')}
+        <div class="iv-months">${(open ? past : past.slice(0, 3)).map(monthLine).join('')}${before}
         ${p.minus > 0 ? line(esc, tr('Минус переходит дальше'), money(-p.advance), { cls: 'bad' }) : p.advance > 0 ? line(esc, tr('Выплачено вперёд'), money(p.advance), { cls: 'good' }) : ''}</div>
-        ${left ? '' : p.payouts.length ? `${open ? openingLine(esc, p.opening, p.start) : ''}${paidBlock(p, `💸 ${tr('Выплачено за всё время')}`, p.paid)}` : open ? `<h4>💸 ${esc(tr('Выплаты'))}</h4>${openingLine(esc, p.opening, p.start)}${payoutList(esc, [], true)}` : ''}
+        ${left ? '' : p.payouts.length ? `${opening}${paidBlock(p, `💸 ${tr('Выплачено за всё время')}`, p.paid)}` : open ? `<h4>💸 ${esc(tr('Выплаты'))}</h4>${opening}${payoutList(esc, [], true)}` : ''}
       </article>`;
     }
 

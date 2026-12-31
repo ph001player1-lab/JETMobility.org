@@ -35,7 +35,7 @@ import { canonKey } from './plateAlias.js';
 import { vehicleColours, colourName } from './vehicleNames.js';
 import { ledgerInfo, moneyEvents, reportStart } from './investorLedger.js';
 import { rentalOf, vehicleCalendars, dayOf } from './vehicleMoney.js';
-import { investorAccount, reportPeople, termsOf, carPart, exitsOf, monthsBetween, lastDay, needBoss, startDayOf, payoutsOf, payoutOrigin } from './investor.js';
+import { investorAccount, reportPeople, termsOf, carPart, exitsOf, monthsBetween, lastDay, needBoss, startDayOf, closedDay, payoutsOf, payoutOrigin } from './investor.js';
 
 const sum = (list, fn) => list.reduce((s, x) => s + (fn(x) || 0), 0);
 const cents = (n) => Math.round((Number(n) || 0) * 100) / 100;
@@ -73,15 +73,19 @@ export function carLabels(terms) {
 export async function bookData({ from, to, id = null }, now = Date.now()) {
   const people = reportPeople().filter((p) => !id || p.id === Number(id));
   const months = monthsBetween(from, to);
-  const parts = people.flatMap((p) => months.flatMap((month) => termsOf(p, month).map((term) => ({ p, month, term }))));
+  // С какого дня показываем каждого: есть остаток на начало — с первого дня расчёта, всё раньше уже в этом остатке
+  const firstDay = new Map(people.map((p) => [p.id, [from, closedDay(p, now) || from].sort()[1]]));
+  const parts = people.flatMap((p) => months.filter((month) => lastDay(month) >= firstDay.get(p.id)).flatMap((month) => termsOf(p, month).map((term) => ({ p, month, term }))));
   const labels = carLabels(parts.map((x) => x.term));
   const calendars = await vehicleCalendars(now);
   const rows = [];
   const lines = [];
   const loans = [];
   for (const { p, month, term } of parts) {
-    const a = from > `${month}-01` ? from : `${month}-01`;
+    const own = firstDay.get(p.id);
+    const a = own > `${month}-01` ? own : `${month}-01`;
     const b = to < lastDay(month) ? to : lastDay(month);
+    if (a > b) continue;
     const x = carPart(term, a, b);
     const car = labels.get(canonKey(term.plate));
     const of = (...cats) => cents(sum(x.mine.filter((c) => cats.includes(c.cat)), (c) => c.thb - c.covered));
@@ -115,7 +119,7 @@ export async function bookData({ from, to, id = null }, now = Date.now()) {
   for (const p of people) {
     for (const [key, x] of exitsOf(p.id)) {
       const { income, costs } = moneyEvents(key);
-      const late = (e, last) => e.src === 'ledger' && e.day > last && e.day >= from && e.day <= to;
+      const late = (e, last) => e.src === 'ledger' && e.day > last && e.day >= firstDay.get(p.id) && e.day <= to;
       for (const e of income) if (e.type === 'rent' && late(e, x.rent_to)) after.push({ person: p.name, car: labels.get(key), day: e.day, kind: 'Аренда', what: e.text || 'Аренда', origin: e.origin, acc: e.was ?? e.thb, last: x.rent_to });
       for (const e of costs) if (e.payer === 'investor' && late(e, x.costs_to)) after.push({ person: p.name, car: labels.get(key), day: e.day, kind: kindOf(e.cat), what: e.text || kindOf(e.cat), origin: e.origin, acc: e.was ?? cents(e.thb - e.covered), last: x.costs_to });
     }
@@ -125,11 +129,11 @@ export async function bookData({ from, to, id = null }, now = Date.now()) {
   loans.sort((x, y) => x.day.localeCompare(y.day));
   return {
     from, to, now, people: people.map((p) => ({
-      id: p.id, name: p.name, percent: p.investorPercent, start: startDayOf(p, now), debtFrom: investorAccount(p, now).debtFrom || startDayOf(p, now),
+      id: p.id, name: p.name, percent: p.investorPercent, start: startDayOf(p, now), from: firstDay.get(p.id), debtFrom: investorAccount(p, now).debtFrom || startDayOf(p, now),
       // Остаток взаиморасчётов до начала — только в книге, которая начинается с первого дня расчёта
       opening: from <= startDayOf(p, now) ? Number(p.investorOpening) || 0 : 0,
-      payouts: payoutsOf(p.id).filter((x) => x.paid_on >= from && x.paid_on <= to).sort((x, y) => x.paid_on.localeCompare(y.paid_on)),
-      paid: cents(sum(payoutsOf(p.id).filter((x) => x.paid_on >= from && x.paid_on <= to), (x) => x.amount))
+      payouts: payoutsOf(p.id).filter((x) => x.paid_on >= firstDay.get(p.id) && x.paid_on <= to).sort((x, y) => x.paid_on.localeCompare(y.paid_on)),
+      paid: cents(sum(payoutsOf(p.id).filter((x) => x.paid_on >= firstDay.get(p.id) && x.paid_on <= to), (x) => x.amount))
     })), rows, lines, loans, after: after.filter((x) => x.car), cols: moneyCols(rows)
   };
 }
@@ -368,7 +372,7 @@ function totalSheet(data, full, title) {
     'Аренда стоит в том месяце, когда за неё заплатили, расход – в месяце оплаты.'];
   if (data.lines.some((x) => x.monthly && x.group === 'loan')) notes.push('Платежи по кредиту стоят помесячно, без числа: известны сумма в месяц и с какого месяца её платят, а точный день – нет.');
   if (full) {
-    for (const p of data.people) if (p.opening) notes.push(`Остаток на начало, ${p.name}: ${openingNote(p).replace(/^До/, 'до')}`);
+    for (const p of data.people) if (p.opening) notes.push(`Остаток на начало, ${p.name}: ${openingNote(p).replace(/^До/, 'до')}${p.from > data.from ? ' Аренда и расходы до этого дня уже в остатке, поэтому их здесь нет.' : ''}`);
     notes.push('Допы (доставка, шлемы, кресла) и залоги в расчёт не входят. Мойка, топливо, такси и переработки – расходы компании.');
     if (data.loans.length) notes.push('Платежи по кредиту вычтены помесячно, по плану. Как их записали в кассе – лист «Кредиты в кассе»: он для сверки и в расчёт не входит.');
     for (const p of data.people) if (onlyCalc(data, p)) notes.push(`${p.name}: «Мы должны» и «Должен нам» – с ${dmy(p.debtFrom)}. Раньше – только расчёт: выплаты за те месяцы не внесены.`);
@@ -395,7 +399,9 @@ function yearSheet(data, year, full) {
   const months = monthsBetween(data.from > `${year}-01-01` ? data.from : `${year}-01-01`, data.to < `${year}-12-31` ? data.to : `${year}-12-31`);
   const cars = [...new Map(data.rows.filter((r) => r.month.startsWith(year)).map((r) => [`${r.person}|${r.car}`, r])).values()]
     .sort((a, b) => data.people.findIndex((p) => p.name === a.person) - data.people.findIndex((p) => p.name === b.person));
-  const grid = [[S(`${year} год`, 'title')], [S(`0 – в этом месяце аренды и расходов не было. ${HINT}`, 'note')], []];
+  // Месяц целиком до первого дня расчёта — пусто, а не 0: деньги были, но они уже в остатке на начало
+  const before = (person, month) => lastDay(month) < data.people.find((p) => p.name === person).from;
+  const grid = [[S(`${year} год`, 'title')], [S(`0 – в этом месяце аренды и расходов не было.${cars.some((c) => months.some((m) => before(c.person, m))) ? ' Пусто – расчёт с инвестором ещё не начался.' : ''} ${HINT}`, 'note')], []];
   for (const [title, key] of [['К выплате', 'amount'], ['Аренда', 'rent'], ['Расходы инвестора', 'costs']]) {
     const letter = letterOf(data, key);
     grid.push([S(title, 'sub')]);
@@ -405,7 +411,7 @@ function yearSheet(data, year, full) {
     const first = h + 1;
     const made = cars.map((c, i) => {
       const n = first + i;
-      const cells = months.map((m, k) => { const x = pick(data, letter, [...(full ? [['A', `$A${n}`]] : []), ['D', `$${col(names - 1)}${n}`], ['C', `${col(k + names)}$${h}`]], (r) => r.person === c.person && r.car === c.car && r.month === m); return why(S(x.v, 'money', x.f), (r) => r.person === c.person && r.car === c.car && r.month === m); });
+      const cells = months.map((m, k) => { if (before(c.person, m)) return S(null, 'money'); const x = pick(data, letter, [...(full ? [['A', `$A${n}`]] : []), ['D', `$${col(names - 1)}${n}`], ['C', `${col(k + names)}$${h}`]], (r) => r.person === c.person && r.car === c.car && r.month === m); return why(S(x.v, 'money', x.f), (r) => r.person === c.person && r.car === c.car && r.month === m); });
       return [...(full ? [c.person] : []), c.car, ...cells, why(S(cents(sum(cells, (x) => x.v)), 'totalMoney', `SUM(${col(names)}${n}:${col(months.length + names - 1)}${n})`), (r) => r.person === c.person && r.car === c.car && r.month.startsWith(year))];
     });
     grid.push(...made, totalRow('Всего', names - 1, made, first, first + made.length - 1, Array.from({ length: months.length + 1 }, (_, i) => i + names), (i, cell) => why(cell, (r) => (i < months.length ? r.month === months[i] : r.month.startsWith(year)))), []);
@@ -527,7 +533,7 @@ export function accountantDiff(data, info = ledgerInfo()) {
   for (const x of data.after) list.push({ person: x.person, car: x.car, day: x.day, what: x.what, kind: x.kind, from: ORIGINS[x.origin] || SOURCES.ledger, acc: x.origin === 'own' || x.origin === 'group' ? 0 : x.acc, calc: 0, why: `Машину выкупили: ${x.kind === 'Аренда' ? 'аренда' : 'расходы'} после ${dmy(x.last)} – ${x.kind === 'Аренда' ? 'наша' : 'наши'}` });
   for (const x of info.skipped) {
     const row = x.day >= data.from && x.day <= data.to && (data.rows.find((r) => canonKey(r.plate) === canonKey(x.plate) && r.month === x.day.slice(0, 7)) || data.rows.find((r) => canonKey(r.plate) === canonKey(x.plate)));
-    if (row) list.push({ person: row.person, car: row.car, day: x.day, what: x.text, kind: kindOf(x.cat), from: ORIGINS.acc, acc: x.thb, calc: 0, why: x.why || '' });
+    if (row && x.day >= data.people.find((p) => p.name === row.person).from) list.push({ person: row.person, car: row.car, day: x.day, what: x.text, kind: kindOf(x.cat), from: ORIGINS.acc, acc: x.thb, calc: 0, why: x.why || '' });
   }
   // Одинаковые платежи каждый месяц — одной строкой
   const same = new Map();
@@ -550,7 +556,7 @@ function compareSheet(data) {
     .sort((a, b) => data.people.findIndex((p) => p.name === a.person) - data.people.findIndex((p) => p.name === b.person) || a.car.localeCompare(b.car, 'ru'));
   const end = info.to < data.to ? info.to : data.to;
   const grid = [[S('Сравнение с отчётами бухгалтера', 'title')],
-    [S(`С ${dmy(data.from > info.from ? data.from : info.from)} по ${dmy(end)}. Расходы – только расходы инвестора: ремонт, страховка, налоги, кредит. Мойка, топливо, такси, допы и залоги не входят. Суммы в батах.`, 'note')], [],
+    [S(`С ${dmy(data.from > info.from ? data.from : info.from)} по ${dmy(end)}${data.people.filter((p) => p.from > data.from).map((p) => `, ${p.name} – с ${dmy(p.from)}`).join('')}. Расходы – только расходы инвестора: ремонт, страховка, налоги, кредит. Мойка, топливо, такси, допы и залоги не входят. Суммы в батах.`, 'note')], [],
     [S('По машинам', 'sub')],
     heads(['Машина', 'Инвестор', ...['Аренда у бухгалтера', 'Разница', 'Аренда в расчёте', 'Расходы у бухгалтера', 'Разница', 'Расходы в расчёте'].map(N)])];
   const first = grid.length + 1;
@@ -600,7 +606,11 @@ function checkSheet(data) {
 export async function bookSheets({ from, to, id = null }, now = Date.now()) {
   const data = await bookData({ from, to, id }, now);
   const full = !id;
-  if (!data.rows.length) return [{ name: 'Итог', widths: [60], freeze: 0, grid: [[S(full ? 'Инвесторы' : 'Отчёт инвестора', 'title')], [S(`С ${dmy(from)} по ${dmy(to)} аренды и расходов по машинам не было.`, 'note')]] }];
+  if (!data.rows.length) {
+    const p = full ? null : data.people[0];
+    const text = p && to < p.start ? `Расчёт с инвестором – с ${dmy(p.start)}.` : `С ${dmy(from)} по ${dmy(to)} аренды и расходов по машинам не было.`;
+    return [{ name: 'Итог', widths: [60], freeze: 0, grid: [[S(full ? 'Инвесторы' : 'Отчёт инвестора', 'title')], [S([text, p?.opening ? openingNote(p) : ''].filter(Boolean).join(' '), 'note')]] }];
+  }
   const years = [...new Set(data.rows.map((r) => r.month.slice(0, 4)))].sort();
   const taken = new Set();
   data.place = { key: OPS, row: FIRST, last: full ? 'N' : 'K', lines: data.lines };
@@ -631,16 +641,25 @@ export async function bookSheets({ from, to, id = null }, now = Date.now()) {
 
 /* ------------------------------------------------------------------- Excel */
 
+/** С какого дня книга: общая — с начала сверенного расчёта, у инвестора с остатком на начало — с его первого дня */
+function bookStart(id, now) {
+  const person = id ? reportPeople().find((p) => p.id === Number(id)) : null;
+  return (person && closedDay(person, now)) || reportStart() || reportPeople().map((p) => startDayOf(p, now)).sort()[0] || null;
+}
+
 /** «all.2026-01-01.2026-12-31» → { id, from, to }: одним словом — чтобы файл открывался по ссылке на 10 минут (fileLinks.js) */
 export function parseBookId(raw, now = Date.now()) {
   const [who, a, b] = String(raw || '').split('.');
   if (!isIso(a) || !isIso(b) || a > b || !(who === 'all' || Number(who) > 0)) throw new HttpError(400, 'bad_request');
-  const min = reportStart() || reportPeople().map((p) => startDayOf(p, now)).sort()[0] || a;
+  const id = who === 'all' ? null : Number(who);
+  const min = bookStart(id, now) || a;
   const end = lastDay(dayOf(now).slice(0, 7));
   const from = a < min ? min : a;
   const to = b > end ? end : b;
+  // Весь период раньше первого дня инвестора: файл откроется и скажет, с какого дня расчёт
+  if (from > to && a <= to && id) return { id, from: a, to };
   if (from > to) throw new HttpError(400, 'bad_period');
-  return { id: who === 'all' ? null : Number(who), from, to };
+  return { id, from, to };
 }
 
 export async function investorExcel(staff, req, res, url) {
@@ -745,7 +764,7 @@ async function fixSheetNumbers(id, sheets, have) {
 export async function writeInvestorSheet(now = Date.now(), who = null) {
   const { id, tabs: mine = [] } = sheetState(who);
   if (!id) return { status: 'off' };
-  const min = reportStart() || reportPeople().map((p) => startDayOf(p, now)).sort()[0];
+  const min = bookStart(who, now);
   if (!min) return { status: 'empty' };
   const sheets = await bookSheets({ from: min, to: lastDay(dayOf(now).slice(0, 7)), id: who }, now);
   const meta = await sheetsCall(id, 'GET', '?fields=properties.locale,sheets.properties(sheetId,title,index)');

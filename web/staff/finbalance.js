@@ -98,8 +98,13 @@
         case 'vehicles': return vehiclesDetail();
         case 'deposits': return list(l.depositList.map((d) => li(`<span class="plate">#${esc(d.plate)}</span>`, esc(main(d.thb)))), tr('Залогов нет.'));
         case 'prepaid': return list(l.prepaidList.map((p) => li(`${plates(p.plates)} ${tr('с')} ${esc(ddmm(p.from))}`, esc(main(p.prepaid)))), tr('Предоплат нет.'));
-        case 'investors': return `${list((l.investorList || []).map((x) => li(`${esc(x.name)}${x.months.length ? ` <span class="muted jr-small">${esc(x.months.map((m) => (x.months.length > 1 ? `${monthName(m.month)} ${main(m.left)}` : monthName(m.month))).join(', '))}</span>` : ''}`, esc(main(x.debt)))), tr('Долга инвесторам нет.'))}
+        case 'investors': {
+          // before — что были должны на первый день расчётов с инвестором
+          const parts = (x) => [...(x.before ? [[tr('за время до {date}', { date: `${ddmm(x.start)}.${x.start.slice(0, 4)}` }), x.before]] : []), ...x.months.map((m) => [monthName(m.month), m.left])];
+          const why = (x) => parts(x).map(([name, sum], i, all) => (all.length > 1 ? `${name} ${main(sum)}` : name)).join(', ');
+          return `${list((l.investorList || []).map((x) => li(`${esc(x.name)}${why(x) ? ` <span class="muted jr-small">${esc(why(x))}</span>` : ''}`, esc(main(x.debt)))), tr('Долга инвесторам нет.'))}
           <p class="muted jr-small">${tr('Невыплаченное за закрытые месяцы. Текущий месяц станет долгом, когда закончится.')}${openSum(l) ? ` ${tr('Сейчас по нему ожидается {sum}.', { sum: esc(main(openSum(l))) })}` : ''} ${tr('Подробно — в блоке «📈 Инвесторы».')}</p>`;
+        }
         case 'investorsOwe': return `${list((r.investorList || []).map((x) => li(esc(x.name), esc(main(x.owes)))), tr('Инвесторы нам не должны.'))}
           <p class="muted jr-small">${tr('Кредиты за машину, ремонт и выплаты превысили долю инвестора. Доля следующих месяцев гасит этот долг.')} ${tr('Подробно — в блоке «📈 Инвесторы».')}</p>`;
         case 'loans': return `${list(l.loanList.map((x) => li(`<span class="plate">#${esc(x.plate)}</span> <span class="muted jr-small">${tr('в месяц')} ${esc(thb(x.monthly))}${x.paidMonth ? ` · ${tr('в этом месяце заплачено')} ${esc(thb(x.paidMonth))}` : ''}${x.sold ? ` · ${tr('продана')}` : ''}</span>`, esc(main(x.remaining)))), tr('Кредитов нет.'))}

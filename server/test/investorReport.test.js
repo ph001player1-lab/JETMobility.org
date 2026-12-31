@@ -400,6 +400,72 @@ test('Прошлые выплаты не внесены: «Мы должны» �
   run("DELETE FROM wa_messages WHERE ts IN ('2026-11-10T05:00:00.000Z', '2026-10-05T05:00:00.000Z')");
 });
 
+test('Остаток на начало: отчёт везде с первого дня расчёта, раньше — только этот остаток, второй раз не считается', async () => {
+  const JAN = Date.parse('2027-01-03T05:00:00.000Z');
+  issue('8103', '2026-11-10T05:00:00.000Z', 4000, '2026-11-10', '2026-11-12');
+  issue('8103', '2026-10-05T05:00:00.000Z', 7000, '2026-10-05', '2026-10-09');
+  const usual = account(petr);
+  const old = inv.investorAccount(staffById(inna.id), JAN).balance;
+  run("UPDATE access_staff SET investor_since = '2026-11-13', investor_opening = 1000 WHERE id = ?", inna.id);
+  const acc = (now = JAN) => inv.investorAccount(staffById(inna.id), now);
+  const dec = acc().balance - 1000;
+  assert.equal(dec, old - 2400, 'аренда 10 ноября — уже в остатке');
+  assert.deepEqual([acc().debt, acc().openingLeft, acc().advance, acc().minus], [dec + 1000, 1000, 0, 0]);
+  assert.deepEqual(acc().months.map((m) => m.month), ['2026-11', '2026-12', '2027-01'], 'месяца «для сравнения» нет');
+  // Общая книга: у неё — с 13 ноября, у остальных — как было
+  const sheets = await book.bookSheets(FULL, NOW);
+  const ops = flat(sheets.find((s) => s.name === 'Все операции')).slice(4).filter((r) => r[3] === 'Test Inna');
+  assert.ok(ops.length && !/4000|7000/.test(JSON.stringify(ops)), JSON.stringify(ops));
+  const row = flat(sheets.find((s) => s.name === 'Итог')).find((r) => r[0] === 'Test Inna');
+  assert.deepEqual(row.slice(-5), [dec, 1000, 0, dec + 1000, 0], 'к выплате, остаток, выплачено, мы должны, должен нам');
+  assert.match(text(sheets.find((s) => s.name === 'Итог')), /Test Inna: до 13\.11\.2026 компания была должна инвестору 1.000 ฿\. Аренда и расходы до этого дня уже в остатке/);
+  assert.match(text(sheets.find((s) => s.name === 'Сравнение с бухгалтером')), /Test Inna – с 13\.11\.2026/);
+  const year = sheets.find((s) => s.name === '2026');
+  const head = year.grid.findIndex((r) => r?.[0]?.v === 'Инвестор');
+  const cells = year.grid.slice(head).find((r) => r?.[0] === 'Test Inna').map((c) => c?.v);
+  assert.deepEqual([cells[11], cells[12], cells[13]], [null, 0, dec], 'октябрь — пусто, ноябрь — 0, декабрь — сумма');
+  assert.deepEqual(account(petr), usual);
+  // Свой файл: с первого дня, и в нём — кто кому должен
+  const own = book.parseBookId(`${inna.id}.2000-01-01.2026-12-31`, NOW);
+  assert.deepEqual(own, { id: inna.id, from: '2026-11-13', to: '2026-12-31' });
+  const total = flat((await book.bookSheets(own, NOW)).find((s) => s.name === 'Итог'));
+  assert.match(total[1][0], /^С 13\.11\.2026 по 31\.12\.2026/);
+  assert.equal(total.find((r) => r[0] === 'Долг компании до 13.11.2026')[1], 1000);
+  assert.equal(total.find((r) => r[0] === 'Компания должна инвестору')[1], dec + 1000);
+  // Период целиком раньше — файл открывается и говорит, с какого дня расчёт
+  const early = await book.bookSheets(book.parseBookId(`${inna.id}.2026-10-01.2026-10-31`, NOW), NOW);
+  assert.match(text(early), /Расчёт с инвестором – с 13\.11\.2026\. До 13\.11\.2026 компания была должна инвестору 1.000 ฿/);
+  // Блок «Инвесторы»: аренды до начала нет, хотя период шире
+  const summary = async (q) => {
+    let out = '';
+    const res = { writeHead() {}, setHeader() {}, end(x) { out = String(x || ''); } };
+    await inv.investorsSummary(OWNER, {}, res, new URL(`http://x/?${q}`), NOW);
+    return JSON.parse(out);
+  };
+  const d = await summary('from=2026-10-01&to=2026-12-31');
+  const card = d.investors.find((x) => x.id === inna.id);
+  assert.deepEqual([card.totals.amount, card.openingLeft, card.rows[0].from], [dec, 1000, '2026-11-13']);
+  assert.ok(card.rows[0].lines.every((x) => x.day >= '2026-11-13'));
+  assert.ok(card.months.every((m) => m.status !== 'compare'));
+  assert.deepEqual((await summary('month=2026-10')).investors.find((x) => x.id === inna.id).rows, []);
+  // В балансе компании остаток — наш долг отдельной строкой
+  const debt = () => inv.investorsDebt(JAN).list.find((x) => x.id === inna.id);
+  assert.deepEqual([debt().debt, debt().before, debt().start, debt().months.map((m) => m.left)], [dec + 1000, 1000, '2026-11-13', [dec]]);
+  // Выплаты гасят остаток первым, лишнее — месяцы; минус месяца остаток не съедает
+  const pay = (sum) => run("INSERT INTO investor_payouts (staff_id, amount, paid_on, method, created_at, found) VALUES (?, ?, '2026-12-05', 'Наличными', '2026-12-05T05:00:00Z', 0)", inna.id, sum);
+  pay(400);
+  assert.deepEqual([acc().openingLeft, acc().debt, acc().balance], [600, dec + 600, dec + 600]);
+  pay(900);
+  assert.deepEqual([acc().openingLeft, acc().debt, debt().before], [0, dec - 300, undefined]);
+  run('DELETE FROM investor_payouts WHERE staff_id = ?', inna.id);
+  run("UPDATE access_staff SET investor_since = '2026-11-13', investor_opening = 1000 WHERE id = ?", inna.id);
+  run("INSERT INTO expenses (date, category, amount, currency, thb, plate, note, by_email, by_name, created_at) VALUES ('2026-11-20', 'repair', 300, 'THB', 300, '8103', 'Test', 'test@test.dev', 'Test', '2026-11-20T05:00:00Z')");
+  assert.deepEqual([acc().openingLeft, acc().balance, acc().months[0].status], [1000, dec + 700, 'minus']);
+  run("DELETE FROM expenses WHERE note = 'Test' AND plate = '8103'");
+  run("UPDATE access_staff SET investor_since = '2026-11', investor_opening = NULL WHERE id = ?", inna.id);
+  run("DELETE FROM wa_messages WHERE ts IN ('2026-11-10T05:00:00.000Z', '2026-10-05T05:00:00.000Z')");
+});
+
 test('Листы помещаются на экран при 100 %: вправо листать не надо', async () => {
   // Единица ширины в Google при открытии файла — 8 точек. Экран ноутбука — около 1 260 точек под ячейки, экран владельца — 1 420
   const wide = (s) => s.widths.reduce((a, b) => a + b, 0) * 8;
