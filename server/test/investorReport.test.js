@@ -180,8 +180,12 @@ test('Остаток до начала и прошлые выплаты: пре�
   const acc = account(petr);
   assert.equal(acc.opening, -2000);
   assert.equal(Math.round(before.debt + before.expected - acc.debt - acc.expected), 3500, 'к выплате меньше на прежний долг и на выплату');
-  const row = flat((await book.bookSheets(FULL, NOW)).find((s) => s.name === 'Итог')).find((r) => r[0] === 'Test Petr');
-  assert.deepEqual(row.slice(-4), [14720, -2000, 1500, 11220]);
+  // Расчёты с ним ещё не в балансе: за прошлое — только расчёт, долга из него не делаем
+  const totals = async () => flat((await book.bookSheets(FULL, NOW)).find((s) => s.name === 'Итог')).find((r) => r[0] === 'Test Petr');
+  assert.deepEqual((await totals()).slice(-5), [14720, -2000, 1500, 0, 0], '… к выплате, остаток на начало, выплачено, мы должны, должен нам');
+  run('UPDATE access_staff SET investor_in_balance = 1 WHERE id = ?', petr.id);
+  const row = await totals();
+  assert.deepEqual(row.slice(-5), [14720, -2000, 1500, 11220, 0]);
   const own = await book.bookSheets({ ...FULL, id: petr.id }, NOW);
   assert.match(text(own.find((s) => s.name === 'Выплаты')), /Наличными/);
   // «Выплачено» раскрывается: в примечании — каждая выплата, по нажатию — ровно её строки; откуда запись — только нам
@@ -190,24 +194,26 @@ test('Остаток до начала и прошлые выплаты: пре�
   for (const id of [null, petr.id]) {
     const sheets = await book.bookSheets({ ...FULL, id }, NOW);
     const paid = opened(sheets).filter((x) => x.cell.to?.sheet === 'Выплаты');
-    assert.deepEqual(paid.map((x) => [x.sheet.name, x.cell.v]), id ? [['Итог', 2000]] : [['Итог', 900], ['Итог', 2000], ['Итог', 2900], ['Test Inna', -900], ['Test Petr', -2000]]);
+    assert.deepEqual(paid.map((x) => [x.sheet.name, x.cell.v]), id ? [['Итог', -2000]] : [['Итог', 900], ['Итог', 2000], ['Итог', 2900], ['Test Inna', -900], ['Test Petr', -2000]]);
     for (const { cell, target } of paid) {
       const [, a, b] = /^A(\d+):[DF](\d+)$/.exec(cell.to.ref);
       assert.equal(flat({ grid: target.grid.slice(a - 1, b) }).reduce((s, r) => s + r[2], 0), Math.abs(cell.v));
     }
-    assert.match(paid.find((x) => x.cell.v === 2000).cell.note, /^15\.07\.2025 – 1.500 ฿ – Наличными\n02\.08\.2025 – 500 ฿ – Переводом/);
+    assert.match(paid.find((x) => Math.abs(x.cell.v) === 2000).cell.note, /^15\.07\.2025 – 1.500 ฿ – Наличными\n02\.08\.2025 – 500 ฿ – Переводом/);
     const seen = text(sheets);
     if (id) assert.doesNotMatch(seen, /Пометка для нас|Test Boss|Записать выплату|Откуда запись/, 'инвестору — без наших пометок');
     else for (const re of [/Кнопка «Записать выплату» 02\.08\.2025 \(Test Boss\)/, /Список владельца, сверка 03\.09\.2025/]) assert.match(seen, re);
   }
   run("DELETE FROM investor_payouts WHERE amount IN (500, 900)");
-  // Файл за один месяц: остатка на начало и «осталось» в нём нет — выплата бывает за прошлые месяцы
+  // Файл за один месяц: прежнего долга и кто кому должен в нём нет — выплата бывает за прошлые месяцы
   const month = await book.bookSheets({ from: '2026-12-01', to: '2026-12-31', id: petr.id }, NOW);
-  assert.doesNotMatch(text(month), /Остаток на начало|Осталось/);
+  assert.doesNotMatch(text(month), /Долг инвестора|должен компании|должна инвестору/);
+  assert.match(text(month), /К выплате за период/);
   // Мы были должны инвестору — долг больше на эту сумму
   run('UPDATE access_staff SET investor_opening = 700 WHERE id = ?', petr.id);
   const plus = account(petr);
   assert.equal(Math.round(plus.debt + plus.expected - before.debt - before.expected), 700 - 1500);
+  run('UPDATE access_staff SET investor_in_balance = NULL WHERE id = ?', petr.id);
   run('UPDATE access_staff SET investor_opening = NULL WHERE id = ?', petr.id);
   run('DELETE FROM investor_payouts WHERE staff_id = ?', petr.id);
 });
@@ -305,17 +311,78 @@ test('Любая сумма раскрывается: переход откры�
 });
 
 test('Лист инвестора: сверху все машины вместе и остаток, ниже — каждая; в примечании — за что заплатили', async () => {
-  run('UPDATE access_staff SET investor_opening = -2000 WHERE id = ?', petr.id);
+  run('UPDATE access_staff SET investor_opening = -2000, investor_in_balance = 1 WHERE id = ?', petr.id);
   const s = (await book.bookSheets(FULL, NOW)).find((x) => x.name === 'Test Petr');
-  run('UPDATE access_staff SET investor_opening = NULL WHERE id = ?', petr.id);
+  run('UPDATE access_staff SET investor_opening = NULL, investor_in_balance = NULL WHERE id = ?', petr.id);
   const rows = flat(s);
   const at = (t) => rows.findIndex((r) => r[0] === t);
   assert.ok(at('Все машины') < at('Все машины по месяцам') && at('Все машины по месяцам') < rows.findIndex((r, i) => /8102/.test(r[0]) && i > at('Все машины по месяцам')));
-  assert.equal(rows[at('Осталось')][8], 12720, '14 720 к выплате минус долг 2 000');
+  assert.equal(rows[at('Компания должна инвестору')][8], 12720, '14 720 к выплате минус долг 2 000');
+  assert.equal(rows[at('Долг инвестора до 10.06.2025')][8], -2000);
   assert.equal(rows[at('Всего')][8], 14720);
   const tyres = s.grid.flat().find((c) => c?.v === 3000 && /Замена шин/.test(c.note || ''));
   assert.match(tyres.note, /^01\.07\.2025 – 3.000 ฿ – Замена шин$/);
   assert.doesNotMatch(s.grid.flat().map((c) => c?.note || '').join('\n'), /Test Client|лишний ноль|поделено/, 'в примечаниях — ни клиентов, ни пометок');
+});
+
+test('«Итог» инвестору — столбиком: от аренды до того, кто кому должен, словами и без минуса', async () => {
+  const total = async () => {
+    const s = (await book.bookSheets({ ...FULL, id: petr.id }, NOW)).find((x) => x.name === 'Итог');
+    const rows = s.grid.slice(4, s.grid.findIndex((r) => r?.[0]?.v === 'По годам') - 1);
+    return { s, rows: rows.map((r) => [r[0].v, r[1].v]), cells: rows };
+  };
+  run('UPDATE access_staff SET investor_opening = -50000, investor_in_balance = 1 WHERE id = ?', petr.id);
+  const { s, rows, cells } = await total();
+  assert.deepEqual(rows.map((r) => r[0]), ['Аренда', 'Доля инвестора, 65 %', 'Расходы инвестора', 'К выплате', 'Долг инвестора до 10.06.2025', 'Инвестор должен компании']);
+  const by = Object.fromEntries(rows);
+  assert.equal(by['К выплате'], 14720);
+  assert.equal(by['Инвестор должен компании'], 35280, 'долг — положительным числом');
+  assert.equal(Math.round(by['Доля инвестора, 65 %'] + by['Расходы инвестора']), by['К выплате'], 'строки складываются');
+  assert.match(cells[5][1].f, /^-\(SUM\(B\d+:B\d+\)\)$/);
+  assert.doesNotMatch(text(s), /Осталось|Минус в/);
+  assert.ok(s.grid.every((r) => (r || []).every((c) => (c?.v ?? c) !== 'Инвестор')), 'он один — колонки с его именем нет');
+  // Долга до начала нет — должны мы
+  run('UPDATE access_staff SET investor_opening = 1000 WHERE id = ?', petr.id);
+  assert.deepEqual((await total()).rows.slice(-2), [['Долг компании до 10.06.2025', 1000], ['Компания должна инвестору', 15720]]);
+  run('UPDATE access_staff SET investor_opening = NULL, investor_in_balance = NULL WHERE id = ?', petr.id);
+});
+
+test('Прошлые выплаты не внесены: «Мы должны» — с начала расчётов, ровно столько, сколько в портале', async () => {
+  const JAN = Date.parse('2027-01-03T05:00:00.000Z'); // декабрь закрыт — весь долг уже в счёте
+  issue('8103', '2026-11-10T05:00:00.000Z', 4000, '2026-11-10', '2026-11-12');
+  issue('8103', '2026-10-05T05:00:00.000Z', 7000, '2026-10-05', '2026-10-09');
+  run("INSERT INTO investor_payouts (staff_id, amount, paid_on, method, created_at, found) VALUES (?, 900, '2026-12-05', 'Наличными', '2026-12-05T05:00:00Z', 0)", inna.id);
+  // Начали с первого числа и с середины месяца: аренда до начала — только в расчёте
+  for (const [since, owes, where] of [['2026-11', 7500, 'По месяцам'], ['2026-11-15', 5100, 'Все операции']]) {
+    run('UPDATE access_staff SET investor_since = ? WHERE id = ?', since, inna.id);
+    assert.equal(inv.investorAccount(staffById(inna.id), JAN).balance, owes, since);
+    const sheets = await book.bookSheets(FULL, NOW);
+    const row = sheets.find((s) => s.name === 'Итог').grid.find((r) => r?.[0]?.v === 'Test Inna');
+    const [ours, theirs] = row.slice(-2);
+    assert.deepEqual([ours.v, theirs.v], [owes, 0], since);
+    assert.ok(ours.f.startsWith(`MAX(0,ROUND(SUMIFS('${where}'!`) && ours.f.includes("-SUMIFS('Выплаты'!"), ours.f);
+    const left = flat(sheets.find((s) => s.name === 'Test Inna')).find((r) => r[0] === 'Компания должна инвестору');
+    assert.equal(left.at(-1), owes);
+    const own = (await book.bookSheets({ ...FULL, id: inna.id }, NOW)).find((s) => s.name === 'Итог').grid.find((r) => r?.[0]?.v === 'Компания должна инвестору');
+    assert.equal(own[1].v, owes);
+    assert.match(own[2].v, /^расчёты – с \d\d\.11\.2026$/);
+  }
+  run("UPDATE access_staff SET investor_since = '2026-11' WHERE id = ?", inna.id);
+  run('DELETE FROM investor_payouts WHERE staff_id = ?', inna.id);
+  run("DELETE FROM wa_messages WHERE ts IN ('2026-11-10T05:00:00.000Z', '2026-10-05T05:00:00.000Z')");
+});
+
+test('Листы помещаются на экран при 100 %: вправо листать не надо', async () => {
+  // Единица ширины в Google при открытии файла — 8 точек. Экран ноутбука — около 1 260 точек под ячейки, экран владельца — 1 420
+  const wide = (s) => s.widths.reduce((a, b) => a + b, 0) * 8;
+  run('UPDATE access_staff SET investor_opening = -2000 WHERE id = ?', petr.id);
+  for (const s of await book.bookSheets({ ...FULL, id: petr.id }, NOW)) assert.ok(wide(s) <= 1260, `${s.name}: ${wide(s)}`);
+  for (const s of await book.bookSheets(FULL, NOW)) {
+    // У нас в «Все операции» правее описания — ещё пояснение, откуда и отметка
+    const main = s.name === 'Все операции' ? { widths: s.widths.slice(0, 11) } : s;
+    assert.ok(wide(main) <= 1420, `${s.name}: ${wide(main)}`);
+  }
+  run('UPDATE access_staff SET investor_opening = NULL WHERE id = ?', petr.id);
 });
 
 test('Сравнение с бухгалтером: что исправлено, добавлено и не вошло; суммы сходятся с расчётом', async () => {

@@ -14,7 +14,7 @@ const MONEY = '#,##0;[Red]\\-#,##0;0';
 const LINK = '1D4ED8';
 /** Виды ячеек: шрифт, заливка, формат числа. Те же имена понимает Google-таблица (investorBook.js) */
 export const CELL_STYLES = {
-  text: {}, title: { bold: true, size: 14 }, sub: { bold: true, size: 12 }, note: { color: '6B7280' },
+  text: {}, title: { bold: true, size: 14 }, sub: { bold: true, size: 12 }, note: { color: '6B7280' }, hint: { color: '6B7280', align: 'left', indent: 1 },
   head: { bold: true, fill: 'E9EEF5', wrap: true }, headNum: { bold: true, fill: 'E9EEF5', wrap: true, align: 'right' }, headText: { bold: true, fill: 'E9EEF5', align: 'left', indent: 1 }, wrap: { wrap: true }, desc: { align: 'left', indent: 1 }, why: { align: 'left', indent: 1, wrap: true },
   money: { fmt: MONEY }, total: { bold: true, fill: 'F3F4F6' }, totalMoney: { bold: true, fill: 'F3F4F6', fmt: MONEY },
   pct: { fmt: '0%' }, day: { fmt: 'dd.mm.yyyy', align: 'left' }, month: { fmt: 'mm.yyyy', align: 'left' }, year: { fmt: '0', align: 'left' },

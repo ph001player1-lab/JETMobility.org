@@ -122,7 +122,7 @@ test('Excel: колонка «Выкуп машины», формулы и ср�
     const flat = (s) => s.grid.map((r) => (r || []).map((c) => (c && typeof c === 'object' ? c.v : c)));
     const months = by('По месяцам');
     const heads = flat(months)[3];
-    assert.deepEqual(heads.slice(-3), ['Расходы, ฿', 'Выкуп машины, ฿', 'К выплате, ฿']);
+    assert.deepEqual(heads.slice(-3), ['Расходы', 'Выкуп машины', 'К выплате']);
     const november = months.grid.find((r) => r?.[3] && /8201/.test(r[3]) && r[2].v === '2026-11-01');
     assert.deepEqual([november[12].v, november[13].v], [100000, 97000]);
     assert.match(november[13].f, /^G\d+-L\d+\+M\d+$/);
@@ -135,7 +135,7 @@ test('Excel: колонка «Выкуп машины», формулы и ср�
     const cmp = flat(by('Сравнение с бухгалтером'));
     // Аренда у бухгалтера 24 000, в расчёте 10 000; расходы 6 000 и 5 000: выкуп — не расход
     assert.deepEqual(cmp.find((r) => /8201/.test(r[0])).slice(2, 8), [24000, -14000, 10000, 6000, -1000, 5000]);
-    assert.ok(cmp.some((r) => /аренда после 28\.10\.2026 – наши/.test(r[8] || '')));
+    assert.ok(cmp.some((r) => /аренда после 28\.10\.2026 – наша/.test(r[8] || '')));
   }
 });
 
