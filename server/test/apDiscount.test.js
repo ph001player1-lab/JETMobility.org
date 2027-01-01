@@ -92,7 +92,9 @@ function client({ model = ADV, lang = 'ru' } = {}) {
       seen = sent.length;
       const message = { message_id: msgId += 1, chat: { id, type: 'private' }, from: { id, first_name: 'Test', username: `test_client_${id}` }, date: Math.floor(Date.now() / 1000), text };
       await inChatOrder(key, () => tg.handleTelegramPrivateMessage(message));
-      await sleep(60); await settle();
+      // Ждём сам ответ, а не 60 мс: на занятой машине он приходит позже
+      for (let i = 0; i < 100 && !said().length; i += 1) await sleep(20);
+      await settle();
       return said();
     }
   };
