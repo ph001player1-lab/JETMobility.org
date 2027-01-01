@@ -542,6 +542,32 @@ const TEXTS = {
     th: 'สวัสดีค่ะ ผู้ช่วยเสมือนของ JET Mobility ขอแจ้งเตือนว่า พรุ่งนี้ {date} ครบกำหนดคืน {what} ค่ะ หากต้องการต่อสัญญาหรือเวลาเปลี่ยน กรุณาแจ้งล่วงหน้าค่ะ',
     zh: '您好！我是 JET Mobility 的虚拟助手。提醒您：明天（{date}）需归还 {what}。如需续租或时间有变，请提前告诉我们。'
   },
+  // Срок попал на день, когда офис закрыт (daysOff.js)
+  remind_pickup_closed: {
+    en: 'Hi! This is the JET Mobility virtual assistant. Your {what} rental starts on {date}, but our office is closed that day and opens again on {open} at 10:00. Please do not come to the office. Write here what day and time suit you, and a manager will confirm.',
+    ru: 'Здравствуйте! Это виртуальный помощник JET Mobility. У вас {date} выдача {what}, но офис в этот день закрыт, откроемся {open} в 10:00. В офис, пожалуйста, не приезжайте. Напишите здесь, в какой день и время вам удобно, менеджер подтвердит.',
+    th: 'สวัสดีค่ะ ผู้ช่วยเสมือนของ JET Mobility การเช่า {what} ของคุณเริ่มวันที่ {date} แต่วันนั้นออฟฟิศปิดทำการ เปิดอีกครั้งวันที่ {open} เวลา 10:00 น. กรุณาอย่าเพิ่งมาที่ออฟฟิศนะคะ แจ้งวันและเวลาที่สะดวกที่นี่ แล้วเจ้าหน้าที่จะยืนยันค่ะ',
+    zh: '您好！我是 JET Mobility 的虚拟助手。您的 {what} 定于 {date} 取车，但当天办公室不营业，{open} 10:00 重新开门。请不要前往办公室。请在此告知您方便的日期和时间，由客服确认。'
+  },
+  remind_return_closed: {
+    en: 'Hi! This is the JET Mobility virtual assistant. Your {what} is due back on {date}, but our office is closed that day and opens again on {open} at 10:00. Please do not come to the office. Write here what day and time suit you for the return, or if you would like to extend, and a manager will confirm.',
+    ru: 'Здравствуйте! Это виртуальный помощник JET Mobility. Срок возврата {what} – {date}, но офис в этот день закрыт, откроемся {open} в 10:00. В офис, пожалуйста, не приезжайте. Напишите здесь, когда вам удобно вернуть технику или хотите продлить аренду, менеджер подтвердит.',
+    th: 'สวัสดีค่ะ ผู้ช่วยเสมือนของ JET Mobility {what} ครบกำหนดคืนวันที่ {date} แต่วันนั้นออฟฟิศปิดทำการ เปิดอีกครั้งวันที่ {open} เวลา 10:00 น. กรุณาอย่าเพิ่งมาที่ออฟฟิศนะคะ แจ้งวันและเวลาที่สะดวกคืนรถ หรือหากต้องการต่อสัญญา ที่นี่ แล้วเจ้าหน้าที่จะยืนยันค่ะ',
+    zh: '您好！我是 JET Mobility 的虚拟助手。您的 {what} 应于 {date} 归还，但当天办公室不营业，{open} 10:00 重新开门。请不要前往办公室。请在此告知您方便还车的日期和时间，或是否需要续租，由客服确认。'
+  },
+  // Замена техники или перенос: день проверяет человек (rentChange.js, daySpeak.js)
+  change_check: {
+    en: 'A manager will check the vehicles and write the exact day and time here.',
+    ru: 'Менеджер проверит, когда техника свободна, и напишет вам здесь точный день и время.',
+    th: 'เจ้าหน้าที่จะตรวจสอบรถและแจ้งวันเวลาที่แน่นอนที่นี่ค่ะ',
+    zh: '客服会核实车辆情况，并在此告知您确切的日期和时间。'
+  },
+  day_closed_check: {
+    en: 'Our office is closed on {date}. A manager will agree the day and time with you here.',
+    ru: 'Офис {date} закрыт. День и время менеджер согласует с вами здесь.',
+    th: 'วันที่ {date} ออฟฟิศปิดทำการ เจ้าหน้าที่จะนัดวันและเวลากับคุณที่นี่ค่ะ',
+    zh: '{date} 办公室不营业。客服会在此与您商定日期和时间。'
+  },
   // Клиент замолчал после вариантов с ценами (botReminders.js)
   remind_cheaper: {
     en: 'Hi! Still deciding? If the price feels a bit high, I can find options that cost less for the same dates. Shall I?',

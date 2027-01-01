@@ -45,6 +45,7 @@ import { guardFromAi } from './botGuard.js';
 import { salesTechnique, salesText } from './botSales.js';
 import { hasSourceMark } from './marketing.js';
 import { HANDOFF_REASONS } from './botHandoff.js';
+import { changeForAi } from './rentChange.js';
 
 const STYLE_KEY = 'bots.client.style';
 const LEAD_KEY = 'bots.client.lead';
@@ -390,6 +391,7 @@ export async function aiTurn(chat, { session = null, lang = null, text = '', thr
         + (thread.model && thread.from && thread.to ? ` The request is for ${thread.model}, ${thread.from} → ${thread.to}. A request does not reserve the vehicle: only a booking made by a manager does. Never promise the vehicle is kept for the client until the manager confirms the booking.` : '')] : []),
       ...(bookings !== undefined ? ['', bookingsBlock(bookings)] : []),
       ...(prepayRule ? [prepayRule] : []),
+      ...(chat.change ? ['', changeForAi(chat.change)] : []),
       '',
       'Conversation (oldest first; answer everything the client wrote after the last message of the bot, in one reply):',
       ...history,
@@ -616,6 +618,7 @@ export async function aiLeadTurn(chat, { lang = null, text = '', state = {}, fre
       ...datesBlock,
       ...(bookings !== undefined ? ['', bookingsBlock(bookings)] : []),
       ...(prepayRule ? [prepayRule] : []),
+      ...(chat.change ? ['', changeForAi(chat.change)] : []),
       justSearched ? '\nThe system has just checked availability for these dates: present the options now (intent "show"), or say that nothing is free.' : null,
       '',
       'Conversation (oldest first; answer everything the client wrote after the last message of the bot, in one reply):',

@@ -430,3 +430,32 @@ test('офис сегодня закрыт: бот говорит об этом 
   script = [{ reply: 'На какие даты?' }];
   assert.deepEqual(await e.say('Нужен скутер'), ['На какие даты?'], 'на следующий день — как обычно');
 });
+
+/* ------------------------------------------------ Замена техники посреди аренды (01.01.2027) */
+
+test('клиент просит поменять байк: день, который календарь не подтвердил, до клиента не доходит; менеджер видит проверку', async () => {
+  const today = todayIso();
+  const PHONE = '+66 80 000 0077';
+  for (const [plate, model] of [['7841', ADV], ['7842', XMAX]]) saveVehicle({ plate, type: 'scooter', brand: model.split(' ')[0], model: model.split(' ').slice(1).join(' '), clientModel: model }, 'test');
+  addStatusEvent({ plate: '7841' }, { kind: 'rent', from: shift(today, -3), to: shift(today, 1), clientName: 'Test Ann', clientPhone: PHONE }, BY);
+  addStatusEvent({ plate: '7842' }, { kind: 'reserve', from: shift(today, 1), to: shift(today, 6), clientName: 'Test Ann', clientPhone: PHONE }, BY);
+  addStatusEvent({ plate: '7842' }, { kind: 'reserve', from: shift(today, 5), to: shift(today, 9), clientName: 'Test Bob', clientPhone: '+66 80 000 0078' }, BY);
+  fleet.invalidateFleet();
+  const c = client();
+  const r = db.createRequest({ channel: 'telegram', kind: 'booking', clientChatId: String(c.id), clientName: 'Test Ann', clientPhone: PHONE, lang: 'ru', model: ADV, vehicleType: 'scooter', dateFrom: shift(today, -3), dateTo: shift(today, 1) });
+  db.raw.prepare("UPDATE requests SET status = 'taken', taken_by_id = 1, taken_by_name = 'Test Ben' WHERE id = ?").run(r.id);
+  db.saveSession(c.key, { step: 'ai', at: new Date().toISOString() });
+  const bad = (n) => `${Number(shift(today, n).slice(8))}.${shift(today, n).slice(5, 7)}`;
+  const turn = { intent: 'manager', handoffReason: 'current_rental', managerNote: 'Client wants to swap the bike' };
+  asked.length = 0;
+  script = [{ ...turn, reply: `Передаю менеджеру. Подойдёт ли вам ${bad(2)}?` }, { ...turn, reply: `Передаю менеджеру вашу просьбу. Может быть, вам удобно ${bad(3)}?` }];
+  const said = (await c.say('Давайте завтра поменяем байк')).join('\n');
+  assert.match(asked[0], /do NOT name or suggest any day/, 'ИИ знает, что дня пока нет');
+  assert.match(asked[1], /calendar does not confirm/, 'черновик вернули переписать');
+  assert.match(said, /Передаю менеджеру вашу просьбу/);
+  assert.match(said, /Менеджер проверит, когда техника свободна/);
+  assert.equal(said.includes(bad(3)) || said.includes(bad(2)), false, said);
+  const notes = db.raw.prepare("SELECT text FROM request_notes UNION ALL SELECT comment FROM requests WHERE kind = 'question'").all().map((x) => x.text || '').join('\n');
+  assert.match(notes, /Проверено по календарю: у клиента Honda ADV 350 7841/);
+  assert.match(notes, /7842 с \d\d\.\d\d ждёт другой клиент/);
+});

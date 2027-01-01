@@ -14,8 +14,10 @@ import { bangkokDay, escapeHtml, DAY_MS } from './util.js';
 import { telegramMissing, recipients, isOn } from './autopilot.js';
 import { registerModule, onAction, actions } from './apRegistry.js';
 import { openEvent, keepOnly, closeEvent, eventById, saveSent, logEvent, liveEvents } from './apEvents.js';
-import { fleetRows, freeOn, insteadOf, AHEAD } from './pultFacts.js';
-import { chatByKey, chatForRequest } from './botChats.js';
+import { fleetRows, freeOn, insteadOf, dayNo, AHEAD } from './pultFacts.js';
+import { openPromises, RED_AFTER_MS } from './promises.js';
+import { checkChange, changeNote } from './rentChange.js';
+import { chatByKey, chatForRequest, markNoReply } from './botChats.js';
 import { senderOf } from './staffSender.js';
 import { urgentWords } from './botHandoff.js';
 import { sendMessage, inlineKeyboard, answerCallback, telegramEnabled, tg } from './telegram/api.js';
@@ -95,6 +97,19 @@ export async function conditions(now = Date.now(), { rows = null, board = null }
     if (c.say === 'bot' || c.say === 'wait') add('call', c.level >= 2 ? 'red' : 'yellow', `${link.request || link.chat}:${bangkokDay(c.since)}`,
       `${c.say === 'bot' ? 'Бот зовёт человека' : 'Клиент ждёт ответа'}: ${what || 'вопрос'}`, `${link.request ? `Заявка ${link.request}. ` : ''}Ждёт с ${new Date(c.since + 7 * HOUR).toISOString().slice(11, 16)}.`,
       { chatKey: link.chat || (link.request ? chatForRequest(db.getRequest(link.request) || {})?.chat_key : null) || null, requestId: link.request || null });
+  }
+
+  // Бот обещал менеджера, а человек не ответил (promises.js): видно, даже если у клиента уже есть бронь. Взятый разговор — в «call»
+  for (const [chatKey, x] of openPromises(now)) {
+    if (x.kind === 'lead') continue;
+    const red = x.urgent || now - x.since >= RED_AFTER_MS;
+    const chat = chatByKey(chatKey);
+    const who = chat?.name || '';
+    // Просит замену или перенос — тут же, что подходит по календарю
+    const change = chat ? await checkChange({ key: chatKey, id: chat.address, channel: chat.channel, phone: chat.phone, username: chat.username }, '', { now, rows, talk: now - x.since + 12 * HOUR }).catch(() => null) : null;
+    add('promise', red ? 'red' : 'yellow', `${chatKey}:${x.since}`, `Бот обещал менеджера, никто не ответил${who ? `: ${who}` : ''}`,
+      `Заявка ${x.requestId}. Ждёт с ${new Date(x.since + 7 * HOUR).toISOString().slice(11, 16)}, ${dayText(dayNo(new Date(x.since).toISOString(), now), now)}.${x.text ? ` Клиент: «${x.text.slice(0, 200)}»` : ''}${change ? `\n${changeNote(change, 'ru', now)}` : ''}`,
+      { chatKey, requestId: x.requestId, data: { urgent: x.urgent, acts: [{ act: 'noreply', value: '1', label: 'Ответ не нужен' }] } });
   }
 
   const seen = new Set();
@@ -208,7 +223,7 @@ export async function alertsTick(now = Date.now()) {
   try {
     const cars = await fleetRows(now);
     const list = await conditions(now, { rows: cars });
-    const kinds = new Map(['clash', 'late', 'here', 'call', 'trouble', 'noreturn', 'noissue', 'tax', 'repair', 'service', 'ready'].map((k) => [k, []]));
+    const kinds = new Map(['clash', 'late', 'here', 'call', 'promise', 'trouble', 'noreturn', 'noissue', 'tax', 'repair', 'service', 'ready'].map((k) => [k, []]));
     const fresh = [];
     for (const c of list) {
       kinds.get(c.kind).push(c.key);
@@ -304,6 +319,13 @@ onAction('ok', ({ event, who }) => {
   if (!event) return 'Уже решено';
   if (event.data?.acts && !event.doneAt) return { text: 'Здесь нужно решение: выберите кнопку', keep: true };
   return closeEvent(event.id, { by: who.name, answer: 'принял' }) ? 'Принято' : 'Уже решено';
+});
+
+// Бот обещал менеджера, а отвечать уже не на что: клиент больше не ждёт, пока не напишет снова
+onAction('noreply', ({ event, who }) => {
+  if (!event || event.doneAt) return 'Уже решено';
+  if (event.chatKey) markNoReply(event.chatKey, { name: who.name || who.email || '' });
+  return closeEvent(event.id, { by: who.name || who.email || 'пульт', answer: 'ответ не нужен' }) ? 'Убрал: ответ не нужен' : 'Уже решено';
 });
 
 /** Кнопка под сообщением: слушаем только выбранных получателей */

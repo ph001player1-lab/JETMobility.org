@@ -42,7 +42,9 @@ import { dayName, dayOffNow, dayOffSince, dayOffVars, isDayOff, saysDayOff } fro
 import { placeBooking, questionToOpen, mediaToOpen, openRequestOf, sameBooking, bookingLine, siteMessengerNote, siteDeliveryTime, botNote, attachCombo } from './requestMerge.js';
 import { handoffGate, handoffAnswer, priorityOf, senderOfReason, logHandoff, logUnknown, linkUnknown, noteWithQuestions, unknownFor, questionsLine, pendingOf, setPending, clearPending, asksHuman, handedOver, passedQuestions, HANDOFF_REASONS } from './botHandoff.js';
 import { draftCodeIn, draftByCode, claimDraft } from './siteDrafts.js';
-import { g } from './groupTexts.js';
+import { g, requestsLang } from './groupTexts.js';
+import { checkChange, changeNote } from './rentChange.js';
+import { withoutSentences } from './daySpeak.js';
 import { markStage } from './dialogs.js';
 import { markRequestSender, isTestStart, isTestStop, isBareNumber, startClientTest, stopClientTest, TEST_HOURS } from './staffSender.js';
 import { followupChoice, followupText } from './requestFollowup.js';
@@ -1390,6 +1392,16 @@ export async function questionForManager(chat, full, { lang = db.getChatLanguage
   return question;
 }
 
+/** Проверка замены для менеджера: та же строка второй раз в заявку не идёт */
+const changeTold = new Map();
+function newChangeNote(chat) {
+  const note = changeNote(chat.change, requestsLang());
+  if (!note || changeTold.get(chat.key) === note) return '';
+  if (changeTold.size > 500) changeTold.clear();
+  changeTold.set(chat.key, note);
+  return note;
+}
+
 /**
  * ИИ хочет менеджера (intent «manager») или предлагает его («offer_manager»). Сразу — только когда
  * код подтверждает: клиент просит человека, вопрос по его текущей аренде или брони, жалоба
@@ -1410,6 +1422,9 @@ async function managerTurn(chat, lang, r, keep, { text = '', thread: given = nul
   // WhatsApp: консультация внутри открытого вопроса (leadInThread) — он уже у менеджеров
   const thread = given || chat.inThread || null;
   const offered = chat.offered || null;
+  // Что проверил код (обе машины, следующие брони, доплата) — менеджеру вместе с вопросом
+  const checked = newChangeNote(chat);
+  if (checked) r = { ...r, managerNote: [r.managerNote, checked].filter(Boolean).join('\n') };
   const reason = HANDOFF_REASONS.includes(r.handoffReason) ? r.handoffReason : '';
   let ownBooking = Boolean(thread);
   if (!ownBooking && reason === 'current_rental') {
@@ -1669,13 +1684,16 @@ async function latinOf(chat, text) {
  * просим переписать. Приветствие посреди разговора убирает код. ask(fix) — вызов ИИ
  */
 async function careful(chat, ask, { current, text }) {
+  // Просит заменить технику или перенести день: сначала календарь (rentChange.js), потом ответ
+  chat.change = await checkChange(chat, text).catch((err) => { console.error(`Change check of ${chat.key} failed:`, err.message); return null; });
   let r = await think(chat, ask(null));
   if (!r || r.guarded) return r;
   const allowed = await latinOf(chat, text);
   // Разрешённые номера: из правил компании, телефон клиента и то, что он написал сам
   const numbers = [kbText('client'), chat.phone, text, ...recentMessages(chat.key, 20).filter((m) => m.who === 'client').map((m) => m.text)];
   const check = () => draftFlaws(chat.key, { reply: r.reply, outro: r.outro || '', pitches: (r.options || []).map((o) => o.pitch) }, turnLanguage(current, r.language, text),
-    { allowed, numbers, repeat: !['show', 'search', 'photos', 'dates', 'combo', 'restart'].includes(r.intent) });
+    { allowed, numbers, repeat: !['show', 'search', 'photos', 'dates', 'combo', 'restart'].includes(r.intent),
+      change: ['answer', 'manager', 'offer_manager'].includes(r.intent) ? chat.change : null });
   let flaws = check();
   if (flaws.length) {
     console.log(`Client bot AI: ${chat.key} — draft not sent (${flaws.map((f) => f.rule + (f.words ? `: ${f.words.join(', ')}` : '')).join('; ')}), asking the AI to rewrite`);
@@ -1689,6 +1707,14 @@ async function careful(chat, ask, { current, text }) {
     r.reply = withoutNumbers(r.reply, strange.numbers);
     if (r.outro) r.outro = withoutNumbers(r.outro, strange.numbers);
     r.options = (r.options || []).map((o) => ({ ...o, pitch: withoutNumbers(o.pitch, strange.numbers) }));
+  }
+  // Неподходящий день клиент не увидит: предложение убираем, вместо него — «менеджер проверит и напишет»
+  const wrong = flaws.find((f) => f.rule === 'day');
+  if (wrong) {
+    const lang = turnLanguage(current, r.language, text);
+    const closed = wrong.days.find((d) => d.why === 'closed');
+    if (r.outro) r.outro = withoutSentences(r.outro, wrong.days);
+    r.reply = [withoutSentences(r.reply, wrong.days), closed ? t(lang, 'day_closed_check', { date: dayName(closed.day, lang) }) : t(lang, 'change_check')].filter(Boolean).join('\n\n');
   }
   // И со второго раза почти то же самое — бот застрял: два раза подряд — зовём человека
   chat.stuck = flaws.some((f) => f.rule === 'repeat') && noteStumble(chat.key, 'repeat', r.reply);

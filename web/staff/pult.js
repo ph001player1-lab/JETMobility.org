@@ -35,13 +35,14 @@
   const TYPES = { car: 'Машины', scooter: 'Скутеры', motorcycle: 'Мотоциклы' };
   const KINDS = { client: 'Клиенты', staff: 'Сотрудники', agent: 'Агенты' };
   const ICON = {
+    promise: '<path d="M21 11.5a8.5 8.5 0 0 1-12.6 7.4L3 20.5l1.6-5.2A8.5 8.5 0 1 1 21 11.5z"/><path d="M12.5 7.5v4.5"/><path d="M12.5 15.4v.1"/>',
     here: '<circle cx="12" cy="7" r="4"/><path d="M4 21c0-5 4-7 8-7s8 2 8 7"/>', late: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l4 2"/>', tax: '<path d="M6 3h8l4 4v14H6zM9 12h6M9 16h6"/>',
     repair: '<path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/>',
     // Самолёт садится — возврат, взлетает — выдача
     in: '<path d="M2 22h20"/><path class="f" d="M3.77 10.77 2 9l2-4.5 1.1.55c.55.28.9.84.9 1.45s.35 1.17.9 1.45L8 8.5l3-6 1.05.53a2 2 0 0 1 1.09 1.52l.72 5.4a2 2 0 0 0 1.09 1.52l4.4 2.2c.42.22.78.55 1.01.96l.6 1.03c.49.88-.06 1.98-1.06 2.1l-1.18.15c-.47.06-.95-.02-1.37-.24L4.29 11.15a2 2 0 0 1-.52-.38Z"/>',
     out: '<path d="M2 22h20"/><path class="f" d="M6.36 17.4 4 17l-2-4 1.1-.55a2 2 0 0 1 1.8 0l.17.1a2 2 0 0 0 1.8 0L8 12 5 6l.9-.45a2 2 0 0 1 2.09.2l4.02 3a2 2 0 0 0 2.1.2l4.19-2.06a2.41 2.41 0 0 1 1.73-.17L21 7a1.4 1.4 0 0 1 .87 1.99l-.38.76c-.23.46-.6.84-1.07 1.08L7.58 17.2a2 2 0 0 1-1.22.18Z"/>', trouble: '<path d="M12 3l10 18H2zM12 10v5M12 18v.5"/>'
   };
-  const COLOUR = { here: 'var(--p-or)', late: 'var(--p-red)', tax: 'var(--p-red)', repair: 'var(--p-yel)', trouble: 'var(--p-red)' };
+  const COLOUR = { here: 'var(--p-or)', promise: 'var(--p-red)', late: 'var(--p-red)', tax: 'var(--p-red)', repair: 'var(--p-yel)', trouble: 'var(--p-red)' };
   const svg = (k) => `<svg viewBox="0 0 24 24" aria-hidden="true">${ICON[k] || ICON.late}</svg>`;
   const keep = {
     get(k, d) { try { return JSON.parse(localStorage.getItem(`jm_pult_${k}`)) ?? d; } catch { return d; } },
@@ -231,7 +232,7 @@ The system will appear in the list as Google Chrome (Mac OS). For now it only re
       const c = st.d.centre;
       const toks = c.slice(0, 7).map((x, i) => {
         const a = (-90 + i * 360 / Math.min(7, c.length)) * Math.PI / 180;
-        return `<button type="button" class="pl-tok${['here', 'late', 'trouble'].includes(x.kind) ? ' is-hot' : ''}" style="--c:${COLOUR[x.kind]};left:${(50 + Math.cos(a) * 32).toFixed(1)}%;top:${(50 + Math.sin(a) * 32).toFixed(1)}%" data-pl-item="c:${i}" title="${esc(x.title)}" aria-label="${esc(x.title)}">${svg(x.kind)}${c.length < 3 ? `<span>${esc(tr(CORE[x.kind] || ''))}</span>` : ''}</button>`;
+        return `<button type="button" class="pl-tok${['here', 'late', 'trouble', 'promise'].includes(x.kind) ? ' is-hot' : ''}" style="--c:${COLOUR[x.kind]};left:${(50 + Math.cos(a) * 32).toFixed(1)}%;top:${(50 + Math.sin(a) * 32).toFixed(1)}%" data-pl-item="c:${i}" title="${esc(x.title)}" aria-label="${esc(x.title)}">${svg(x.kind)}${c.length < 3 ? `<span>${esc(tr(CORE[x.kind] || ''))}</span>` : ''}</button>`;
       }).join('');
       return `<div class="pl-scope"><div class="pl-glass"><div class="pl-sweep"></div></div>
         <svg class="pl-rings" viewBox="0 0 200 200" aria-hidden="true"><g fill="none" stroke="#ff8a1f" stroke-opacity=".34" stroke-width=".5"><circle cx="100" cy="100" r="58"/><circle cx="100" cy="100" r="78"/><circle cx="100" cy="100" r="90"/><circle cx="100" cy="100" r="99.6"/><path d="M100 0V74M78 116L18 160M122 116L182 160" stroke-dasharray="2 2"/></g>
@@ -259,7 +260,7 @@ The system will appear in the list as Google Chrome (Mac OS). For now it only re
     /** Что в центре: не уйдёт, пока не закрыто */
     function centre() {
       if (!st.d.centre.length) return `<p class="pl-dim">${esc(tr('Пусто: никто не ждёт, сроки в порядке.'))}</p>`;
-      return st.d.centre.map((x, i) => `<div style="--c:${COLOUR[x.kind]}">${svg(x.kind)}<span><b>${esc(x.title)}</b><span class="pl-dim">${esc(x.items.map((e) => e.name).join(', '))}</span></span>${btn(`data-pl-item="c:${i}"`, tr('Открыть'))}${btn(`data-pl-done="c:${i}"`, tr('Принял'))}</div>`).join('');
+      return st.d.centre.map((x, i) => `<div style="--c:${COLOUR[x.kind]}">${svg(x.kind)}<span><b>${esc(x.title)}</b><span class="pl-dim">${esc(x.items.map((e) => e.name).join(', '))}</span></span>${btn(`data-pl-item="c:${i}"`, tr('Открыть'))}${x.kind === 'promise' ? '' : btn(`data-pl-done="c:${i}"`, tr('Принял'))}</div>`).join('');
     }
 
     /* ------------------------------------------------------------ Кто пишет */
@@ -267,9 +268,11 @@ The system will appear in the list as Google Chrome (Mac OS). For now it only re
     const LIVE_MS = 10 * 60000;
     /**
      * Что с разговором и нужно ли что-то делать. now — говорят прямо сейчас (последнее слово не старше 10 минут), wait — клиент
-     * написал и ждёт нас, done — чек или бронь есть, quiet — мы ответили, молчит клиент
+     * написал и ждёт нас, owed — бот обещал менеджера, а человек не ответил (что бы ни было с бронью), done — чек или бронь
+     * есть, quiet — мы ответили, молчит клиент
      */
     function talkState(c) {
+      if (c.owed) return ['owed', tr('ждёт менеджера {t}', { t: ago(c.owed.since) }), c.owed.kind === 'lead' ? tr('Клиент ждёт ответа того, кто ведёт разговор. Нажмите «Отвечу сам» или поторопите.') : tr('Бот обещал, что ответит менеджер, но никто не ответил. Нажмите «Отвечу сам».')];
       if (c.wait === 'client') {
         if (now() - c.since < LIVE_MS) return ['now', tr('идёт переписка'), c.held ? tr('Клиент только что написал, разговор ведёт человек: ответ за вами.') : tr('Клиент только что написал, бот отвечает. Делать ничего не нужно.')];
         return ['wait', tr('ждёт ответа {t}', { t: ago(c.since) }), c.held ? tr('Разговор ведёт человек, клиент ждёт ответа. Нажмите «Отвечу сам».') : tr('Клиент ждёт дольше 10 минут. Нажмите «Отвечу сам» или попросите бота написать.')];
@@ -290,7 +293,7 @@ The system will appear in the list as Google Chrome (Mac OS). For now it only re
         return `<button type="button" class="pl-row is-${state}${c.today ? ' is-today' : ''}" data-pl-talk="${esc(c.key)}" aria-pressed="${c.key === st.sel}" title="${esc(todo)}"><b>${esc(c.name || tr('Без имени'))}</b><span>${flag}${esc(what)}</span>${bar}<small><i></i>${esc(word)}</small></button>`;
       };
       const many = (k) => L.filter((c) => talkState(c)[0] === k).length;
-      const key = [['now', 'идёт переписка'], ['wait', 'клиент ждёт ответа'], ['quiet', 'клиент молчит'], ['done', 'чек или бронь есть']].map(([k, t]) => `<span class="is-${k}"><i></i>${esc(tr(t))} <b>${many(k)}</b></span>`).join('');
+      const key = [['owed', 'ждёт менеджера'], ['now', 'идёт переписка'], ['wait', 'клиент ждёт ответа'], ['quiet', 'клиент молчит'], ['done', 'чек или бронь есть']].map(([k, t]) => `<span class="is-${k}"><i></i>${esc(tr(t))} <b>${many(k)}</b></span>`).join('');
       return `<div class="pl-seg">${seg}</div><p class="pl-legend pl-states">${key}</p><div class="pl-rows">${L.map(row).join('') || `<p class="pl-dim">${esc(tr('За сутки никто не писал.'))}</p>`}</div>`;
     }
 
@@ -557,6 +560,7 @@ The system will appear in the list as Google Chrome (Mac OS). For now it only re
       else if (x.plItem) {
         const L = listOf(x.plItem) || [];
         if (L.length === 1) openItem(L[0]);
+        else if (L.length && L[0].kind === 'promise') { st.sel = L[0].chat; st.talk = null; st.off.delete('client'); paint(); loadTalk(); root().querySelector('.pl-rows')?.scrollIntoView({ behavior: 'smooth', block: 'center' }); }
         else if (L.length) { st.pick = L[0].plate; st.off.delete('fix'); paint(); root().querySelector('.pl-park')?.scrollIntoView({ behavior: 'smooth', block: 'start' }); }
       } else if (x.plDone) { const L = listOf(x.plDone) || []; run(() => api('/pult/done', { body: { ids: L.map((e) => e.id) } })); }
       else if (x.plKind) flip(st.off, x.plKind, 'off');

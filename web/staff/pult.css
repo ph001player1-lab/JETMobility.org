@@ -110,6 +110,7 @@
 .pl-row small { font-size: 13.5px; color: var(--p-dim); text-align: right; white-space: nowrap; grid-column: 3; }
 .pl-stage { grid-column: 1 / 3; display: flex; align-items: center; gap: 9px; font-size: 13.5px; color: var(--p-dim); white-space: nowrap; overflow: hidden; }
 .pl-row small i, .pl-states i, .pl-todo i { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 7px; background: #6b7079; flex: none; }
+.is-owed > i, .pl-row.is-owed small i { background: var(--p-red); } .pl-row.is-owed small, .pl-todo.is-owed { color: #ff9d92; font-weight: 700; }
 .is-now > i, .pl-row.is-now small i { background: var(--p-blue); } .is-wait > i, .pl-row.is-wait small i { background: var(--p-or); } .is-done > i, .pl-row.is-done small i { background: var(--p-ok); }
 .pl-row.is-now small i, .pl-todo.is-now i { animation: pl-blink 1.2s ease-in-out infinite; }
 .pl-row.is-now small { color: var(--p-ink); font-weight: 700; } .pl-row.is-wait small { color: var(--p-or); font-weight: 700; }

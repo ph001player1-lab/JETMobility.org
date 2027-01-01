@@ -4,6 +4,8 @@
  * ============================================================================
  *   pickup — накануне выдачи по брони (вечером, с 18:00 по Пхукету)
  *   return — накануне возврата по текущей аренде (тоже вечером)
+ *            Офис в этот день закрыт (daysOff.js) — не «завтра возврат», а «офис закрыт, откроемся …, время
+ *            согласует менеджер»; уходит в последний рабочий вечер (решение владельца 01.01)
  *   nudge  — клиент пропал посреди оформления (бот спросил тип, даты или модель, показал
  *            варианты с ценами или заявку на подтверждение; клиент молчит 3 часа): одно
  *            ненавязчивое «аренда ещё актуальна?»; если бот уже показал варианты с ценами —
@@ -38,6 +40,7 @@ import { guardStops } from './botGuard.js';
 import { samePhone } from './phoneMatch.js';
 import { senderOf } from './staffSender.js';
 import { refusalOf } from './refusalText.js';
+import { closedRun, isDayOff } from './daysOff.js';
 
 const KEY = 'bots.reminders';
 const TICK_MS = 10 * 60000;
@@ -152,14 +155,17 @@ export function allowedPhone(phone) {
  */
 export async function upcomingReminders(now = Date.now()) {
   const snap = await getPortalSnapshot().catch(() => null);
+  // Завтра офис закрыт — сегодня последний рабочий вечер: пишем и тем, у кого срок в любой из закрытых дней подряд
   const tomorrow = addDays(bkkDay(now), 1);
+  const off = closedRun(tomorrow);
+  const days = new Set([tomorrow, ...off.days]);
   const out = [];
   for (const car of snap?.cars || []) {
     for (const p of car.plan || []) {
       const client = p.client || null;
       const what = car.model || car.plate;
-      if (p.kind === 'reserve' && p.from === tomorrow) out.push({ ref: `pickup:${p.src}:${p.ref}:${p.from}`, kind: 'pickup', day: p.from, phone: client?.phone || '', name: client?.name || '', what, plate: car.plate });
-      if (p.kind === 'rent' && p.active && p.to === tomorrow) out.push({ ref: `return:${p.src}:${p.ref}:${p.to}`, kind: 'return', day: p.to, phone: client?.phone || '', name: client?.name || '', what, plate: car.plate });
+      if (p.kind === 'reserve' && days.has(p.from)) out.push({ ref: `pickup:${p.src}:${p.ref}:${p.from}`, kind: 'pickup', day: p.from, phone: client?.phone || '', name: client?.name || '', what, plate: car.plate });
+      if (p.kind === 'rent' && p.active && days.has(p.to)) out.push({ ref: `return:${p.src}:${p.ref}:${p.to}`, kind: 'return', day: p.to, phone: client?.phone || '', name: client?.name || '', what, plate: car.plate });
     }
   }
   const known = knownChats();
@@ -204,7 +210,10 @@ async function eveningReminders(now, force) {
   for (const r of await upcomingReminders(now)) {
     if (r.status !== 'planned' || !s[r.kind]) continue;
     const lang = langOf(r.phone, r.name, r.chatKey);
-    if (await sendOne(r, t(lang, r.kind === 'pickup' ? 'remind_pickup' : 'remind_return', { date: longDate(r.day, lang), what: r.what }), now)) n += 1;
+    // В закрытый день не зовём: офис не работает, день и время согласует менеджер
+    const closed = isDayOff(r.day);
+    const key = `${r.kind === 'pickup' ? 'remind_pickup' : 'remind_return'}${closed ? '_closed' : ''}`;
+    if (await sendOne(r, t(lang, key, { date: longDate(r.day, lang), what: r.what, ...(closed ? { open: longDate(closedRun(r.day).open, lang) } : {}) }), now)) n += 1;
   }
   return n;
 }

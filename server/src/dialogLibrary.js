@@ -11,6 +11,8 @@
  * Клиентам и в группы отсюда ничего не отправляется.
  * ============================================================================
  */
+import { dayFlaws } from './daySpeak.js';
+import { asksChange } from './rentChange.js';
 import * as db from './db.js';
 import { alike, bare, draftWords, languageTalk, latinWords, scriptOf, withoutGreeting, SAME_SHARE, TALK_MS } from './botOutgoing.js';
 import { chooseModel } from './botPick.js';
@@ -68,6 +70,9 @@ export function solve(c) {
     case 'faults': return faultsOf(c.messages.map((m, i) => ({ at: new Date(Date.UTC(2026, 11, 1) + i * 20000).toISOString(), ...m })), c.lang, c.names);
     case 'draft': return draftWords(c.text, c.lang, latinWords(c.names || [], c.client || []));
     case 'greeting': return withoutGreeting(c.text);
+    // Дни, которые бот не может обещать: календарь не подтвердил или офис закрыт
+    case 'days': return dayFlaws(c.text, { change: c.change || null, now: Date.parse(c.now), off: (d) => (c.off || []).includes(d) }).map((f) => `${f.day} ${f.why}`);
+    case 'change': return asksChange(c.text);
     case 'pick': { const r = chooseModel(c); return r?.ask ? { ask: r.ask } : r?.model || null; }
     case 'when': return whenForClient(c, c.lang, latinWords(c.names || [], c.own || ''));
     case 'join': return joinWhen(c.before, c.now);

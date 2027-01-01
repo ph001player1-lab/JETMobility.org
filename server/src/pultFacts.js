@@ -21,6 +21,7 @@ import { activeStaff } from './access.js';
 import { staffPhones } from './staffUsers.js';
 import { listMessages, toEvent } from './journal/journal.js';
 import { presenceOf } from './presence.js';
+import { openPromises } from './promises.js';
 
 const HOUR = 3600000;
 /** Сколько дней показываем вперёд */
@@ -160,7 +161,9 @@ function talkContext(now) {
   for (const s of q().stages.all(bangkokDay(now - 2 * DAY_MS))) { if (!stages.has(s.chat_key)) stages.set(s.chat_key, new Set()); stages.get(s.chat_key).add(s.stage); }
   const ap = q().apDeals.all(new Date(now - 60 * DAY_MS).toISOString());
   return { chats, requests, deals, byChat, stages, apByRequest: new Map(ap.map((x) => [x.request_id, x])), apByChat: new Map(ap.map((x) => [x.chat_key, x])),
-    discounts: new Map(q().discounts.all().map((x) => [x.chat_key, x])), chatOfPhone: chatsByPhone(chats) };
+    discounts: new Map(q().discounts.all().map((x) => [x.chat_key, x])), chatOfPhone: chatsByPhone(chats),
+    // Бот обещал человека, а человек не ответил: клиент ждёт нас, что бы ни было с его первой заявкой
+    owed: openPromises(now, { requests }) };
 }
 
 /** Клиенты, сотрудники и агенты, которые писали за сутки: свежие сверху */
@@ -168,7 +171,8 @@ export function talksNow(ctx, now = Date.now()) {
   const from = new Date(now - TALK_MS).toISOString();
   const out = [];
   for (const c of ctx.chats) {
-    if (c.last_at < from) continue;
+    const owed = ctx.owed?.get(c.chat_key) || null;
+    if (c.last_at < from && !owed) continue;
     const who = senderOf({ channel: c.channel, phone: c.phone, chatId: c.address }) || (isWorkKey(c.chat_key) ? workLine.partner(c.chat_key) : null);
     const session = db.getSession(c.chat_key);
     const r = ctx.byChat.get(c.chat_key) || null;
@@ -183,10 +187,11 @@ export function talksNow(ctx, now = Date.now()) {
       // Хочет на сегодня или завтра и ещё не получил — ему расчищаем дорогу первым
       today: !who && !issued && from0 === 0, tomorrow: !who && !issued && from0 === 1,
       ...turnOf(c, now), text: saidLast(c).last_text || '', at: Date.parse(c.last_at) || now, held: held ? held.name || held.by || true : null,
-      discount: ctx.discounts.get(c.chat_key)?.state || null, issued: Boolean(issued)
+      discount: ctx.discounts.get(c.chat_key)?.state || null, issued: Boolean(issued),
+      owed: who ? null : owed
     });
   }
-  return out.sort((a, b) => Number(b.today) - Number(a.today) || b.at - a.at);
+  return out.sort((a, b) => Number(Boolean(b.owed)) - Number(Boolean(a.owed)) || Number(b.today) - Number(a.today) || b.at - a.at);
 }
 
 /* ------------------------------------------------------------ Движение: заявки и брони в работе */
@@ -207,7 +212,8 @@ export function movement(rows, ctx, now = Date.now()) {
   }
   const add = (x) => {
     const { chat } = x;
-    const t = turnOf(chat, now);
+    const owed = chat ? ctx.owed?.get(chat.chat_key) : null;
+    const t = owed ? { wait: 'client', since: owed.since } : turnOf(chat, now);
     const quietH = t.since ? Math.floor((now - t.since) / HOUR) : null;
     const soon = x.from !== null && x.from <= 3;
     out.push({ ...x, chat: chat ? chat.chat_key : null, wait: t.wait, since: t.since, quietH, text: chat ? saidLast(chat).last_text || '' : '', still: soon && (quietH === null || quietH >= QUIET_H) && !x.confirmed });

@@ -17,6 +17,7 @@ import * as db from './db.js';
 import { aiCan } from './access.js';
 import { checkoutTime } from './rentRules.js';
 import { bangkokDay } from './util.js';
+import { isDayOff } from './daysOff.js';
 import { phoneKey, samePhone } from './phoneMatch.js';
 
 const DAY_MS = 86400000;
@@ -123,7 +124,7 @@ export function bookingsBlock(list) {
   if (list === null) return 'Bookings of this client: you cannot look them up. Any question about the client\'s own booking or rental → intent "manager".';
   if (!list.length) return 'Bookings of this client: none found for this chat, its phone number or Telegram nick. If the client asks about their booking → say you cannot find it by this number and hand over to a manager (intent "manager").';
   const lines = list.map((b) => `- ${b.number ? `request #${b.number}` : 'booking made in the office'} | ${b.auto ? 'the system is completing the booking, no manager is needed' : STAGE_EN[b.stage] || b.stage} | ${b.model || b.type || 'vehicle not chosen yet'}`
-    + ` | ${dm(b.from)} → ${dm(b.to)}${b.stage === 'rent' || b.stage === 'booked' || b.stage === 'confirmed' ? ` | return by ${checkoutTime()} on ${dm(b.to)}` : ''}`
+    + ` | ${dm(b.from)} → ${dm(b.to)}${b.stage === 'rent' || b.stage === 'booked' || b.stage === 'confirmed' ? ` | return by ${checkoutTime()} on ${dm(b.to)}${isDayOff(b.to) ? ' — THE OFFICE IS CLOSED THAT DAY: never tell the client to return the vehicle then, a manager agrees the day and time' : ''}` : ''}`
     + `${b.contract ? ` | contract ${b.contract}` : ''}${b.handover ? ` | ${b.handover === 'delivery' ? 'delivery' : 'pick-up at the office'}` : ''}`);
   return [
     'Bookings of this client (only theirs: matched by this chat, its phone number or Telegram nick; exact, from the company system):',

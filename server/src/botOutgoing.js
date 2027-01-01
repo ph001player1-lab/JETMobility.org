@@ -9,6 +9,8 @@
  *   - «Передать менеджеру?», когда вопрос уже у менеджера (client.js, managerTurn).
  * Правила — чистые функции: их проверяет библиотека диалогов (dialogLibrary.js) перед каждой выкаткой.
  */
+import { dayFlaws } from './daySpeak.js';
+import { dayName } from './daysOff.js';
 import * as db from './db.js';
 import { LANGUAGE_PROMPT, LANGUAGES } from './i18n.js';
 
@@ -188,15 +190,18 @@ export const forgetSaid = (key) => last.delete(key);
 /* ------------------------------------------------ Проверка черновика ИИ */
 
 /**
- * Что не так с ответом ИИ: [{ rule: 'repeat' | 'words' | 'language' | 'number', … }]. Пусто — можно отправлять.
+ * Что не так с ответом ИИ: [{ rule: 'repeat' | 'words' | 'language' | 'number' | 'day', … }]. Пусто — можно отправлять.
  * Приветствие сюда не входит: его код убирает сам (withoutGreeting)
  */
-export function draftFlaws(key, { reply = '', outro = '', pitches = [] }, lang, { allowed = null, repeat = true, numbers = null, now = Date.now() } = {}) {
+export function draftFlaws(key, { reply = '', outro = '', pitches = [] }, lang, { allowed = null, repeat = true, numbers = null, change = null, now = Date.now() } = {}) {
   const out = [];
   const all = [reply, outro, ...pitches].filter(Boolean).join('\n');
   if (!all) return out;
   const strange = numbers ? strangeNumbers(all, numbers) : [];
   if (strange.length) out.push({ rule: 'number', numbers: strange });
+  // День замены или переноса, которого календарь не подтвердил, и выдача или возврат в закрытый день (daySpeak.js)
+  const days = dayFlaws([reply, outro].filter(Boolean).join('\n'), { change, now });
+  if (days.length) out.push({ rule: 'day', days });
   const words = draftWords(all, lang, allowed);
   if (words) out.push(words === 'language' ? { rule: 'language' } : { rule: 'words', words });
   // Короткую подводку к фото («Вот варианты:») повторять можно — её не проверяем
@@ -204,6 +209,7 @@ export function draftFlaws(key, { reply = '', outro = '', pitches = [] }, lang, 
   return out;
 }
 
+const dayList = (days, why) => [...new Set(days.filter((d) => d.why === why).map((d) => dayName(d.day, 'en')))].join(', ');
 const NAMES = { en: 'English', ru: 'Russian', th: 'Thai', zh: 'Chinese' };
 /** Просьба к ИИ переписать черновик (один раз) */
 export function fixNote(reply, flaws, lang) {
@@ -211,6 +217,10 @@ export function fixNote(reply, flaws, lang) {
     repeat: 'the client has already received almost the same text from you: answer only what is new in the last client message, in other words and shorter, or ask the next question',
     words: `it mixes in English words (${(f.words || []).join(', ')}): write everything in ${NAMES[lang] || 'the client\'s language'}, only names of models and places stay as they are`,
     number: 'it contains an account, card, phone or wallet number that is not in the company rules: never write such numbers, the system itself sends the payment details',
+    day: `${[
+      (f.days || []).some((d) => d.why === 'closed') ? `it calls the client to return or receive a vehicle on ${dayList(f.days, 'closed')}, when the office is closed: say the office is closed that day and a manager will agree the day and time` : '',
+      (f.days || []).some((d) => d.why === 'busy') ? `it offers ${dayList(f.days, 'busy')}, and the calendar does not confirm this day: name no day of your own, say a manager will check the vehicles and write the exact day and time` : ''
+    ].filter(Boolean).join('; ')}`,
     language: `it is not in ${NAMES[lang] || 'the client\'s language'}, the client's language: write it in ${NAMES[lang] || 'that language'}`
   }[f.rule])).join('; ');
   return `Your draft was: «${String(reply || '').slice(0, 600)}». It was not sent, because ${what}. Give the same decision (intent, model, dates) with a corrected text.`;

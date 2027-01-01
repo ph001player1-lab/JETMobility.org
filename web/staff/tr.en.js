@@ -4932,5 +4932,16 @@ window.STAFF_TR.en = {
   "Закрытая сверка с инвестором больше не меняется: отчёт, Excel и остаток сохраняются, новый расчёт – со следующего дня": "A closed investor reconciliation never changes: the report, Excel and balance are saved, the new calculation starts the next day",
   "раньше таблица переписывалась каждый день, и поздняя запись меняла то, о чём уже договорились; теперь на сколько разошлось видит владелец": "the table used to be rewritten every day, and a late record changed what was already agreed; now the owner sees the difference",
   "Пересадка туда и обратно считается инвестору только парой": "A swap there and back counts for the investor only as a pair",
-  "клиент пересел в сверенные дни, вернулся после сверки – дни его машины считались дважды; сверку с арендой дороже договора закрыть случайно нельзя": "the client swapped during reconciled days and came back after – those days were counted twice; a reconciliation with rent above the contract cannot be closed by accident"
+  "клиент пересел в сверенные дни, вернулся после сверки – дни его машины считались дважды; сверку с арендой дороже договора закрыть случайно нельзя": "the client swapped during reconciled days and came back after – those days were counted twice; a reconciliation with rent above the contract cannot be closed by accident",
+  "Бот обещал менеджера, а никто не ответил: разговор красный и в центре пульта, даже если у клиента есть бронь": "The bot promised a manager and nobody answered: the chat is red and in the centre of the console, even if the client has a booking",
+  "Клиент просит заменить технику или перенести день: код сам проверяет обе машины, следующие брони и доплату": "A client asks to swap the vehicle or move the day: the code checks both vehicles, the next bookings and the surcharge itself",
+  "Напоминание знает, что офис закрыт: «приезжать не нужно, откроемся 2 января», а не «завтра возврат»": "The reminder knows the office is closed: “no need to come, we open on 2 January” instead of “the return is tomorrow”",
+  "раньше пульт видел старую аренду и писал «делать ничего не нужно», а срочная просьба о замене ждала сутки; ответил человек – строка уходит сама": "before, the console saw the old rental and said “nothing to do”, while an urgent swap request waited for a day; once a person answers, the line goes away by itself",
+  "бот не предложит день, которого календарь не подтвердил, и не позовёт клиента в закрытый день; менеджер сразу видит, какие дни подходят и почему другие нет": "the bot will not offer a day the calendar has not confirmed and will not invite the client on a closed day; the manager sees at once which days fit and why the others do not",
+  "уходит в последний рабочий вечер и за все закрытые дни подряд; день и время подтверждает менеджер": "it goes out on the last working evening and covers all closed days in a row; a manager confirms the day and time",
+  "ждёт менеджера {t}": "waiting for a manager {t}",
+  "Ждут менеджера": "Waiting for a manager",
+  "Клиент ждёт ответа того, кто ведёт разговор. Нажмите «Отвечу сам» или поторопите.": "The client is waiting for the person who leads the chat. Press “I will answer myself” or hurry them up.",
+  "Бот обещал, что ответит менеджер, но никто не ответил. Нажмите «Отвечу сам».": "The bot promised that a manager would answer, but nobody did. Press “I will answer myself”.",
+  "Ответ не нужен": "No answer needed"
 };
