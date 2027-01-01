@@ -160,6 +160,11 @@ The system will appear in the list as Google Chrome (Mac OS). For now it only re
       return `<div class="pl-form"><h4>${esc(tr('Рабочий телефон'))}</h4>${line}${p.linked && p.groups.length ? `<h4>${esc(tr('Группы на этом телефоне'))}: ${p.groups.length}</h4><div class="pl-groups">${p.groups.map(group).join('')}</div>` : ''}
         ${p.linked && p.own ? `<p class="pl-dim">${esc(tr('Группы, где уже есть номер бота, этот телефон не трогает: {n}.', { n: p.own }))}</p>` : ''}</div>`;
     }
+    /** Проверочный QR на 1 ฿ — только когда открыли реквизиты */
+    async function loadQr() {
+      try { st.qr = (await api('/autopilot')).qrSum; } catch { st.qr = null; }
+      if (st.form === 'pay') { st.drawn.modules = ''; paint(); }
+    }
     async function loadPhone() {
       st.phoneAt = Date.now();
       try { st.phone = await api('/workphone'); } catch { /* связи нет — остаётся прошлое */ }
@@ -181,11 +186,16 @@ The system will appear in the list as Google Chrome (Mac OS). For now it only re
         <p class="pl-dim">${esc(tr('0 – о каждом. Расход записывается в любом случае, машину и работы бот спрашивает у сотрудника всегда.'))}</p></form>`;
       if (st.form !== 'pay') return '';
       const r = st.d.autopilot.requisites;
+      const q = st.d.autopilot.qrSum;
+      // Сумма в QR магазина: сначала проверочная оплата на 1 ฿, потом бот подставляет сумму клиентам
+      const qrBox = !q ? '' : q.ok ? `<p class="pl-dim">✅ ${esc(tr('QR с суммой проверен: бот подставляет сумму сам.'))} ${btn('data-pl-qrsum="0"', tr('Выключить'))}</p>`
+        : st.qr?.test ? `<div class="pl-qrsum"><div class="pl-qr"><img src="${esc(st.qr.test)}" alt="${esc(tr('Проверочный QR на 1 ฿'))}"></div><div><p>${esc(tr('Проверьте QR с суммой: отсканируйте его в приложении тайского банка. Сумма 1 ฿ должна подставиться сама. Оплатите и проверьте, что деньги пришли в магазин.'))}</p>
+          ${btn('data-pl-qrsum="1"', tr('1 ฿ пришёл, включить'), 'pl-go')}<p class="pl-dim">${esc(tr('Пока не проверено, клиент вводит сумму сам.'))}</p></div></div>` : '';
       const val = (way, k) => esc(st.draft[way]?.[k] ?? r[way]?.[k] ?? '');
       const field = (way, k, label, more = '') => `<label>${esc(tr(label))}<input name="${k}" value="${val(way, k)}" autocomplete="off" ${more}></label>`;
-      const box = (way, title, fields) => `<form class="pl-req" data-pl-req="${way}" data-nodraft autocomplete="off"><h4>${esc(tr(title))}<span>${r[way] ? esc(tr('внесены')) : ''}</span></h4>${fields}<button type="submit" class="pl-go">${esc(tr('Сохранить'))}</button></form>`;
+      const box = (way, title, fields, after = '') => `<form class="pl-req" data-pl-req="${way}" data-nodraft autocomplete="off"><h4>${esc(tr(title))}<span>${r[way] ? esc(tr('внесены')) : ''}</span></h4>${fields}<button type="submit" class="pl-go">${esc(tr('Сохранить'))}</button>${after}</form>`;
       return `<div class="pl-form"><p>${esc(tr('Эти данные бот отправляет клиентам. Хранятся только на сервере; о каждой правке сразу узнают владелец и админы.'))}</p><div class="pl-reqs">
-        ${box('thb', 'Тайский счёт', field('thb', 'bank', 'Банк') + field('thb', 'account', 'Номер счёта', 'inputmode="numeric"') + field('thb', 'promptpay', 'PromptPay (телефон или номер)', 'inputmode="numeric"') + field('thb', 'name', 'Имя получателя') + field('thb', 'qr', 'QR магазина: текст из кода'))}
+        ${box('thb', 'Тайский счёт', field('thb', 'bank', 'Банк') + field('thb', 'account', 'Номер счёта', 'inputmode="numeric"') + field('thb', 'promptpay', 'PromptPay (телефон или номер)', 'inputmode="numeric"') + field('thb', 'name', 'Имя получателя') + field('thb', 'qr', 'QR магазина: текст из кода'), qrBox)}
         ${box('rub', 'Рубли', field('rub', 'bank', 'Банк') + field('rub', 'card', 'Номер карты', 'inputmode="numeric"') + field('rub', 'phone', 'Телефон для СБП', 'inputmode="tel"') + field('rub', 'name', 'Имя получателя') + field('rub', 'rate', 'Свой курс: рублей за 1 ฿ (пусто – по курсу банка)', 'inputmode="decimal"'))}
         ${box('usdt', 'USDT', `<label>${esc(tr('Сеть'))}<select name="network">${st.d.autopilot.networks.map((n) => `<option${(st.draft.usdt?.network ?? r.usdt?.network) === n ? ' selected' : ''}>${n}</option>`).join('')}</select></label>${field('usdt', 'address', 'Адрес кошелька')}${field('usdt', 'rate', 'Свой курс: ฿ за 1 USDT (пусто – по рынку)', 'inputmode="decimal"')}`)}
         ${box('intl', 'Перевод из-за границы', field('intl', 'bank', 'Банк') + field('intl', 'account', 'Номер счёта', 'inputmode="numeric"') + field('intl', 'name', 'Имя получателя') + field('intl', 'swift', 'SWIFT') + field('intl', 'address', 'Адрес банка'))}
@@ -605,7 +615,8 @@ The system will appear in the list as Google Chrome (Mac OS). For now it only re
       else if ('plStop' in x) post({ stop: !st.d.autopilot.stopped });
       else if (x.plMod) post({ module: x.plMod, on: b.getAttribute('aria-checked') !== 'true' });
       else if (x.plSale) run(async () => { st.d.autopilot = await api('/autopilot', { body: { allowSale: x.plSale } }); st.drawn.park = ''; }, tr('Модель снова в продаже'));
-      else if (x.plForm) { st.form = st.form === x.plForm ? null : x.plForm; st.drawn.modules = ''; paint(); if (st.form === 'phone') loadPhone(); }
+      else if (x.plForm) { st.form = st.form === x.plForm ? null : x.plForm; st.drawn.modules = ''; paint(); if (st.form === 'phone') loadPhone(); if (st.form === 'pay') loadQr(); }
+      else if (x.plQrsum) run(async () => { st.d.autopilot = await api('/autopilot', { body: { qrSum: x.plQrsum === '1' } }); st.qr = st.d.autopilot.qrSum; st.drawn.modules = ''; }, tr('Сохранено'));
       else if ('plUnlink' in x) { if (window.confirm(tr('Отвязать рабочий телефон? Бот перестанет читать его и отвечать.'))) setPhone({ logout: true }); }
       else if (x.plGset) { const f = b.closest('[data-pl-group]'); setPhone({ group: { ...groupOf(f), state: x.plGset } }); }
       else if (x.plLang) { const [key, lang] = x.plLang.split(':'); post({ person: key, lang }); }
@@ -664,7 +675,7 @@ The system will appear in the list as Google Chrome (Mac OS). For now it only re
         const body = Object.fromEntries(new FormData(f));
         st.draft[way] = body;
         document.activeElement?.blur();
-        run(async () => { st.d.autopilot = await api('/autopilot', { body: { way, requisites: body } }); delete st.draft[way]; st.drawn.modules = ''; }, tr('Реквизиты сохранены'));
+        run(async () => { st.d.autopilot = await api('/autopilot', { body: { way, requisites: body } }); st.qr = st.d.autopilot.qrSum; delete st.draft[way]; st.drawn.modules = ''; }, tr('Реквизиты сохранены'));
       } else if ('plNosale' in f.dataset) {
         const stopSale = Object.fromEntries(new FormData(f));
         document.activeElement?.blur();

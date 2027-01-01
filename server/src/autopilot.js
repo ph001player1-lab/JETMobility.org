@@ -13,6 +13,7 @@
  * Реквизиты вносят владелец или админ в портале. В коде, журнале и сообщениях — только последние 4 знака.
  */
 
+import { createHash } from 'node:crypto';
 import { peopleNow, setLang, DAY_LIMIT } from './apPeople.js';
 import * as db from './db.js';
 import { nowIso, digits } from './util.js';
@@ -22,12 +23,16 @@ import { logEvent } from './apEvents.js';
 import { candidates } from './dailyReports.js';
 import { MODULES, checks, registerModule } from './apRegistry.js';
 import { saleStops, stopSale, allowSale } from './saleStop.js';
-import { shopQrOk } from './docs/promptpay.js';
+import { shopQrOk, shopQrWithSum } from './docs/promptpay.js';
+import { qrSvg } from './docs/qr.js';
 
 export { MODULES, registerModule };
 
 const KEY = 'autopilot';
 const PAY_KEY = 'autopilot_requisites';
+// QR магазина, с которым проверочная оплата с суммой прошла: сам код здесь не хранится, только его отпечаток
+const QR_SUM_KEY = 'autopilot_qr_sum';
+const QR_TEST_THB = 1;
 
 const parse = (v, def) => { try { return JSON.parse(v) ?? def; } catch { return def; } };
 const state = () => parse(db.getSetting(KEY), {}) || {};
@@ -169,7 +174,7 @@ const rateOf = (v, min, max) => {
 
 const CLEAN = {
   thb(x) {
-    // qr — содержимое QR магазина: бот рисует тот же код, сумму клиент вводит сам
+    // qr — содержимое QR магазина: бот рисует тот же код; сумма внутри — после проверочной оплаты (shopQr)
     const qr = String(x.qr || '').trim();
     const out = { bank: clip(x.bank, 60), account: digits(x.account), name: clip(x.name, 120), promptpay: digits(x.promptpay), ...(qr ? { qr } : {}) };
     if (!out.account && !out.promptpay && !qr) return null;
@@ -218,6 +223,34 @@ export const payWays = () => PAY_WAYS.filter((k) => requisites()[k]);
 const tail = (v) => (v ? `…${String(v).slice(-4)}` : '');
 const shortWay = (k, x) => (!x ? 'нет' : k === 'usdt' ? `${x.network} ${tail(x.address)}` : [tail(x.account || x.promptpay || x.card || x.phone), x.qr ? `QR ${tail(x.qr)}` : ''].filter(Boolean).join(' + '));
 
+const printOf = (qr) => createHash('sha256').update(String(qr)).digest('hex').slice(0, 24);
+/** Сумму в QR магазина подставляем только после проверочной оплаты. Сменили QR — проверка нужна заново */
+export const qrSumOk = (qr) => Boolean(qr) && db.getSetting(QR_SUM_KEY) === printOf(qr);
+
+/** QR магазина для клиента: { text, sum } — с суммой, если проверено; иначе прежний код, сумму клиент вводит сам */
+export function shopQr(qr, amount) {
+  const text = qrSumOk(qr) ? shopQrWithSum(qr, amount) : null;
+  return text ? { text, sum: true } : { text: qr, sum: false };
+}
+
+/** Сумма в QR магазина: проверена ли; draw — с проверочным кодом на 1 ฿ (картинка большая, на пульт каждую минуту не нужна) */
+const qrSumView = (draw) => {
+  const qr = requisites().thb?.qr;
+  if (!qr) return null;
+  if (!draw) return { ok: qrSumOk(qr) };
+  const text = shopQrWithSum(qr, QR_TEST_THB);
+  const svg = text && qrSvg(text);
+  return { ok: qrSumOk(qr), thb: QR_TEST_THB, test: svg ? `data:image/svg+xml;base64,${Buffer.from(svg).toString('base64')}` : null };
+};
+
+function setQrSum(on, staff) {
+  const qr = requisites().thb?.qr;
+  if (!qr) throw new HttpError(409, 'not_ready');
+  if (on === qrSumOk(qr)) return;
+  db.setSetting(QR_SUM_KEY, on ? printOf(qr) : '');
+  note(staff, on ? 'QR магазина: сумма внутри, проверочная оплата прошла' : 'QR магазина: сумму клиент вводит сам', 'pay');
+}
+
 /** Сохранить один способ оплаты. Возвращает, что изменилось, — для уведомления владельцу и админам */
 export function saveRequisites(way, input, staff) {
   if (!CLEAN[way]) throw new HttpError(404, 'unknown_way');
@@ -244,20 +277,20 @@ export async function tellRequisites(...changes) {
 
 /* ------------------------------------------------------------ Портал */
 
-export function autopilotView(staff) {
+export function autopilotView(staff, { qr = false } = {}) {
   const s = state();
   const modules = MODULES.map((k) => moduleView(k, s, staff));
   return {
     modules, stopped: s.stopped || null, working: modules.filter((m) => m.working).length,
     recipients: recipients().map((c) => c.id),
     people: candidates().map((c) => ({ id: c.id, name: c.name, telegram: Boolean(c.telegramId) })),
-    requisites: requisites(), saleStops: saleStops(), networks: Object.keys(NETWORKS), staff: peopleNow(), dayLimit: DAY_LIMIT, expenseFrom: expenseFrom()
+    requisites: requisites(), saleStops: saleStops(), networks: Object.keys(NETWORKS), staff: peopleNow(), dayLimit: DAY_LIMIT, expenseFrom: expenseFrom(), qrSum: qrSumView(qr)
   };
 }
 
 const boss = (staff) => { if (!isOwnerOrAdmin(staff)) throw new HttpError(403, 'forbidden'); };
 
-/** GET — состояние; POST { module, on } | { stop } | { recipients } | { person, lang } | { way, requisites } | { expenseFrom } | { stopSale: { model, until } } | { allowSale: model } */
+/** GET — состояние; POST { module, on } | { stop } | { recipients } | { person, lang } | { way, requisites } | { expenseFrom } | { qrSum } | { stopSale: { model, until } } | { allowSale: model } */
 export async function autopilotRoute(staff, req, res) {
   boss(staff);
   if (req.method === 'POST') {
@@ -265,6 +298,7 @@ export async function autopilotRoute(staff, req, res) {
     if (typeof body.stop === 'boolean') setStopped(body.stop, staff);
     else if (body.module) setModule(String(body.module), body.on === true, staff);
     else if (body.recipients) setRecipients(body.recipients, staff);
+    else if (typeof body.qrSum === 'boolean') setQrSum(body.qrSum, staff);
     else if (body.expenseFrom !== undefined) setExpenseFrom(body.expenseFrom, staff);
     else if (body.stopSale) { const x = stopSale(body.stopSale, staff); note(staff, `Не продаём до ${x.until}: ${x.model}`); } else if (body.allowSale) { if (allowSale(String(body.allowSale))) note(staff, `Снова продаём: ${String(body.allowSale).slice(0, 80)}`); } else if (body.person) setLang(String(body.person), body.lang ? String(body.lang) : null, { by: staff.name || staff.email });
     else if (body.way) {
@@ -272,5 +306,5 @@ export async function autopilotRoute(staff, req, res) {
       if (change) tellRequisites(change).catch((err) => console.error('Autopilot: requisites notice failed:', err.message));
     } else throw new HttpError(400, 'bad_request');
   }
-  return sendJson(res, 200, autopilotView(staff));
+  return sendJson(res, 200, autopilotView(staff, { qr: true }));
 }

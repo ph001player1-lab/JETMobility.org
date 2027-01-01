@@ -2,6 +2,7 @@
 // «Остановить» выключает всё сразу; реквизиты — только в портале, опечатку в них сервер не примет. Данные выдуманные.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { Readable } from 'node:stream';
 import { tempDataDir } from './helpers.js';
 
 tempDataDir();
@@ -9,7 +10,7 @@ const db = await import('../src/db.js');
 const access = await import('../src/access.js');
 const ap = await import('../src/autopilot.js');
 const ev = await import('../src/apEvents.js');
-const { promptPayPayload, crc16 } = await import('../src/docs/promptpay.js');
+const { promptPayPayload, shopQrOk, shopQrWithSum, crc16 } = await import('../src/docs/promptpay.js');
 
 const owner = access.saveStaff({ name: 'Owner Test', email: 'owner@example.com', roleId: 'owner', telegramId: '700001', active: true }, 'test', { isAdminEmail: () => false });
 const boss = { email: 'owner@example.com', name: 'Owner Test', roleId: 'owner', perms: [] };
@@ -86,4 +87,47 @@ test('QR PromptPay: известные коды совпали, сумма вн�
   const p = promptPayPayload('080-000-0001', 9800);
   assert.match(p, /54079800\.00/);
   assert.equal(p.slice(-4), crc16(p.slice(0, -4)));
+});
+
+// QR магазина выдуманный: те же поля, что у настоящих, номера — единицы
+const shopCode = (() => {
+  const f = (id, v) => `${id}${String(v.length).padStart(2, '0')}${v}`;
+  const body = [f('00', '01'), f('01', '11'), f('30', f('00', 'A000000677010112') + f('01', '111111111111111') + f('02', 'TESTSHOP000001') + f('03', 'TESTREF0000000000001')), f('53', '764'), f('58', 'TH')].join('');
+  return `${body}6304${crc16(`${body}6304`)}`;
+})();
+
+test('QR магазина с суммой: получатель тот же до знака, сумма внутри, опечатка в коде не проходит', () => {
+  const code = shopQrWithSum(shopCode, 3650);
+  assert.equal(shopQrOk(code), true);
+  assert.match(code, /^000201010212/, 'код одноразовый');
+  assert.match(code, /530376454073650\.005802TH6304/);
+  const payee = shopCode.slice(shopCode.indexOf('30', 12), shopCode.indexOf('5303764'));
+  assert.ok(payee.length > 60 && code.includes(payee));
+  // Сумма уже была — заменяется, а не дописывается вторая
+  assert.equal(shopQrWithSum(code, 1), shopQrWithSum(shopCode, 1));
+  for (const bad of [0, -5, NaN, 99999999]) assert.equal(shopQrWithSum(shopCode, bad), null);
+  assert.equal(shopQrWithSum(shopCode.replace('TESTSHOP', 'TESTSHOB'), 100), null);
+});
+
+test('сумма в QR включается после проверочной оплаты; сменили QR – проверка заново', async () => {
+  const call = async (body) => {
+    let out = '';
+    const req = Object.assign(Readable.from(body ? [Buffer.from(JSON.stringify(body))] : []), { method: body ? 'POST' : 'GET', headers: { 'content-type': 'application/json' } });
+    await ap.autopilotRoute({ ...boss, role: 'owner' }, req, { writeHead() {}, setHeader() {}, end(x) { out += x || ''; } });
+    return JSON.parse(out);
+  };
+  ap.saveRequisites('thb', { name: 'Test Shop', qr: shopCode }, boss);
+  assert.deepEqual(ap.shopQr(shopCode, 3650), { text: shopCode, sum: false }, 'не проверено – прежний код');
+  const before = await call();
+  assert.equal(before.qrSum.ok, false);
+  assert.match(before.qrSum.test, /^data:image\/svg/);
+  assert.equal(ap.autopilotView(boss).qrSum.test, undefined, 'на пульт каждую минуту картинка не уходит');
+  assert.equal((await call({ qrSum: true })).qrSum.ok, true);
+  assert.equal(ap.shopQr(shopCode, 3650).sum, true);
+  const other = shopQrWithSum(shopCode, 7);
+  ap.saveRequisites('thb', { name: 'Test Shop', qr: other }, boss);
+  assert.equal(ap.autopilotView(boss).qrSum.ok, false);
+  assert.equal(ap.shopQr(other, 3650).sum, false);
+  ap.saveRequisites('thb', {}, boss);
+  await assert.rejects(call({ qrSum: true }), (e) => e.code === 'not_ready');
 });

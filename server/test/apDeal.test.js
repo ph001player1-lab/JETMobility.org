@@ -2,6 +2,7 @@
 // Первые оплаты — через кнопку диспетчера; чужой, старый или неполный чек бронь не ставит; деньги в «Финансы» — только после ответа владельца.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
+import { Readable } from 'node:stream';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
@@ -75,6 +76,7 @@ const store = await import('../src/apDealStore.js');
 const money = await import('../src/apMoney.js');
 const P = await import('../src/apPay.js');
 const texts = await import('../src/apTexts.js');
+const { crc16 } = await import('../src/docs/promptpay.js');
 const out_ = await import('../src/botOutgoing.js');
 (await import('../src/groupTexts.js')).useRequestsLang(() => 'ru');
 _burstTiming(5, 20);
@@ -615,6 +617,30 @@ test('выдача сегодня, а офис закрыт: бот предла
     assert.equal(db.getSession(c.key).dateTo, r.date_to);
     assert.equal(store.activeDeal(c.key), null);
   } finally { setDayOff(day, false); }
+});
+
+test('один QR магазина: пока не проверен – «введите сумму», проверен – сумма уже внутри', async () => {
+  const f = (id, v) => `${id}${String(v.length).padStart(2, '0')}${v}`;
+  const body = [f('00', '01'), f('01', '11'), f('30', f('00', 'A000000677010112') + f('01', '111111111111111') + f('02', 'TESTSHOP000001')), f('53', '764'), f('58', 'TH')].join('');
+  const qr = `${body}6304${crc16(`${body}6304`)}`;
+  const was = ap.requisites().thb;
+  ap.saveRequisites('thb', { name: 'Test Shop', qr }, boss);
+  const thb = async () => {
+    const c = client({ model: XMAX });
+    await c.confirm(); await go(c);
+    if (store.activeDeal(c.key)?.state === 'way') { c.mark(); await deal.dealChoice({ ...c.chat?.(), key: c.key }, 'thb').catch(() => null); }
+    const told = c.said().join('\n');
+    store.put(store.activeDeal(c.key), { state: 'off' });
+    return told;
+  };
+  const first_ = await thb();
+  assert.match(first_, /введите сумму/, first_);
+  db.setSetting('autopilot_qr_sum', '');
+  await ap.autopilotRoute({ ...boss, role: 'owner' }, Object.assign(Readable.from([Buffer.from('{"qrSum":true}')]), { method: 'POST', headers: { 'content-type': 'application/json' } }), { writeHead() {}, setHeader() {}, end() {} });
+  const second = await thb();
+  assert.match(second, /уже внутри/, second);
+  assert.doesNotMatch(second, /введите сумму/i);
+  ap.saveRequisites('thb', was, boss);
 });
 
 test('номер для СБП: карта – сразу, номер спрашиваем у диспетчера один раз, ответ цифрами уходит клиенту и запоминается', async () => {

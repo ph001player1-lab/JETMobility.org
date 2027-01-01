@@ -5655,5 +5655,12 @@ window.STAFF_TR.en = {
   "Записал: верно у сотрудника.": "Noted: the employee is right.",
   "Записал: верно у клиента. На руках у {0} теперь на {1} меньше.": "Noted: the client is right. {0} now holds {1} less.",
   "Записал: верно у клиента. На руках у {0} теперь на {1} больше.": "Noted: the client is right. {0} now holds {1} more.",
-  "Записал: верно у клиента. Кто принял деньги, в отчёте не сказано, поэтому ни у кого не поменял.": "Noted: the client is right. The report does not say who took the money, so nobody's cash was changed."
+  "Записал: верно у клиента. Кто принял деньги, в отчёте не сказано, поэтому ни у кого не поменял.": "Noted: the client is right. The report does not say who took the money, so nobody's cash was changed.",
+  "QR с суммой проверен: бот подставляет сумму сам.": "QR with the amount is checked: the bot fills in the amount itself.",
+  "Проверочный QR на 1 ฿": "Test QR for 1 ฿",
+  "Проверьте QR с суммой: отсканируйте его в приложении тайского банка. Сумма 1 ฿ должна подставиться сама. Оплатите и проверьте, что деньги пришли в магазин.": "Check the QR with the amount: scan it in a Thai banking app. The amount of 1 ฿ should appear by itself. Pay it and check that the shop received the money.",
+  "1 ฿ пришёл, включить": "1 ฿ received, turn on",
+  "Пока не проверено, клиент вводит сумму сам.": "Until it is checked, the client enters the amount.",
+  "QR магазина: сумма внутри, проверочная оплата прошла": "Shop QR: amount inside, the test payment went through",
+  "QR магазина: сумму клиент вводит сам": "Shop QR: the client enters the amount"
 };

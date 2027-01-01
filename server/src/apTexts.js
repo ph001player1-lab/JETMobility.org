@@ -121,6 +121,12 @@ const TEXTS = {
     th: 'ยอดชำระ: {sum}\nชื่อบัญชี: {name}\nสแกน QR ด้านล่างด้วยแอปธนาคารไทย แล้วใส่ยอด {sum}',
     zh: '应付：{sum}\n收款人：{name}\n请用泰国银行 App 扫描下方二维码，并输入金额 {sum}。'
   },
+  pay_shop_in: {
+    ru: 'К оплате: {sum}\nПолучатель: {name}\nОтсканируйте QR-код ниже в приложении тайского банка, сумма {sum} уже внутри.',
+    en: 'To pay: {sum}\nRecipient: {name}\nPlease scan the QR code below in a Thai banking app, the amount {sum} is already inside.',
+    th: 'ยอดชำระ: {sum}\nชื่อบัญชี: {name}\nสแกน QR ด้านล่างด้วยแอปธนาคารไทย ยอด {sum} ใส่ไว้ให้แล้ว',
+    zh: '应付：{sum}\n收款人：{name}\n请用泰国银行 App 扫描下方二维码，金额 {sum} 已填好。'
+  },
   pay_shop_qr: {
     ru: 'QR для приложения тайского банка. Введите сумму {sum}',
     en: 'QR for a Thai banking app. Please enter the amount {sum}',

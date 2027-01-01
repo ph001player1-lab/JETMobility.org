@@ -11,7 +11,7 @@ import { nowIso, bangkokDay } from './util.js';
 import { formatThb, formatShortDate, rentalDays } from './format.js';
 import { normalizeLanguage } from './i18n.js';
 import { at } from './apTexts.js';
-import { isOn, stopped, missingOf, telegramMissing, requisites, saveRequisites, tellRequisites, payWays, recipients } from './autopilot.js';
+import { isOn, stopped, missingOf, telegramMissing, requisites, saveRequisites, tellRequisites, payWays, recipients, shopQr } from './autopilot.js';
 import { dayOffNow } from './daysOff.js';
 import { registerModule, onAction, paperHooks } from './apRegistry.js';
 import { openEvent, closeEvent, logEvent, eventByKey } from './apEvents.js';
@@ -288,23 +288,24 @@ async function sendDetails(chat, lang, d, way, { head = '', now = Date.now() } =
     return ui.send(at(lang, 'pay_gone', { model: ui.esc(d.model) }));
   }
   const req = requisites()[way];
-  // Один QR магазина, без счёта: нарисовать его нечем или некуда — ведёт человек
-  const shop = way === 'thb' && req?.qr && !req.promptpay ? await picture(ui, req.qr) : null;
-  if (way === 'thb' && req && !req.account && !req.promptpay && !shop) return toManagers(d, 'QR для оплаты не отправился', { tell: chat });
   const pay = req ? payAmount(way, d.prepay_thb, currentRates().rates, req) : null;
   if (!pay) return toManagers(d, 'не посчитать сумму в этой валюте', { tell: chat });
+  // Один QR магазина, без счёта: нарисовать его нечем или некуда — ведёт человек
+  const code = way === 'thb' && req.qr && !req.promptpay ? shopQr(req.qr, pay.amount) : null;
+  const shop = code && await picture(ui, code.text);
+  if (way === 'thb' && !req.account && !req.promptpay && !shop) return toManagers(d, 'QR для оплаты не отправился', { tell: chat });
   d = put(d, { state: 'details', way, pay_amount: pay.amount, pay_cur: pay.cur, ...unitPatch(row), hold_until: iso(holdUntil(d.date_from, now)) }, { combo: row.plan, sentAt: iso(now), unclear: undefined, reminded: undefined });
   const sum = pay.cur === 'THB' ? formatThb(pay.amount) : `${sumText(pay.amount, pay.cur)} (${formatThb(d.prepay_thb)})`;
   const v = (x) => (x ? ui.esc(x) : EMPTY);
   let text = '';
-  if (way === 'thb') text = at(lang, req.account || req.promptpay ? 'pay_thb' : 'pay_shop', { sum, bank: v(req.account && req.bank), account: v(req.account), name: v(req.name) });
+  if (way === 'thb') text = at(lang, req.account || req.promptpay ? 'pay_thb' : code.sum ? 'pay_shop_in' : 'pay_shop', { sum, bank: v(req.account && req.bank), account: v(req.account), name: v(req.name) });
   if (way === 'rub') text = at(lang, 'pay_rub', { sum, bank: v(req.bank), to: [req.card ? at(lang, 'to_card', { n: groups(req.card) }) : '', req.phone ? at(lang, 'to_phone', { n: `+${req.phone}` }) : ''].filter(Boolean).join('\n'), name: v(req.name) });
   if (way === 'usdt') text = at(lang, 'pay_usdt', { sum, network: v(req.network), address: v(req.address) });
   if (way === 'intl') text = at(lang, 'pay_intl', { sum, bank: v(req.bank), account: v(req.account), name: v(req.name), swift: v(req.swift), address: v(req.address) });
   const after = at(lang, 'pay_after', { model: ui.esc(d.model), until: untilText(lang, d, now) });
   const qr = shop || (way === 'thb' && req.promptpay ? await picture(ui, promptPayPayload(req.promptpay, pay.amount)) : null);
   await ui.send([head, noEmpty(text), qr ? '' : after].filter(Boolean).join('\n\n'));
-  if (qr) { await ui.photo(qr, at(lang, shop ? 'pay_shop_qr' : 'pay_qr', { sum })); await ui.send(after); }
+  if (qr) { await ui.photo(qr, at(lang, shop && !code.sum ? 'pay_shop_qr' : 'pay_qr', { sum })); await ui.send(after); }
   logEvent({ module: MODULE, kind: 'details', title: `Реквизиты отправлены: ${r?.client_name || chat.name || 'клиент'}, ${unitName(d)}`, text: `${sumText(pay.amount, pay.cur)}, держим до ${iso(Date.parse(d.hold_until) + 7 * HOUR).slice(11, 16)}.`, chatKey: d.chat_key, requestId: d.request_id, plate: d.plate });
   return true;
 }

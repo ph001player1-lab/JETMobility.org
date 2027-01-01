@@ -227,6 +227,7 @@
 .pl-link input, .pl-group textarea { background: var(--p-bg); border: 1px solid #4a4f57; border-radius: 8px; padding: 0 12px; min-height: 42px; color: var(--p-ink); width: 100%; min-width: 0; font: inherit; }
 .pl-group textarea { padding: 9px 12px; font-size: 15px; line-height: 1.35; resize: vertical; field-sizing: content; }
 .pl-qr { background: #fff; color: #222; border-radius: 10px; aspect-ratio: 1; display: grid; place-items: center; padding: 10px; text-align: center; }
+.pl-qrsum { display: grid; grid-template-columns: 150px minmax(0, 1fr); gap: 12px; align-items: start; border-top: 1px solid var(--p-line, #3a3f46); padding-top: 12px; } .pl-qrsum p { margin: 0 0 8px; font-size: 14px; } @media (max-width: 560px) { .pl-qrsum { grid-template-columns: minmax(0, 1fr); } .pl-qrsum .pl-qr { max-width: 220px; } }
 .pl-qr img { width: 100%; height: 100%; display: block; }
 .pl-code { display: block; font-size: 30px; letter-spacing: .12em; margin-top: 8px; font-variant-numeric: tabular-nums; }
 .pl-groups { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 8px; }
