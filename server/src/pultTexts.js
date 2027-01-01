@@ -4,7 +4,7 @@
  * Текст не правили — уходит готовый перевод отсюда, правили — переводит ИИ (apTasks.js).
  *
  * В тексте: {car} — модель и номер, {day} — «завтра» или «3 января», {date} — всегда дата, {name} — клиент, {to} — другая техника,
- * {from}, {till} — новые даты, {at} — время и место (с запятой впереди) или пусто.
+ * {from}, {till} — новые даты, {at} — время и место (с запятой впереди) или пусто, {when} — « с 8 января по 15 января» или пусто.
  */
 
 import { dayName } from './daysOff.js';
@@ -58,6 +58,26 @@ const CLIENT = {
     title: 'Извиниться и уточнить', ru: 'Здравствуйте! Извините за ожидание, мы на связи. Уточните, пожалуйста, что вам нужно?', en: 'Hello! Sorry for the wait, we are here. Could you please tell us what you need?',
     th: 'สวัสดีค่ะ ขออภัยที่ให้รอ ตอนนี้เราพร้อมช่วยแล้ว รบกวนแจ้งว่าต้องการอะไรคะ', zh: '您好！抱歉让您久等了，我们在线。请问您需要什么帮助？'
   },
+  still: {
+    title: 'Аренда ещё нужна?', ru: 'Здравствуйте! Вам ещё нужна аренда {car}{when}?', en: 'Hello! Do you still need the {car}{when}?',
+    th: 'สวัสดีค่ะ คุณยังต้องการเช่า {car}{when} อยู่ไหมคะ', zh: '您好！您还需要租{car}{when}吗？'
+  },
+  still_any: {
+    title: 'Аренда ещё нужна?', ru: 'Здравствуйте! Вам ещё нужна аренда{when}?', en: 'Hello! Do you still need a rental{when}?',
+    th: 'สวัสดีค่ะ คุณยังต้องการเช่ารถ{when}อยู่ไหมคะ', zh: '您好！您{when}还需要租车吗？'
+  },
+  still_free: {
+    title: 'Свободна, закрепить?', ru: 'Здравствуйте! {car}{when} пока можно забронировать. Закрепить за вами?', en: 'Hello! The {car} is still available{when}. Shall we book it for you?',
+    th: 'สวัสดีค่ะ {car} ยังว่าง{when} ให้เราจองไว้ให้ไหมคะ', zh: '您好！{car}{when}目前还可以预订。要为您保留吗？'
+  },
+  gone_now: {
+    title: 'Занята, подобрать другую?', ru: 'Здравствуйте! {car}{when} уже занята. Подобрать вам похожую?', en: 'Hello! The {car} is already booked{when}. Shall we offer you a similar one?',
+    th: 'สวัสดีค่ะ {car} ถูกจองแล้ว{when} ให้เราแนะนำรุ่นใกล้เคียงไหมคะ', zh: '您好！{car}{when}已被预订。需要我们为您推荐类似的车吗？'
+  },
+  back: {
+    title: 'Помним о вопросе', ru: 'Здравствуйте! Извините за ожидание, мы помним о вашем вопросе. Он ещё актуален?', en: 'Hello! Sorry for the wait, we remember your question. Is it still relevant?',
+    th: 'สวัสดีค่ะ ขออภัยที่ให้รอ เรายังจำคำถามของคุณได้ ยังต้องการคำตอบอยู่ไหมคะ', zh: '您好！抱歉让您久等，我们还记得您的问题。您还需要答复吗？'
+  },
   trouble: {
     title: 'Что случилось и где', ru: 'Здравствуйте! Что случилось и где вы сейчас? Пришлите, пожалуйста, фото и точку на карте.', en: 'Hello! What happened and where are you now? Please send a photo and a map pin.',
     th: 'สวัสดีค่ะ เกิดอะไรขึ้นและตอนนี้คุณอยู่ที่ไหนคะ รบกวนส่งรูปและตำแหน่งบนแผนที่ค่ะ', zh: '您好！发生了什么事？您现在在哪里？请发照片和地图位置。'
@@ -109,9 +129,10 @@ const STAFF = {
 };
 
 const fill = (text, vars) => String(text || '').replace(/\{(\w+)\}/g, (m, k) => (k in vars ? String(vars[k] ?? '') : m)).replace(/ {2,}/g, ' ').replace(/ +([.,?!:])/g, '$1').replace(/,:/g, ':').trim();
-/** Переменные на языке: o — номер дня */
+const WHEN = { ru: (a, b) => ` с ${a} по ${b}`, en: (a, b) => ` from ${a} to ${b}`, th: (a, b) => ` ตั้งแต่ ${a} ถึง ${b} `, zh: (a, b) => `（${a}至${b}）` };
+/** Переменные на языке: o — номер дня, span — первый и последний день аренды */
 const varsIn = (v, lang, today) => ({
-  car: v.car || '', name: nameIn(v.name), to: v.to || '', at: v.at || '',
+  car: v.car || '', name: nameIn(v.name), to: v.to || '', at: v.at || '', when: v.span ? WHEN[lang](dateIn(today, v.span[0], lang), dateIn(today, v.span[1], lang)) : '',
   ...(v.o === undefined ? {} : { day: dayIn(today, v.o, lang), date: dateIn(today, v.o, lang) })
 });
 

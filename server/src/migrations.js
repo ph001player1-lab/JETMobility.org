@@ -1938,7 +1938,8 @@ export const MIGRATIONS = [
   { version: 105, name: 'Автопилот: разговор с сотрудниками, черновики отчётов и деньги на руках', up: autopilotStaffTables },
   { version: 106, name: 'Автопилот: рабочий телефон — переписки до бота, кто пишет, группы с указаниями', up: workPhoneTables },
   { version: 107, name: 'Инвесторы: закрытые сверки — отчёт и остаток, которые больше не меняются', up: investorClosings },
-  { version: 108, name: 'Пульт: вопросы и задания людям, действия диспетчера с возвратом', up: pultTasks }
+  { version: 108, name: 'Пульт: вопросы и задания людям, действия диспетчера с возвратом', up: pultTasks },
+  { version: 109, name: 'Рабочий телефон: кому ответ не нужен — строки нет, пока клиент не напишет снова', up: workHidden }
 ];
 
 /**
@@ -3889,5 +3890,16 @@ function pultTasks(db) {
       undone_by TEXT
     );
     CREATE INDEX IF NOT EXISTS ap_acts_card ON ap_acts (card, at);
+  `);
+}
+
+/** Миграция 109: «Ответ не нужен» в списке «Не довели» (workLeads.js). at — когда нажали: написал позже — строка вернётся */
+function workHidden(db) {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS wp_hidden (
+      chat    TEXT PRIMARY KEY,
+      at      TEXT NOT NULL,
+      by_name TEXT
+    );
   `);
 }

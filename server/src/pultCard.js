@@ -25,12 +25,13 @@ import { readReply } from './apPeople.js';
 import { scriptOf } from './chatTranslate.js';
 import { noReplyNeeded } from './thanksText.js';
 import { forClient, forStaff, withDates } from './pultTexts.js';
+import { MEDIA } from './workLeads.js';
 import { refsOf } from './analystBookingAnswer.js';
 import { dayOffNow } from './daysOff.js';
 import { isWorkTime } from './officeNet.js';
 import { L, phrasesOf } from './phrase.js';
 import { handoverTeam, handoverRequest } from './requestWork.js';
-import { cancelAct, moveAct, datesAct, readyAct, repairAct, fixedAct, taxAct, parkingAct, taskOffAct, shiftAct, runAct, undoAct, actsDone } from './pultActs.js';
+import { cancelAct, moveAct, datesAct, readyAct, repairAct, fixedAct, taxAct, parkingAct, taskOffAct, shiftAct, noReplyAct, notClientAct, runAct, undoAct, actsDone } from './pultActs.js';
 
 /** Место в готовом тексте, которое диспетчер должен заполнить: с ним вопрос не уйдёт */
 const BLANK = '____';
@@ -42,6 +43,7 @@ const dm = new Intl.DateTimeFormat('ru-RU', { day: 'numeric', month: 'long', tim
 let Q = null;
 const q = () => Q || (Q = {
   last: db.raw.prepare("SELECT who, text, at FROM wp_messages WHERE chat = ? ORDER BY at DESC, n DESC LIMIT 1"),
+  talk: db.raw.prepare("SELECT who, text, media, at FROM wp_messages WHERE chat = ? AND (text != '' OR media IS NOT NULL) ORDER BY at DESC, n DESC LIMIT 8"),
   since: db.raw.prepare("SELECT text, media FROM wp_messages WHERE chat = ? AND who = 'them' AND at > COALESCE((SELECT MAX(at) FROM wp_messages WHERE chat = ? AND who = 'we'), '') ORDER BY at DESC LIMIT 20"),
   theirs: db.raw.prepare("SELECT text FROM wp_messages WHERE chat = ? AND who = 'them' AND text != '' ORDER BY at DESC LIMIT 5")
 });
@@ -352,18 +354,44 @@ function vehicleCard(env, r, { d, o = null, event = null }) {
 
 /* ------------------------------------------------------------ Переписка */
 
+const LEAD = { wait: 'ждёт ответа', promised: 'обещали и не вернулись', priced: 'получил цену и пропал' };
+const CURRENCY = { THB: '฿', USD: '$', USDT: 'USDT', EUR: '€', RUB: '₽' };
+/** Клиент с рабочего телефона, которого не довели (workLeads.js): факты, готовые тексты, что предлагаем */
+function leadPart(env, lead) {
+  const o = lead?.offer || null;
+  const ahead = Boolean(o) && o.from !== null;
+  const car = o?.models.length === 1 ? o.models[0] : '';
+  const facts = [];
+  if (o?.models.length) facts.push(['Предложили', o.models.join(', '), '']);
+  if (o && o.from !== null) facts.push(['Даты', env.w.span(o.from, o.to), '']);
+  if (o) facts.push(['Цена', [o.more ? L`от ${`${new Intl.NumberFormat('ru-RU').format(o.sum)} ${CURRENCY[o.cur]}`}` : `${new Intl.NumberFormat('ru-RU').format(o.sum)} ${CURRENCY[o.cur]}`, L`назвали ${ago(env.now - o.at)} назад`].join(', '), '']);
+  if (o?.free !== null && o?.free !== undefined) facts.push(['Свободно на эти даты', o.free ? String(o.free) : 'нет', o.free ? 'ok' : 'bad']);
+  const need = car && ahead && o.free ? 'still_free' : car && ahead && o.free === 0 ? 'gone_now' : car ? 'still' : 'still_any';
+  // «Уже занята» — только тому, кто пропал после цены: остальным эту технику могли придержать на словах
+  const more = ahead && o.free ? [need] : [];
+  const keys = lead?.kind === 'priced' ? [need, ...(need === 'still_free' ? ['still'] : [])] : lead?.kind === 'promised' ? ['back', 'sorry', ...more] : ['sorry', ...more];
+  const advice = !lead ? '' : lead.kind === 'wait' ? 'Клиент ждёт ответа. Напишите отсюда или попросите того, кто отвечает с рабочего телефона.'
+    : lead.kind === 'promised' ? 'Клиенту обещали ответ и не вернулись. Спросите сотрудника, что решили, или напишите клиенту сами.'
+      : o.free ? 'Техника на эти даты свободна. Спросите, закрепить ли её.' : o.free === 0 ? 'На эти даты такой техники уже нет. Предложите похожую.' : 'Спросите, нужна ли ещё аренда.';
+  return { facts, keys, advice, vars: { car, ...(ahead ? { span: [o.from, o.to] } : {}) } };
+}
+
 function chatCard(env, key, event = null) {
   const c = chatByKey(key);
+  const work = isWorkKey(key);
+  const lead = env.view.leads?.find((x) => x.key === key) || null;
+  const own = work ? leadPart(env, lead) : null;
   const t = env.view.talks.find((x) => x.key === key) || null;
   const last = lastWord(key, env.now);
   if (!c && !last) throw new HttpError(404, 'not_found');
   const request = (event?.requestId && db.getRequest(event.requestId)) || env.talk.byChat.get(key) || null;
   const owed = env.talk.owed?.get(key) || null;
-  const name = callName([c?.name, request?.client_name], c?.phone || request?.client_phone || (isWorkKey(key) ? key : ''));
-  const channels = clientChannels({ chats: [key], phone: c?.phone || request?.client_phone || '' });
+  const phone = c?.phone || request?.client_phone || (work ? `+${digits(key)}` : '');
+  const name = callName([c?.name, request?.client_name, lead?.name], phone);
+  const channels = clientChannels({ chats: [key], phone });
   const keys = channels.map((x) => x.chat);
-  const lang = clientLang(keys, c?.phone);
-  const p = { name, phone: c?.phone || '', channels, keys, lang, last, request };
+  const lang = clientLang(keys, phone);
+  const p = { name, phone, channels, keys, lang, last, request };
   const held = c ? heldBy(key) : null;
   const facts = [], acts = [];
   const add = (label, value, tone = '') => { if (value) facts.push([label, value, tone]); };
@@ -371,23 +399,27 @@ function chatCard(env, key, event = null) {
   if (owed) add('Ждёт менеджера', ago(env.now - owed.since), 'bad');
   else if (last) add('Переписка', talkWord(p, env.now), last.wait === 'client' ? 'bad' : '');
   if (request) add('Заявка', [`№ ${request.id}`, request.model === 'Question' ? 'вопрос' : request.model, request.date_from ? env.w.span(dayNo(request.date_from, env.now), dayNo(request.date_to, env.now)) : ''].filter(Boolean).join(', '));
-  add('Кто ведёт', held ? held.name : request?.taken_by_name || 'бот');
+  add('Кто ведёт', held ? held.name : request?.taken_by_name || (work && !c ? '' : 'бот'));
+  if (own) facts.push(...own.facts);
   const trouble = event?.kind === 'trouble';
-  const mine = env.moves.filter((m) => m.chat === key && m.plate).concat(env.rows.flatMap((r) => r.segs.filter((s) => s.k === 'r' && s.a <= 0 && (s.b === null || s.b >= 0) && s.client?.phone && c?.phone && digits(s.client.phone).slice(-9) === digits(c.phone).slice(-9)).map(() => ({ plate: r.plate, model: r.model, vehicleId: r.id, rent: true }))));
+  const mine = env.moves.filter((m) => m.chat === key && m.plate).concat(env.rows.flatMap((r) => r.segs.filter((s) => s.k === 'r' && s.a <= 0 && (s.b === null || s.b >= 0) && s.client?.phone && phone && digits(s.client.phone).slice(-9) === digits(phone).slice(-9)).map(() => ({ plate: r.plate, model: r.model, vehicleId: r.id, rent: true }))));
   const now = mine.find((x) => x.rent) || mine[0] || null;
   if (now) add(now.rent ? 'Сейчас у клиента' : 'Бронь', full(now));
+  else if (lead?.has) add('Техника клиента', full(lead.has));
   // Просит замену или перенос — что подходит по календарю, уже посчитано в тревоге (rentChange.js)
   const extra = event?.text?.includes('\n') ? event.text.slice(event.text.indexOf('\n') + 1).trim() : '';
   if (extra) add('По календарю', extra);
-  const ask = askList(env, { clients: [[p, trouble ? ['trouble'] : ['sorry'], { car: now ? full(now) : '' }]], staff: trouble ? ['help', 'answer_client'] : event?.kind === 'here' ? ['here', 'answer_client'] : ['answer_client', 'said_when'], order: trouble ? MECH : DESK,
+  const ask = askList(env, { clients: [[p, trouble ? ['trouble'] : own?.keys || ['sorry'], own && !trouble ? own.vars : { car: now ? full(now) : '' }]], staff: trouble ? ['help', 'answer_client'] : event?.kind === 'here' ? ['here', 'answer_client'] : ['answer_client', 'said_when'], order: trouble ? MECH : DESK,
     first: [request?.taken_by_name, held?.name].filter(Boolean), vars: { name, car: now ? full(now) : '', o: 0 } });
   const asked = tasksOfCard(`c:${key}`, env.now);
   const waits = Boolean(owed) || last?.wait === 'client';
-  const advice = trouble ? 'Узнайте, что случилось и где клиент. Потом отправьте механика или замените технику.' : event?.kind === 'here' ? 'Клиент в офисе. Позовите того, кто рядом.'
+  const advice = lead && !trouble ? own.advice : trouble ? 'Узнайте, что случилось и где клиент. Потом отправьте механика или замените технику.' : event?.kind === 'here' ? 'Клиент в офисе. Позовите того, кто рядом.'
     : owed ? 'Клиенту обещали человека. Ответьте сами или попросите того, кто ведёт разговор.' : waits && held ? 'Разговор ведёт человек, клиент ждёт ответа.' : waits ? 'Клиент ждёт ответа. Бот отвечает сам, вмешиваться не обязательно.' : 'Слово за клиентом, делать ничего не нужно.';
   if (c) acts.push({ id: 'self', label: 'Отвечу сам', go: { chat: key }, tone: waits ? 'go' : '' });
   if (trouble) { const a = ask.find((x) => x.type === 'person'); if (a) acts.push(point('Отправить механика', a.id, 'help')); if (now?.vehicleId) acts.push(form('Заменить технику', 'swap', { vehicleId: now.vehicleId })); }
-  if (c && waits) acts.push({ id: 'noreply', label: 'Ответ не нужен', quick: true, does: ['Строка исчезнет, пока клиент не напишет снова.'],
+  if (lead?.offer?.unit && lead.kind !== 'wait') acts.push(form('Забронировать', 'booking', { vehicleId: lead.offer.unit, bookFrom: env.w.iso(lead.offer.from), bookTo: env.w.iso(lead.offer.to), clientName: lead.name || '', clientPhone: phone, requestId: request?.id || null }));
+  if (lead) acts.push(noReplyAct(key, name, c ? async (staff) => { const { markNoReply } = await import('./botChats.js'); markNoReply(key, { name: staff.name || staff.email }); } : null), notClientAct(key, name));
+  else if (c && waits) acts.push({ id: 'noreply', label: 'Ответ не нужен', quick: true, does: ['Строка исчезнет, пока клиент не напишет снова.'],
     run: async (v, staff) => { const { markNoReply } = await import('./botChats.js'); markNoReply(key, { name: staff.name || staff.email }); if (event && !event.doneAt) resolveEvent(event.id, staff, 'ответ не нужен'); return { title: L`${name}: ответ не нужен` }; } });
   if (held) acts.push({ id: 'release', label: 'Вернуть разговор боту', quick: true, does: ['Дальше клиенту снова отвечает бот.'], run: async () => { releaseChat(key); return { title: L`${name}: разговор ведёт бот` }; } });
   if (request && ['new', 'taken'].includes(request.status)) {
@@ -395,8 +427,10 @@ function chatCard(env, key, event = null) {
     if (team.length) acts.push({ id: 'handover', label: 'Передать другому', does: [L`Заявку ${request.id} поведёт этот сотрудник, он получит уведомление.`], fields: [{ name: 'to', type: 'select', label: 'Кому', value: String(team[0].id), options: team.map((x) => [String(x.id), x.name]) }],
       run: async (v, staff) => { await handoverRequest(request.id, staff, { to: v.to, comment: 'с пульта', tell: false }, true); return { title: L`Заявка ${request.id}: передали, ${team.find((x) => String(x.id) === String(v.to))?.name || ''}` }; } });
   }
-  return { key: `c:${key}`, kind: trouble ? 'trouble' : 'chat', title: name, sub: t?.step === 5 ? 'чек или бронь есть' : trouble ? 'авария или поломка' : 'переписка', plate: now?.plate || null, clients: [], quote: last?.text && last.client ? last.text.slice(0, 400) : '', facts, advice, ask, acts, asked,
-    open: { chat: key, request: request?.id || null, vehicle: now?.plate || null } };
+  return { key: `c:${key}`, kind: trouble ? 'trouble' : 'chat', title: name, sub: t?.step === 5 ? 'чек или бронь есть' : trouble ? 'авария или поломка' : lead ? LEAD[lead.kind] : 'переписка', plate: now?.plate || null, clients: [], quote: !lead && last?.text && last.client ? last.text.slice(0, 400) : '', facts,
+    // Переписки рабочего телефона в портале нет — последние слова видны прямо в карточке
+    said: lead ? q().talk.all(key).reverse().map((m) => ({ client: m.who === 'them', text: (m.text || MEDIA[m.media] || 'вложение').slice(0, 400), ago: ago(env.now - Date.parse(m.at)) })) : null, advice, ask, acts, asked,
+    open: { chat: c ? key : null, request: request?.id || null, vehicle: now?.plate || null } };
 }
 
 /* ------------------------------------------------------------ Курьер и прочее */
@@ -506,7 +540,7 @@ async function decided(id, act, value, staff) {
 /** Что уходит в портал: без телефонов, функций и служебного */
 export function cardView(card, now = Date.now()) {
   const view = {
-    ...Object.fromEntries(['key', 'kind', 'title', 'sub', 'photo', 'plate', 'vehicleId', 'quote', 'facts', 'advice', 'asked', 'open'].map((k) => [k, card[k] ?? null])),
+    ...Object.fromEntries(['key', 'kind', 'title', 'sub', 'photo', 'plate', 'vehicleId', 'quote', 'said', 'facts', 'advice', 'asked', 'open'].map((k) => [k, card[k] ?? null])),
     clients: card.clients.map((p) => partyView(p, now)),
     ask: card.ask.map(({ to, request, ...t }) => t),
     acts: card.acts.map(({ run, text, ...a }) => ({ ...a, text: text ? { name: text.name, way: text.way, lang: text.lang, ru: text.ru, out: text.out, by: text.by || null, map: text.map || null } : null })),

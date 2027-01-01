@@ -16,6 +16,7 @@ import { liveEvents, eventsSince, logEvent } from './apEvents.js';
 import { resolveEvent, decideOnPult } from './apAlerts.js';
 import { tasksNow, roster, backupPerson } from './apTasks.js';
 import { AHEAD, fleetRows, freeOn, talkContext, talksNow, movement, couriersNow } from './pultFacts.js';
+import { workLeads } from './workLeads.js';
 import { fleetNow } from './gameDesk.js';
 import { staffBoard, photosNow } from './monitor.js';
 import { chatByKey, clientWrote, messagesOf, releaseChat, logOut } from './botChats.js';
@@ -119,6 +120,8 @@ async function facts(now) {
       talks: q().talked.get(dayStart).n, handed: handed.now + handed.accepted, cash: cashNow() },
     decided: q().decided.get(new Date(now - 7 * DAY_MS).toISOString()).n
   };
+  // Список с рабочего телефона — дополнение: не собрался, пульт всё равно работает
+  try { view.leads = workLeads(rows, now); } catch (err) { console.error('Pult: work phone list failed:', err.message); view.leads = []; }
   RAW.set(view, { rows, talk, moves, board, photoOf });
   cache = { at: now, view };
   return view;

@@ -45,9 +45,9 @@
 .pl-req label { display: grid; gap: 3px; font-size: 14px; color: var(--p-dim); }
 .pl-req input, .pl-req select, .pl-say input { background: var(--p-bg); border: 1px solid #4a4f57; border-radius: 8px; padding: 0 12px; min-height: 42px; color: var(--p-ink); width: 100%; }
 
-.pl-desk { display: grid; gap: 10px; margin-top: 10px; grid-template-columns: minmax(0, 6fr) minmax(0, 5.3fr) minmax(0, 4.4fr); grid-template-areas: "radar flow help" "tasks men help" "tasks today help" "ctr ctr help" "moves moves help" "cal cal cal" "park park park" "log log log"; grid-template-rows: auto auto auto auto 1fr; }
+.pl-desk { display: grid; gap: 10px; margin-top: 10px; grid-template-columns: minmax(0, 6fr) minmax(0, 5.3fr) minmax(0, 4.4fr); grid-template-areas: "radar flow help" "tasks men help" "tasks today help" "ctr ctr help" "leads leads help" "moves moves help" "cal cal cal" "park park park" "log log log"; grid-template-rows: auto auto auto auto 1fr; }
 .pl-desk > section { background: var(--p-panel); border-radius: 12px; padding: 14px 16px; }
-.pl-radar { grid-area: radar; } .pl-flow { grid-area: flow; } .pl-help { grid-area: help; } .pl-moves { grid-area: moves; } .pl-men-box { grid-area: men; } .pl-tasks { grid-area: tasks; }
+.pl-radar { grid-area: radar; } .pl-flow { grid-area: flow; } .pl-help { grid-area: help; } .pl-moves { grid-area: moves; } .pl-leads { grid-area: leads; } .pl-men-box { grid-area: men; } .pl-tasks { grid-area: tasks; }
 .pl-cal { grid-area: cal; } .pl-park { grid-area: park; } .pl-log { grid-area: log; } .pl-today { grid-area: today; } .pl-ctr { grid-area: ctr; }
 
 .pl-seg { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
@@ -139,6 +139,13 @@
 .pl-mv .is-today { color: var(--p-or); }
 .pl-mv.is-still .pl-word b { color: #ffb3aa; } .pl-mv.is-client .pl-word b { color: var(--p-or); }
 .pl-word { overflow-wrap: anywhere; }
+/* Клиенты с рабочего телефона: те же строки, без дня выдачи */
+.pl-lds { grid-template-columns: minmax(0, .9fr) minmax(0, 1.3fr) minmax(0, 2fr) auto; }
+.pl-ld.is-wait, .pl-seg i.is-wait { --c: var(--p-red); } .pl-ld.is-promised, .pl-seg i.is-promised { --c: var(--p-or); } .pl-ld.is-priced, .pl-seg i.is-priced { --c: var(--p-blue, #7fb2e5); }
+.pl-ld.is-wait .pl-word b { color: #ffb3aa; } .pl-ld.is-promised .pl-word b { color: var(--p-or); }
+.pl-ld em { font-style: normal; margin-left: 8px; } .pl-ld em.is-ok { color: #8fd6a4; } .pl-ld em.is-bad { color: #ffb3aa; }
+.pc-said { display: grid; gap: 6px; margin-bottom: 14px; max-height: 320px; overflow: auto; }
+.pc-said .pc-last { margin: 0; white-space: pre-line; } .pc-said .pc-last.is-cl { border-left: 3px solid var(--p-or); padding-left: 10px; }
 
 .pl-men { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 6px; margin-bottom: 10px; }
 .pult .pl-man { background: var(--p-up); border-radius: 10px; padding: 10px 12px; display: grid; gap: 2px; font-size: 15px; text-align: left; font-weight: 500; align-content: start; }
@@ -182,7 +189,7 @@
 .pl-log [data-pl-part] > div { display: grid; grid-template-columns: 52px 1fr; } .pl-log time { color: var(--p-dim); font-variant-numeric: tabular-nums; } .pl-log small { color: var(--p-dim); margin-left: 8px; font-size: 13px; }
 
 @media (max-width: 1250px) {
-  .pl-desk { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); grid-template-areas: "help help" "radar flow" "tasks men" "tasks today" "ctr ctr" "moves moves" "cal cal" "park park" "log log"; grid-template-rows: none; }
+  .pl-desk { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); grid-template-areas: "help help" "radar flow" "tasks men" "tasks today" "ctr ctr" "leads leads" "moves moves" "cal cal" "park park" "log log"; grid-template-rows: none; }
   .pl-days { grid-template-columns: repeat(7, minmax(0, 1fr)); grid-template-rows: repeat(8, auto); } .pl-d { margin-bottom: 6px; }
   .pl-mvs { grid-template-columns: 6.4em minmax(0, 1fr) minmax(0, 1fr); } .pl-mv > .pl-word { grid-column: 2; } .pl-mv > .pl-acts { grid-column: 3; }
 }

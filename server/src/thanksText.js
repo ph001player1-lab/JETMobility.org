@@ -114,6 +114,9 @@ const ASKS = new RegExp([
 
 const MAX_CLOSING = 300;
 
+/** В тексте есть вопрос или просьба («пришлите», «how much»), даже без «?» */
+export const asksFor = (text) => /[?？]/.test(String(text || '')) || ASKS.test(String(text || ''));
+
 export function noReplyNeeded(text) {
   if (isThanks(text)) return true;
   const s = String(text || '').normalize('NFC').trim();

@@ -55,7 +55,7 @@
     const tr = (text, vars) => window.trRu(text, vars);
     const st = {
       d: null, asked: 0, okAt: 0, loading: false, msg: '', busy: '', drawn: {}, drift: 0, sel: null, talk: null, form: null, draft: {},
-      off: new Set(keep.get('off', [])), view: keep.get('view', 'day'), moves: new Set(keep.get('moves', [])), order: null,
+      off: new Set(keep.get('off', [])), view: keep.get('view', 'day'), moves: new Set(keep.get('moves', [])), leads: new Set(keep.get('leads', [])), order: null,
       phone: null, phoneAt: 0
     };
     // Карточка (dialog) тоже .pult: экран — только section
@@ -341,6 +341,26 @@ The system will appear in the list as Google Chrome (Mac OS). For now it only re
       return `<div class="pl-seg">${seg}</div><div class="pl-mvs">${L.map(row).join('') || `<p class="pl-dim">${esc(tr('Здесь пусто.'))}</p>`}</div>`;
     }
 
+    /* ------------------------------------------------------------ Клиенты с рабочего телефона (workLeads.js) */
+
+    const LEAD = { wait: 'Ждут ответа', promised: 'Обещали и не вернулись', priced: 'Получили цену и пропали' };
+    const CUR = { THB: '฿', USD: '$', USDT: 'USDT', EUR: '€', RUB: '₽' };
+    function leads() {
+      const all = st.d.leads || [];
+      const seg = Object.entries(LEAD).map(([k, t]) => `<button type="button" data-pl-lead="${k}" aria-pressed="${!st.leads.has(k)}"><i class="is-${k}"></i>${esc(tr(t))} ${all.filter((x) => x.kind === k).length}</button>`).join('');
+      const row = (x) => {
+        const o = x.offer;
+        const sum = o ? `${new Intl.NumberFormat('ru-RU').format(o.sum)} ${CUR[o.cur]}` : '';
+        const dates = o && o.from !== null ? `${fmt(o.from, { day: 'numeric', month: 'short' })} – ${fmt(o.to, { day: 'numeric', month: 'short' })}` : '';
+        const free = o?.free === null || o?.free === undefined ? '' : o.free ? tr('свободно: {n}', { n: o.free }) : tr('уже занята');
+        const word = x.kind === 'wait' ? tr('ждёт {t}', { t: ago(x.since) }) : x.kind === 'promised' ? tr('обещали {t} назад', { t: ago(x.since) }) : tr('цена {t} назад', { t: ago(x.since) });
+        const said = x.text ? `${x.kind === 'promised' ? `${tr('Мы')}: ` : ''}${tr(x.text)}` : '';
+        return `<article class="pl-mv pl-ld is-${x.kind}"><span><b>${esc(x.name || tr('Клиент …{n}', { n: x.tail }))}</b>${esc([x.name ? `…${x.tail}` : '', x.agent ? tr('агент') : ''].filter(Boolean).join(', '))}</span><span><b>${esc(o?.models.join(', ') || (x.has ? `${x.has.model} ${x.has.plate}` : ''))}</b>${esc([dates, o?.more ? tr('от {s}', { s: sum }) : sum].filter(Boolean).join(', '))}${free ? `<em class="is-${o.free ? 'ok' : 'bad'}">${esc(free)}</em>` : ''}</span><span class="pl-word"><b>${esc(word)}</b>${esc(said.slice(0, 160))}</span><span class="pl-acts">${btn(`data-pl-card="${ref({ chat: x.key })}"`, tr('Спросить и сделать'), x.kind === 'priced' ? '' : 'pl-go')}</span></article>`;
+      };
+      const L = all.filter((x) => !st.leads.has(x.kind));
+      return `<div class="pl-seg">${seg}</div><div class="pl-mvs pl-lds">${L.map(row).join('') || `<p class="pl-dim">${esc(tr(all.length ? 'Здесь пусто.' : 'Всем ответили. Список собирается из переписок рабочего телефона.'))}</p>`}</div>`;
+    }
+
     /* ------------------------------------------------------------ Курьеры */
 
     function couriers() {
@@ -424,7 +444,7 @@ The system will appear in the list as Google Chrome (Mac OS). For now it only re
 
     /* ------------------------------------------------------------ Экран */
 
-    const PARTS = { state: stateBar, modules, radar: scope, centre, flow, thead: talkHead, talk: talkBody, help, moves, tasks, couriers, contracts, calendar, park, today, log };
+    const PARTS = { state: stateBar, modules, radar: scope, centre, flow, thead: talkHead, talk: talkBody, help, leads, moves, tasks, couriers, contracts, calendar, park, today, log };
     function render() {
       st.drawn = {};
       setTimeout(paint, 0);
@@ -439,6 +459,7 @@ The system will appear in the list as Google Chrome (Mac OS). For now it only re
           ${sec('men-box', 'Курьеры', 'couriers')}
           ${sec('today', 'Сегодня', 'today')}
           ${sec('ctr', 'Договоры', 'contracts', 'на сегодня и завтра')}
+          ${sec('leads', 'Клиенты с рабочего телефона', 'leads', 'кому не ответили, кому обещали, кто получил цену и пропал')}
           ${sec('moves', 'Заявки и брони в работе', 'moves', 'что с ними происходит, на две недели вперёд')}
           ${sec('cal', 'Две недели вперёд', 'calendar')}
           ${sec('park', 'Весь парк', 'park')}
@@ -565,6 +586,7 @@ The system will appear in the list as Google Chrome (Mac OS). For now it only re
       else if (x.plKind) flip(st.off, x.plKind, 'off');
       else if (x.plOff) flip(st.off, x.plOff, 'off');
       else if (x.plMove) flip(st.moves, x.plMove, 'moves');
+      else if (x.plLead) flip(st.leads, x.plLead, 'leads');
       else if (x.plTalk) { st.sel = x.plTalk; st.talk = null; paint(); loadTalk(); }
       else if (x.plOrder) order(st.sel, { order: x.plOrder }, tr(ORDERS.find(([k]) => k === x.plOrder)[1]));
       else if ('plUndo' in x) { st.order = null; paint(); }

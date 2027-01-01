@@ -23,6 +23,7 @@ import { compose, contactBlock, datesBlock, portalMark, vehicleTitle } from './g
 import { postFleetEvent } from './wabot.js';
 import { L } from './phrase.js';
 import { setTaskOff, setShift } from './pultFacts.js';
+import { hideLead, showLead, notClientLead, clientAgain } from './workLeads.js';
 
 const ISO = /^\d{4}-\d{2}-\d{2}$/;
 const full = (v) => `${v.model} ${v.plate}`;
@@ -221,6 +222,16 @@ export const shiftAct = (p, day) => ({
   run: async (v, staff) => { setShift(p.id, day, !p.shift, staff); return { title: `${p.name}: ${p.shift ? 'сегодня не работает' : 'на смене'}`, undo: { t: 'shift', id: p.id, day, on: p.shift } }; }
 });
 
+/** Клиент с рабочего телефона: ответ не нужен. alsoBot — тот же разговор отмечен и в «Ждут ответа» */
+export const noReplyAct = (key, name, alsoBot = null) => ({
+  id: 'noreply', label: 'Ответ не нужен', quick: true, does: ['Строка исчезнет, пока клиент не напишет снова.'],
+  run: async (v, staff) => { hideLead(key, staff); if (alsoBot) await alsoBot(staff); return { title: L`${name}: ответ не нужен`, undo: { t: 'lead', chat: key } }; }
+});
+export const notClientAct = (key, name) => ({
+  id: 'notclient', label: 'Это не клиент', does: ['Эта переписка больше не появится в списке.', 'Бот с рабочего телефона в ней писать не будет.'],
+  run: async (v, staff) => ({ title: L`${name}: это не клиент`, undo: { t: 'notclient', chat: key, was: notClientLead(key, staff) } })
+});
+
 /* ------------------------------------------------------------ Сделать, вернуть */
 
 /** Выполнить действие карточки и записать его. Возвращает { id, title } */
@@ -245,7 +256,9 @@ const UNDO = {
   tax: (u, staff) => renewDoc({ vehicleId: u.vehicle, doc: 'tax', until: u.until }, staff),
   parking: (u, staff) => setVehicleParking(u.vehicle, u.place, staff.email),
   task: (u, staff) => setTaskOff(u.id, false, staff),
-  shift: (u, staff) => setShift(u.id, u.day, u.on, staff)
+  shift: (u, staff) => setShift(u.id, u.day, u.on, staff),
+  lead: (u) => showLead(u.chat),
+  notclient: (u) => clientAgain(u.chat, u.was)
 };
 /** «Вернуть как было»: один раз, и группа узнаёт, что прежний отчёт не действует */
 export async function undoAct(id, card, staff) {
