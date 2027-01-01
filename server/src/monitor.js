@@ -322,14 +322,19 @@ export async function staffBoardRoute(staff, req, res) {
   sendJson(res, 200, { ...data, now });
 }
 
+/** Отметка «готова» на сегодня: её ставят вкладка «📺 ТВ» и пульт */
+export function setReady(plate, on, staff) {
+  const day = bangkokDay(Date.now());
+  db.setSetting(READY_KEY, JSON.stringify({ ...readyMarks(day), [readyKey(plate, day)]: { on, at: iso(Date.now()), by: staff.name || staff.email } }));
+  cache = null;
+}
+
 /** «Готова» / «Не готова» — кнопкой в портале: табло и вкладка меняются сразу, в группу ничего не уходит */
 export async function boardReadyRoute(staff, req, res) {
   if (!seesBoard(staff)) throw new HttpError(403, 'manager_only');
   const body = await readJson(req);
   const plate = String(body?.plate || '').trim();
   if (!plate || !listVehicles().some((v) => plateKey(v.plate) === plateKey(plate))) throw new HttpError(404, 'no_vehicle');
-  const day = bangkokDay(Date.now());
-  db.setSetting(READY_KEY, JSON.stringify({ ...readyMarks(day), [readyKey(plate, day)]: { on: Boolean(body.on), at: iso(Date.now()), by: staff.name || staff.email } }));
-  cache = null;
+  setReady(plate, Boolean(body.on), staff);
   sendJson(res, 200, { ok: true });
 }

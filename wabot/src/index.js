@@ -342,6 +342,14 @@ async function handleMessage(msg, type) {
   const content = normalizeMessageContent(msg.message);
   if (!content) return;
   const kind = getContentType(content);
+  // Лайк в личной переписке — короткое «ок» на вопрос с пульта (в рабочей группе лайки читает наблюдатель)
+  if (kind === 'reactionMessage' && isPersonal(jid) && !msg.key.fromMe && content.reactionMessage?.key?.id && content.reactionMessage.text && firstTime(msg.key.id)) {
+    spool.add('/internal/wabot/message', {
+      line: LINE, kind: 'reaction', id: content.reactionMessage.key.id, emoji: String(content.reactionMessage.text).slice(0, 16),
+      jid, phone: await phoneOf(jid, msg.key.remoteJidAlt), name: msg.pushName || null
+    });
+    return;
+  }
   if (!kind || SKIP_TYPES.has(kind)) return;
   const ts = toMs(msg.messageTimestamp) || Date.now();
   const inner = content[kind] || {};

@@ -168,6 +168,15 @@ export function workHistory(items) {
 
 const isCompany = async (phone) => { const me = digits((await wabot()).wabotStatus().me?.id); return Boolean(me && digits(phone) === me); };
 
+async function answeredPult(key, body) {
+  try {
+    const who = senderOf({ channel: 'whatsapp', phone: body.phone, chatId: body.jid });
+    if (who?.kind !== 'staff') return;
+    const { heardStaff } = await import('./apTasks.js');
+    heardStaff({ phone: body.phone, chatKey: key, channel: 'work', text: body.text, quotedId: body.quotedId || null, media: body.media || null, id: body.id || null, name: who.name || body.name || '' });
+  } catch (err) { console.error('Work phone: answer for the console not read:', err.message); }
+}
+
 /** Сообщение рабочего телефона: { kind: client | manual | chatgroup, … } */
 export async function workMessage(raw, res) {
   const body = tagged(raw);
@@ -180,6 +189,10 @@ export async function workMessage(raw, res) {
     if (fresh) groupMessage({ id: body.groupId, subject: body.subject, size: live.groups.find((g) => g.id === raw.groupId)?.size || null });
     return undefined;
   }
+  if (body.kind === 'reaction') {
+    const { heardReaction } = await import('./apTasks.js');
+    return sendJson(res, 200, { ok: heardReaction({ id: String(body.id || ''), emoji: body.emoji, author: body.phone, name: String(body.name || '').slice(0, 80) }) });
+  }
   if (!['client', 'manual'].includes(body.kind) || !body.jid) return sendJson(res, 400, { error: 'bad_kind' });
   const key = lineKey(body.phone, body.jid);
   // Номер компании пишет на рабочий телефон (или наоборот): два бота друг другу не отвечают
@@ -187,7 +200,11 @@ export async function workMessage(raw, res) {
   const own = body.kind === 'manual';
   keepRow({ id: body.id || `${key}:${Date.now()}`, chat: key, ts: body.ts, who: own ? 'we' : 'them', name: own ? null : body.name, text: body.text, media: body.media });
   count(own ? 'wa.in.manual' : 'wa.in.work');
-  if (!isOn(MODULE)) return sendJson(res, 200, { ok: true, read: false });
+  if (!isOn(MODULE)) {
+    // Автопилот телефона выключен, но диспетчер спросил сотрудника сам — его ответ идёт в карточку пульта
+    if (!own) await answeredPult(key, body);
+    return sendJson(res, 200, { ok: true, read: false });
+  }
   if (own) { byHand(key, body); return sendJson(res, 200, { ok: true }); }
   const known = senderOf({ channel: 'whatsapp', phone: body.phone, chatId: body.jid });
   if (!known) {

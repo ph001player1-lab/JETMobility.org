@@ -53,6 +53,8 @@ const q = () => Q || (Q = {
     ORDER BY ts DESC LIMIT 12`),
   quotes: db.raw.prepare("SELECT 1 FROM wa_messages WHERE quoted_id = ? AND author != ? AND TRIM(COALESCE(text, '')) != '' LIMIT 1"),
   analyst: db.raw.prepare('SELECT 1 FROM analyst_questions WHERE msg_id = ? LIMIT 1'),
+  // Вопрос или задание с пульта: цитата на него — или короткий ответ того, кого спросили в группе
+  task: db.raw.prepare(`SELECT 1 FROM ap_tasks WHERE (message_id = ? OR passed_id = ?) OR (channel = 'group' AND who = ? AND state = 'wait' AND at >= ?) LIMIT 1`),
   book: db.raw.prepare("SELECT * FROM ap_drafts WHERE person = ? AND kind = 'agent_booking' AND state = 'ready' AND updated_at >= ? ORDER BY id DESC LIMIT 1"),
   addBook: db.raw.prepare("INSERT INTO ap_drafts (created_at, updated_at, person, place, kind, plate, data, state) VALUES (?, ?, ?, 'direct', 'agent_booking', ?, ?, 'ready')"),
   state: db.raw.prepare('UPDATE ap_drafts SET state = ?, updated_at = ?, stored_id = COALESCE(?, stored_id) WHERE id = ?'),
@@ -235,6 +237,8 @@ async function groupTurn(who, author, list, { group, me, now }) {
   const quotedId = [...list].reverse().find((r) => r.quoted_id)?.quoted_id || null;
   const quote = { id: last.id, participant: jidOf(author), text: clip(last.text, 200) };
   const out = (t, o = {}) => say({ place: 'group', to: group, key: who.key, text: t, lang: langOf(who.key, author).lang, quote, ...o }, now);
+  // Ответ на вопрос или задание с пульта — в карточку диспетчера (apTasks.js), бот в разговор не входит
+  if (q().task.get(quotedId || '', quotedId || '', who.key || '-', new Date(now - 30 * 60000).toISOString())) return false;
   // Ответ на вопрос Аналитика и на сообщения портала читают они сами
   if (quotedId && !saidBy(quotedId) && (q().analyst.get(quotedId) || /\[portal #/i.test(quotedMessage(quotedId)?.text || ''))) return false;
   const back = noteReply({ key: who.key, place: 'group', quotedId, text });

@@ -70,6 +70,7 @@ import { startDiscounts } from './apDiscount.js';
 import { startDeals } from './apDeal.js';
 import { startMoney } from './apMoney.js';
 import { startStaff } from './apStaff.js';
+import { startTasks } from './apTasks.js';
 import { startCash } from './apCash.js';
 import { startContract } from './apContract.js';
 import { startPhone } from './workPhone.js';
@@ -314,6 +315,8 @@ server.listen(config.port, () => {
   startDeals();
   startMoney();
   startStaff(staffLink);
+  // ❓ Вопросы и задания с пульта: ответы, запасной, красное
+  startTasks();
   startCash();
   startContract();
   startPhone();

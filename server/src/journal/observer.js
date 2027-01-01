@@ -140,6 +140,11 @@ async function handleInternal(req, res) {
       if (ok) cancelSoon();
       return sendJson(res, 200, { ok });
     }
+    // Лайк на вопрос или задание с пульта — это ответ «ок» (apTasks.js); остальные лайки не нужны
+    if (body.op === 'reaction') {
+      const { heardReaction } = await import('../apTasks.js');
+      return sendJson(res, 200, { ok: heardReaction({ id: String(body.id || ''), emoji: body.emoji, author: body.author, name: String(body.authorName || '').slice(0, 80) }) });
+    }
     if (body.op === 'edit_unread') return sendJson(res, 200, { ok: journal.markEditUnread(String(body.id)) });
     if (!body.id || !body.ts) throw new HttpError(400, 'bad_message');
     const stored = journal.storeMessage({

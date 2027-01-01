@@ -377,6 +377,14 @@ async function handleMessage(msg) {
   const content = normalizeMessageContent(msg.message);
   if (!content) return;
   const type = getContentType(content);
+  // Лайк вместо ответа: «ок» на вопрос или задание с пульта. Снятый лайк (пустой) — не сообщение
+  if (type === 'reactionMessage') {
+    const r = content.reactionMessage;
+    if (!r?.key?.id || !r.text) return;
+    const author = await authorOf(msg);
+    enqueue(() => spool.add('/internal/wa/message', { op: 'reaction', id: r.key.id, emoji: String(r.text).slice(0, 16), author, authorName: msg.pushName || null }));
+    return;
+  }
   if (!type || SKIP_TYPES.has(type)) return;
 
   // Удаление и правка сообщения

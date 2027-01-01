@@ -1937,7 +1937,8 @@ export const MIGRATIONS = [
   { version: 104, name: 'Автопилот: события пульта, оплаты по чекам и скидки', up: autopilotTables },
   { version: 105, name: 'Автопилот: разговор с сотрудниками, черновики отчётов и деньги на руках', up: autopilotStaffTables },
   { version: 106, name: 'Автопилот: рабочий телефон — переписки до бота, кто пишет, группы с указаниями', up: workPhoneTables },
-  { version: 107, name: 'Инвесторы: закрытые сверки — отчёт и остаток, которые больше не меняются', up: investorClosings }
+  { version: 107, name: 'Инвесторы: закрытые сверки — отчёт и остаток, которые больше не меняются', up: investorClosings },
+  { version: 108, name: 'Пульт: вопросы и задания людям, действия диспетчера с возвратом', up: pultTasks }
 ];
 
 /**
@@ -3823,5 +3824,70 @@ function investorClosings(db) {
       undone_by   TEXT
     );
     CREATE INDEX IF NOT EXISTS investor_closings_staff ON investor_closings (staff_id, day);
+  `);
+}
+
+/**
+ * Миграция 108: диспетчер спрашивает и поручает прямо с пульта (apTasks.js) и делает (pultCard.js).
+ * ap_tasks: card — объект пульта, из которого спросили; target: client | person | group; channel: bot | work | telegram | group;
+ * state: wait — ждём, answered — ответил, taken — взял задание, no — отказался, done — закрыл диспетчер, off — устарело.
+ * ap_acts: что сделали кнопкой; undo — данные, чтобы вернуть как было
+ */
+function pultTasks(db) {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS ap_tasks (
+      id         INTEGER PRIMARY KEY AUTOINCREMENT,
+      at         TEXT NOT NULL,
+      kind       TEXT NOT NULL,
+      card       TEXT,
+      title      TEXT,
+      target     TEXT NOT NULL,
+      who        TEXT,
+      name       TEXT,
+      channel    TEXT NOT NULL,
+      address    TEXT,
+      chat_key   TEXT,
+      lang       TEXT,
+      text       TEXT NOT NULL,
+      text_ru    TEXT,
+      message_id TEXT,
+      state      TEXT NOT NULL DEFAULT 'wait',
+      answer     TEXT,
+      answer_ru  TEXT,
+      answer_by  TEXT,
+      answer_key TEXT,
+      answer_id  TEXT,
+      answer_at  TEXT,
+      talk       TEXT,
+      passed_at  TEXT,
+      passed_to  TEXT,
+      passed_id  TEXT,
+      red_at     TEXT,
+      plate      TEXT,
+      vehicle_id INTEGER,
+      request_id INTEGER,
+      by_email   TEXT,
+      by_name    TEXT,
+      done_at    TEXT,
+      done_by    TEXT
+    );
+    CREATE INDEX IF NOT EXISTS ap_tasks_state ON ap_tasks (state, at);
+    CREATE INDEX IF NOT EXISTS ap_tasks_card ON ap_tasks (card, at);
+
+    CREATE TABLE IF NOT EXISTS ap_acts (
+      id        INTEGER PRIMARY KEY AUTOINCREMENT,
+      at        TEXT NOT NULL,
+      card      TEXT NOT NULL,
+      act       TEXT NOT NULL,
+      title     TEXT NOT NULL,
+      text      TEXT,
+      plate     TEXT,
+      undo      TEXT,
+      by_email  TEXT,
+      by_name   TEXT,
+      undone_at TEXT,
+      undone_by TEXT
+    );
+    CREATE INDEX IF NOT EXISTS ap_acts_card ON ap_acts (card, at);
   `);
 }

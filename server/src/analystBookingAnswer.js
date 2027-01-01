@@ -70,7 +70,7 @@ export function bookingCardOf(vehicleId, from, now = Date.now()) {
 }
 
 /** Все ссылки брони: части и вторые отчёты той же брони — [{ src, ref, key }] */
-function refsOf(c) {
+export function refsOf(c) {
   const out = [];
   const seen = new Set();
   const add = (src, ref, key) => {
@@ -193,7 +193,7 @@ function comboOpOf(ref) {
 }
 
 /** Свободна ли машина на новые даты, не считая самой этой брони */
-function freeExcept(car, from, to, oldFrom) {
+export function freeExcept(car, from, to, oldFrom) {
   const segments = (car.segments || []).filter((s) => !(s.kind === 'reserve' && todayIso(new Date(Date.parse(s.from))) === oldFrom));
   return freeOnDates({ ...car, segments, ahead: (car.ahead || []).filter((s) => !(s.kind === 'reserve' && dayOf(s.from) === oldFrom)) }, from, to);
 }

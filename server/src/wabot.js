@@ -1017,6 +1017,13 @@ const agentOf = (c) => { const who = writerOf(c); return who?.kind === 'agent' ?
 async function staffInbound(c, ui, body, who) {
   const text = String(body.text || '').trim();
   const agent = who.kind === 'agent';
+  // Ответ на вопрос или задание с пульта — в ту же карточку, а не новой заявкой (apTasks.js)
+  if (!agent) {
+    try {
+      const { heardStaff } = await import('./apTasks.js');
+      if (heardStaff({ phone: c.phone, chatKey: c.key, channel: isWork(c.jid) ? 'work' : 'bot', text, quotedId: body.quotedId || null, media: body.media || null, id: body.id || null, name: who.name || '' })) return undefined;
+    } catch (err) { console.error(`Pult: answer of staff ${c.key} not read:`, err.message); }
+  }
   // Автопилот «Ответы сотрудникам и агентам»: отвечает сам; не знает — прежний путь, заявка команде
   try {
     if (await staffDirect({ key: c.key, jid: c.jid, phone: c.phone, name: c.name }, body, who, { reply: (t) => wabotSend(c.jid, t), past: [...workLine.past(c.key), ...messagesOf(c.key, 12)].sort((a, b) => Date.parse(a.at) - Date.parse(b.at)) })) return undefined;
@@ -1339,6 +1346,10 @@ export async function handleWabotInternal(req, res, url) {
       return undefined;
     }
     if (body.kind === 'client') return clientMessage(body, res);
+    if (body.kind === 'reaction') {
+      const { heardReaction } = await import('./apTasks.js');
+      return sendJson(res, 200, { ok: heardReaction({ id: String(body.id || ''), emoji: body.emoji, author: body.phone, name: String(body.name || '').slice(0, 80) }) });
+    }
     return sendJson(res, 400, { error: 'bad_kind' });
   }
   return sendJson(res, 404, { error: 'not_found' });
