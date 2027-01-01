@@ -23,6 +23,7 @@ import { listMessages, toEvent } from './journal/journal.js';
 import { presenceOf } from './presence.js';
 import { openPromises } from './promises.js';
 import { saleStops } from './saleStop.js';
+import { monthHooks } from './apRegistry.js';
 
 const HOUR = 3600000;
 /** Сколько дней показываем вперёд */
@@ -72,8 +73,10 @@ export function vehicleRow(car, v, now = Date.now()) {
     if (x === y || y.k !== 'b' || x.k === 's' || x.ws || y.ws || x.a > y.a || (x.a === y.a && segs.indexOf(x) > segs.indexOf(y))) continue;
     if (x.b !== null && x.b > y.a && !sameWho(x.client, y.client) && y.a >= -1) clash.push({ first: x, second: y });
   }
+  // Помесячный клиент (monthPay.js): день следующей оплаты. Обычно он платит дальше — другим эту машину не предлагаем
+  const month = monthHooks.of(car.plate, now);
   return {
-    id: car.vehicleId, plate: String(car.plate || ''), model: car.model || car.wsModel || '', type: v?.type || car.type || '', status: car.status, group, segs,
+    id: car.vehicleId, plate: String(car.plate || ''), month: month ? dayNo(month.next, now) : null, model: car.model || car.wsModel || '', type: v?.type || car.type || '', status: car.status, group, segs,
     until: rent?.b ?? lateRent?.b ?? null, next: next?.a ?? null, tax: v ? docState(v.taxUntil, bangkokDay(now)) : null, casco: v ? docState(v.cascoUntil, bangkokDay(now)) : null,
     care: v ? careOf(v, bangkokDay(now), careIntervals()).service : null, repairUntil: fix ? fix.late ?? fix.b : null, repairLate: Boolean(fix && fix.late !== null && fix.late < 0), clash
   };
@@ -89,7 +92,7 @@ export function freeOn(row, a, b = a + 1) {
 /** Чем заменить: сначала та же модель, потом тот же тип; только свободные весь срок. Другую модель, снятую с продажи, не предлагаем */
 export function insteadOf(rows, row, a, b, limit = 3) {
   const stopped = new Set(saleStops().map((s) => s.model));
-  const fits = rows.filter((x) => x.id !== row.id && x.type === row.type && freeOn(x, a, b) && (x.model === row.model || !stopped.has(x.model)));
+  const fits = rows.filter((x) => x.id !== row.id && x.type === row.type && (x.month ?? null) === null && freeOn(x, a, b) && (x.model === row.model || !stopped.has(x.model)));
   return [...fits.filter((x) => x.model === row.model), ...fits.filter((x) => x.model !== row.model)].slice(0, limit)
     .map((x) => ({ id: x.id, plate: x.plate, model: x.model, same: x.model === row.model }));
 }

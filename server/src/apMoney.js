@@ -4,6 +4,7 @@
  *   «ок» — предоплаты записаны в «Финансы» на бронь и на нужный счёт; «ок, кроме рублей» — по остальному бот просит клиента проверить перевод,
  *   бронь держим. Нет ответа до утра — красная тревога: ключи не отдаём.
  *   Туда же — деньги, которые сотрудники передали владельцу, и у кого сколько на руках (apCash.js): вечером одно сообщение, не три.
+ *   Помесячная оплата из группы (monthPay.js) — такой же вопрос: «ок» продлевает аренду до следующей оплаты, «не пришло» — нет.
  * Ответить можно в группе (с цитатой или сразу после вопроса), в Telegram и на пульте — кнопками.
  */
 import * as db from './db.js';
@@ -12,7 +13,9 @@ import { formatThb, formatShortDate } from './format.js';
 import { normalizeLanguage } from './i18n.js';
 import { at } from './apTexts.js';
 import { stopped } from './autopilot.js';
-import { onAction, cashHooks } from './apRegistry.js';
+import { onAction, cashHooks, monthHooks } from './apRegistry.js';
+import './monthPay.js';
+import { L as phrase } from './phrase.js';
 import { openEvent, closeEvent, logEvent, eventById, liveEvents } from './apEvents.js';
 import { notify } from './apAlerts.js';
 import { withChat } from './apChat.js';
@@ -61,23 +64,25 @@ const actsOf = (deals, items) => [{ act: 'money', value: 'all', label: 'Всё �
 const moneyAsks = () => liveEvents().filter((e) => e.module === MODULE && e.kind === 'money');
 
 /** Спросить владельца о чеках: одно сообщение. urgent — выдача сегодня, до вечера не ждём */
-async function ask(deals, now, { urgent = false, cash = null } = {}) {
+async function ask(deals, now, { urgent = false, cash = null, month = null } = {}) {
   const handed = cash?.items || [];
   const items = [...itemsOf(deals), ...handed.map((h, i) => ({ id: h.id, n: deals.length + i + 1, sum: h.sum, cur: h.cur, model: h.model }))];
-  const key = `money:${bangkokDay(now)}:${deals[0]?.id || handed[0].id}`;
-  const list = [...deals.map((d, i) => line(d, i + 1)), ...handed.map((h, i) => `${deals.length + i + 1}. ${h.line}`)].join('\n');
-  const one = deals.length === 1 && !handed.length;
-  const title = urgent ? 'Выдача сегодня. Деньги пришли?' : one ? `Оплата по чеку: ${sumText(deals[0].pay_amount, deals[0].pay_cur)}. Деньги пришли?` : `Деньги за день: ${items.length}. Всё пришло?`;
-  const e = openEvent({ module: MODULE, kind: 'money', level: 'yellow', key, title, text: list, data: { items, askedAt: nowIso(), urgent, sentIds: [], acts: actsOf(deals, items) }, again: true });
+  if (month) items.push({ id: month.id, n: 1, sum: month.sum, cur: month.cur, model: month.model });
+  const key = `money:${bangkokDay(now)}:${items[0].id}`;
+  const list = month ? month.line : [...deals.map((d, i) => line(d, i + 1)), ...handed.map((h, i) => `${deals.length + i + 1}. ${h.line}`)].join('\n');
+  const one = items.length === 1 && !handed.length;
+  const title = month ? phrase`Помесячная оплата: ${sumText(month.sum, month.cur)}. Деньги пришли?` : urgent ? 'Выдача сегодня. Деньги пришли?' : one ? `Оплата по чеку: ${sumText(deals[0].pay_amount, deals[0].pay_cur)}. Деньги пришли?` : `Деньги за день: ${items.length}. Всё пришло?`;
+  const e = openEvent({ module: MODULE, kind: 'money', level: 'yellow', key, title, text: list, plate: month?.plate || null, data: { items, ...(month ? { month: 1 } : {}), askedAt: nowIso(), urgent, sentIds: [], acts: actsOf(deals, items) }, again: true });
   const tag = ownerTag();
-  const text = [`${tag ? `@${tag.at} ` : ''}${urgent ? 'выдача сегодня, деньги пришли?' : one ? 'клиент прислал чек, деньги пришли?' : 'деньги за сегодня. Всё пришло?'}`, '', list, ...(cash?.foot ? ['', cash.foot] : []), '',
+  const text = [`${tag ? `@${tag.at} ` : ''}${month ? 'помесячная оплата, деньги пришли?' : urgent ? 'выдача сегодня, деньги пришли?' : one ? 'клиент прислал чек, деньги пришли?' : 'деньги за сегодня. Всё пришло?'}`, '', list, ...(cash?.foot ? ['', cash.foot] : []), '',
     items.length > 1 ? 'Ответьте «ок», или «ок, кроме 2», или «ок, кроме рублей».' : 'Ответьте «ок» или «не пришло».', MARK(e.id)].join('\n');
   const id = await toFinance(text, null, tag ? [tag.id] : []);
   save(e, { sentIds: id ? [id] : [] });
+  if (month) monthHooks.asked(month.id, e.id);
   for (const d of deals) put(d, {}, { asked: e.id, askedAt: new Date(now).toISOString() });
   // Первые оплаты диспетчер видит в Telegram каждую (решение владельца 01.01); не ушло в группу — тоже: вопрос не пропадёт
-  if (!id || (deals.length && paidCount() <= FIRST_BY_HAND)) await notify(eventById(e.id), { icon: '💰' }).catch(() => null);
-  logEvent({ module: MODULE, kind: 'ask', title: urgent ? 'Спросил о деньгах: выдача сегодня' : `Спросил о деньгах за день: ${items.length}`, text: list });
+  if (!id || ((deals.length || month) && paidCount() + monthHooks.askedCount() <= FIRST_BY_HAND)) await notify(eventById(e.id), { icon: '💰' }).catch(() => null);
+  logEvent({ module: MODULE, kind: 'ask', title: month ? 'Спросил о помесячной оплате' : urgent ? 'Спросил о деньгах: выдача сегодня' : `Спросил о деньгах за день: ${items.length}`, text: list });
   return e;
 }
 
@@ -120,16 +125,17 @@ async function tellMissing(d, now) {
   if (sent !== null) put(d, {}, { tell: undefined });
 }
 
-const isHanded = (id) => /^h\d+$/.test(String(id));
+/** Чьи деньги: «h12» — передал сотрудник, «m5» — помесячная оплата, число — чек клиента */
+const hooksOf = (id) => (/^h\d+$/.test(String(id)) ? cashHooks : /^m\d+$/.test(String(id)) ? monthHooks : null);
+const waits = (id) => (hooksOf(id) ? hooksOf(id).waiting(id) : dealById(id)?.money === 'wait');
 /** Разложить ответ по чекам; закрыть вопрос, когда решено всё. Возвращает, что не дошло */
 async function apply(e, answer, who, now) {
   const missing = [];
-  // «h12» — деньги, которые передал сотрудник, остальное — чеки клиентов
-  for (const id of answer.ok.filter(isHanded)) cashHooks.settle(id, true, who);
-  for (const id of answer.no.filter(isHanded)) if (cashHooks.settle(id, false, who)) missing.push({ cash: e.data.items.find((i) => i.id === id) });
-  for (const id of answer.ok) { const d = dealById(id); if (d) { try { moneyOk(d, who); } catch (err) { console.error(`Autopilot: prepayment of deal ${id} not recorded:`, err.code || err.message); fail(d); } } }
-  for (const id of answer.no) { const d = dealById(id); if (d && await moneyMissing(d, who, now)) missing.push(d); }
-  const left = e.data.items.filter((i) => (isHanded(i.id) ? cashHooks.waiting(i.id) : dealById(i.id)?.money === 'wait' && dealById(i.id)?.data.asked === e.id));
+  for (const id of answer.ok.filter(hooksOf)) hooksOf(id).settle(id, true, who);
+  for (const id of answer.no.filter(hooksOf)) if (hooksOf(id).settle(id, false, who)) missing.push({ [hooksOf(id) === monthHooks ? 'month' : 'cash']: e.data.items.find((i) => i.id === id) });
+  for (const id of answer.ok.filter((x) => !hooksOf(x))) { const d = dealById(id); if (d) { try { moneyOk(d, who); } catch (err) { console.error(`Autopilot: prepayment of deal ${id} not recorded:`, err.code || err.message); fail(d); } } }
+  for (const id of answer.no.filter((x) => !hooksOf(x))) { const d = dealById(id); if (d && await moneyMissing(d, who, now)) missing.push(d); }
+  const left = e.data.items.filter((i) => waits(i.id) && (hooksOf(i.id) || dealById(i.id)?.data.asked === e.id));
   if (!left.length) closeEvent(e.id, { by: who, answer: missing.length ? `не дошло: ${missing.length}` : 'всё пришло' });
   return { missing, left };
 }
@@ -140,10 +146,11 @@ function fail(d) {
 }
 
 const summary = ({ missing, left }) => {
-  const deals = missing.filter((d) => !d.cash), handed = missing.filter((d) => d.cash);
+  const deals = missing.filter((d) => !d.cash && !d.month), handed = missing.filter((d) => d.cash), months = missing.filter((d) => d.month);
   return [
     deals.length ? `Понял. Не дошло: ${deals.map((d) => `${unit(d)}, ${sumText(d.pay_amount, d.pay_cur)}`).join('; ')}. Прошу клиента проверить перевод.` : '',
     handed.length ? `Не передали: ${handed.map((d) => `${d.cash.model || 'сотрудник'}, ${sumText(d.cash.sum, d.cash.cur)}`).join('; ')}. Записал на пульт.` : '',
+    months.length ? `Понял. Аренду не продлеваю: ${months.map((d) => `${d.month.model}, ${sumText(d.month.sum, d.month.cur)}`).join('; ')}.` : '',
     !missing.length && !left.length ? '👌 Записал.' : '',
     left.length ? `Ещё ждут ответа: ${left.map((i) => i.n).join(', ')}.` : ''
   ].filter(Boolean).join(' ');
@@ -182,15 +189,17 @@ async function freeAnswer(e, now) {
 onAction('money', async ({ event, value, who }) => {
   if (!event || event.doneAt) return 'Уже решено';
   const now = Date.now();
+  // «Деньги пришли» на красной карточке «Помесячная оплата не пришла»
+  if (/^ok:m\d+$/.test(String(value))) return monthHooks.settle(String(value).slice(3), true, who.name) ? 'Аренда продлена' : 'Уже решено';
   if (value === 'all') {
-    const { left } = await apply(event, { ok: event.data.items.map((i) => i.id).filter((id) => (isHanded(id) ? cashHooks.waiting(id) : dealById(id)?.money === 'wait')), no: [] }, who.name, now);
-    return left.length ? { text: 'Записалось не всё, проверьте пульт', keep: true } : 'Записал в «Финансы»';
+    const { left } = await apply(event, { ok: event.data.items.map((i) => i.id).filter(waits), no: [] }, who.name, now);
+    return left.length ? { text: 'Записалось не всё, проверьте пульт', keep: true } : event.data.month ? 'Аренда продлена' : 'Записал в «Финансы»';
   }
   const [what, id] = String(value).split(':');
-  if (isHanded(id)) {
+  if (hooksOf(id)) {
     const { left } = await apply(event, { ok: [], no: [id] }, who.name, now);
     if (left.length) save(event, { acts: event.data.acts.filter((a) => a.value !== value) });
-    return left.length ? { text: `Записал. Остальные: ${left.map((i) => i.n).join(', ')}`, keep: true } : 'Записал, разберусь с сотрудником';
+    return left.length ? { text: `Записал. Остальные: ${left.map((i) => i.n).join(', ')}`, keep: true } : event.data.month ? 'Аренду не продлеваю' : 'Записал, разберусь с сотрудником';
   }
   const d = dealById(id);
   if (!d) return 'Уже решено';
@@ -213,6 +222,8 @@ export async function moneyTick(now = Date.now()) {
     // Общая остановка: новых вопросов нет, но ответы на заданные принимаем
     const open = moneyAsks();
     for (const e of open) await freeAnswer(e, now).catch((err) => console.error('Autopilot: money answer not read:', err.message));
+    // Помесячные оплаты: прочитать отчёты и продлить, где спрашивать нечего, — и при общей остановке
+    monthHooks.collect(now);
     if (stopped()) return out;
     const day = bangkokDay(now);
     const h = hour(now);
@@ -220,6 +231,7 @@ export async function moneyTick(now = Date.now()) {
     const fresh = waiting.filter((d) => !d.data.asked);
     // По каждому чеку сразу (решение владельца 01.01.2027): одно сообщение — один ответ. Ночные ждут утра
     if (h >= DAY_FROM && h < 22) for (const d of fresh) { await ask([d], now, { urgent: d.date_from <= day }); out.asked += 1; }
+    if (h >= DAY_FROM && h < 22) for (const m of await monthHooks.due(now)) { await ask([], now, { month: m }); out.asked += 1; }
     // Вечером — наличные на руках и что осталось
     if (h >= ASK_HOUR && h < 23) {
       const cash = cashHooks.evening(now);
@@ -234,7 +246,7 @@ export async function moneyTick(now = Date.now()) {
       for (const e of moneyAsks().filter((x) => x.level !== 'red')) {
         const age = now - Date.parse(e.data.askedAt);
         if (age < URGENT_WAIT || (!e.data.urgent && bangkokDay(Date.parse(e.data.askedAt)) === day)) continue;
-        const red = save(e, {}, { level: 'red', title: `Деньги не подтверждены, ключи не отдаём: ${e.data.items.length}` });
+        const red = save(e, {}, { level: 'red', title: e.data.month ? phrase`Помесячная оплата не подтверждена: ${e.data.items[0].model}` : `Деньги не подтверждены, ключи не отдаём: ${e.data.items.length}` });
         await notify(red, { icon: '🔴' }).catch((err) => console.error('Autopilot: money alarm not sent:', err.message));
         out.alarms += 1;
       }

@@ -44,6 +44,7 @@ import { refusalOf } from './refusalText.js';
 import { closedRun, isDayOff } from './daysOff.js';
 import { openPromises } from './promises.js';
 import { clientContext, dealNow } from './clientRequests.js';
+import { monthHooks } from './apRegistry.js';
 
 const KEY = 'bots.reminders';
 const TICK_MS = 10 * 60000;
@@ -168,7 +169,8 @@ export async function upcomingReminders(now = Date.now()) {
       const client = p.client || null;
       const what = car.model || car.plate;
       if (p.kind === 'reserve' && days.has(p.from)) out.push({ ref: `pickup:${p.src}:${p.ref}:${p.from}`, kind: 'pickup', day: p.from, phone: client?.phone || '', name: client?.name || '', what, plate: car.plate });
-      if (p.kind === 'rent' && p.active && days.has(p.to)) out.push({ ref: `return:${p.src}:${p.ref}:${p.to}`, kind: 'return', day: p.to, phone: client?.phone || '', name: client?.name || '', what, plate: car.plate });
+      // Помесячный клиент завтра платит за следующий месяц, а не возвращает (monthPay.js): «завтра возврат» ему не пишем
+      if (p.kind === 'rent' && p.active && days.has(p.to) && !monthHooks.of(car.plate, now)) out.push({ ref: `return:${p.src}:${p.ref}:${p.to}`, kind: 'return', day: p.to, phone: client?.phone || '', name: client?.name || '', what, plate: car.plate });
     }
   }
   const known = knownChats();

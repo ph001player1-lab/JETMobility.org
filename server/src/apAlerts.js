@@ -12,7 +12,7 @@ import * as db from './db.js';
 import { config } from './config.js';
 import { bangkokDay, escapeHtml, DAY_MS } from './util.js';
 import { telegramMissing, recipients, isOn } from './autopilot.js';
-import { registerModule, onAction, actions, desk } from './apRegistry.js';
+import { registerModule, onAction, actions, desk, monthHooks } from './apRegistry.js';
 import { openEvent, keepOnly, closeEvent, eventById, saveSent, logEvent, liveEvents } from './apEvents.js';
 import { fleetRows, freeOn, insteadOf, dayNo, AHEAD } from './pultFacts.js';
 import { openPromises, RED_AFTER_MS } from './promises.js';
@@ -136,7 +136,11 @@ export async function conditions(now = Date.now(), { rows = null, board = null }
   for (const r of ask) {
     const back = r.segs.find((s) => s.k === 'r' && s.b !== null && s.b < 0);
     const out0 = r.segs.find((s) => s.k === 'b' && s.a < 0);
-    if (back) add('noreturn', 'yellow', `${r.plate}:${isoOf(back.b, now)}`, L`Возврат не записан: ${name(r)}`, L`Аренда закончилась ${dayText(back.b, now)}.`, { plate: r.plate, data: { vehicleId: r.id } });
+    const month = back && monthHooks.of(r.plate, now);
+    // Помесячный клиент: срок — день оплаты. Ждёт следующий клиент — красное
+    if (month) add('noreturn', r.next !== null && r.next <= 1 ? 'red' : 'yellow', `${r.plate}:${isoOf(back.b, now)}`, L`Помесячная оплата не записана: ${name(r)}`,
+      J([L`Следующая оплата была ${dayText(back.b, now)}.`, r.next !== null && r.next <= 1 ? L`${dayText(r.next, now)} технику ждёт другой клиент.` : 'Спросите клиента, продлевает ли он.']), { plate: r.plate, data: { vehicleId: r.id, month: 1 } });
+    else if (back) add('noreturn', 'yellow', `${r.plate}:${isoOf(back.b, now)}`, L`Возврат не записан: ${name(r)}`, L`Аренда закончилась ${dayText(back.b, now)}.`, { plate: r.plate, data: { vehicleId: r.id } });
     else if (out0) add('noissue', 'yellow', `${r.plate}:${isoOf(out0.a, now)}`, L`Выдача не записана: ${name(r)}`, L`Бронь началась ${dayText(out0.a, now)}.`, { plate: r.plate, data: { vehicleId: r.id } });
   }
   for (const r of cars) {

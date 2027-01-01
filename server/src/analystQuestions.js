@@ -88,6 +88,7 @@ import { accountantOn, canAskBoss, worthAsking, askBoss, bossFree, sweepBoss, cl
 import { dayOffNow } from './daysOff.js';
 import { modelSaid, pickNow, plateByColour, vehicleFor } from './analystVehicle.js';
 import { colourName } from './vehicleNames.js';
+import { monthHooks } from './apRegistry.js';
 
 // Свежий отчёт — спрашиваем, пока ему меньше 2 часов (потом — уже не «только что написал»)
 const FRESH_MS = 2 * 3600000;
@@ -1046,7 +1047,10 @@ async function oldCandidates(now) {
  */
 export function overdueWhy(car, wsSnap, now = Date.now()) {
   const parts = [];
-  const rep = q.lastRentReport.get(plateKey(car.plate));
+  // Помесячный клиент: срок — день следующей оплаты, а не возврат
+  const month = monthHooks.of(car.plate, now);
+  if (month) parts.push(`monthly rent, the next payment was due ${dm(month.next)}`);
+  const rep = month ? null : q.lastRentReport.get(plateKey(car.plate));
   if (rep) {
     const f = parse(rep.data, {}).fields || {};
     const dd = datesFor(f, rep.kind === 'changed' ? null : plateKey(car.plate));

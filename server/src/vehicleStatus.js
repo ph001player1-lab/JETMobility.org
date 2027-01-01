@@ -37,6 +37,7 @@ import { compose, vehicleTitle, datesBlock, contactBlock, portalMark, ddmmyy, st
 import { getParking } from './parkings.js';
 import { getVehicle, setRepair, restoreRepair } from './fleetStore.js';
 import { datesFor, blockOf, againOf } from './journal/parse.js';
+import { monthHooks } from './apRegistry.js';
 
 const DAY_MS = 86400000;
 const BANGKOK_MS = 7 * 3600000;
@@ -213,6 +214,8 @@ function histories() {
   const marks = bookingMarks();
   // Брони, отменённые с причиной («✖ Отменить бронь»): остаются в истории машины, но её не занимают
   const cancels = cancelledBookings();
+  // Помесячная оплата ждёт «ок» владельца: клиент ездит дальше, до следующей оплаты техника занята (monthPay.js)
+  const paying = monthHooks.pending();
   for (const r of q.reports.all(...REPORT_KINDS)) {
     if (hidden.has(`group:${r.id}:${keyOf(r.plate)}`)) continue;
     // Отчёт о нескольких машинах: у каждой свои даты (новая машина — даты аренды, старая — своё продление)
@@ -235,11 +238,12 @@ function histories() {
     const contact = fix && (fix.client_name || fix.client_phone) ? { name: fix.client_name || '', phone: fix.client_phone || '' } : contactOf(f.contact);
     // Второй заказ в отчёте о выдаче: эту машину выдадут позже — пока это бронь на её дни, а не аренда
     const later = r.role === 'later';
+    const pay = fix?.date_to ? null : paying.get(r.id);
     items.push({ plate: r.plate, ts: Date.parse(r.ts), kind: later ? 'booking' : r.kind, role: later ? 'main' : r.role, same: Boolean(block?.same),
-      from: isIso(fix?.date_from) ? fix.date_from : isIso(f.from) ? f.from : null, to: isIso(fix?.date_to) ? fix.date_to : isIso(f.to) ? f.to : null,
+      from: isIso(fix?.date_from) ? fix.date_from : isIso(f.from) ? f.from : null, to: isIso(fix?.date_to) ? fix.date_to : isIso(f.to) ? f.to : pay?.to || null,
       src: 'group', ref: r.id, by: r.author_name || null, contact, fixed: Boolean(fix), multi,
       // Исправление из карточки: начало аренды и с какого момента прежние отчёты не меняют дату возврата
-      fixAt: fix ? Date.parse(fix.at) : null, fixFrom: isIso(fix?.date_from) ? fix.date_from : null });
+      fixAt: fix ? Date.parse(fix.at) : pay?.at || null, fixFrom: isIso(fix?.date_from) ? fix.date_from : null });
     // Клиент вернётся на эту же машину («4596, потом 284, потом снова 4596»): её дни — вторая бронь того же отчёта
     if (['booking', 'issue'].includes(r.kind) && ['main', 'later'].includes(r.role)) {
       for (const b of again) {
@@ -322,8 +326,8 @@ function histories() {
         // Возврат отмечен в карточке задним числом — отчёты, написанные до исправления, аренду не открывают
         if (!st.rent && st.closedFix && it.ts < st.closedFix) break;
         if (st.rent) {
-          // Дату возврата, исправленную в карточке, меняют только отчёты после исправления
-          if (it.to && (!st.rent.until || it.to > st.rent.until) && !(st.rent.fixAt && it.ts < st.rent.fixAt)) st.rent.until = it.to;
+          // Дату возврата, исправленную в карточке, меняют только отчёты после исправления — или исправленные позже неё сами
+          if (it.to && (!st.rent.until || it.to > st.rent.until) && !(st.rent.fixAt && Math.max(it.ts, it.fixAt || 0) < st.rent.fixAt)) st.rent.until = it.to;
           if (!st.rent.client && !st.rent.contact && it.contact) st.rent.contact = it.contact;
           st.rent.steps.push(stepOf(it));
         } else open();

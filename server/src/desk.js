@@ -259,7 +259,7 @@ function rule(e, card, opts, now, back = null) {
     if (same) return { option: same, because: `${because}` };
   }
   if (['late', 'noreturn', 'ready', 'repair', 'tax'].includes(e.kind)) {
-    const o = e.kind === 'late' ? (back ? null : client(opts, 'late')) || person(opts, 'returned') : e.kind === 'noreturn' ? person(opts, 'returned') || client(opts, 'late')
+    const o = e.kind === 'late' ? (back ? null : client(opts, 'late')) || person(opts, 'returned') : e.kind === 'noreturn' ? (e.data?.month ? client(opts, 'extend') : null) || person(opts, 'returned') || client(opts, 'late')
       : e.kind === 'ready' ? opts.find((x) => x.trust === 'ready') || person(opts, 'ready') : e.kind === 'repair' ? person(opts, 'repair') : (e.data?.days ?? 99) <= 7 ? person(opts, 'tax_paid') : null;
     // Просрочку ТО, налог и ремонт напоминаем не каждый день
     const pause = { repair: 2, tax: 7, noreturn: 1, ready: 1, late: 0 }[e.kind] * DAY_MS;

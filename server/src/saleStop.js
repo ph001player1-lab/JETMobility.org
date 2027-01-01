@@ -9,6 +9,9 @@
 import { getSetting, setSetting } from './db.js';
 import { bangkokDay, nowIso, DAY_MS } from './util.js';
 import { HttpError } from './http.js';
+import { monthHooks } from './apRegistry.js';
+// Взаимный импорт с fleet.js: вызываем только внутри функций
+import { plateKey } from './fleet.js';
 
 const KEY = 'sale_stops';
 /** Дальше двух месяцев — это уже не «на неделе нет», а бронь или ремонт: их вносят в портал */
@@ -42,13 +45,19 @@ export function allowSale(model, now = Date.now()) {
   return true;
 }
 
-/** Машины снимка для клиентов: модель под запретом занята с сегодняшнего дня по последний день запрета */
+/**
+ * Машины снимка для клиентов: модель под запретом занята с сегодняшнего дня по последний день запрета. Помесячный клиент обычно
+ * платит дальше: его техника занята ещё месяц после дня следующей оплаты (monthPay.js). Сотрудники видят парк как есть
+ */
 export function carsForClients(cars, modelOf, now = Date.now()) {
   const stops = new Map(saleStops(now).map((x) => [keyOf(x.model), x]));
-  if (!stops.size) return cars;
+  const months = monthHooks.holds(now);
+  if (!stops.size && !months.size) return cars;
   const from = `${bangkokDay(now)}T00:00:00+07:00`;
   return cars.map((c) => {
     const stop = stops.get(keyOf(modelOf(c)));
-    return stop ? { ...c, ahead: [...(c.ahead || []), { kind: 'reserve', from, to: `${stop.until}T23:59:59+07:00` }] } : c;
+    const month = months.get(plateKey(c.plate));
+    const busy = [...(stop ? [{ from, to: stop.until }] : []), ...(month ? [{ from: `${month.from}T00:00:00+07:00`, to: month.to }] : [])];
+    return busy.length ? { ...c, ahead: [...(c.ahead || []), ...busy.map((x) => ({ kind: 'reserve', from: x.from, to: `${x.to}T23:59:59+07:00` }))] } : c;
   });
 }

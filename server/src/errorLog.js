@@ -41,7 +41,9 @@ const q = () => Q || (Q = {
   obs: db.raw.prepare("SELECT id, at, applied_at, rule, state, data FROM analyst_actions WHERE kind = 'obs' AND state = 'applied'"),
   wrong: db.raw.prepare("SELECT id, at, undone_at, checked_at, rule, kind, state, verdict, undone_by, data FROM analyst_actions WHERE state = 'undone' OR verdict = 'wrong'"),
   no: db.raw.prepare("SELECT id, at, decided_at, rule, kind, data FROM analyst_hypotheses WHERE state = 'no'"),
-  fixes: db.raw.prepare('SELECT ref, date_from, date_to, client_name, client_phone, by_name, at FROM status_fixes'),
+  // Срок по помесячной оплате (monthPay.js) — не исправление ошибки
+  fixes: db.raw.prepare(`SELECT ref, date_from, date_to, client_name, client_phone, by_name, at FROM status_fixes f
+    WHERE NOT EXISTS (SELECT 1 FROM month_pays m WHERE f.ref = 'group:' || m.message_id AND m.next_day = f.date_to)`),
   checks: db.raw.prepare("SELECT id, plate_key, status, choice, by_email, by_name, at FROM vehicle_checks WHERE choice = 'ws'"),
   badText: db.raw.prepare("SELECT id, at, msg_id, plate, data FROM analyst_questions WHERE sent_id IS NULL AND instr(data, '\"badText\"') > 0"),
   oneOff: db.raw.prepare("SELECT key, value FROM settings WHERE key LIKE 'fix:%'"),

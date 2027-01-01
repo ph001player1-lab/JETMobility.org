@@ -26,6 +26,15 @@ export const groupMissing = () => { const { connected, group } = wa.link(); retu
 export const cashHooks = { words: () => [], evening: () => null, waiting: () => false, settle: () => false };
 
 /**
+ * 🔁 Помесячная оплата (monthPay.js). collect(now) — прочитать отчёты; due(now) → о чём спросить владельца; settle(id, ok, by) — ответ;
+ * pending() → Map(отчёт → { to, at }) — ждут «ок»; of(plate, now) → { next, state } | null; holds(now) → Map(номер → { from, to }) — занята для клиентов
+ */
+export const monthHooks = {
+  collect: () => 0, due: async () => [], asked: () => {}, askedCount: () => 0, waiting: () => false, settle: () => false,
+  pending: () => new Map(), of: () => null, holds: () => new Map()
+};
+
+/**
  * 🤖 ИИ-диспетчер (desk.js) решает вместо «голого» вопроса в Telegram. covers(e) — тревогу разберёт сам; takes(e), ask(e, opts) —
  * решение с основанием вместо кнопок; told(…) — строка о решённом без вопроса; alive() — работает ли сейчас. Выключен — всё как раньше
  */

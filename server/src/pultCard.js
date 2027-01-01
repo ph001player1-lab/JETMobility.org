@@ -32,6 +32,7 @@ import { isWorkTime } from './officeNet.js';
 import { L, phrasesOf } from './phrase.js';
 import { handoverTeam, handoverRequest } from './requestWork.js';
 import { cancelAct, moveAct, datesAct, readyAct, repairAct, fixedAct, taxAct, parkingAct, taskOffAct, shiftAct, noReplyAct, notClientAct, runAct, undoAct, actsDone } from './pultActs.js';
+import { monthHooks } from './apRegistry.js';
 
 /** Место в готовом тексте, которое диспетчер должен заполнить: с ним вопрос не уйдёт */
 const BLANK = '____';
@@ -276,16 +277,18 @@ function vehicleCard(env, r, { d, o = null, event = null }) {
     if (!s) return vehicleCard(env, r, { d: 'park', event });
     const p = party(env, r, s);
     clients = [p];
-    add(late ? 'Срок был' : 'Возврат', `${w.day(s.b)}${!late && s.b !== null && taskPlace ? `, ${taskPlace}` : ''}`, late ? 'bad' : '');
+    // Помесячный клиент: срок — день следующей оплаты (monthPay.js)
+    const month = s.k === 'r' ? monthHooks.of(r.plate, env.now) : null;
+    add(month ? (late ? 'Оплата была' : 'Следующая оплата') : late ? 'Срок был' : 'Возврат', `${w.day(s.b)}${!late && s.b !== null && taskPlace ? `, ${taskPlace}` : ''}`, late ? 'bad' : '');
     add('Кто забирает', road?.[0] || (late ? '' : 'никто не назначен: привезёт сам или нужен курьер'), road?.[1] || 'warn');
     add('Переписка', talkWord(p, env.now), p.last?.wait === 'client' ? 'bad' : '');
     const n = nextAfter(s.b ?? 0);
     add('Следующая выдача', n ? `${w.day(n.a)}${n.client ? `, ${callName([n.client.name], n.client.phone)}` : ''}` : 'броней впереди нет', n && n.a - Math.max(0, s.b ?? 0) <= 1 ? 'warn' : 'ok');
     taxLine();
-    ask = askList(env, { clients: [[p, late ? ['late'] : ['when_return', 'extend'], { car, o: s.b }]], staff: late ? ['returned', 'collect', 'where'] : ['collect', 'said_when', 'returned'], order: ROAD,
+    ask = askList(env, { clients: [[p, month ? ['extend', 'when_return'] : late ? ['late'] : ['when_return', 'extend'], { car, o: s.b }]], staff: late ? ['returned', 'collect', 'where'] : ['collect', 'said_when', 'returned'], order: ROAD,
       vars: { car, name: p.name, o: late ? 0 : s.b, at: taskPlace ? `, ${taskPlace}` : '' } });
     const t = answerOf(asked, (x) => x.target === 'client');
-    advice = t ? 'Клиент ответил: назначьте, кто заберёт, или продлите аренду.' : late ? (n && n.a <= 1 ? 'Технику ждёт следующий клиент. Спросите, когда вернёт, и готовьте замену.' : 'Спросите клиента, когда вернёт. Если технику уже сдали, запишите возврат.')
+    advice = t ? 'Клиент ответил: назначьте, кто заберёт, или продлите аренду.' : month ? 'Помесячный клиент. Спросите, продлевает ли он: оплатит – менеджер напишет в группу, и аренда продлится сама.' : late ? (n && n.a <= 1 ? 'Технику ждёт следующий клиент. Спросите, когда вернёт, и готовьте замену.' : 'Спросите клиента, когда вернёт. Если технику уже сдали, запишите возврат.')
       : road?.[1] === 'bad' ? 'Курьера на забор нет. Назначьте того, кто на смене.' : road ? 'Забор назначен, делать ничего не нужно.' : s.b <= 1 ? 'Спросите клиента, во сколько и где вернёт, потом назначьте курьера.' : 'Время есть. Можно заранее спросить, продлит ли.';
     const free = s.b === null || !n || n.a > (s.b ?? 0);
     act(form('Записать возврат', 'return', { vehicleId: r.id }, { tone: late ? 'go' : '' }), assign(ask, 'collect'), free ? form('Продлить аренду', 'extend', { vehicleId: r.id }) : null, form('Заменить технику', 'swap', { vehicleId: r.id }), ...tasks.map(taskOffAct));

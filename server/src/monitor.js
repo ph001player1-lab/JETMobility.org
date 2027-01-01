@@ -41,6 +41,7 @@ import { datesFor, serviceDoneOf } from './journal/parse.js';
 import { tvVersion } from './site/assets.js';
 import { roleOf } from './roles.js';
 import { isOwnerOrAdmin } from './opPerms.js';
+import { monthHooks } from './apRegistry.js';
 
 const MIN = 60000;
 const HOUR = 60 * MIN;
@@ -247,9 +248,11 @@ export async function photosNow() {
 async function build(now) {
   const cars = await fleetNow();
   const today = dayStart(now);
-  const plan = [...dayPlan(cars, now, false, 0).filter((x) => !x.done),
+  // Помесячный клиент в день оплаты технику не возвращает (monthPay.js)
+  const monthly = (x) => x.kind === 'return' && Boolean(monthHooks.of(x.plate, now));
+  const plan = [...dayPlan(cars, now, false, 0).filter((x) => !x.done && !monthly(x)),
     // Вчерашний возврат, по которому отчёта нет: карточка не должна исчезнуть в полночь
-    ...dayPlan(cars, now, false, -1).filter((x) => x.kind === 'return' && cars.some((c) => c.plate === x.plate && c.status === 'rent' && (c.segments || []).some((s) => s.kind === 'rent' && s.late)))];
+    ...dayPlan(cars, now, false, -1).filter((x) => x.kind === 'return' && !monthly(x) && cars.some((c) => c.plate === x.plate && c.status === 'rent' && (c.segments || []).some((s) => s.kind === 'rent' && s.late)))];
   const colours = new Map(listVehicles().map((v) => [plateKey(v.plate), vehicleColours(v)[0] || null]));
   const said = stmts().said.all(iso(today - 12 * HOUR)).filter((r) => saysReady(r.text));
   const marks = readyMarks(bangkokDay(now));

@@ -22,6 +22,9 @@ import { termOf, endBy, splitDates, noTime, swapLine, pickHead, timeOf } from '.
 import { ownMoneyIn } from './ownMoney.js';
 import { saysSwap, swapPlanIn } from './swapPlan.js';
 
+// «Оплата за следующий месяц», «Ежемесячная оплата», «Помесячный платёж» — то же, что «Payment next month»
+const MONTH_RU = /^(?:(?:еже|по)?месячн\p{L}*\s+(?:оплат|плат[её]ж)|(?:оплат|плат[её]ж)\p{L}*\s+за\s+(?:\S+\s+)?месяц)/u;
+
 /** Виды операций в порядке проверки первой строки */
 const KINDS = [
   ['booking', /^booking\b/],
@@ -33,6 +36,7 @@ const KINDS = [
   ['changed', /^change(d)?\b/],
   ['extension', /^extension\b/],
   ['payment', /^(monthly |extra )?payment\b/],
+  ['payment', MONTH_RU],
   ['service', /^need(s)? (a )?service\b|^service\b/]
 ];
 
@@ -176,6 +180,8 @@ export function parseDate(raw, ref = new Date()) {
 }
 
 const isoMs = (iso) => Date.parse(`${iso}T00:00:00Z`);
+// «Next payment», «Next pay», «Nxt paymnt date», «Следующая оплата», «След. платёж»
+const NEXT_PAY = /^(?:n\p{L}?xt?\s+(?:month(?:ly)?\s+)?p\p{L}{0,2}y\p{L}{0,7}(?:\s+date)?|payment next month|след\p{L}*\.?\s+(?:оплат|плат[её]ж)\p{L}*)$/iu;
 const withYear = (iso, year) => `${year}${iso.slice(iso.indexOf('-'))}`;
 
 /**
@@ -206,6 +212,37 @@ const NTH = '(?:st|nd|rd|th)?(?![a-z\\d])';
 const WORD_DAY = new RegExp(`(?<![a-z])${MONTH}\\s*(\\d{1,2})${NTH}(?:,?\\s+(20\\d{2}))?|(?<![\\d.,/#])(\\d{1,2})(?:st|nd|rd|th)?\\s*(?:of\\s+)?${MONTH}(?:,?\\s+(20\\d{2}))?`, 'i');
 const isoOf = (y, m, d) => (m >= 1 && m <= 12 && d >= 1 && d <= new Date(Date.UTC(y, m, 0)).getUTCDate() ? `${y}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}` : null);
 /** «Jan 04» / «4 January 2027» → '2027-01-04'; без года — год отчёта (дальше его правит reportDate) */
+/** День следующей оплаты: от 3 до 100 дней после отчёта. Старый год («17.01.26» в декабре 2026-го) — опечатка, берём ближайший */
+function payDay(raw, ref) {
+  const iso = parseDate(raw, ref) || wordDate(raw, ref);
+  if (!iso) return null;
+  const y = ref.getUTCFullYear();
+  for (const year of [Number(iso.slice(0, 4)), y, y + 1]) {
+    const day = withYear(iso, year);
+    const at = isoMs(day);
+    // «31.02» — такого дня нет
+    if (!Number.isFinite(at) || new Date(at).toISOString().slice(0, 10) !== day) continue;
+    const ahead = (at - ref.getTime()) / 86400000;
+    if (ahead >= 2 && ahead <= 100) return day;
+  }
+  return null;
+}
+
+/**
+ * «❗️Next payment: 1.02.27» → '2027-02-01' (решение владельца 01.01.2027: помесячная оплата продлевает аренду, monthPay.js).
+ * Читаем прямо из текста: значок перед словом, опечатка или чтение ИИ дату не теряют. Нет даты — null
+ */
+export function nextPayIn(text, ref = new Date()) {
+  for (const row of clean(text).split('\n')) {
+    const line = row.replace(/^[^\p{L}\d]+/u, '');
+    const said = labelOf(line) || /^(?<label>\D{5,30}?)\s*[-–—.]?\s+(?<value>\d.*)$/u.exec(line)?.groups;
+    if (!said || !NEXT_PAY.test(said.label.trim())) continue;
+    const day = payDay(said.value, ref);
+    if (day) return day;
+  }
+  return null;
+}
+
 function wordDate(raw, ref) {
   const m = WORD_DAY.exec(String(raw || ''));
   if (!m) return null;
@@ -896,7 +933,7 @@ export function parsePlain(text, ref = new Date(), knownKind = null) {
       if (term) { setTerm(block || fields, term); terms.set(block || fields, term); byDay.add(block || fields); }
       continue;
     }
-    if (label === 'next payment' || label === 'next pay' || label === 'payment next month') { fields.nextPayment = parseDate(value, ref); continue; }
+    if (NEXT_PAY.test(label.replace(/^[^\p{L}]+/u, ''))) { fields.nextPayment = payDay(value, ref) || parseDate(value, ref); continue; }
     if (/^(time|delivery time|pick up time)$/.test(label)) { fields.time = value; continue; }
     // Кто вёз: курьер, который сам доставил или забрал (отчёт пишет другой) — Диспетчер засчитает поездку ему
     if (/^(courier|delivered by|delivery by|picked up by|driver|кто в[её]з|курьер|คนส่ง)$/.test(label) && value && !amountsIn(value).length
