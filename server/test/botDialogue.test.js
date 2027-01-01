@@ -358,6 +358,24 @@ test('«вы меня не поняли» дважды — бот сам зов�
   assert.equal(stumbles.stumblesSince(new Date(Date.now() - 60000).toISOString()).filter((x) => x.called).length, 1);
 });
 
+test('залог рублёвым переводом: ИИ согласился дважды — клиент видит правило, а не обещание; про аренду рублями отвечаем как обычно', async () => {
+  const c = client();
+  shownTo(c);
+  script = [{ reply: 'Залог 5 000 ฿, вернём в день сдачи.' }];
+  await c.say('Какой залог за ADV?');
+  asked.length = 0;
+  script = [{ reply: 'Да, конечно! Скутер привезём к отелю.' }, { reply: 'Залог можно перевести рублями на Сбер. Скутер привезём к отелю.' }];
+  const said = (await c.say('Можно рублями на сбер?')).join('\n');
+  assert.match(asked[1], /rouble bank transfer/, 'ИИ попросили переписать');
+  assert.match(said, /Рублёвым переводом залог не принимаем/);
+  assert.match(said, /привезём к отелю/, 'остальной ответ на месте');
+  assert.ok(!/можно перевести рублями/.test(said));
+  asked.length = 0;
+  script = [{ reply: 'Аренду можно перевести рублями на Сбер.' }];
+  assert.deepEqual(await c.say('А аренду рублями переводом?'), ['Аренду можно перевести рублями на Сбер.']);
+  assert.equal(asked.length, 1);
+});
+
 test('ИИ не ответил два раза подряд — тоже человек, а не меню по кругу', async () => {
   const c = client();
   shownTo(c);

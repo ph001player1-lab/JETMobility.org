@@ -49,6 +49,7 @@ import { markStage } from './dialogs.js';
 import { markRequestSender, isTestStart, isTestStop, isBareNumber, startClientTest, stopClientTest, TEST_HOURS } from './staffSender.js';
 import { followupChoice, followupText } from './requestFollowup.js';
 import { holdBurst, freeBurst } from './burst.js';
+import { DEPOSIT_RULE } from './depositRule.js';
 import { talking, humanTalk, draftFlaws, fixNote, withoutNumbers, withoutGreeting, withoutQuestion, latinWords, recentMessages, alike, REPEAT_MS, scriptOf } from './botOutgoing.js';
 import { namedModels, pickedModel, chooseModel as decideModel } from './botPick.js';
 import { cleanWhen, hasTime, joinWhen, whenForClient } from './botWhen.js';
@@ -1711,8 +1712,9 @@ async function careful(chat, ask, { current, text }) {
   const allowed = await latinOf(chat, text);
   // Разрешённые номера: из правил компании, телефон клиента и то, что он написал сам
   const numbers = [kbText('client'), chat.phone, text, ...recentMessages(chat.key, 20).filter((m) => m.who === 'client').map((m) => m.text)];
+  const before = lastBotText(chat, []);
   const check = () => draftFlaws(chat.key, { reply: r.reply, outro: r.outro || '', pitches: (r.options || []).map((o) => o.pitch) }, turnLanguage(current, r.language, text),
-    { allowed, numbers, repeat: !['show', 'search', 'photos', 'dates', 'combo', 'restart'].includes(r.intent),
+    { allowed, numbers, client: text, before, repeat: !['show', 'search', 'photos', 'dates', 'combo', 'restart'].includes(r.intent),
       change: ['answer', 'manager', 'offer_manager'].includes(r.intent) ? chat.change : null });
   let flaws = check();
   if (flaws.length) {
@@ -1735,6 +1737,13 @@ async function careful(chat, ask, { current, text }) {
     const closed = wrong.days.find((d) => d.why === 'closed');
     if (r.outro) r.outro = withoutSentences(r.outro, wrong.days);
     r.reply = [withoutSentences(r.reply, wrong.days), closed ? t(lang, 'day_closed_check', { date: dayName(closed.day, lang) }) : t(lang, 'change_check')].filter(Boolean).join('\n\n');
+  }
+  // Залог рублёвым переводом не принимаем: обещание убираем, вместо него — само правило (depositRule.js)
+  const deposit = flaws.find((f) => f.rule === 'deposit')?.deposit;
+  if (deposit) {
+    if (r.outro) r.outro = withoutSentences(r.outro, deposit);
+    r.options = (r.options || []).map((o) => ({ ...o, pitch: withoutSentences(o.pitch, deposit) }));
+    r.reply = [withoutSentences(r.reply, deposit), DEPOSIT_RULE[turnLanguage(current, r.language, text)] || DEPOSIT_RULE.en].filter(Boolean).join('\n\n');
   }
   // И со второго раза почти то же самое — бот застрял: два раза подряд — зовём человека
   chat.stuck = flaws.some((f) => f.rule === 'repeat') && noteStumble(chat.key, 'repeat', r.reply);

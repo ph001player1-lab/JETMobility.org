@@ -2503,9 +2503,40 @@ export async function deskBudget896(now = Date.now()) {
   console.log(`One-off: AI dispatcher budget ${was} -> ${less ? DESK_MONTH_NOW : was} $ a month`);
 }
 
+/**
+ * Залог рублёвым переводом не принимаем (решение владельца 01.01.2027): правило «Чем можно платить» — для бота и
+ * сотрудников. Текст с тех пор поправили в портале — дописываем к нему, а не заменяем. Слова ответа бота проверяет
+ * depositRule.js.
+ */
+const PAYMENT_TERMS = {
+  ru: 'Аренду, доставку и предоплату можно оплатить в батах, долларах, рублях или USDT — наличными или переводом. Залог принимаем наличными в любой валюте, в том числе в рублях, в USDT или переводом в другой валюте. Рублёвым банковским переводом залог не принимаем. Банковские карты не принимаем. Сумму в другой валюте по курсу на день оплаты называет менеджер.',
+  en: 'Rent, delivery and the prepayment can be paid in Thai baht, US dollars, roubles or USDT — in cash or by transfer. We take the deposit in cash in any currency, including roubles, in USDT, or by transfer in another currency. We do not accept the deposit as a rouble bank transfer. We do not accept bank cards. A manager tells you the amount in another currency at the rate of the payment day.',
+  th: 'ค่าเช่า ค่าจัดส่ง และเงินจองล่วงหน้า ชำระเป็นบาท ดอลลาร์สหรัฐ รูเบิล หรือ USDT ได้ ทั้งเงินสดและโอน เงินมัดจำรับเป็นเงินสดได้ทุกสกุลรวมถึงรูเบิล หรือเป็น USDT หรือโอนเป็นสกุลเงินอื่น แต่ไม่รับเงินมัดจำที่โอนเป็นรูเบิล เราไม่รับบัตรธนาคาร ผู้จัดการจะแจ้งยอดในสกุลเงินอื่นตามอัตราของวันที่ชำระ',
+  zh: '租金、送车费和预订款可用泰铢、美元、卢布或USDT支付，现金或转账均可。押金可用任何货币的现金支付（包括卢布），也可用USDT或其他货币转账。我们不接受卢布转账支付押金。我们不接受银行卡。其他货币的金额由经理按付款当日汇率告知。'
+};
+export async function depositRule900(now = Date.now()) {
+  const FLAG = 'fix:deposit-rub-900';
+  if (db.getSetting(FLAG)) return;
+  const row = db.raw.prepare("SELECT * FROM kb_items WHERE key = 'payment_terms'").get();
+  if (!row) { db.setSetting(FLAG, `done ${new Date(now).toISOString()}: no rule`); return; }
+  const { CLIENT_ANSWERS_RULES } = await import('./migrations.js');
+  const { DEPOSIT_RULE } = await import('./depositRule.js');
+  const first = CLIENT_ANSWERS_RULES.find((x) => x.key === 'payment_terms');
+  let tr = {};
+  try { tr = JSON.parse(row.site_tr || '{}') || {}; } catch { /* переводов нет */ }
+  const same = row.body.trim() === first.ru.body;
+  const next = (lang, was, orig) => (was.trim() === orig || !was.trim() ? PAYMENT_TERMS[lang] : was.includes(DEPOSIT_RULE[lang]) ? was : `${was.trim()} ${DEPOSIT_RULE[lang]}`);
+  const body = same ? PAYMENT_TERMS.ru : next('ru', row.body, first.ru.body);
+  for (const lang of ['en', 'th', 'zh']) tr[lang] = { title: tr[lang]?.title || first[lang].title, body: next(lang, tr[lang]?.body || '', first[lang].body) };
+  const { kbSave } = await import('./kb.js');
+  await kbSave(FIXER, { id: row.id, icon: row.icon, title: row.title, body, client: row.for_client, staff: row.for_staff, site: row.for_site, section: row.section, tr });
+  db.setSetting(FLAG, `done ${new Date(now).toISOString()}: ${same ? 'replaced' : 'added'}`);
+  console.log(`One-off: company rule «How to pay» — no deposit by rouble transfer (${same ? 'replaced' : 'added to the edited text'})`);
+}
+
 const FIXES = [fixRequest47, mergeRequests48to50, presetAvatars, markRequest83Staff, glueRepeats, fixAnalystIssued, closeTestRequest82, fixPlate9534,
   fixBooking4039Parts, fixJolionPeak, rereadMultiBlockReports, adsAgentSource, agentCommission10, markRent198Agent, mergeAgentDuplicates75,
-  fixAgentAdvance5257, markPartners434, linkAgentMarks437, reapplyBookingAnswers440, fixBooking3961Moved, restoreContacts475, fixTwoOrders479, fixOldTwoOrders483, archiveMoneyRequests484, fixSwap486, rereadReports488, forgetBotQuestions489, provenReports494, delivery1367Euro499, rental3961ToRequest107, reportQuestions514, aiLimit100, booking1788Note519, rent744November525, splitRent276On527, returnFiveRents528, inventoryQuestion550, stockCheck554, swapBookings558, portalTagPlates568, linkMoney575, rent4198Zero581, dupExpense3954, fixMileageScore616, fixMileage3652, askDebt3782, askCost188, returnExpenseNotes735, withdrawCostAsk188, cancelBooking9546On636, rent4198Reread643, wsStatusesToPortal643, correctionQuestions647, swap3954To284On654, twoCarsOrder660, requestSources663, catalogSpecs670, deposit9321Reread715, twin1455712, investorLedger716, olderRents828, investorSheets747, swapPlan752, taxDates753, splitRequest756, cashHistory778, closeIdea799, investorBuyout806, batteryVehicle817, investorClosings868, investorClosings886, autopilotOn884, deskOn893, deskBudget896];
+  fixAgentAdvance5257, markPartners434, linkAgentMarks437, reapplyBookingAnswers440, fixBooking3961Moved, restoreContacts475, fixTwoOrders479, fixOldTwoOrders483, archiveMoneyRequests484, fixSwap486, rereadReports488, forgetBotQuestions489, provenReports494, delivery1367Euro499, rental3961ToRequest107, reportQuestions514, aiLimit100, booking1788Note519, rent744November525, splitRent276On527, returnFiveRents528, inventoryQuestion550, stockCheck554, swapBookings558, portalTagPlates568, linkMoney575, rent4198Zero581, dupExpense3954, fixMileageScore616, fixMileage3652, askDebt3782, askCost188, returnExpenseNotes735, withdrawCostAsk188, cancelBooking9546On636, rent4198Reread643, wsStatusesToPortal643, correctionQuestions647, swap3954To284On654, twoCarsOrder660, requestSources663, catalogSpecs670, deposit9321Reread715, twin1455712, investorLedger716, olderRents828, investorSheets747, swapPlan752, taxDates753, splitRequest756, cashHistory778, closeIdea799, investorBuyout806, batteryVehicle817, investorClosings868, investorClosings886, autopilotOn884, deskOn893, deskBudget896, depositRule900];
 export const _oneOffFixes = FIXES;
 
 /** after — что сделать, когда все правки внесены (таблицы инвесторов берут уже исправленные данные) */

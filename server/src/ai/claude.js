@@ -121,6 +121,10 @@ const MAX_TOKENS = 16000;
 const EXTRA_TOKENS = 64000;
 const EXTRA_TIMEOUT_MS = 600_000;
 
+/** Текст обрезали посередине эмодзи — половинка знака ломает весь запрос (01.01.2027: «unpaired surrogate»). Чиним перед отправкой */
+export const wholeText = (content) => (typeof content === 'string' ? content.toWellFormed()
+  : Array.isArray(content) ? content.map((c) => (c?.type === 'text' && typeof c.text === 'string' ? { ...c, text: c.text.toWellFormed() } : c)) : content);
+
 async function askOnce({ system, content, schema, purpose, staff, model: wanted = null, effort = 'medium', bot: botId = null, webSearch = null, helper = false }) {
   // Модель — бота задачи («Настройки» → «🤖 ИИ-боты»; не выбрана — общая); задача может попросить свою.
   // helper — мелкая подсобная задача (перевод переписки, сортировка фото, «нужен ли ответ»): всегда Sonnet
@@ -137,9 +141,9 @@ async function askOnce({ system, content, schema, purpose, staff, model: wanted 
     // «Дополнения от админа» к инструкции бота («Персонал» → карточка бота) — только в его задачах
     // С поиском в интернете ответ идёт текстом с цитатами — схему ответа не задаём (с цитатами её не
     // принимают), а просим JSON в тексте
-    system: withAdditions(webSearch ? `${system}\n\nОтветь только одним JSON-объектом по этой схеме, без текста до и после:\n${JSON.stringify(schema)}` : system, bot, purpose),
+    system: wholeText(withAdditions(webSearch ? `${system}\n\nОтветь только одним JSON-объектом по этой схеме, без текста до и после:\n${JSON.stringify(schema)}` : system, bot, purpose)),
     output_config: webSearch ? { effort } : { effort, format: { type: 'json_schema', schema } },
-    messages: [{ role: 'user', content }]
+    messages: [{ role: 'user', content: wholeText(content) }]
   };
   // Поиск в интернете (например, объявления о продаже для рыночной оценки техники)
   if (webSearch) params.tools = [{ type: 'web_search_20260318', name: 'web_search', max_uses: webSearch.maxUses || 5 }];

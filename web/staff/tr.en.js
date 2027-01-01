@@ -5609,5 +5609,7 @@ window.STAFF_TR.en = {
   "Проверьте, что он включён и есть интернет. Бот на нём сейчас не отвечает.": "Check that it is on and has internet. The bot does not answer on it now.",
   "Напишите ответ клиенту": "Write the answer to the client",
   "Здесь нужно решение: выберите кнопку": "A decision is needed here: choose a button",
-  "Сейчас не отправить: нет связи с WhatsApp": "Cannot send now: WhatsApp is offline"
+  "Сейчас не отправить: нет связи с WhatsApp": "Cannot send now: WhatsApp is offline",
+  "Залог рублёвым переводом бот больше не предлагает: наличными, в USDT или переводом в другой валюте": "The bot no longer offers the deposit by rouble transfer: cash, USDT or a transfer in another currency",
+  "так было записано в правилах, и бот повторил это клиенту; теперь ответ проверяет код, с опечатками и на четырёх языках": "the rules said so and the bot repeated it to a client; now code checks the answer, with typos and in four languages"
 };

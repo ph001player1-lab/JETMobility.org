@@ -6,10 +6,12 @@
  *   - «Здравствуйте! Я виртуальный менеджер…» посреди разговора;
  *   - английские слова в русском, тайском или китайском ответе («самый economical вариант») и ответ не на том языке;
  *   - ответ ИИ почти слово в слово как недавний;
- *   - «Передать менеджеру?», когда вопрос уже у менеджера (client.js, managerTurn).
+ *   - «Передать менеджеру?», когда вопрос уже у менеджера (client.js, managerTurn);
+ *   - «залог можно перевести рублями»: владелец это запретил 01.01.2027 (depositRule.js).
  * Правила — чистые функции: их проверяет библиотека диалогов (dialogLibrary.js) перед каждой выкаткой.
  */
 import { dayFlaws } from './daySpeak.js';
+import { depositFlaws } from './depositRule.js';
 import { dayName } from './daysOff.js';
 import * as db from './db.js';
 import { LANGUAGE_PROMPT, LANGUAGES } from './i18n.js';
@@ -207,10 +209,10 @@ export const forgetSaid = (key) => last.delete(key);
 /* ------------------------------------------------ Проверка черновика ИИ */
 
 /**
- * Что не так с ответом ИИ: [{ rule: 'repeat' | 'words' | 'language' | 'number' | 'day', … }]. Пусто — можно отправлять.
- * Приветствие сюда не входит: его код убирает сам (withoutGreeting)
+ * Что не так с ответом ИИ: [{ rule: 'repeat' | 'words' | 'language' | 'number' | 'day' | 'deposit', … }]. Пусто — можно отправлять.
+ * Приветствие сюда не входит: его код убирает сам (withoutGreeting). client — слова клиента, before — что он читал перед ними
  */
-export function draftFlaws(key, { reply = '', outro = '', pitches = [] }, lang, { allowed = null, repeat = true, numbers = null, change = null, now = Date.now() } = {}) {
+export function draftFlaws(key, { reply = '', outro = '', pitches = [] }, lang, { allowed = null, repeat = true, numbers = null, change = null, client = '', before = '', now = Date.now() } = {}) {
   const out = [];
   const all = [reply, outro, ...pitches].filter(Boolean).join('\n');
   if (!all) return out;
@@ -219,6 +221,8 @@ export function draftFlaws(key, { reply = '', outro = '', pitches = [] }, lang, 
   // День замены или переноса, которого календарь не подтвердил, и выдача или возврат в закрытый день (daySpeak.js)
   const days = dayFlaws([reply, outro].filter(Boolean).join('\n'), { change, now });
   if (days.length) out.push({ rule: 'day', days });
+  const deposit = depositFlaws(all, { client, before });
+  if (deposit.length) out.push({ rule: 'deposit', deposit });
   const words = draftWords(all, lang, allowed);
   if (words) out.push(words === 'language' ? { rule: 'language' } : { rule: 'words', words });
   // Короткую подводку к фото («Вот варианты:») повторять можно — её не проверяем
@@ -234,6 +238,7 @@ export function fixNote(reply, flaws, lang) {
     repeat: 'the client has already received almost the same text from you: answer only what is new in the last client message, in other words and shorter, or ask the next question',
     words: `it mixes in English words (${(f.words || []).join(', ')}): write everything in ${NAMES[lang] || 'the client\'s language'}, only names of models and places stay as they are`,
     number: 'it contains an account, card, phone or wallet number that is not in the company rules: never write such numbers, the system itself sends the payment details',
+    deposit: 'it says or agrees that the deposit can be paid by a rouble bank transfer, and this is not allowed: the deposit is taken in cash in any currency (roubles too), in USDT, or by transfer in another currency; only the rent, delivery and prepayment can be transferred in roubles',
     day: `${[
       (f.days || []).some((d) => d.why === 'closed') ? `it calls the client to return or receive a vehicle on ${dayList(f.days, 'closed')}, when the office is closed: say the office is closed that day and a manager will agree the day and time` : '',
       (f.days || []).some((d) => d.why === 'busy') ? `it offers ${dayList(f.days, 'busy')}, and the calendar does not confirm this day: name no day of your own, say a manager will check the vehicles and write the exact day and time` : ''

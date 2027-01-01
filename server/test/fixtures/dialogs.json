@@ -743,5 +743,15 @@
 {"what": "ни модели, ни дат — «аренда техники ещё актуальна?» не по теме", "rule": "relevance", "model": null, "want": "blank"},
 {"what": "обычная тихая заявка — спросить можно", "rule": "relevance", "model": "Honda ADV 350", "from": "2027-01-10", "to": "2027-01-15", "want": null},
 {"what": "«А XMAX?» и следом «2» за три секунды до списка — две штуки, а не второй вариант", "rule": "number", "text": "2", "sent": "2027-01-01T11:20:53Z", "shown": "2027-01-01T11:20:57Z", "want": false},
-{"what": "«2️⃣» после списка — второй вариант", "rule": "number", "text": "2️⃣", "sent": "2027-01-01T11:21:20Z", "shown": "2027-01-01T11:20:57Z", "want": true}
+{"what": "«2️⃣» после списка — второй вариант", "rule": "number", "text": "2️⃣", "sent": "2027-01-01T11:21:20Z", "shown": "2027-01-01T11:20:57Z", "want": true},
+{"what": "31.12: бот ответил, что залог можно перевести рублями", "rule": "deposit", "text": "Cash is fine, but we don't accept cards, including for the security deposit (cash or transfer in THB, USD, RUB or USDT works).", "want": "said"},
+{"what": "прежний текст правил: залог в рублях переводом", "rule": "deposit", "text": "Аренду, доставку и залог можно оплатить в батах, долларах, рублях или USDT — наличными или переводом.", "want": "said"},
+{"what": "«залок» и «перевисти» с опечатками", "rule": "deposit", "text": "Залок 10 000 ฿ можно перевисти в рублях.", "want": "said"},
+{"what": "клиент спросил про Сбер после слов о залоге, бот: «Да, конечно»", "rule": "deposit", "client": "Можно рублями на сбер?", "before": "Залог 10 000 ฿.", "text": "Да, конечно!", "want": "agreed"},
+{"what": "предоплату рублями переводить можно", "rule": "deposit", "client": "Можно на сбер?", "before": "Предоплата сейчас: 2 000 ฿\nОстаток 7 000 ฿ и залог 10 000 ฿ – при получении.", "text": "Да, предоплату можно перевести рублями на Сбер.", "want": null},
+{"what": "залог рублями наличными — можно", "rule": "deposit", "client": "Можно залог наличными рублями?", "text": "Да, можно.", "want": null},
+{"what": "отказ от рублёвого перевода — верный ответ", "rule": "deposit", "client": "Can I transfer the deposit in rubles?", "text": "The deposit cannot be paid by transfer in roubles, but cash in roubles is fine.", "want": null},
+{"what": "прежний залог рублями вернуть можно", "rule": "deposit", "text": "Залог вернём переводом в рублях сегодня.", "want": null},
+{"what": "по-тайски: залог рублёвым переводом", "rule": "deposit", "text": "เงินมัดจำโอนเป็นรูเบิลได้ค่ะ", "want": "said"},
+{"what": "по-китайски: залог рублёвым переводом", "rule": "deposit", "text": "押金可以用卢布转账。", "want": "said"}
 ]
