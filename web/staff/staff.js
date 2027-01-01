@@ -2287,7 +2287,8 @@
     },
     openChat: (target) => bots.openChat(target),
     openDeal: (id) => deals.open(Number(id)),
-    openVehicle: (plate) => openVehicle(plate)
+    openVehicle: (plate) => openVehicle(plate),
+    openOp: (kind, prefill) => op.openKind(kind, prefill)
   });
 
   /* ---------------------------------------------------- «🏭 Завод» — весь бизнес одной схемой */

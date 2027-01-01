@@ -1,8 +1,9 @@
 /**
  * 🎯 Карточка объекта на пульте (решение владельца 01.01.2027, эскиз утверждён): нажал на самолётик, документ, красную строку,
  * переписку или курьера — тут же факты, что предлагаем, кого спросить и что сделать. Другие экраны открывать не нужно.
- *   GET  /pult/card?v=&d=&o= | ?e= | ?chat= | ?person= | ?task=   — карточка;
- *   POST /pult/card { ref, ask | act | undo | close }             — спросить, сделать, вернуть, закрыть вопрос.
+ *   GET  /pult/card?v=&d=&o= | ?e= | ?chat= | ?person= | ?task= | ?give=1&v= | ?card=<ключ карточки>  — карточка;
+ *   POST /pult/card { ref, ask | act | undo | close }             — спросить, сделать, вернуть, закрыть вопрос;
+ *   POST /pult/card { backup }                                    — кого спросить, если ответа нет.
  *
  * Каждое действие сервер собирает заново и проверяет сам: пока карточка была открыта, бронь могли снять или технику занять.
  * Клиенту — только туда, где он писал сам; нажатие диспетчера — его решение, модули автопилота для этого не нужны.
@@ -19,15 +20,20 @@ import { pultFactsNow, dropPultCache } from './pult.js';
 import { dealAt, dealById, dealsOfVehicle } from './deals.js';
 import { chatByKey, heldBy, releaseChat } from './botChats.js';
 import { isWorkKey } from './waLine.js';
-import { roster, clientChannels, send, tasksOfCard, closeTask } from './apTasks.js';
+import { roster, clientChannels, send, tasksOfCard, closeTask, setBackup } from './apTasks.js';
 import { readReply } from './apPeople.js';
 import { scriptOf } from './chatTranslate.js';
 import { noReplyNeeded } from './thanksText.js';
 import { forClient, forStaff, withDates } from './pultTexts.js';
 import { refsOf } from './analystBookingAnswer.js';
+import { dayOffNow } from './daysOff.js';
+import { isWorkTime } from './officeNet.js';
+import { L, phrasesOf } from './phrase.js';
 import { handoverTeam, handoverRequest } from './requestWork.js';
 import { cancelAct, moveAct, datesAct, readyAct, repairAct, fixedAct, taxAct, parkingAct, taskOffAct, shiftAct, runAct, undoAct, actsDone } from './pultActs.js';
 
+/** Место в готовом тексте, которое диспетчер должен заполнить: с ним вопрос не уйдёт */
+const BLANK = '____';
 const boss = (staff) => { if (!isOwnerOrAdmin(staff)) throw new HttpError(403, 'forbidden'); };
 const full = (v) => `${v.model} ${v.plate}`;
 const rub = (n) => `${new Intl.NumberFormat('ru-RU').format(Math.round(n || 0))} ฿`;
@@ -47,12 +53,12 @@ const words = (now) => {
   const iso = (o) => new Date(Date.parse(`${today}T00:00:00Z`) + o * DAY_MS).toISOString().slice(0, 10);
   const date = (o) => (o === null || o === undefined ? 'без срока' : dm.format(Date.parse(`${iso(o)}T00:00:00Z`)));
   const day = (o) => ({ '-1': 'вчера', 0: 'сегодня', 1: 'завтра' }[o] || date(o));
-  return { today, iso, date, day, span: (a, b) => (b === null ? `с ${date(a)}` : a === b ? date(a) : `${date(a)} – ${date(b)}`) };
+  return { today, iso, date, day, span: (a, b) => (b === null ? L`с ${date(a)}` : a === b ? date(a) : `${date(a)} – ${date(b)}`) };
 };
-const ago = (ms) => { const m = Math.max(1, Math.round(ms / 60000)); return m < 60 ? `${m} мин` : m < 2880 ? `${Math.round(m / 60)} ч` : `${Math.round(m / 1440)} дн.`; };
+const ago = (ms) => { const m = Math.max(1, Math.round(ms / 60000)); return m < 60 ? L`${m} мин` : m < 2880 ? L`${Math.round(m / 60)} ч` : L`${Math.round(m / 1440)} дн.`; };
 const cleanName = (s) => { const t = String(s || '').replace(/^[~@\s]+/, '').trim(); return digits(t).length >= 7 || /@/.test(t) ? '' : t; };
 /** Как назвать клиента: имя, а без имени — последние цифры номера, по ним он находится в WhatsApp */
-const callName = (names, phone) => names.map(cleanName).find(Boolean) || (digits(phone).length >= 7 ? `Клиент …${digits(phone).slice(-3)}` : 'Клиент без имени');
+const callName = (names, phone) => names.map(cleanName).find(Boolean) || (digits(phone).length >= 7 ? L`Клиент …${digits(phone).slice(-3)}` : 'Клиент без имени');
 const WAY = { bot: 'WhatsApp бота', work: 'рабочий телефон', telegram: 'Telegram' };
 
 /* ------------------------------------------------------------ Клиент */
@@ -124,12 +130,12 @@ function party(env, r, s) {
   return {
     name: callName([s.client?.name, card?.client?.name, request?.client_name, chat && chatByKey(chat)?.name], phone), phone, a: s.a, b: s.b, k: s.k, dates: env.w.span(s.a, s.b), card, dealId: link?.id || null, num: link?.num || null,
     request, channels, keys, lang: clientLang(keys, phone), last, paid, receipt: Boolean(m?.receipt), confirmed: Boolean(m?.confirmed), extras: brief?.extras || null, by, docId: card?.docId || null,
-    how: p0 ? [p0.src === 'group' ? 'отчёт в группе' : 'внесли в портале', by, p0.start ? env.w.date(dayNo(new Date(p0.start).toISOString(), env.now)) : ''].filter(Boolean).join(', ') : request ? `заявка ${request.id}` : ''
+    how: p0 ? [p0.src === 'group' ? 'отчёт в группе' : 'внесли в портале', by, p0.start ? env.w.date(dayNo(new Date(p0.start).toISOString(), env.now)) : ''].filter(Boolean).join(', ') : request ? L`заявка ${request.id}` : ''
   };
 }
-const moneyWord = (p) => (p.paid ? (p.k === 'b' ? `предоплата ${rub(p.paid)}` : `заплатил ${rub(p.paid)}`) : p.receipt ? 'чек прислал' : p.k === 'b' ? 'без предоплаты' : 'оплата не записана');
+const moneyWord = (p) => (p.paid ? (p.k === 'b' ? L`предоплата ${rub(p.paid)}` : L`заплатил ${rub(p.paid)}`) : p.receipt ? 'чек прислал' : p.k === 'b' ? 'без предоплаты' : 'оплата не записана');
 const wayWord = (p) => (p.channels.length ? p.channels.map((c) => WAY[c.id]).join(', ') : 'нам не писал');
-const talkWord = (p, now) => (!p.last ? 'переписки нет' : p.last.wait === 'client' ? `клиент ждёт ответа ${ago(now - p.last.at)}` : p.last.client ? `клиент написал ${ago(now - p.last.at)} назад` : `ответили ${ago(now - p.last.at)} назад, молчит`);
+const talkWord = (p, now) => (!p.last ? 'переписки нет' : p.last.wait === 'client' ? L`клиент ждёт ответа ${ago(now - p.last.at)}` : p.last.client ? L`клиент написал ${ago(now - p.last.at)} назад` : L`ответили ${ago(now - p.last.at)} назад, молчит`);
 const partyView = (p, now) => ({
   name: p.name, state: p.k === 'r' ? 'аренда' : 'бронь', dates: p.dates, paid: moneyWord(p), tone: p.paid || p.receipt || p.k === 'r' ? 'ok' : 'bad', how: p.how, way: wayWord(p),
   last: p.last?.text ? { text: p.last.text.slice(0, 240), client: p.last.client, ago: ago(now - p.last.at) } : null, chat: p.keys[0] || null, deal: p.dealId, request: p.request?.id || null, lang: p.lang
@@ -203,7 +209,8 @@ function modeOf(r, d) {
 
 function vehicleCard(env, r, { d, o = null, event = null }) {
   const { w } = env;
-  const mode = modeOf(r, d);
+  // Красный самолётик: на эти дни технику ждут двое — сразу оба клиента, а не одна выдача
+  const mode = d === 'out' && !event && r.clash.some((c) => c.second.a === o) ? 'clash' : modeOf(r, d);
   const bike = r.type !== 'car';
   const car = full(r);
   const key = `v:${r.id}`;
@@ -213,10 +220,10 @@ function vehicleCard(env, r, { d, o = null, event = null }) {
   const add = (label, value, tone = '') => { if (value) facts.push([label, value, tone]); };
   const act = (...list) => { for (const a of list) if (a) acts.push(a); };
   const nextAfter = (from) => r.segs.filter((s) => s.k === 'b' && s.a >= from).sort((x, y) => x.a - y.a)[0] || null;
-  const taxLine = () => { if (r.tax && r.tax.days <= 30) add('Налог и ОСАГО', r.tax.days < 0 ? `истекли ${w.date(r.tax.days)}` : `до ${w.date(r.tax.days)}`, r.tax.days < 0 ? 'bad' : 'warn'); };
+  const taxLine = () => { if (r.tax && r.tax.days <= 30) add('Налог и ОСАГО', r.tax.days < 0 ? L`истекли ${w.date(r.tax.days)}` : L`до ${w.date(r.tax.days)}`, r.tax.days < 0 ? 'bad' : 'warn'); };
   const tasks = env.view.couriers.tasks.filter((t) => t.plate === r.plate || t.plateTo === r.plate);
   const taken = asked.filter((t) => t.kind === 'task' && ['taken', 'answered'].includes(t.state)).pop();
-  const road = taken ? [`${taken.answer?.by || taken.name}, подтверждено`, 'ok'] : tasks.length ? [tasks[0].who.length ? `${tasks[0].who.join(', ')}, задание в группе` : 'задание в группе, никто не назначен', tasks[0].who.length ? '' : 'bad'] : null;
+  const road = taken ? [L`${taken.answer?.by || taken.name}, подтверждено`, 'ok'] : tasks.length ? [tasks[0].who.length ? L`${tasks[0].who.join(', ')}, задание в группе` : 'задание в группе, никто не назначен', tasks[0].who.length ? '' : 'bad'] : null;
   const taskPlace = tasks[0] ? [tasks[0].time, tasks[0].location].filter(Boolean).join(', ') : '';
   const places = (p) => [p?.request?.handover_time || p?.extras?.time, p?.request?.client_stay || p?.extras?.address].filter(Boolean).join(', ');
 
@@ -236,11 +243,11 @@ function vehicleCard(env, r, { d, o = null, event = null }) {
     const weak = no || (unpaid.length === 1 && unpaid[0]) || (A.k === 'r' ? B : null);
     const alt = weak === A ? altA : altB;
     const other = weak === A ? B : A;
-    if (no) advice = `${no.name}: бронь не нужна, так и ответили. Снимите её.`;
-    else if (weak && alt[0]?.same) advice = `Перенести бронь (${weak.name}) на ${full(alt[0])}: модель та же, все дни свободна.`;
-    else if (weak && !weak.paid && weak.k === 'b') advice = `У брони (${weak.name}) предоплаты нет, у второго клиента ${other.k === 'r' ? 'техника уже в аренде' : 'предоплата есть'}. ${alt.length ? `Предложить ${full(alt[0])} или снять бронь.` : 'Такой же свободной нет: спросить и снять бронь.'}`;
-    else if (weak) advice = alt.length ? `${other.name} на технике, а у брони (${weak.name}) предоплата. Такой же свободной нет, ближе всего ${full(alt[0])}: спросите клиента.` : `Свободной замены нет. Спросите, вернёт ли ${other.name} раньше.`;
-    else if (yes) advice = `${yes.name}: бронь нужна. ${altB.length ? `Переносите вторую на ${full(altB[0])}.` : 'Свободной замены нет, решайте со вторым клиентом.'}`;
+    if (no) advice = L`${no.name}: бронь не нужна, так и ответили. Снимите её.`;
+    else if (weak && alt[0]?.same) advice = L`Перенести бронь (${weak.name}) на ${full(alt[0])}: модель та же, все дни свободна.`;
+    else if (weak && !weak.paid && weak.k === 'b') advice = L`У брони (${weak.name}) предоплаты нет, у второго клиента ${other.k === 'r' ? 'техника уже в аренде' : 'предоплата есть'}. ${alt.length ? L`Предложить ${full(alt[0])} или снять бронь.` : 'Такой же свободной нет: спросить и снять бронь.'}`;
+    else if (weak) advice = alt.length ? L`${other.name} на технике, а у брони (${weak.name}) предоплата. Такой же свободной нет, ближе всего ${full(alt[0])}: спросите клиента.` : L`Свободной замены нет. Спросите, вернёт ли ${other.name} раньше.`;
+    else if (yes) advice = L`${yes.name}: бронь нужна. ${altB.length ? L`Переносите вторую на ${full(altB[0])}.` : 'Свободной замены нет, решайте со вторым клиентом.'}`;
     else advice = unpaid.length === 2 ? 'Предоплаты нет у обоих. Спросите каждого, кому техника ещё нужна.' : 'Предоплата есть у обоих: одному нужна замена.';
     const other1 = (p) => { const x = (p === A ? altA : altB)[0]; return x && !x.same ? full(x) : null; };
     ask = askList(env, {
@@ -252,7 +259,7 @@ function vehicleCard(env, r, { d, o = null, event = null }) {
     const mine = (p, list) => list.find((x) => p && x.id.endsWith(`:${p.dealId}`));
     const main = no ? mine(no, drops) : mine(weak || (yes ? [A, B].find((p) => p !== yes) : null), moves);
     if (main) main.tone = 'go';
-    act(main, ...moves.filter((x) => x !== main), ...drops.filter((x) => x !== main), ...[B, A].filter((p) => p.k === 'b' && p.dealId).map((p) => { const x = datesAct(env, r, p); return x && { ...x, label: `Поменять даты: ${p.name}` }; }));
+    act(main, ...moves.filter((x) => x !== main), ...drops.filter((x) => x !== main), ...[B, A].filter((p) => p.k === 'b' && p.dealId).map((p) => { const x = datesAct(env, r, p); return x && { ...x, label: L`Поменять даты: ${p.name}` }; }));
   } else if (['in', 'late', 'noreturn'].includes(mode)) {
     const late = mode !== 'in';
     const s = r.segs.find((x) => x.k !== 's' && (o !== null ? x.b === o : late ? x.b !== null && x.b < 0 && x.k === 'r' : x.k === 'r' && x.a <= 0)) || r.segs.find((x) => x.k === 'r') || r.segs.find((x) => x.k === 'b');
@@ -280,13 +287,13 @@ function vehicleCard(env, r, { d, o = null, event = null }) {
     const slot = env.board.pickups.find((c) => c.plate === r.plate) || null;
     const how = p.request?.handover || p.extras?.handover || '';
     add(mode === 'noissue' ? 'Выдача была' : 'Выдача', [w.day(s.a), p.request?.handover_time || p.extras?.time || ''].filter(Boolean).join(', '), mode === 'noissue' ? 'bad' : '');
-    add('Как получит', how === 'delivery' ? `доставка${places(p) ? `: ${places(p)}` : ''}` : how === 'pickup' ? 'заберёт в офисе' : 'не сказал', how ? '' : 'warn');
+    add('Как получит', how === 'delivery' ? L`доставка${places(p) ? `: ${places(p)}` : ''}` : how === 'pickup' ? 'заберёт в офисе' : 'не сказал', how ? '' : 'warn');
     if (how === 'delivery' || road) add('Кто везёт', road?.[0] || 'никто не назначен', road?.[1] ?? 'bad');
     add('Клиент подтвердил', p.confirmed ? 'да' : 'ещё нет', p.confirmed ? 'ok' : 'warn');
     add('Переписка', talkWord(p, env.now), p.last?.wait === 'client' ? 'bad' : '');
     const busy = r.segs.find((x) => x.k === 'r' && x.a <= 0 && (x.b === null || x.b >= 0));
     const ready = Boolean(slot?.ready);
-    add('Техника', r.group === 'fix' ? `в сервисе${r.repairUntil === null ? '' : ` до ${w.date(r.repairUntil)}`}` : busy ? `у другого клиента до ${w.date(busy.b)}` : s.a === 0 ? (ready ? 'готова' : 'у нас, отметки «готова» нет') : 'у нас', r.group === 'fix' ? 'bad' : ready ? 'ok' : busy || s.a === 0 ? 'warn' : '');
+    add('Техника', r.group === 'fix' ? L`в сервисе${r.repairUntil === null ? '' : L` до ${w.date(r.repairUntil)}`}` : busy ? L`у другого клиента до ${w.date(busy.b)}` : s.a === 0 ? (ready ? 'готова' : 'у нас, отметки «готова» нет') : 'у нас', r.group === 'fix' ? 'bad' : ready ? 'ok' : busy || s.a === 0 ? 'warn' : '');
     const doc = env.view.contracts?.flatMap((x) => x.items).find((c) => c.plate === r.plate);
     if (doc) add('Договор', doc.docId ? doc.num || 'есть' : 'ещё нет', doc.docId ? 'ok' : 'warn');
     taxLine();
@@ -297,7 +304,7 @@ function vehicleCard(env, r, { d, o = null, event = null }) {
     const alt = s.b === null ? [] : insteadOf(env.rows, r, Math.max(0, s.a), s.b);
     const here = event?.kind === 'here' || slot?.say === 'here';
     advice = here ? 'Клиент уже в офисе. Позовите того, кто рядом, и начните выдачу.' : saidNo(t) ? 'Клиент ответил, что техника не нужна. Снимите бронь.' : mode === 'noissue' ? 'Узнайте, выдали ли технику: запишите выдачу или снимите бронь.'
-      : r.group === 'fix' ? (alt.length ? `Техника в сервисе. Можно перенести бронь на ${full(alt[0])}.` : 'Техника в сервисе, замены нет. Спросите механика, когда будет готова.')
+      : r.group === 'fix' ? (alt.length ? L`Техника в сервисе. Можно перенести бронь на ${full(alt[0])}.` : 'Техника в сервисе, замены нет. Спросите механика, когда будет готова.')
         : how === 'delivery' && (!road || road[1] === 'bad') ? 'Назначьте курьера на доставку.' : !p.confirmed && !t ? 'Спросите клиента, во сколько и где получит.' : s.a === 0 && !ready && !busy ? 'Спросите механика, готова ли техника.' : 'Всё в порядке, делать ничего не нужно.';
     if (here) { const list = askList(env, { staff: ['here'], vars: { name: p.name } }); for (const x of ask) { const y = list.find((z) => z.id === x.id); if (y) x.texts = [...y.texts, ...x.texts]; } }
     const drop = p.dealId ? cancelAct(env, r, p) : null;
@@ -306,8 +313,8 @@ function vehicleCard(env, r, { d, o = null, event = null }) {
       how === 'pickup' ? null : assign(ask, 'deliver'), p.dealId ? datesAct(env, r, p) : null, p.dealId ? moveAct(env, r, p, r.group === 'fix' || busy ? alt : alt.filter((x) => x.same)) : null, drop, ...tasks.map(taskOffAct));
   } else if (mode === 'doc') {
     const days = r.tax?.days ?? null;
-    add('Налог и ОСАГО', days === null ? 'срок не записан' : days < 0 ? `истекли ${w.date(days)}` : `до ${w.date(days)}, осталось дней: ${days}`, days === null || days < 0 ? 'bad' : 'warn');
-    if (r.casco) add('КАСКО', `до ${w.date(r.casco.days)}`, r.casco.days < 0 ? 'bad' : '');
+    add('Налог и ОСАГО', days === null ? 'срок не записан' : days < 0 ? L`истекли ${w.date(days)}` : L`до ${w.date(days)}, осталось дней: ${days}`, days === null || days < 0 ? 'bad' : 'warn');
+    if (r.casco) add('КАСКО', L`до ${w.date(r.casco.days)}`, r.casco.days < 0 ? 'bad' : '');
     add('Сейчас', STATE[r.group]);
     const n = nextAfter(0);
     add('Ближайшая выдача', n ? w.day(n.a) : 'броней впереди нет', n && days !== null && days < n.a ? 'warn' : '');
@@ -318,7 +325,7 @@ function vehicleCard(env, r, { d, o = null, event = null }) {
   } else if (mode === 'svc') {
     add('Сейчас', STATE[r.group]);
     if (r.group === 'fix') add('Обещали', r.repairUntil === null ? 'срок не указан' : w.day(r.repairUntil), r.repairLate || r.repairUntil === null ? 'bad' : '');
-    if (r.care) add('ТО', r.care.kmLeft !== null && r.care.kmLeft !== undefined ? (r.care.kmLeft <= 0 ? `просрочено на ${new Intl.NumberFormat('ru-RU').format(-r.care.kmLeft)} км` : `через ${new Intl.NumberFormat('ru-RU').format(r.care.kmLeft)} км`) : r.care.daysLeft !== null && r.care.daysLeft !== undefined ? (r.care.daysLeft <= 0 ? `просрочено на дней: ${-r.care.daysLeft}` : `через дней: ${r.care.daysLeft}`) : '', r.care.level === 'due' ? 'bad' : 'warn');
+    if (r.care) add('ТО', r.care.kmLeft !== null && r.care.kmLeft !== undefined ? (r.care.kmLeft <= 0 ? L`просрочено на ${new Intl.NumberFormat('ru-RU').format(-r.care.kmLeft)} км` : L`через ${new Intl.NumberFormat('ru-RU').format(r.care.kmLeft)} км`) : r.care.daysLeft !== null && r.care.daysLeft !== undefined ? (r.care.daysLeft <= 0 ? L`просрочено на дней: ${-r.care.daysLeft}` : L`через дней: ${r.care.daysLeft}`) : '', r.care.level === 'due' ? 'bad' : 'warn');
     const n = nextAfter(0);
     add('Ближайшая выдача', n ? `${w.day(n.a)}${n.client ? `, ${callName([n.client.name], n.client.phone)}` : ''}` : 'броней впереди нет', n && (r.repairUntil === null || n.a <= r.repairUntil) && r.group === 'fix' ? 'bad' : '');
     taxLine();
@@ -381,12 +388,12 @@ function chatCard(env, key, event = null) {
   if (c) acts.push({ id: 'self', label: 'Отвечу сам', go: { chat: key }, tone: waits ? 'go' : '' });
   if (trouble) { const a = ask.find((x) => x.type === 'person'); if (a) acts.push(point('Отправить механика', a.id, 'help')); if (now?.vehicleId) acts.push(form('Заменить технику', 'swap', { vehicleId: now.vehicleId })); }
   if (c && waits) acts.push({ id: 'noreply', label: 'Ответ не нужен', quick: true, does: ['Строка исчезнет, пока клиент не напишет снова.'],
-    run: async (v, staff) => { const { markNoReply } = await import('./botChats.js'); markNoReply(key, { name: staff.name || staff.email }); if (event && !event.doneAt) resolveEvent(event.id, staff, 'ответ не нужен'); return { title: `${name}: ответ не нужен` }; } });
-  if (held) acts.push({ id: 'release', label: 'Вернуть разговор боту', quick: true, does: ['Дальше клиенту снова отвечает бот.'], run: async () => { releaseChat(key); return { title: `${name}: разговор ведёт бот` }; } });
+    run: async (v, staff) => { const { markNoReply } = await import('./botChats.js'); markNoReply(key, { name: staff.name || staff.email }); if (event && !event.doneAt) resolveEvent(event.id, staff, 'ответ не нужен'); return { title: L`${name}: ответ не нужен` }; } });
+  if (held) acts.push({ id: 'release', label: 'Вернуть разговор боту', quick: true, does: ['Дальше клиенту снова отвечает бот.'], run: async () => { releaseChat(key); return { title: L`${name}: разговор ведёт бот` }; } });
   if (request && ['new', 'taken'].includes(request.status)) {
     const team = handoverTeam(env.staff).filter((x) => !x.me);
-    if (team.length) acts.push({ id: 'handover', label: 'Передать другому', does: [`Заявку ${request.id} поведёт этот сотрудник, он получит уведомление.`], fields: [{ name: 'to', type: 'select', label: 'Кому', value: String(team[0].id), options: team.map((x) => [String(x.id), x.name]) }],
-      run: async (v, staff) => { await handoverRequest(request.id, staff, { to: v.to, comment: 'с пульта', tell: false }, true); return { title: `Заявка ${request.id}: передали, ${team.find((x) => String(x.id) === String(v.to))?.name || ''}` }; } });
+    if (team.length) acts.push({ id: 'handover', label: 'Передать другому', does: [L`Заявку ${request.id} поведёт этот сотрудник, он получит уведомление.`], fields: [{ name: 'to', type: 'select', label: 'Кому', value: String(team[0].id), options: team.map((x) => [String(x.id), x.name]) }],
+      run: async (v, staff) => { await handoverRequest(request.id, staff, { to: v.to, comment: 'с пульта', tell: false }, true); return { title: L`Заявка ${request.id}: передали, ${team.find((x) => String(x.id) === String(v.to))?.name || ''}` }; } });
   }
   return { key: `c:${key}`, kind: trouble ? 'trouble' : 'chat', title: name, sub: t?.step === 5 ? 'чек или бронь есть' : trouble ? 'авария или поломка' : 'переписка', plate: now?.plate || null, clients: [], quote: last?.text && last.client ? last.text.slice(0, 400) : '', facts, advice, ask, acts, asked,
     open: { chat: key, request: request?.id || null, vehicle: now?.plate || null } };
@@ -395,19 +402,31 @@ function chatCard(env, key, event = null) {
 /* ------------------------------------------------------------ Курьер и прочее */
 
 function personCard(env, id) {
-  const c = env.view.couriers.people.find((p) => String(p.id) === String(id));
-  const p = env.people.find((x) => String(x.staffId) === String(id)) || null;
+  const p = env.people.find((x) => String(x.staffId) === String(id) || x.key === String(id)) || null;
+  const c = env.view.couriers.people.find((x) => String(x.id) === String(p?.staffId ?? id));
   if (!c) throw new HttpError(404, 'not_found');
   const mine = env.view.couriers.tasks.filter((t) => t.who.some((x) => x.trim().toLowerCase() === String(c.name).trim().toLowerCase()));
   const nobody = env.view.couriers.tasks.filter((t) => t.nobody);
   const name = c.name || 'Имя не записано';
   const ask = askList(env, { staff: ['free_now'], order: ROAD }).filter((t) => t.type === 'person' && t.to.key === p?.key);
-  for (const t of nobody) for (const a of ask) a.texts.push({ ...forStaff('collect', { car: `${t.model} ${t.plate}`, o: 0, at: [t.time, t.location].filter(Boolean).length ? `, ${[t.time, t.location].filter(Boolean).join(', ')}` : '' }, a.lang, env.today), key: `collect:${t.id}`, title: `Забрать ${t.model} ${t.plate}` });
+  for (const t of nobody) for (const a of ask) a.texts.push({ ...forStaff('collect', { car: `${t.model} ${t.plate}`, o: 0, at: [t.time, t.location].filter(Boolean).length ? `, ${[t.time, t.location].filter(Boolean).join(', ')}` : '' }, a.lang, env.today), key: `collect:${t.id}`, title: L`Забрать ${t.model} ${t.plate}` });
   return {
     key: `p:${p?.key || id}`, kind: 'person', title: name, sub: c.shift ? 'на смене' : 'сегодня не на смене', plate: null, clients: [],
-    facts: [['Был на связи', c.at ? `${ago(env.now - c.at)} назад` : 'не видели', c.shift ? 'ok' : 'warn'], ['Заданий', String(mine.length || 'нет'), ''], ...mine.map((t) => ['Задание', [`${t.model} ${t.plate}`, t.time, t.location].filter(Boolean).join(', '), ''])],
-    advice: !p ? 'В «Доступах» нет номера WhatsApp: написать отсюда нельзя.' : nobody.length ? `Без курьера заданий: ${nobody.length}. Можно отдать ему.` : 'Спросите, где он и свободен ли.'.replace(' он ', ' сейчас '),
+    facts: [['Был на связи', c.at ? L`${ago(env.now - c.at)} назад` : 'не видели', c.shift ? 'ok' : 'warn'], ['Заданий', String(mine.length || 'нет'), ''], ...mine.map((t) => ['Задание', [`${t.model} ${t.plate}`, t.time, t.location].filter(Boolean).join(', '), ''])],
+    advice: !p ? 'В «Доступах» нет номера WhatsApp: написать отсюда нельзя.' : nobody.length ? L`Без курьера заданий: ${nobody.length}. Можно отдать ему.` : 'Спросите, где сейчас и свободен ли.',
     ask, acts: [shiftAct({ ...c, name }, env.today), ...mine.map(taskOffAct)], asked: tasksOfCard(`p:${p?.key || id}`, env.now), open: {}
+  };
+}
+
+/** «Дать задание» — не из объекта: кому угодно, готовым текстом; технику выбирают из списка, и она встаёт в текст */
+function giveCard(env, r) {
+  const ask = askList(env, { staff: ['topbox', 'where', 'deliver', 'collect', 'cash', 'repair', 'free_now'], order: MECH, vars: { car: r ? full(r) : BLANK, o: 0 } });
+  const couriers = ask.filter((t) => t.type === 'person' && env.people.some((p) => p.key === t.to.key && p.roleId === 'courier'));
+  const all = ask.find((t) => t.type === 'group');
+  if (couriers.length > 1 && all) ask.splice(ask.indexOf(all), 0, { ...all, id: 'couriers', name: 'Все курьеры', sub: 'в группе, с отметкой @', to: { type: 'group', keys: couriers.map((t) => t.to.key) } });
+  return {
+    key: 'give', kind: 'give', title: 'Дать задание', sub: r ? full(r) : '', plate: r?.plate || null, vehicleId: r?.id || null, clients: [], facts: [], quote: '',
+    advice: 'Одному человеку – лично. В группу – только если касается всех.', ask, acts: [], asked: tasksOfCard('give', env.now), open: {}
   };
 }
 
@@ -436,16 +455,22 @@ export async function cardOf(ref, staff, now = Date.now()) {
   const byId = (id) => env.rows.find((r) => r.id === Number(id)) || null;
   const byPlate = (plate) => (plate ? env.rows.find((r) => r.plate === String(plate)) || null : null);
   let event = null, card = null;
+  if (ref.card) ref = fromKey(ref.card);
   if (ref.e) {
     event = eventById(Number(ref.e));
     if (!event) throw new HttpError(404, 'not_found');
+    // «Нет ответа» — открываем то, о чём спрашивали
+    const from = event.kind === 'noanswer' ? event.data?.card : null;
+    if (from && from !== `e:${event.id}`) { try { card = await cardOf({ card: from }, staff, now); } catch { card = null; } }
     const r = byId(event.data?.vehicleId) || byPlate(event.plate);
     const d = FROM_EVENT[event.kind];
-    if (d && r) card = vehicleCard(env, r, { d, o: event.kind === 'clash' ? dayNo(event.data?.from, now) : event.kind === 'ready' ? 1 : null, event });
+    if (card) { /* карточка вопроса уже собрана */ }
+    else if (d && r) card = vehicleCard(env, r, { d, o: event.kind === 'clash' ? dayNo(event.data?.from, now) : event.kind === 'ready' ? 1 : null, event });
     else if (event.kind === 'here' && r) card = vehicleCard(env, r, { d: 'out', event });
     else if (CHATTY.has(event.kind) && event.chatKey) card = chatCard(env, event.chatKey, event);
     else card = eventCard(env, event);
-  } else if (ref.v) {
+  } else if (ref.give) card = giveCard(env, byId(ref.v));
+  else if (ref.v) {
     const r = byId(ref.v);
     if (!r) throw new HttpError(404, 'not_found');
     card = vehicleCard(env, r, { d: ref.d || null, o: ref.o === undefined || ref.o === null || ref.o === '' ? null : Number(ref.o) });
@@ -480,18 +505,27 @@ async function decided(id, act, value, staff) {
 
 /** Что уходит в портал: без телефонов, функций и служебного */
 export function cardView(card, now = Date.now()) {
-  return {
+  const view = {
     ...Object.fromEntries(['key', 'kind', 'title', 'sub', 'photo', 'plate', 'vehicleId', 'quote', 'facts', 'advice', 'asked', 'open'].map((k) => [k, card[k] ?? null])),
     clients: card.clients.map((p) => partyView(p, now)),
     ask: card.ask.map(({ to, request, ...t }) => t),
     acts: card.acts.map(({ run, text, ...a }) => ({ ...a, text: text ? { name: text.name, way: text.way, lang: text.lang, ru: text.ru, out: text.out, by: text.by || null, map: text.map || null } : null })),
-    done: actsDone(card.key, now)
+    done: actsDone(card.key, now), off: dayOffNow(now) ? 'day' : isWorkTime(now) ? null : 'evening'
   };
+  return { ...view, phrases: phrasesOf(view) };
 }
 
 /* ------------------------------------------------------------ Маршруты */
 
-const refOf = (x) => ({ v: x.v || null, d: x.d || null, o: x.o ?? null, e: x.e || null, chat: x.chat || null, person: x.person || null, task: x.task || null });
+/** Ключ карточки из задания — обратно в ссылку на неё */
+function fromKey(key) {
+  const [k, ...rest] = String(key).split(':');
+  const id = rest.join(':');
+  const ref = { v: k === 'v' ? { v: id } : null, c: { chat: id }, p: { person: id }, e: { e: id }, give: { give: 1 } }[k];
+  if (!ref || (k !== 'give' && !id)) throw new HttpError(404, 'not_found');
+  return ref;
+}
+const refOf = (x) => ({ card: x.card || null, give: x.give || null, v: x.v || null, d: x.d || null, o: x.o ?? null, e: x.e || null, chat: x.chat || null, person: x.person || null, task: x.task || null });
 
 export async function pultCardRoute(staff, req, res, url) {
   boss(staff);
@@ -506,6 +540,7 @@ async function askFrom(card, body, staff) {
   const channel = String(body.channel || t.best || '');
   if (!t.channels.some((c) => c.id === channel)) throw new HttpError(409, 'channel_closed');
   const text = String(body.text || '').trim();
+  if (text.includes(BLANK)) throw new HttpError(400, 'fill_blank');
   const ready = t.texts.find((x) => x.ru === text) || null;
   // В группе — двумя языками, даже если вопрос одному человеку
   const out = ready && channel === 'group' && t.type === 'person' ? null : ready?.out;
@@ -535,12 +570,19 @@ async function doFrom(card, body, staff) {
 export async function pultCardDoRoute(staff, req, res) {
   boss(staff);
   const body = await readJson(req);
+  // Запасной: кого спросить, если за 30 минут нет ответа
+  if ('backup' in body) { setBackup(String(body.backup || '')); return sendJson(res, 200, { ok: true }); }
   const ref = refOf(body.ref || {});
   let card = await cardOf(ref, staff);
   let out = {};
   if (body.ask) await askFrom(card, body.ask, staff);
   else if (body.act) out = await doFrom(card, body, staff);
-  else if (body.undo) out = { title: await undoAct(body.undo, card.key, staff), undone: true };
+  else if (body.undo) {
+    const done = actsDone(card.key).find((a) => a.id === Number(body.undo));
+    // Клиенту сразу после действия ушло сообщение о перемене — после возврата оно неверно, портал напомнит написать снова
+    const warned = Boolean(done) && tasksOfCard(card.key).some((t) => t.kind === 'note' && t.target === 'client' && Math.abs(Date.parse(t.at) - Date.parse(done.at)) < 60000);
+    out = { title: await undoAct(body.undo, card.key, staff), undone: true, warned };
+  }
   else if (body.close) closeTask(Number(body.close), staff, 'done');
   else throw new HttpError(400, 'bad_request');
   dropPultCache();
@@ -549,5 +591,5 @@ export async function pultCardDoRoute(staff, req, res) {
   dropPultCache();
   // Бронь снята или перенесена: прежний повод мог исчезнуть — показываем технику как есть
   try { card = await cardOf(ref, staff); } catch { card = card.vehicleId ? await cardOf({ v: card.vehicleId }, staff) : card; }
-  return sendJson(res, 200, { ok: true, ...out, card: cardView(card) });
+  return sendJson(res, 200, { ok: true, ...out, phrases: phrasesOf(out), card: cardView(card) });
 }

@@ -14,6 +14,7 @@ import { bangkokDay, DAY_MS, escapeHtml } from './util.js';
 import { autopilotView } from './autopilot.js';
 import { liveEvents, eventsSince, logEvent } from './apEvents.js';
 import { resolveEvent, decideOnPult } from './apAlerts.js';
+import { tasksNow, roster, backupPerson } from './apTasks.js';
 import { AHEAD, fleetRows, freeOn, talkContext, talksNow, movement, couriersNow } from './pultFacts.js';
 import { fleetNow } from './gameDesk.js';
 import { staffBoard, photosNow } from './monitor.js';
@@ -124,10 +125,16 @@ async function facts(now) {
 }
 export const dropPultCache = () => { cache = { at: 0, view: null }; };
 
+/** Кого спросить, если за 30 минут нет ответа, и из кого выбрать. Телефоны в портал не уходят */
+function backupView(now) {
+  const list = roster(now);
+  return { key: backupPerson(list)?.key || 'none', people: list.map((p) => ({ key: p.key, name: p.name })) };
+}
+
 export async function pultView(staff, now = Date.now()) {
   const view = await facts(now);
   return {
-    ...view, autopilot: autopilotView(staff), ...needs(liveEvents()),
+    ...view, autopilot: autopilotView(staff), ...needs(liveEvents()), tasks: tasksNow(now), backup: backupView(now),
     log: eventsSince(new Date(now - 2 * DAY_MS).toISOString(), 60).map((e) => ({ id: e.id, at: e.doneAt && e.level !== 'info' ? e.doneAt : e.at, module: e.module, level: e.level, title: e.title, by: e.doneBy, answer: e.answer, open: !e.doneAt, chat: e.chatKey, request: e.requestId }))
   };
 }

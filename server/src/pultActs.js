@@ -21,6 +21,7 @@ import { applyVehicleStatus } from './serviceJobs.js';
 import { setReady } from './monitor.js';
 import { compose, contactBlock, datesBlock, portalMark, vehicleTitle } from './groupReport.js';
 import { postFleetEvent } from './wabot.js';
+import { L } from './phrase.js';
 import { setTaskOff, setShift } from './pultFacts.js';
 
 const ISO = /^\d{4}-\d{2}-\d{2}$/;
@@ -76,10 +77,10 @@ const REASONS = [['ours', 'мы отменили'], ['refused', 'клиент о
 export function cancelAct(env, r, p, { clash = false } = {}) {
   const combo = p.card && isComboBooking(p.card);
   return {
-    id: `cancel:${p.dealId}`, label: clash ? `Снять бронь: ${p.name}` : 'Отменить бронь', tone: 'bad', needs: 'text',
+    id: `cancel:${p.dealId}`, label: clash ? L`Снять бронь: ${p.name}` : 'Отменить бронь', tone: 'bad', needs: 'text',
     does: [
-      `Бронь ${full(r)}, ${p.dates} снимется${combo ? ' целиком, со всей техникой комбо' : ', дни освободятся'}.`,
-      p.paid ? `Предоплата ${rub(p.paid)}: выберите, вернули её или она осталась у нас.` : 'Предоплаты по ней нет, деньги не меняются.',
+      L`Бронь ${full(r)}, ${p.dates} снимется${combo ? ' целиком, со всей техникой комбо' : ', дни освободятся'}.`,
+      p.paid ? L`Предоплата ${rub(p.paid)}: выберите, вернули её или она осталась у нас.` : 'Предоплаты по ней нет, деньги не меняются.',
       'В рабочую группу уйдёт отчёт об отмене.'
     ],
     fields: [
@@ -90,8 +91,8 @@ export function cancelAct(env, r, p, { clash = false } = {}) {
     run: async (v, staff) => {
       const c = live(p.dealId);
       const code = REASONS.some(([k]) => k === v.code) ? v.code : 'other';
-      const res = await closeBooking(c, { code, comment: `Пульт: ${REASONS.find(([k]) => k === code)[1]}`, refund: { mode: p.paid && v.refund === 'returned' ? 'returned' : 'kept' } }, { staff: who(staff), quiet: false });
-      return { title: `Бронь снята: ${p.name}, ${full(r)}, ${p.dates}`, undo: { t: 'cancel', u: res.undo, say: `Booking ${vehicleTitle(r.model, r.plate)} is valid again` } };
+      const res = await closeBooking(c, { code, comment: L`Пульт: ${REASONS.find(([k]) => k === code)[1]}`, refund: { mode: p.paid && v.refund === 'returned' ? 'returned' : 'kept' } }, { staff: who(staff), quiet: false });
+      return { title: L`Бронь снята: ${p.name}, ${full(r)}, ${p.dates}`, undo: { t: 'cancel', u: res.undo, say: `Booking ${vehicleTitle(r.model, r.plate)} is valid again` } };
     }
   };
 }
@@ -101,12 +102,12 @@ export function moveAct(env, r, p, alt) {
   if (!alt.length || (p.card && isComboBooking(p.card))) return null;
   const same = alt[0].same;
   return {
-    id: `move:${p.dealId}`, label: `Перенести на ${full(alt[0])}: ${p.name}`, needs: 'text',
+    id: `move:${p.dealId}`, label: L`Перенести на ${full(alt[0])}: ${p.name}`, needs: 'text',
     does: [
-      `Бронь ${p.name}, ${p.dates} уйдёт с ${full(r)} на ${same ? 'такую же' : 'другую'} технику, свободную на все дни.`,
+      L`Бронь ${p.name}, ${p.dates} уйдёт с ${full(r)} на ${same ? 'такую же' : 'другую'} технику, свободную на все дни.`,
       ...(same ? [] : ['Модель другая: сначала спросите клиента, согласен ли.']), 'Даты, сумма и предоплата останутся прежними.', 'В рабочую группу уйдёт отчёт о замене.'
     ],
-    fields: [{ name: 'plate', type: 'select', label: 'На какую', value: alt[0].plate, options: alt.map((x) => [x.plate, `${full(x)}${x.same ? '' : ' (другая модель)'}`]) }],
+    fields: [{ name: 'plate', type: 'select', label: 'На какую', value: alt[0].plate, options: alt.map((x) => [x.plate, x.same ? full(x) : L`${full(x)} (другая модель)`]) }],
     text: env.toClient(p, 'moved', { car: full(r), o: p.a }, { by: 'plate', map: alt.map((x) => [x.plate, { to: full(x) }]) }),
     run: async (v, staff) => {
       const to = alt.find((x) => x.plate === v.plate);
@@ -114,7 +115,7 @@ export function moveAct(env, r, p, alt) {
       const c = live(p.dealId);
       const res = applyBookingOption({ act: 'book_plate', plate: to.plate }, { car: carNow(r.id), d: { plate: r.plate, vehicleId: r.id, model: r.model, b: bookingOf(c) }, by: who(staff) });
       if (!res) throw new HttpError(409, 'gone');
-      return { title: `Бронь перенесена: ${p.name}, ${full(r)} → ${full(to)}`, undo: { t: 'book', u: res, say: `Booking is back on ${vehicleTitle(r.model, r.plate)}` },
+      return { title: L`Бронь перенесена: ${p.name}, ${full(r)} → ${full(to)}`, undo: { t: 'book', u: res, say: `Booking is back on ${vehicleTitle(r.model, r.plate)}` },
         group: (mark) => compose([['Booking changed', `${vehicleTitle(r.model, r.plate)} → ${vehicleTitle(to.model, to.plate)}`], datesBlock(c.from, c.to), contactBlock(c.client?.name, c.client?.phone)], mark) };
     }
   };
@@ -125,7 +126,7 @@ export function datesAct(env, r, p) {
   if (!p.card || isComboBooking(p.card)) return null;
   return {
     id: `dates:${p.dealId}`, label: 'Поменять даты брони', needs: 'text',
-    does: [`У брони ${p.name} на ${full(r)} станут новые даты.`, 'Если техника в эти дни занята, портал не даст сохранить.', 'В рабочую группу уйдёт отчёт об изменении.'],
+    does: [L`У брони ${p.name} на ${full(r)} станут новые даты.`, 'Если техника в эти дни занята, портал не даст сохранить.', 'В рабочую группу уйдёт отчёт об изменении.'],
     fields: [{ name: 'from', type: 'date', label: 'С', value: p.card.from }, { name: 'to', type: 'date', label: 'По', value: p.card.to || p.card.from }],
     text: env.toClient(p, 'dates', { car: full(r) }),
     run: async (v, staff) => {
@@ -136,7 +137,7 @@ export function datesAct(env, r, p) {
       const b = bookingOf(c);
       const res = applyBookingOption({ act: 'book_move', from: v.from, to: v.to }, { car, d: { ...b, plate: r.plate }, by: who(staff) });
       if (!res?.moved) throw new HttpError(409, 'gone');
-      return { title: `Даты брони: ${p.name}, ${full(r)}, ${dmy(v.from)} – ${dmy(v.to)}`, undo: { t: 'book', u: { before: res.before }, say: `Booking ${vehicleTitle(r.model, r.plate)}: the dates are as before` },
+      return { title: L`Даты брони: ${p.name}, ${full(r)}, ${dmy(v.from)} – ${dmy(v.to)}`, undo: { t: 'book', u: { before: res.before }, say: `Booking ${vehicleTitle(r.model, r.plate)}: the dates are as before` },
         group: (mark) => compose([['Booking changed', vehicleTitle(r.model, r.plate)], datesBlock(v.from, v.to), contactBlock(c.client?.name, c.client?.phone)], mark) };
     }
   };
@@ -162,18 +163,18 @@ async function setStatus(r, body, staff, title) {
 export function repairAct(env, r, { label = 'Поставить в ремонт', note = '', days = 3 } = {}) {
   return {
     id: 'repair', label,
-    does: [`${full(r)} до этого дня нельзя будет выдать: её не предложат ни бот, ни сайт.`, 'В рабочую группу уйдёт отчёт «Service».'],
+    does: [L`${full(r)} до этого дня нельзя будет выдать: её не предложат ни бот, ни сайт.`, 'В рабочую группу уйдёт отчёт «Service».'],
     fields: [{ name: 'to', type: 'date', label: 'До какого дня', value: plusDays(env.today, days) }, { name: 'note', type: 'text', label: 'Что делаем', value: note }],
     run: (v, staff) => {
       if (!ISO.test(v.to || '') || v.to < env.today) throw new HttpError(400, 'bad_dates');
-      return setStatus(r, { kind: 'service', to: v.to, note: String(v.note || '').slice(0, 200) }, staff, `${full(r)}: ремонт до ${dmy(v.to)}`);
+      return setStatus(r, { kind: 'service', to: v.to, note: String(v.note || '').slice(0, 200) }, staff, L`${full(r)}: ремонт до ${dmy(v.to)}`);
     }
   };
 }
 export const fixedAct = (r) => ({
   id: 'fixed', label: 'Уже на ходу',
-  does: [`${full(r)} станет свободной, её снова можно выдавать.`, 'В рабочую группу уйдёт отчёт «Ready for rent».'],
-  run: (v, staff) => setStatus(r, { kind: 'free' }, staff, `${full(r)}: на ходу`)
+  does: [L`${full(r)} станет свободной, её снова можно выдавать.`, 'В рабочую группу уйдёт отчёт «Ready for rent».'],
+  run: (v, staff) => setStatus(r, { kind: 'free' }, staff, L`${full(r)}: на ходу`)
 });
 
 export function taxAct(env, r) {
@@ -182,12 +183,12 @@ export function taxAct(env, r) {
   const next = addMonths(old && old > plusDays(env.today, -180) ? old : env.today, 12);
   return {
     id: 'tax', label: 'Продлили: новый срок',
-    does: [`У ${full(r)} срок налога и ОСАГО станет новым, напоминания прекратятся.`],
+    does: [L`У ${full(r)} срок налога и ОСАГО станет новым, напоминания прекратятся.`],
     fields: [{ name: 'until', type: 'date', label: 'Налог и ОСАГО до', value: next }],
     run: async (x, staff) => {
       if (!ISO.test(x.until || '') || x.until <= env.today) throw new HttpError(400, 'bad_dates');
       renewDoc({ vehicleId: r.id, doc: 'tax', until: x.until }, who(staff));
-      return { title: `${full(r)}: налог и ОСАГО до ${dmy(x.until)}`, undo: { t: 'tax', vehicle: r.id, until: old } };
+      return { title: L`${full(r)}: налог и ОСАГО до ${dmy(x.until)}`, undo: { t: 'tax', vehicle: r.id, until: old } };
     }
   };
 }
@@ -202,7 +203,7 @@ export function parkingAct(r) {
     fields: [{ name: 'place', type: 'select', label: 'Где стоит', value: String(v.parkingId || ''), options: [['', 'у офиса'], ...places.map((p) => [String(p.id), p.name])] }],
     run: async (x, staff) => {
       setVehicleParking(r.id, Number(x.place) || null, staff.email);
-      return { title: `${full(r)}: стоит ${places.find((p) => String(p.id) === String(x.place))?.name || 'у офиса'}`, undo: { t: 'parking', vehicle: r.id, place: v.parkingId || null } };
+      return { title: L`${full(r)}: стоит ${places.find((p) => String(p.id) === String(x.place))?.name || 'у офиса'}`, undo: { t: 'parking', vehicle: r.id, place: v.parkingId || null } };
     }
   };
 }
@@ -210,9 +211,9 @@ export function parkingAct(r) {
 /* ------------------------------------------------------------ Курьеры */
 
 export const taskOffAct = (t) => ({
-  id: `taskoff:${t.id}`, label: `Снять задание: ${t.model} ${t.plate}`,
+  id: `taskoff:${t.id}`, label: L`Снять задание: ${t.model} ${t.plate}`,
   does: ['Задание исчезнет с пульта и из маршрута. В группу ничего не уйдёт: если курьер уже едет, напишите ему.'],
-  run: async (v, staff) => { setTaskOff(t.id, true, staff); return { title: `Задание снято: ${t.model} ${t.plate}`, undo: { t: 'task', id: t.id } }; }
+  run: async (v, staff) => { setTaskOff(t.id, true, staff); return { title: L`Задание снято: ${t.model} ${t.plate}`, undo: { t: 'task', id: t.id } }; }
 });
 export const shiftAct = (p, day) => ({
   id: 'shift', label: p.shift ? 'Сегодня не работает' : 'Сегодня на смене', quick: true,

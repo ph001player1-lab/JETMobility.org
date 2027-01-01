@@ -104,6 +104,7 @@ const STAFF = {
   answer_client: { title: 'Ответить клиенту', ru: 'Клиент {name} ждёт ответа. Ответьте ему, пожалуйста, сейчас и напишите мне, что решили.', en: 'Client {name} is waiting for an answer. Please reply now and tell me what you agreed.', th: 'ลูกค้า {name} รอคำตอบอยู่ กรุณาตอบตอนนี้ และบอกผมว่าตกลงกันอย่างไรครับ' },
   help: { title: 'Сможет ли выехать', ru: 'У клиента {name} авария или поломка. {car} Сможете выехать?', en: 'Client {name} has an accident or a breakdown. {car} Can you go there?', th: 'ลูกค้า {name} เกิดอุบัติเหตุหรือรถเสีย {car} ไปได้ไหมครับ' },
   free_now: { title: 'Где и свободен ли', ru: 'Где вы сейчас и свободны ли в ближайший час?', en: 'Where are you now, and are you free within the next hour?', th: 'ตอนนี้อยู่ที่ไหน และว่างภายในหนึ่งชั่วโมงนี้ไหมครับ' },
+  cash: { task: true, title: 'Забрать оплату', ru: 'Заберите, пожалуйста, оплату у клиента, {car}. Напишите, сколько получили.', en: 'Please collect the payment from the client, {car}. Write how much you received.', th: 'กรุณารับเงินจากลูกค้า {car} แล้วแจ้งจำนวนเงินที่ได้รับครับ' },
   money: { title: 'За что и на какую машину', ru: 'За что этот расход и на какую технику? {name}', en: 'What is this expense for, and for which vehicle? {name}', th: 'ค่าใช้จ่ายนี้สำหรับอะไร และรถคันไหนครับ {name}' }
 };
 

@@ -2,7 +2,8 @@
  * «🧭 Пульт» — диспетчерский экран (решение владельца 01.01.2027): только владелец и админ.
  * Сверху — нужна ли помощь и модули: у каждого своя кнопка «Автопилот»; нет данных — кнопка не включается и видно, чего не хватает.
  * Ниже — радар с живым центром, кто пишет прямо сейчас, что нужно от человека, движение по заявкам и броням,
- * курьеры, две недели вперёд и весь парк. Считает сервер (/pult); экран обновляет себя сам раз в 15 секунд.
+ * задания, курьеры, две недели вперёд и весь парк. Нажал на любой объект — карточка с вопросами и действиями (pultcard.js).
+ * Считает сервер (/pult); экран обновляет себя сам раз в 15 секунд.
  */
 (function () {
   'use strict';
@@ -53,11 +54,12 @@
     const { api, esc } = ctx;
     const tr = (text, vars) => window.trRu(text, vars);
     const st = {
-      d: null, asked: 0, okAt: 0, loading: false, msg: '', busy: '', drawn: {}, drift: 0, sel: null, talk: null, fly: null, pick: null, form: null, draft: {},
+      d: null, asked: 0, okAt: 0, loading: false, msg: '', busy: '', drawn: {}, drift: 0, sel: null, talk: null, form: null, draft: {},
       off: new Set(keep.get('off', [])), view: keep.get('view', 'day'), moves: new Set(keep.get('moves', [])), order: null,
       phone: null, phoneAt: 0
     };
-    const root = () => document.querySelector('.pult');
+    // Карточка (dialog) тоже .pult: экран — только section
+    const root = () => document.querySelector('section.pult');
     const now = () => Date.now() + st.drift;
     const two = (n) => String(n).padStart(2, '0');
     const hm = (ms) => { const d = new Date(ms + 7 * 3600000); return `${d.getUTCHours()}:${two(d.getUTCMinutes())}`; };
@@ -74,7 +76,8 @@
     const full = (v) => `${v.model} ${v.plate}`;
     const BRAND = /^(Honda|Yamaha|Toyota|Haval|Hyundai|Kawasaki|Ford|Triumph|Ducati|Suzuki|Harley-Davidson|Royal Enfield|Mitsubishi) /;
     const short = (v) => `${v.model.replace(BRAND, '').replace(/ (4WD|1250|650|660|750|Expedition|Titanium|Corolla)\b/g, '')} ${v.plate}`;
-    const photo = (v) => { const src = st.d.photos[v.model]; return src ? `<img src="${esc(ctx.photo(src))}" alt="" loading="lazy">` : '<i class="pl-nophoto"></i>'; };
+    /** Ссылка на карточку объекта — в кнопку: v=12&d=in&o=0 */
+    const ref = (o) => esc(new URLSearchParams(Object.entries(o).filter(([, v]) => v !== null && v !== undefined && v !== '')).toString());
     const btn = (attrs, text, cls = '') => `<button type="button" ${attrs}${cls ? ` class="${cls}"` : ''}>${esc(text)}</button>`;
 
     /* ------------------------------------------------------------ Состояние и модули */
@@ -223,11 +226,9 @@ The system will appear in the list as Google Chrome (Mac OS). For now it only re
     const DIR = { in: 'возврат', out: 'выдача', doc: 'налог и ОСАГО до', svc: 'сервис до' };
     function scope() {
       const list = layout();
-      const shown = list.find((b) => b.i === st.fly) || list.find((b) => b.bad) || list[0] || null;
-      st.fly = shown ? shown.i : null;
       const marks = list.map((b) => {
         const t = `${full(b.car)}: ${tr(DIR[b.d])} ${day(b.o)}`;
-        return `<button type="button" class="pl-blip is-${b.d}${b.label ? '' : ' is-dot'}${b.bad ? ' is-bad' : b.o === 0 && !['doc', 'svc'].includes(b.d) ? ' is-soon' : ''}" style="left:${(50 + b.x).toFixed(1)}%;top:${(50 - b.y).toFixed(1)}%" data-pl-fly="${b.i}" title="${esc(t)}" aria-label="${esc(t)}" aria-pressed="${b.i === st.fly}">${svg(BLIP[b.d])}${b.label ? `<span>${esc(b.label)}</span>` : ''}</button>`;
+        return `<button type="button" class="pl-blip is-${b.d}${b.label ? '' : ' is-dot'}${b.bad ? ' is-bad' : b.o === 0 && !['doc', 'svc'].includes(b.d) ? ' is-soon' : ''}" style="left:${(50 + b.x).toFixed(1)}%;top:${(50 - b.y).toFixed(1)}%" data-pl-fly="${b.i}" title="${esc(t)}" aria-label="${esc(t)}">${svg(BLIP[b.d])}${b.label ? `<span>${esc(b.label)}</span>` : ''}</button>`;
       }).join('');
       const c = st.d.centre;
       const toks = c.slice(0, 7).map((x, i) => {
@@ -238,29 +239,17 @@ The system will appear in the list as Google Chrome (Mac OS). For now it only re
         <svg class="pl-rings" viewBox="0 0 200 200" aria-hidden="true"><g fill="none" stroke="#ff8a1f" stroke-opacity=".34" stroke-width=".5"><circle cx="100" cy="100" r="58"/><circle cx="100" cy="100" r="78"/><circle cx="100" cy="100" r="90"/><circle cx="100" cy="100" r="99.6"/><path d="M100 0V74M78 116L18 160M122 116L182 160" stroke-dasharray="2 2"/></g>
         <g fill="#d5a578" font-size="5" text-anchor="middle"><text x="100" y="48">${esc(tr('сегодня'))}</text><text x="100" y="28">${esc(tr('завтра'))}</text><text x="100" y="15.500">${esc(tr('неделя'))}</text><text x="100" y="6">${esc(tr('месяц'))}</text></g></svg>
         <span class="pl-side" style="left:0">${svg('in')}${esc(tr('Садятся: возвраты'))}</span><span class="pl-side" style="right:0">${svg('out')}${esc(tr('Взлетают: выдачи'))}</span><span class="pl-side is-low">${esc(tr('Документы и сервис'))}</span>
-        <div class="pl-core"><b>${c.length || '✓'}</b>${toks}</div>${marks}</div><p class="pl-legend pl-keys"><span class="is-soon">${svg('in')}${esc(tr('сегодня'))}</span><span>${svg('in')}${esc(tr('завтра и позже'))}</span><span class="is-bad">${svg('out')}${esc(tr('два клиента на одни дни'))}</span><span class="is-doc">${svg('tax')}${esc(tr('налог и ОСАГО'))}</span><span class="is-svc">${svg('repair')}${esc(tr('сервис'))}</span></p>${near(list)}${flyCard(shown)}`;
+        <div class="pl-core"><b>${c.length || '✓'}</b>${toks}</div>${marks}</div><p class="pl-legend pl-keys"><span class="is-soon">${svg('in')}${esc(tr('сегодня'))}</span><span>${svg('in')}${esc(tr('завтра и позже'))}</span><span class="is-bad">${svg('out')}${esc(tr('два клиента на одни дни'))}</span><span class="is-doc">${svg('tax')}${esc(tr('налог и ОСАГО'))}</span><span class="is-svc">${svg('repair')}${esc(tr('сервис'))}</span></p>${near(list)}<p class="pl-dim pl-hint">${esc(list.length ? tr('Нажмите на любой значок: покажу, что происходит, кого спросить и что сделать.') : tr('На радаре пусто.'))}</p>`;
     }
     /** На телефоне подписи не помещаются — тот же список словами */
     function near() {
-      const row = (title, f) => { const L = st.d.radar.filter(f).map((b) => full(car(b.v))); return L.length ? `<div><b>${esc(tr(title))}</b><span>${esc(L.join(', '))}</span></div>` : ''; };
+      const row = (title, f) => { const L = st.d.radar.map((b, i) => ({ ...b, i })).filter(f); return L.length ? `<div><b>${esc(tr(title))}</b><span>${L.map((b) => btn(`data-pl-fly="${b.i}"`, full(car(b.v)), b.bad ? 'pl-chip is-bad' : 'pl-chip')).join('')}</span></div>` : ''; };
       return `<div class="pl-near">${row('Сегодня вернут', (b) => b.d === 'in' && b.o === 0)}${row('Сегодня берут', (b) => b.d === 'out' && b.o === 0)}${row('Завтра вернут', (b) => b.d === 'in' && b.o === 1)}${row('Завтра берут', (b) => b.d === 'out' && b.o === 1)}</div>`;
     }
-    function flyCard(b) {
-      if (!b) return `<p class="pl-dim">${esc(tr('На радаре пусто.'))}</p>`;
-      const v = b.car;
-      const facts = [[`${tr(DIR[b.d])} ${day(b.o)}`, '']];
-      if (b.bad) facts.push([tr('в эти дни занята другим клиентом'), 'bad']);
-      if (b.d === 'in') { const n = v.segs.filter((s) => s.k === 'b' && s.a >= b.o).sort((x, y) => x.a - y.a)[0]; if (n) facts.push([`${tr('следующая выдача')} ${day(n.a)}`, n.a - b.o < 1 ? 'warn' : '']); }
-      if (v.tax !== null && v.tax <= 30 && b.d !== 'doc') facts.push([v.tax < 0 ? tr('налог и ОСАГО истекли') : `${tr('налог и ОСАГО до')} ${day(v.tax)}`, v.tax < 0 ? 'bad' : 'warn']);
-      return carCard(v, facts);
-    }
-    const carCard = (v, facts) => `<div class="pl-card">${photo(v)}<div><b>${esc(full(v))}</b><span class="pl-dim">${esc(tr(SHORT[v.group]))}</span></div>
-      <div class="pl-facts">${facts.map(([t, c]) => `<span class="${c}">${esc(t)}</span>`).join('')}</div><div class="pl-acts">${btn(`data-pl-car="${esc(v.plate)}"`, tr('Открыть карточку'))}</div></div>`;
-
     /** Что в центре: не уйдёт, пока не закрыто */
     function centre() {
       if (!st.d.centre.length) return `<p class="pl-dim">${esc(tr('Пусто: никто не ждёт, сроки в порядке.'))}</p>`;
-      return st.d.centre.map((x, i) => `<div style="--c:${COLOUR[x.kind]}">${svg(x.kind)}<span><b>${esc(x.title)}</b><span class="pl-dim">${esc(x.items.map((e) => e.name).join(', '))}</span></span>${btn(`data-pl-item="c:${i}"`, tr('Открыть'))}${x.kind === 'promise' ? '' : btn(`data-pl-done="c:${i}"`, tr('Принял'))}</div>`).join('');
+      return st.d.centre.map((x, i) => `<div data-pl-row="c:${i}" style="--c:${COLOUR[x.kind]}">${svg(x.kind)}<span><b>${esc(x.title)}</b><span class="pl-chips">${x.items.map((e) => btn(`data-pl-card="e=${e.id}"`, e.name, 'pl-chip')).join('')}</span></span>${x.kind === 'promise' ? '' : btn(`data-pl-done="c:${i}"`, tr('Принял'))}</div>`).join('');
     }
 
     /* ------------------------------------------------------------ Кто пишет */
@@ -310,7 +299,7 @@ The system will appear in the list as Google Chrome (Mac OS). For now it only re
       const said = list ? list.map((m) => `<div class="pl-msg${m.who === 'client' ? '' : m.who === 'system' ? ' is-sys' : ' is-me'}">${esc(String(m.text || (m.media ? tr('вложение') : '')).slice(0, 600))}<small>${esc(hm(Date.parse(m.at)))}</small></div>`).join('') : `<p class="pl-dim">${esc(tr('Загружаю…'))}</p>`;
       const o = st.order;
       const pend = o && o.key === st.sel ? `<div class="pl-msg is-me is-order">${esc(o.title)}<small>${esc(o.left > 0 ? tr('бот напишет через {n} с', { n: o.left }) : tr('отправляю…'))}</small></div>${o.left > 0 ? btn('data-pl-undo', tr('Отменить')) : ''}` : '';
-      const cmds = `${c.kind === 'client' ? `<p class="pl-ask"><b>${esc(tr('Попросить бота написать клиенту'))}</b>${esc(tr('Не обязательно: бот ведёт разговор сам. Нажмите, если хотите что-то уточнить или сдвинуть разговор. Бот напишет через 5 секунд, можно отменить.'))}</p>` : ''}<div class="pl-cmds">${c.kind === 'client' ? ORDERS.map(([k, t2]) => btn(`data-pl-order="${k}"${o ? ' disabled' : ''}`, tr(t2))).join('') : ''}${btn('data-pl-self', tr('Отвечу сам'))}${c.requestId ? btn(`data-pl-req-open="${c.requestId}"`, tr('Заявка {n}', { n: c.requestId })) : ''}</div>`;
+      const cmds = `${c.kind === 'client' ? `<p class="pl-ask"><b>${esc(tr('Попросить бота написать клиенту'))}</b>${esc(tr('Не обязательно: бот ведёт разговор сам. Нажмите, если хотите что-то уточнить или сдвинуть разговор. Бот напишет через 5 секунд, можно отменить.'))}</p>` : ''}<div class="pl-cmds">${c.kind === 'client' ? ORDERS.map(([k, t2]) => btn(`data-pl-order="${k}"${o ? ' disabled' : ''}`, tr(t2))).join('') : ''}${btn('data-pl-self', tr('Отвечу сам'))}${btn(`data-pl-card="${ref({ chat: c.key })}"`, tr('Спросить и сделать'), 'pl-go')}</div>`;
       return said + pend + cmds;
     }
 
@@ -318,16 +307,15 @@ The system will appear in the list as Google Chrome (Mac OS). For now it only re
 
     function help() {
       const card = (e, i) => {
-        const alt = e.data?.instead || [];
         // вопрос клиента виден сразу, без открытия переписки
         const said = e.kind === 'clash' ? null : st.d.talks.find((c) => (e.chat && c.key === e.chat) || (e.request && c.requestId === e.request));
-        return `<article class="pl-al"><b>${esc(e.title)}</b><p>${esc(e.text)}</p>${said?.wait === 'client' && said.text ? `<p class="pl-quote">«${esc(said.text.slice(0, 220))}»</p>` : ''}<div class="pl-acts">${alt.length && e.kind === 'clash' ? btn(`data-pl-car="${esc(e.plate)}"`, tr('Открыть технику'), 'pl-go') : ''}${e.chat ? btn(`data-pl-chat="${esc(e.chat)}"`, tr('Переписка'), 'pl-go') : ''}${e.request ? btn(`data-pl-req-open="${e.request}"`, tr('Заявка {n}', { n: e.request })) : ''}${decide(e)}${e.data?.acts ? '' : btn(`data-pl-done="r:${i}"`, tr('Принял'))}</div>${e.data?.own ? ownForm(e) : ''}</article>`;
+        return `<article class="pl-al${e.kind === 'noanswer' ? ' is-hot' : ''}"><b>${esc(e.title)}</b><p>${esc(e.text)}</p>${said?.wait === 'client' && said.text ? `<p class="pl-quote">«${esc(said.text.slice(0, 220))}»</p>` : ''}<div class="pl-acts">${btn(`data-pl-card="e=${e.id}"`, tr('Спросить и сделать'), 'pl-go')}${e.chat ? btn(`data-pl-chat="${esc(e.chat)}"`, tr('Переписка')) : ''}${decide(e)}${e.data?.acts ? '' : btn(`data-pl-done="r:${i}"`, tr('Принял'))}</div>${e.data?.own ? ownForm(e) : ''}</article>`;
       };
       const reds = st.d.reds.map(card).join('') || `<p class="pl-none">${esc(tr('Красного нет.'))}</p>`;
       // Вопрос, на который бот не знает ответа, деньги, которые не сошлись, новая группа: есть кнопки – решаем прямо здесь
       const own = (e) => ['staff_ask', 'cash'].includes(e.kind) || Boolean(e.data?.acts?.length);
       const asks = st.d.yellow.flatMap((g) => g.items).filter(own).map((e) => card(e, 0).replace('class="pl-al"', 'class="pl-al is-y"')).join('');
-      const yel = asks + st.d.yellow.map((g, i) => (g.items.every(own) ? '' : `<article class="pl-al is-y"><b>${esc(g.items.length > 1 ? `${g.title}: ${g.items.length}` : g.title)}</b><p>${esc(g.items.map((e) => (['today', 'group', 'receipt'].includes(e.kind) ? `${e.title}. ${e.text}` : e.name)).join(', '))}</p><div class="pl-acts">${btn(`data-pl-done="y:${i}"`, tr('Принял'))}</div></article>`)).join('');
+      const yel = asks + st.d.yellow.map((g, i) => (g.items.every(own) ? '' : `<article class="pl-al is-y"><b>${esc(g.items.length > 1 ? `${g.title}: ${g.items.length}` : g.title)}</b>${g.items.some((e) => ['today', 'group', 'receipt'].includes(e.kind)) ? g.items.map((e) => `<p>${esc(`${e.title}. ${e.text}`)}</p>${btn(`data-pl-card="e=${e.id}"`, tr('Спросить и сделать'), 'pl-chip')}`).join('') : `<div class="pl-chips">${g.items.map((e) => btn(`data-pl-card="e=${e.id}"`, e.name, 'pl-chip')).join('')}</div>`}<div class="pl-acts">${btn(`data-pl-done="y:${i}"`, tr('Принял'))}</div></article>`)).join('');
       return `<h3>${esc(tr('Нужны вы'))}</h3>${reds}${yel ? `<h3>${esc(tr('Подождёт'))}</h3>${yel}` : ''}`;
     }
     // Решение – там же, где вопрос: те же кнопки, что в Telegram
@@ -346,7 +334,8 @@ The system will appear in the list as Google Chrome (Mac OS). For now it only re
         const s = moveState(m);
         const word = m.wait === 'none' ? tr('переписки нет') : m.wait === 'client' ? tr('клиент ждёт нас {t}', { t: ago(m.since) }) : tr('ждём клиента {t}', { t: ago(m.since) });
         const marks = [tr(STAGE[m.stage] || m.stage), m.paid ? tr('предоплата {s}', { s: money(m.paid) }) : m.receipt ? tr('чек есть') : '', m.confirmed ? tr('клиент подтвердил') : m.kind === 'booking' ? tr('не подтверждена') : ''].filter(Boolean);
-        const open = [m.chat ? btn(`data-pl-chat="${esc(m.chat)}"`, tr('Переписка')) : '', m.dealId ? btn(`data-pl-deal-open="${m.dealId}"`, m.num ? tr('Бронь {n}', { n: m.num }) : tr('Бронь')) : '', m.requestId ? btn(`data-pl-req-open="${m.requestId}"`, tr('Заявка {n}', { n: m.requestId })) : ''].join('');
+        const mine = m.plate ? st.d.fleet.find((v) => v.plate === m.plate) : null;
+        const open = [mine || m.chat ? btn(`data-pl-card="${mine ? ref({ v: mine.id, d: 'out', o: m.from }) : ref({ chat: m.chat })}"`, tr('Спросить и сделать'), 'pl-go') : '', m.chat ? btn(`data-pl-chat="${esc(m.chat)}"`, tr('Переписка')) : '', m.dealId ? btn(`data-pl-deal-open="${m.dealId}"`, m.num ? tr('Бронь {n}', { n: m.num }) : tr('Бронь')) : '', m.requestId ? btn(`data-pl-req-open="${m.requestId}"`, tr('Заявка {n}', { n: m.requestId })) : ''].join('');
         return `<article class="pl-mv is-${s}"><b class="${m.from === 0 ? 'is-today' : ''}">${esc(day(m.from))}</b><span><b>${esc([m.model === 'Question' ? tr('Вопрос') : m.model, m.plate].filter(Boolean).join(' ') || tr('модель не выбрана'))}</b>${esc(m.name)}</span><span>${esc(marks.join(', '))}</span><span class="pl-word"><b>${esc(word)}</b>${esc(m.text.slice(0, 110))}</span><span class="pl-acts">${open}</span></article>`;
       };
       return `<div class="pl-seg">${seg}</div><div class="pl-mvs">${L.map(row).join('') || `<p class="pl-dim">${esc(tr('Здесь пусто.'))}</p>`}</div>`;
@@ -356,9 +345,20 @@ The system will appear in the list as Google Chrome (Mac OS). For now it only re
 
     function couriers() {
       const { people, tasks } = st.d.couriers;
-      const who = people.map((p) => `<article class="pl-man${p.shift ? ' is-on' : ''}"><b>${esc(p.name || tr('Имя не записано'))}</b><span>${esc(p.shift ? tr('на смене') : tr('сегодня не писал'))}</span><small>${esc([p.at ? tr('был на связи {t} назад', { t: ago(p.at) }) : '', p.tasks.length ? tr('заданий: {n}', { n: p.tasks.length }) : tr('свободен')].filter(Boolean).join(', '))}</small></article>`).join('');
-      const list = tasks.map((t) => `<article class="pl-al ${t.nobody ? '' : 'is-y'}"><b>${esc(t.task === 'change' ? tr('Поменять {a} на {b}', { a: `${t.model} ${t.plate}`, b: `${t.modelTo || ''} ${t.plateTo || ''}` }) : tr('Забрать {a}', { a: `${t.model} ${t.plate}` }))}</b><p>${esc([t.time, ...(t.money || []), t.helmets].filter(Boolean).join(', '))}</p><p>${esc(t.nobody ? tr('никто не взял') : tr('назначены: {n}', { n: t.who.join(', ') }))}</p></article>`).join('');
+      const who = people.map((p) => `<button type="button" class="pl-man${p.shift ? ' is-on' : ''}" data-pl-card="${ref({ person: p.id })}"><b>${esc(p.name || tr('Имя не записано'))}</b><span>${esc(p.shift ? tr('на смене') : tr('сегодня не писал'))}</span><small>${esc([p.at ? tr('был на связи {t} назад', { t: ago(p.at) }) : '', p.tasks.length ? tr('заданий: {n}', { n: p.tasks.length }) : tr('свободен')].filter(Boolean).join(', '))}</small></button>`).join('');
+      const list = tasks.map((t) => `<article class="pl-al ${t.nobody ? '' : 'is-y'}"><b>${esc(t.task === 'change' ? tr('Поменять {a} на {b}', { a: `${t.model} ${t.plate}`, b: `${t.modelTo || ''} ${t.plateTo || ''}` }) : tr('Забрать {a}', { a: `${t.model} ${t.plate}` }))}</b><p>${esc([t.time, ...(t.money || []), t.helmets].filter(Boolean).join(', '))}</p><p>${esc(t.nobody ? tr('никто не взял') : tr('назначены: {n}', { n: t.who.join(', ') }))}</p><div class="pl-acts">${btn(`data-pl-card="${ref({ task: t.id })}"`, tr('Спросить и сделать'), t.nobody ? 'pl-go' : '')}</div></article>`).join('');
       return `<div class="pl-men">${who || `<p class="pl-dim">${esc(tr('Курьеров в «Доступах» нет.'))}</p>`}</div>${list || `<p class="pl-dim">${esc(tr('Открытых заданий нет.'))}</p>`}`;
+    }
+
+    /* ------------------------------------------------------------ Задания и вопросы */
+
+    const TASK = { wait: 'ждём ответ', answered: 'ответили', taken: 'взяли', no: 'отказ', done: 'закрыто', off: 'больше не ждём' };
+    function tasks() {
+      const L = st.d.tasks || [];
+      const row = (t) => `<button type="button" class="pl-task is-${t.red ? 'red' : t.state}" data-pl-card="${ref({ card: t.card || 'give' })}"><b>${esc(tr(t.name || 'Группа'))}<em>${esc(t.red ? tr('нет ответа {t}', { t: ago(Date.parse(t.at)) }) : `${tr(t.kind === 'note' ? 'отправлено' : TASK[t.state])}${t.open ? ` ${ago(Date.parse(t.at))}` : ''}`)}</em></b><span>${esc((t.ru || t.text).slice(0, 160))}</span>${t.answer ? `<span class="pl-said">${esc((t.answer.ru || t.answer.text || tr('фото')).slice(0, 160))}</span>` : t.passed ? `<span class="pl-dim">${esc(tr('спросили ещё: {name}', { name: t.passed.to }))}</span>` : ''}</button>`;
+      const b = st.d.backup || { key: 'none', people: [] };
+      return `<div class="pl-acts">${btn('data-pl-card="give=1"', tr('Дать задание'), 'pl-go')}</div>${L.map(row).join('') || `<p class="pl-dim">${esc(tr('За двое суток вопросов и заданий не было.'))}</p>`}
+        <label class="pl-backup">${esc(tr('Нет ответа 30 минут – спросить'))}<select data-pl-backup><option value="none">${esc(tr('никого'))}</option>${b.people.map((p) => `<option value="${esc(p.key)}"${p.key === b.key ? ' selected' : ''}>${esc(p.name)}</option>`).join('')}</select></label>`;
     }
 
     /* ------------------------------------------------------------ Договоры на сегодня и завтра */
@@ -370,10 +370,11 @@ The system will appear in the list as Google Chrome (Mac OS). For now it only re
       return list.map((x, i) => {
         if (!x.items.length) return '';
         const ready = x.items.filter((c) => c.docId).length;
+        const name = (c, o) => { const v = st.d.fleet.find((f) => f.plate === c.plate); return v ? `<button type="button" class="pl-link" data-pl-card="${ref({ v: v.id, d: 'out', o })}">${esc(c.model)} <span>${esc(c.plate)}</span></button>` : `<b>${esc(c.model)} <span>${esc(c.plate)}</span></b>`; };
         const row = (c) => {
           const papers = c.papers ? `<em class="is-${c.papers}">${esc(tr(PAPERS[c.papers]))}${c.why ? `: ${esc(c.why.split(', ').map((w) => tr(w)).join(', '))}` : ''}</em>` : '';
           const link = c.docId ? `<a class="pl-btn" href="/api/staff/docs/pdf?id=${c.docId}" target="_blank" rel="noopener">${esc(c.num)}</a>` : c.dealId ? btn(`data-pl-deal-open="${c.dealId}"`, tr('Бронь')) : '';
-          return `<article class="pl-ct${c.docId ? '' : ' is-no'}"><b>${esc(c.model)} <span>${esc(c.plate)}</span></b><span>${c.docId ? papers : `<em class="is-wait">${esc(tr('договора нет'))}</em>`}</span>${link}</article>`;
+          return `<article class="pl-ct${c.docId ? '' : ' is-no'}">${name(c, i)}<span>${c.docId ? papers : `<em class="is-wait">${esc(tr('договора нет'))}</em>`}</span>${link}</article>`;
         };
         return `<div class="pl-cts"><h4>${esc(tr(i ? 'Завтра' : 'Сегодня'))}<span>${esc(tr('договоров {a} из {b}', { a: ready, b: x.items.length }))}</span>${ready ? `<a class="pl-btn pl-go" href="/api/staff/pult/contracts?id=${x.day}" target="_blank" rel="noopener">${esc(tr('Печать: {n}', { n: ready }))}</a>` : ''}</h4>${x.items.map(row).join('')}</div>`;
       }).join('');
@@ -386,14 +387,14 @@ The system will appear in the list as Google Chrome (Mac OS). For now it only re
       const wd = (o) => fmt(o, { weekday: 'short' });
       const we = (o) => dateOf(o).getUTCDay() % 6 === 0;
       if (st.view === 'day') {
-        const li = (id, o, out) => { const v = car(id); return v ? `<li class="${out && v.segs.some((s) => s.x && s.a === o) ? 'x' : ''}">${esc(v.model)}<b>${esc(v.plate)}</b></li>` : ''; };
+        const li = (id, o, out) => { const v = car(id); return v ? `<li class="${out && v.segs.some((s) => s.x && s.a === o) ? 'x' : ''}"><button type="button" data-pl-card="${ref({ v: id, d: out ? 'out' : 'in', o })}">${esc(v.model)}<b>${esc(v.plate)}</b></button></li>` : ''; };
         return `${seg}<div class="pl-days">${st.d.days.map((x) => `<article class="pl-d${we(x.o) ? ' is-we' : ''}"><b>${dateOf(x.o).getUTCDate()}<small>${esc(wd(x.o))}</small></b><ul><li class="h">${esc(tr('Сдают {n}', { n: x.back.length }))}</li>${x.back.map((i) => li(i, x.o)).join('')}</ul><ul class="out"><li class="h">${esc(tr('Берут {n}', { n: x.out.length }))}</li>${x.out.map((i) => li(i, x.o, true)).join('')}</ul>
           <div class="fr"><span>${esc(tr('Свободно'))}</span>${Object.entries(TYPES).map(([k, t]) => `<span>${esc(tr(t).toLowerCase())} <b>${x.free[k] || 0}</b></span>`).join('')}</div></article>`).join('')}</div>`;
       }
       const N = st.d.days.length;
       const bar = (s) => { const a = Math.max(0, s.a), b = Math.min(N, s.b === null ? N : Math.max(s.b, s.a + 0.5)); return b > 0 && a < N ? `<i class="${s.k}${s.x ? ' x' : ''}" style="left:${(a / N * 100).toFixed(2)}%;width:${(Math.max(0.4, b - a) / N * 100).toFixed(2)}%" title="${esc(`${day(s.a)} – ${s.b === null ? '…' : day(s.b)}`)}"></i>` : ''; };
       return `${seg}<div class="pl-gw" tabindex="0" role="region" aria-label="${esc(tr('Календарь по технике'))}"><div class="pl-gt" style="--n:${N}"><div class="hd nm">${esc(tr('Техника'))}</div>${st.d.days.map((x) => `<div class="hd">${dateOf(x.o).getUTCDate()} ${esc(wd(x.o))}</div>`).join('')}
-        ${Object.entries(TYPES).map(([k, t]) => `<div class="nm ty">${esc(tr(t))}</div><div class="ln"></div>${st.d.fleet.filter((v) => v.type === k).sort((a, b) => a.model.localeCompare(b.model)).map((v) => `<div class="nm">${esc(v.model)} <b>${esc(v.plate)}</b></div><div class="ln">${v.segs.map(bar).join('')}</div>`).join('')}`).join('')}</div></div>
+        ${Object.entries(TYPES).map(([k, t]) => `<div class="nm ty">${esc(tr(t))}</div><div class="ln"></div>${st.d.fleet.filter((v) => v.type === k).sort((a, b) => a.model.localeCompare(b.model)).map((v) => `<div class="nm"><button type="button" data-pl-card="v=${v.id}">${esc(v.model)} <b>${esc(v.plate)}</b></button></div><div class="ln">${v.segs.map(bar).join('')}</div>`).join('')}`).join('')}</div></div>
         <p class="pl-legend"><span><i class="r"></i>${esc(tr('аренда'))}</span><span><i class="b"></i>${esc(tr('бронь'))}</span><span><i class="s"></i>${esc(tr('сервис'))}</span><span><i class="x"></i>${esc(tr('два клиента'))}</span></p>`;
     }
 
@@ -404,12 +405,11 @@ The system will appear in the list as Google Chrome (Mac OS). For now it only re
       const F = st.d.fleet;
       const seg = Object.keys(GROUPS).map((k) => `<button type="button" data-pl-off="${k}" aria-pressed="${!st.off.has(k)}"><i class="is-${k}"></i>${esc(tr(SHORT[k]))} ${F.filter((v) => v.group === k).length}</button>`).join('')
         + Object.entries(TYPES).map(([k, t]) => `<button type="button" data-pl-off="${k}" aria-pressed="${!st.off.has(k)}">${esc(tr(t))} ${F.filter((v) => v.type === k).length}</button>`).join('');
-      const picked = F.find((v) => v.plate === st.pick);
       const order = Object.keys(TYPES);
-      return `<div class="pl-seg">${seg}</div>${picked ? carCard(picked, [[carNote(picked) || tr('свободна'), ''], ...(picked.tax !== null && picked.tax <= 30 ? [[picked.tax < 0 ? tr('налог и ОСАГО истекли') : `${tr('налог и ОСАГО до')} ${day(picked.tax)}`, picked.tax < 0 ? 'bad' : 'warn']] : [])]) : ''}
+      return `<div class="pl-seg">${seg}</div>
         ${Object.entries(GROUPS).map(([k, [t, sub]]) => {
           const L = F.filter((v) => v.group === k && !st.off.has(k) && !st.off.has(v.type)).sort((a, b) => order.indexOf(a.type) - order.indexOf(b.type) || a.model.localeCompare(b.model));
-          return L.length ? `<div class="pl-grp"><h4>${esc(tr(t))}: ${L.length}<span>${sub ? esc(tr(sub)) : ''}</span></h4><div class="pl-tiles">${L.map((v) => `<button type="button" class="pl-tile is-${k}" data-pl-pick="${esc(v.plate)}" aria-pressed="${v.plate === st.pick}">${esc(v.model)} <b>${esc(v.plate)}</b><small>${esc(carNote(v))}</small></button>`).join('')}</div></div>` : '';
+          return L.length ? `<div class="pl-grp"><h4>${esc(tr(t))}: ${L.length}<span>${sub ? esc(tr(sub)) : ''}</span></h4><div class="pl-tiles">${L.map((v) => `<button type="button" class="pl-tile is-${k}" data-pl-card="v=${v.id}">${esc(v.model)} <b>${esc(v.plate)}</b><small>${esc(carNote(v))}</small></button>`).join('')}</div></div>` : '';
         }).join('')}`;
     }
 
@@ -424,17 +424,18 @@ The system will appear in the list as Google Chrome (Mac OS). For now it only re
 
     /* ------------------------------------------------------------ Экран */
 
-    const PARTS = { state: stateBar, modules, radar: scope, centre, flow, thead: talkHead, talk: talkBody, help, moves, couriers, contracts, calendar, park, today, log };
+    const PARTS = { state: stateBar, modules, radar: scope, centre, flow, thead: talkHead, talk: talkBody, help, moves, tasks, couriers, contracts, calendar, park, today, log };
     function render() {
       st.drawn = {};
       setTimeout(paint, 0);
       const sec = (cls, title, part, sub = '') => `<section class="pl-${cls}"><h3>${esc(tr(title))}${sub ? `<span>${esc(tr(sub))}</span>` : ''}</h3><div data-pl-part="${part}"></div></section>`;
-      return `<section class="pult"><p class="pl-note" data-pl-part="note" role="status"></p><div data-pl-part="state" aria-live="polite"></div><div data-pl-part="modules"></div>
+      return `<section class="pult"><p class="pl-note" data-pl-part="note" role="status"></p><div data-pl-part="later" aria-live="polite"></div><div data-pl-part="state" aria-live="polite"></div><div data-pl-part="modules"></div>
         <div class="pl-desk">
           <section class="pl-radar"><h3>${esc(tr('Радар'))}<span>${esc(tr('возвраты и выдачи на неделю, документы на месяц'))}</span></h3><div data-pl-part="radar"></div><h3>${esc(tr('Сейчас в центре'))}<span>${esc(tr('не уйдёт, пока не закрыто'))}</span></h3><div class="pl-now" data-pl-part="centre"></div></section>
           <section class="pl-flow"><h3>${esc(tr('Кто пишет прямо сейчас'))}<span>${esc(tr('за сутки'))}</span></h3><div data-pl-part="flow"></div>
             <div class="pl-talk"><div data-pl-part="thead"></div><div data-pl-part="talk"></div><form class="pl-say" data-pl-say data-nodraft><input name="text" maxlength="600" autocomplete="off" aria-label="${esc(tr('Указание боту своими словами'))}" placeholder="${esc(tr('Своими словами: спроси, сколько их человек'))}"><button type="submit" class="pl-go">${esc(tr('Пусть бот напишет'))}</button></form></div></section>
           <section class="pl-help" data-pl-part="help"></section>
+          ${sec('tasks', 'Задания', 'tasks', 'кому поручили и что ответили')}
           ${sec('men-box', 'Курьеры', 'couriers')}
           ${sec('today', 'Сегодня', 'today')}
           ${sec('ctr', 'Договоры', 'contracts', 'на сегодня и завтра')}
@@ -456,11 +457,15 @@ The system will appear in the list as Google Chrome (Mac OS). For now it only re
     function paint() {
       if (!root()) return;
       const lost = st.okAt && Date.now() - st.okAt > 60000;
+      // Карточку закрыли, а отправка ещё ждёт свои 5 секунд — отменить можно и здесь
+      const late = card.pending();
+      put('later', late ? `<div class="pl-later"><span><b>${esc(late.title)}</b> ${esc(late.left > 0 ? tr('через {n} с', { n: late.left }) : tr('отправляю…'))}</span>${late.left > 0 ? btn('data-pl-later', tr('Отменить')) : ''}</div>` : '');
       put('note', esc(st.msg || (lost ? tr('Нет связи, показано последнее') : '')));
       root().querySelector('[data-pl-say]').hidden = !st.d?.talks.some((c) => c.key === st.sel);
       if (!st.d) { put('state', `<p class="pl-dim">${esc(tr('Загружаю…'))}</p>`); return; }
       for (const [k, fn] of Object.entries(PARTS)) {
         // Пока вносят реквизиты, форму не перерисовываем
+        if (k === 'tasks' && document.activeElement?.matches?.('[data-pl-backup]')) continue;
         if (k === 'modules' && st.drawn.modules && document.activeElement?.closest('.pl-form') && /INPUT|SELECT|TEXTAREA/.test(document.activeElement.tagName)) continue;
         put(k, fn());
       }
@@ -491,6 +496,7 @@ The system will appear in the list as Google Chrome (Mac OS). For now it only re
       paint();
     }
     function tick() {
+      card.tick();
       if (!root() || document.hidden) return;
       if (st.order && st.order.left > 0) { st.order.left -= 1; if (st.order.left === 0) sendOrder(); }
       paint();
@@ -535,14 +541,6 @@ The system will appear in the list as Google Chrome (Mac OS). For now it only re
       await run(async () => { try { await api('/pult/say', { body: { chat: o.key, ...o.payload } }); st.talk = null; } finally { st.order = null; } }, tr('Бот написал клиенту'));
     }
     const listOf = (ref) => { const [k, i] = ref.split(':'); return k === 'c' ? st.d.centre[i]?.items : k === 'y' ? st.d.yellow[i]?.items : st.d.reds[i] ? [st.d.reds[i]] : null; };
-    /** Открыть то, о чём событие: переписку, заявку, сделку или технику */
-    function openItem(e) {
-      if (!e) return;
-      if (e.chat) ctx.openChat({ key: e.chat });
-      else if (e.request) ctx.openRequest(e.request);
-      else if (e.deal) ctx.openDeal(e.deal);
-      else if (e.plate) ctx.openVehicle(e.plate);
-    }
     const flip = (set, k, name) => { if (set.has(k)) set.delete(k); else set.add(k); keep.set(name, [...set]); paint(); };
 
     function onClick(event) {
@@ -556,12 +554,13 @@ The system will appear in the list as Google Chrome (Mac OS). For now it only re
       else if (x.plGset) { const f = b.closest('[data-pl-group]'); setPhone({ group: { ...groupOf(f), state: x.plGset } }); }
       else if (x.plLang) { const [key, lang] = x.plLang.split(':'); post({ person: key, lang }); }
       else if (x.plWho) { const r = st.d.autopilot.recipients; post({ recipients: r.includes(x.plWho) ? r.filter((i) => i !== x.plWho) : [...r, x.plWho] }); }
-      else if (x.plFly) { st.fly = Number(x.plFly); paint(); }
+      else if (x.plCard) card.open(Object.fromEntries(new URLSearchParams(x.plCard)));
+      else if (x.plFly) { const o = st.d.radar[Number(x.plFly)]; if (o) card.open({ v: o.v, d: o.d, o: o.o }); }
+      else if ('plLater' in x) { card.cancel(); paint(); }
       else if (x.plItem) {
         const L = listOf(x.plItem) || [];
-        if (L.length === 1) openItem(L[0]);
-        else if (L.length && L[0].kind === 'promise') { st.sel = L[0].chat; st.talk = null; st.off.delete('client'); paint(); loadTalk(); root().querySelector('.pl-rows')?.scrollIntoView({ behavior: 'smooth', block: 'center' }); }
-        else if (L.length) { st.pick = L[0].plate; st.off.delete('fix'); paint(); root().querySelector('.pl-park')?.scrollIntoView({ behavior: 'smooth', block: 'start' }); }
+        if (L.length === 1) card.open({ e: L[0].id });
+        else root().querySelector(`[data-pl-row="${x.plItem}"]`)?.scrollIntoView({ behavior: 'smooth', block: 'center' });
       } else if (x.plDone) { const L = listOf(x.plDone) || []; run(() => api('/pult/done', { body: { ids: L.map((e) => e.id) } })); }
       else if (x.plKind) flip(st.off, x.plKind, 'off');
       else if (x.plOff) flip(st.off, x.plOff, 'off');
@@ -576,7 +575,6 @@ The system will appear in the list as Google Chrome (Mac OS). For now it only re
       else if (x.plDealOpen) ctx.openDeal(Number(x.plDealOpen));
       else if (x.plCar) ctx.openVehicle(x.plCar);
       else if (x.plView) { st.view = x.plView; keep.set('view', st.view); paint(); }
-      else if (x.plPick) { st.pick = st.pick === x.plPick ? null : x.plPick; paint(); }
       else if (x.plAct) { const [id, act, ...v] = x.plAct.split(':'); decided(Number(id), act, v.join(':')); }
       else return b.type === 'button';
       return true;
@@ -590,6 +588,14 @@ The system will appear in the list as Google Chrome (Mac OS). For now it only re
       setTimeout(() => { st.copied = false; paint(); }, 2500);
     }
     const groupOf = (f) => { const g = st.phone.groups.find((i) => i.id === f.dataset.plGroup) || {}; return { id: g.id, subject: g.subject, size: g.size, rule: f.elements.rule.value.trim() }; };
+
+    function onChange(event) {
+      if (!event.target.matches?.('section.pult [data-pl-backup]')) return;
+      const key = event.target.value;
+      event.target.blur();
+      run(() => api('/pult/card', { body: { backup: key } }), tr('Сохранено'));
+    }
+    document.addEventListener('change', onChange);
 
     function onSubmit(event) {
       const f = event.target;
@@ -619,6 +625,10 @@ The system will appear in the list as Google Chrome (Mac OS). For now it only re
       }
       return true;
     }
+    const card = window.STAFF_PULT_CARD.create({
+      api, esc, ago, hm, say, changed: () => load(), cars: () => [...(st.d?.fleet || [])].sort((a, b) => a.model.localeCompare(b.model)),
+      openChat: ctx.openChat, openRequest: ctx.openRequest, openDeal: ctx.openDeal, openVehicle: ctx.openVehicle, openOp: ctx.openOp
+    });
     return { load, render, onClick, onSubmit, formOpen: () => st.form === 'pay' };
   }
 

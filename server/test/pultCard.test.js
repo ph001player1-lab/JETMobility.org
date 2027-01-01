@@ -222,6 +222,89 @@ test('переписка: «Ответ не нужен» убирает обещ
   assert.equal(await on(), was);
 });
 
+test('красный самолётик: на эти дни двое — сразу оба клиента; обычный — только выдача', async () => {
+  const v = unit('2705', 'Forza 300');
+  book(v, 2, 6, 'Dora Test', '+66 80 000 0014');
+  book(v, 4, 9, 'Egor Test', '+66 80 000 0015');
+  const red = await look({ v: v.id, d: 'out', o: '4' });
+  assert.equal(red.kind, 'clash');
+  assert.deepEqual(red.clients.map((p) => p.name), ['Dora Test', 'Egor Test']);
+  const plain = await look({ v: v.id, d: 'out', o: '2' });
+  assert.equal(plain.kind, 'out');
+  assert.deepEqual(plain.clients.map((p) => p.name), ['Dora Test']);
+});
+
+test('«Дать задание»: техника по желанию, пустое место в тексте не уходит, всем курьерам — в группу с @', async () => {
+  assert.equal((await look({ give: '1' })).ask.some((t) => t.id === 'couriers'), false, 'курьер один — пишем ему лично');
+  add('Second Courier', 'courier', '66800000004');
+  let c = card.cardView(await look({ give: '1' }));
+  assert.equal(c.kind, 'give');
+  assert.equal(c.clients.length, 0);
+  const courier = c.ask.find((t) => t.name === 'Test Courier');
+  const box = courier.texts.find((t) => t.key === 'topbox');
+  assert.match(box.ru, /^____: есть ли кофр/);
+  await assert.rejects(post({ ref: { give: 1 }, ask: { to: courier.id, channel: 'bot', text: box.ru } }), code('fill_blank'));
+  c = card.cardView(await look({ give: '1', v: B.id }));
+  const all = c.ask.find((t) => t.id === 'couriers');
+  const drive = all.texts.find((t) => t.key === 'deliver');
+  assert.match(drive.ru, /2702/);
+  const n = sent.length;
+  const r = await post({ ref: { give: 1, v: B.id }, ask: { to: 'couriers', channel: 'group', text: drive.ru, task: true } });
+  assert.equal(sent.length, n + 1);
+  const t = r.card.asked.at(-1);
+  assert.equal(t.kind, 'task');
+  // Задание видно в списке на пульте и открывается той же карточкой
+  const listed = tasks.tasksNow(Date.now()).find((x) => x.id === t.id);
+  assert.equal(listed.card, 'give');
+  assert.equal(card.cardView(await look({ card: 'give' })).asked.at(-1).id, t.id);
+  await post({ ref: { give: 1 }, close: t.id });
+  assert.equal(tasks.tasksNow(Date.now()).find((x) => x.id === t.id)?.open ?? false, false);
+});
+
+test('карточка по ключу и «нет ответа»: открывается то, о чём спрашивали', async () => {
+  assert.equal((await look({ card: `v:${B.id}` })).vehicleId, B.id);
+  assert.equal((await look({ card: 'c:wa:66800000011' })).kind, 'chat');
+  const e = ev.openEvent({ module: 'base', kind: 'noanswer', level: 'red', key: 'noanswer:test', title: 'Нет ответа: Test Courier', text: 'Ждём 46 мин.', data: { taskId: 999, card: `v:${B.id}`, acts: [{ act: 'taskoff', value: '1', label: 'Больше не ждать' }] } });
+  const c = await look({ e: e.id });
+  assert.equal(c.vehicleId, B.id);
+  assert.ok(act(c, /Больше не ждать/));
+  ev.closeEvent('noanswer:test', { answer: 'тест' });
+});
+
+test('запасной выбирается на пульте; «никого» — тоже выбор', async () => {
+  const key = tasks.roster(Date.now()).find((p) => p.name === 'Test Mechanic').key;
+  assert.equal((await post({ backup: key })).ok, true);
+  assert.equal(tasks.backupPerson().key, key);
+  await post({ backup: 'none' });
+  assert.equal(tasks.backupPerson(), null);
+  await post({ backup: '' });
+});
+
+test('вернули перенос после сообщения клиенту: портал напоминает написать снова', async () => {
+  const v = unit('2706', 'PCX'), w = unit('2707', 'PCX');
+  wrote('66800000016', 'Hi', 'Fred Test');
+  book(v, 12, 15, 'Fred Test', '+66 80 000 0016');
+  book(v, 14, 18, 'Gleb Test', '+66 80 000 0017');
+  const c = await look({ v: v.id, d: 'clash' });
+  const move = c.acts.find((a) => /Перенести/.test(a.label) && /Fred/.test(a.label));
+  const r = await post({ ref: { v: v.id, d: 'clash' }, act: move.id, values: { to: String(w.id) }, tell: true });
+  assert.equal(r.told, true);
+  const back = await post({ ref: { v: v.id }, undo: r.card.done[0].id });
+  assert.equal(back.warned, true);
+  // Без сообщения клиенту напоминать не о чем
+  const fix = act(await look({ v: w.id }), /Поставить в ремонт/);
+  const only = await post({ ref: { v: w.id }, act: fix.id, values: { to: day(1) } });
+  assert.equal((await post({ ref: { v: w.id }, undo: only.card.done[0].id })).warned, false);
+});
+
+test('фразы с именами, датами и суммами экран переводит по шаблону', async () => {
+  const c = card.cardView(await look({ v: A.id, d: 'clash' }));
+  const s = c.acts.find((a) => /^(Снять бронь|Перенести на)/.test(a.label)).label;
+  assert.match(c.phrases[s][0], /^(Снять бронь: \{0\}|Перенести на \{0\}: \{1\})$/);
+  const back = (x) => (c.phrases[x] ? c.phrases[x][0].replace(/\{(\d+)\}/g, (m, i) => back(c.phrases[x][1][i])) : x);
+  for (const x of Object.keys(c.phrases)) assert.equal(back(x), x, 'шаблон с подстановками даёт ту же строку');
+});
+
 test('карточка — только владельцу и админу', async () => {
   await assert.rejects(post({ ref: { v: A.id }, act: 'parking' }, { email: 'm@example.com', roleId: 'manager', perms: [] }), (e) => e.status === 403);
 });
