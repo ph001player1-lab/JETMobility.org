@@ -4,14 +4,15 @@
  * Первые оплаты и мощные мотоциклы — только после кнопки диспетчера. Последнюю свободную машину держим за одним клиентом.
  * Реквизиты берём из портала (autopilot.js); ИИ их не знает и не называет. Чек читает ИИ, а подходит ли он, решает код (apPay.js).
  * Деньги подтверждает владелец: вечерний список в финансовой группе (apMoney.js).
- * Не наше (другой остров, две машины, агент, проблемный клиент) — заявка идёт менеджерам, как раньше.
+ * Не наше (другой остров, агент, проблемный клиент) — заявка идёт менеджерам, как раньше, а диспетчер узнаёт причину (apPickup.js).
  */
 import * as db from './db.js';
 import { nowIso, bangkokDay } from './util.js';
 import { formatThb, formatShortDate, rentalDays } from './format.js';
 import { normalizeLanguage } from './i18n.js';
 import { at } from './apTexts.js';
-import { isOn, stopped, missingOf, telegramMissing, requisites, payWays, recipients } from './autopilot.js';
+import { isOn, stopped, missingOf, telegramMissing, requisites, saveRequisites, tellRequisites, payWays, recipients } from './autopilot.js';
+import { dayOffNow } from './daysOff.js';
 import { registerModule, onAction, paperHooks } from './apRegistry.js';
 import { openEvent, closeEvent, logEvent, eventByKey } from './apEvents.js';
 import { notify, sameDayText } from './apAlerts.js';
@@ -30,9 +31,11 @@ import { handoffAnswer } from './botHandoff.js';
 import { promptPayPayload } from './docs/promptpay.js';
 import { qrSvg } from './docs/qr.js';
 import { botNote } from './requestMerge.js';
-import { AUTO_ID, AUTO_NAME, HOLDS, dealById, dealOfRequest, activeDeal, lastDeal, dealForReceipt, liveDeals, paidCount, refUsed, put, openDeal } from './apDealStore.js';
+import { comboOf } from './comboText.js';
+import { comboCheck } from './comboBooking.js';
+import { AUTO_ID, AUTO_NAME, HOLDS, FIRST_BY_HAND, holdsOf, dealById, dealOfRequest, activeDeal, lastDeal, dealForReceipt, liveDeals, paidCount, refUsed, put, openDeal } from './apDealStore.js';
 import {
-  isPowerful, farPlace, splitPlace, deliveryFee, payAmount, sumText, holdUntil, saysPaid, wayFrom, asksDetails, quits, readReceipt, checkReceipt, RECEIPT_PROBLEMS
+  isPowerful, farPlace, splitPlace, deliveryFee, payAmount, sumText, holdUntil, saysPaid, wayFrom, asksSbp, asksDetails, quits, readReceipt, checkReceipt, RECEIPT_PROBLEMS
 } from './apPay.js';
 
 export { activeDeal };
@@ -40,8 +43,7 @@ export { activeDeal };
 const MODULE = 'pay';
 registerModule(MODULE, (staff) => [...(payWays().length ? [] : ['requisites']), ...telegramMissing(staff)]);
 
-/** Столько первых оплат — только через кнопку диспетчера */
-export const FIRST_BY_HAND = 20;
+export { FIRST_BY_HAND };
 const HOUR = 3600000;
 export const BOT_STAFF = { email: AUTO_ID, name: 'Autopilot', role: 'admin', roleId: 'admin', perms: [] };
 const KEY = (d, what = 'pay') => `${what}:${d.id}`;
@@ -68,25 +70,53 @@ async function unitsFor({ type, model, from, to, dealId = 0 }, now = Date.now())
   const rows = new Map((await fleetRows(now)).map((r) => [plateKey(r.plate), r]));
   const a = dayNo(from, now), b = dayNo(to, now);
   const fit = offer.freePlates.map((p) => rows.get(plateKey(p))).filter((r) => r && freeOn(r, a, b) && !r.segs.some((s) => s.k !== 's' && (s.b === a || s.a === b)));
-  const taken = new Set(liveDeals().filter((d) => d.id !== dealId && !d.data.test && HOLDS.includes(d.state) && (!d.hold_until || d.hold_until > iso(now)) && d.date_from <= to && d.date_to >= from).map((d) => plateKey(d.plate)));
+  const taken = new Set(liveDeals().filter((d) => d.id !== dealId && !d.data.test && HOLDS.includes(d.state) && (!d.hold_until || d.hold_until > iso(now)))
+    .flatMap(holdsOf).filter((h) => h.from <= to && h.to >= from).map((h) => plateKey(h.plate)));
   // Сначала те, где точно всё записано; потом машины с незаписанным возвратом
   const free = fit.filter((r) => !taken.has(plateKey(r.plate))).sort((x, y) => (x.group === 'ask') - (y.group === 'ask'));
   return { offer, free, held: fit.length - free.length };
 }
 
+/**
+ * Комбо (нужная модель и замена): на каждый кусок — своя свободная машина, цена — сумма кусков. Ответ как у unitsFor;
+ * free[0].plan — куски с номерами. Машину из плана заняли — берём другую той же модели
+ */
+async function comboUnits({ type, combo, from, to, dealId = 0 }, now) {
+  const segs = [];
+  for (const s of combo) {
+    const u = await unitsFor({ type, model: s.model, from: s.from, to: s.to, dealId }, now);
+    const list = u.free.filter((r) => plateKey(r.plate) !== plateKey(segs.at(-1)?.plate));
+    const row = list.find((r) => plateKey(r.plate) === plateKey(s.plate)) || list[0];
+    if (!row) return { offer: u.offer && { ...u.offer, model: comboName(combo) }, free: [], held: u.held };
+    segs.push({ from: s.from, to: s.to, model: s.model, plate: row.plate, vehicleId: row.id });
+  }
+  const c = await comboCheck(segs, from, to).catch(() => null);
+  if (!c?.free) return { offer: null, free: [], held: 0 };
+  return { offer: { model: comboName(segs), price: { total: c.total, deposit: c.deposit } }, free: [{ id: segs[0].vehicleId, plate: segs[0].plate, group: '', plan: segs }], held: 0 };
+}
+const comboName = (segs) => [...new Set(segs.map((s) => s.model))].join(' + ');
+const stock = (x, now) => (x.combo?.length ? comboUnits(x, now) : unitsFor(x, now));
+/** Что свободно по этой сделке сейчас */
+const stockOf = (d, now) => stock({ type: d.data.type, model: d.model, from: d.date_from, to: d.date_to, dealId: d.id, combo: d.data.combo }, now);
+/** Машина (или куски комбо) — в сделку */
+const unitPatch = (row) => ({ vehicle_id: row?.id || null, plate: row?.plate || null });
+
 /** Почему эту заявку оформляет человек; null — оформляет бот */
-function notOurs(chat, r, session, test) {
+function notOurs(chat, r, session, test, now = Date.now()) {
   if (r.sender && !test) return 'это не клиент';
   if (r.status === 'taken' && r.taken_by_id !== AUTO_ID) return `заявку ведёт ${r.taken_by_name || 'менеджер'}`;
-  if (session.combo || r.combo) return 'аренда на двух машинах';
   if (!r.model || !r.date_from || !r.date_to) return 'нет модели или дат';
-  if (r.date_from < bangkokDay()) return 'дата начала прошла';
+  if (r.date_from < bangkokDay(now)) return 'дата начала прошла';
+  if (r.date_from === bangkokDay(now) && dayOffNow(now)) return 'офис сегодня закрыт';
   if (!contactOf(r, chat)) return 'нет телефона и ника';
   if (farPlace([r.handover_time, session.handoverTime, r.client_stay].join(' '))) return 'доставка за пределы Пхукета';
   return null;
 }
 
 /* ------------------------------------------------------------ Начало */
+
+/** Модель, даты и место заявки одной строкой: бот отказался — второй раз берётся, только если они поменялись */
+export const sigOf = (r) => (r ? [r.model, r.date_from, r.date_to, r.handover, r.handover_time].map((x) => String(x || '')).join('|') : '');
 
 /** Вернуть заявку менеджерам: карточка в группы, как у обычной новой */
 async function toManagers(d, why, { tell = null } = {}) {
@@ -102,7 +132,7 @@ async function toManagers(d, why, { tell = null } = {}) {
       await publishRequest(r).catch((err) => console.error(`Autopilot: request #${r.id} not posted:`, err.message));
     }
   }
-  logEvent({ module: MODULE, kind: 'manager', title: `Заявка ${d.request_id} у менеджеров: ${why}`, text: `${d.model}, ${period(d)}. Был шаг «${was}».`, chatKey: d.chat_key, requestId: d.request_id });
+  logEvent({ module: MODULE, kind: 'manager', title: `Заявка ${d.request_id} у менеджеров: ${why}`, text: `${d.model}, ${period(d)}. Был шаг «${was}».`, data: { why, sig: sigOf(r) }, chatKey: d.chat_key, requestId: d.request_id });
   if (tell) await tell.ui.send(at(db.getChatLanguage(d.chat_key), 'pay_human'));
   return d;
 }
@@ -124,16 +154,18 @@ export async function dealStart(chat, langCode, request, session = {}, now = Dat
   if (prev?.state === 'receipt') { await chat.ui.send(at(lang, 'pay_reading')); return true; }
   const back = (why) => {
     if (prev && prev.state !== 'off') { put(prev, { state: 'off' }, { why }); closeEvent(KEY(prev), { answer: why }); release(request.id); }
-    logEvent({ module: MODULE, kind: 'manager', title: `Заявка ${request.id} менеджерам: ${why}`, chatKey: chat.key, requestId: request.id });
+    logEvent({ module: MODULE, kind: 'manager', title: `Заявка ${request.id} менеджерам: ${why}`, data: { why, sig: sigOf(request) }, chatKey: chat.key, requestId: request.id });
     return false;
   };
-  const why = notOurs(chat, request, session, test);
+  const why = notOurs(chat, request, session, test, now);
   if (why) return back(why);
   const client = await clientByContact(contactOf(request, chat)).catch(() => null);
   const level = levelOf(client);
   if (level === 'problem') return back('клиент с меткой «Проблемный»');
   const from = request.date_from, to = request.date_to;
-  const u = await unitsFor({ type: request.vehicle_type, model: request.model, from, to, dealId: prev?.id }, now);
+  const plan0 = comboOf(session.combo) || comboOf(request.combo);
+  const combo = plan0?.segments[0].from === from && plan0.segments.at(-1).to === to ? plan0.segments : null;
+  const u = await stock({ type: request.vehicle_type, model: request.model, from, to, dealId: prev?.id, combo }, now);
   if (!u.offer || (!u.free.length && !u.held)) return back('нет машины, свободной весь срок с запасом в день');
   const agreed = agreedPrice(chat.key, { model: request.model, dateFrom: from, dateTo: to }, now);
   const rent = Math.round(agreed?.thb || session.estimateThb || request.estimate_thb || u.offer.price?.total || 0);
@@ -143,11 +175,11 @@ export async function dealStart(chat, langCode, request, session = {}, now = Dat
   const delivery = request.handover === 'delivery';
   const row = u.free.find((x) => plateKey(x.plate) === plateKey(prev?.plate)) || u.free[0] || null;
   const d = openDeal({ requestId: request.id, chatKey: chat.key, state: row ? 'approve' : 'queue', from, to, rent, prepay: plan.required ? plan.standard : 0 }, {
-    vehicle_id: row?.id || null, plate: row?.plate || null, model: u.offer.model, extras_thb: delivery ? deliveryFee(place.time, deliveryPrices()) : 0, hold_until: row ? iso(holdUntil(from, now)) : null
+    ...unitPatch(row), model: u.offer.model, extras_thb: delivery ? deliveryFee(place.time, deliveryPrices()) : 0, hold_until: row ? iso(holdUntil(from, now)) : null
   }, {
-    type: request.vehicle_type, deposit: u.offer.price?.deposit || 0, delivery, time: place.time, sure: place.sure, place: place.place, list: agreed?.list || null, agreedBy: agreed?.by || null, more: u.free.length - 1, test: test || undefined,
+    type: request.vehicle_type, combo: row?.plan || combo || undefined, deposit: u.offer.price?.deposit || 0, delivery, time: place.time, sure: place.sure, place: place.place, list: agreed?.list || null, agreedBy: agreed?.by || null, more: u.free.length - 1, test: test || undefined,
     asked: undefined, unclear: undefined, reminded: undefined, why: undefined,
-    session: { vehicleType: request.vehicle_type, dateFrom: from, dateTo: to, model: u.offer.model, handover: request.handover || null, handoverTime: request.handover_time || null, estimateThb: rent }
+    session: { vehicleType: request.vehicle_type, dateFrom: from, dateTo: to, model: request.model, handover: request.handover || null, handoverTime: request.handover_time || null, estimateThb: rent }
   });
   if (!test) db.takeRequest(request.id, AUTO_ID, AUTO_NAME);
   if (!row) {
@@ -155,7 +187,7 @@ export async function dealStart(chat, langCode, request, session = {}, now = Dat
     await chat.ui.send(at(lang, 'pay_taken', { model: d.model }));
     return true;
   }
-  const powerful = isPowerful(d.model, request.vehicle_type);
+  const powerful = row.plan ? row.plan.some((s) => isPowerful(s.model, request.vehicle_type)) : isPowerful(d.model, request.vehicle_type);
   const byHand = powerful || paidCount() < FIRST_BY_HAND;
   // Ту же бронь диспетчер уже разрешил (клиент уточнил время или получил скидку) — второй раз не спрашиваем
   const okBefore = prev?.approved_at && plateKey(prev.plate) === plateKey(d.plate) && prev.date_from === from && prev.date_to === to;
@@ -174,8 +206,9 @@ async function askDispatcher(d, r, { powerful, name }, now) {
     title: `${d.data.test ? '🧪 Проба. ' : ''}${today ? 'На сегодня. ' : ''}Отправить реквизиты: ${r.client_name || name || 'клиент'}, ${unitName(d)}`,
     text: [`${period(d)}, ${rentalDays(d.date_from, d.date_to)} сут., ${formatThb(d.rent_thb)}${d.data.list ? ` (скидка согласована, по прайсу ${formatThb(d.data.list)})` : ''}.`,
       d.prepay_thb ? `Предоплата ${formatThb(d.prepay_thb)}, залог ${formatThb(d.data.deposit)}.` : `Без предоплаты по правилам, залог ${formatThb(d.data.deposit)}.`,
+      ...(d.data.combo ? ['Две машины по очереди:', ...d.data.combo.map((s) => `${formatShortDate(s.from)} – ${formatShortDate(s.to)}: ${s.model} ${s.plate}`)] : []),
       `${placeText(d)}.`, `Клиент: ${[r.client_name || name, contactOf(r)].filter(Boolean).join(', ')}.`,
-      powerful ? 'Мощный мотоцикл: проверьте права категории A.' : d.data.more > 0 ? `Свободно ещё таких: ${d.data.more}.` : 'Это последняя свободная на эти даты.'].join('\n'),
+      powerful ? 'Мощный мотоцикл: проверьте права категории A.' : d.data.combo ? '' : d.data.more > 0 ? `Свободно ещё таких: ${d.data.more}.` : 'Это последняя свободная на эти даты.'].filter(Boolean).join('\n'),
     data: { dealId: d.id, acts: [{ act: 'pay', value: 'go', label: d.prepay_thb ? 'Отправить реквизиты' : 'Забронировать', main: true }, { act: 'pay', value: 'self', label: 'Возьму сам' }] }
   });
   await notify(e, { icon: today ? '🛵' : '💳' }).catch((err) => console.error('Autopilot: payment question not sent:', err.message));
@@ -188,17 +221,31 @@ async function proceed(chat, lang, d, now = Date.now()) {
 
 /* ------------------------------------------------------------ Способ и реквизиты */
 
-/** Рубли предлагаем тем, кто пишет по-русски; других способов нет — предлагаем что есть */
-const waysFor = (lang) => { const all = payWays(); const fit = all.filter((w) => w !== 'rub' || lang === 'ru'); return fit.length ? fit : all; };
+/**
+ * Рубли предлагаем тем, кто пишет по-русски. Перевод из-за границы идёт день-два: на сегодня его не предлагаем.
+ * Других способов нет — предлагаем что есть
+ */
+function waysFor(lang, d, now = Date.now()) {
+  const all = payWays();
+  const fit = all.filter((w) => (w === 'rub' ? lang === 'ru' : w === 'intl' ? lang !== 'th' && d.date_from > bangkokDay(now) : true));
+  return fit.length ? fit : all;
+}
+
+/** Модель для клиента; у комбо — с днями каждой машины */
+const label = (d) => {
+  const segs = [];
+  for (const s of d.data.combo || []) { const last = segs.at(-1); if (last?.model === s.model) last.to = s.to; else segs.push({ ...s }); }
+  return segs.length > 1 ? segs.map((s) => `${s.model} (${formatShortDate(s.from)} – ${formatShortDate(s.to)})`).join(' + ') : d.model;
+};
 
 function planText(ui, lang, d) {
   const fee = d.data.delivery && d.extras_thb ? at(lang, 'pay_delivery', { sum: formatThb(d.extras_thb) }) : '';
   const rest = d.rent_thb + d.extras_thb - d.prepay_thb;
-  return at(lang, d.data.deposit ? 'pay_plan' : 'pay_plan_nodep', { model: ui.esc(d.model), period: period(d), rent: formatThb(d.rent_thb), delivery: fee, prepay: formatThb(d.prepay_thb), rest: formatThb(rest), deposit: formatThb(d.data.deposit || 0) });
+  return at(lang, d.data.deposit ? 'pay_plan' : 'pay_plan_nodep', { model: ui.esc(label(d)), period: period(d), rent: formatThb(d.rent_thb), delivery: fee, prepay: formatThb(d.prepay_thb), rest: formatThb(rest), deposit: formatThb(d.data.deposit || 0) });
 }
 
 async function askWay(chat, lang, d, now) {
-  const ways = waysFor(lang);
+  const ways = waysFor(lang, d, now);
   const { ui } = chat;
   d = put(d, { state: 'way', hold_until: iso(holdUntil(d.date_from, now)) });
   ui.allowRepeat = true;
@@ -219,6 +266,8 @@ async function qrPng(text) {
   return sharp(Buffer.from(svg), { density: 300 }).resize(720, 720, { fit: 'contain', background: '#fff' }).flatten({ background: '#fff' }).png().toBuffer();
 }
 
+const picture = (ui, text) => (ui.photos === false ? null : qrPng(text).catch((err) => { console.error('Autopilot: QR failed:', err.message); return null; }));
+
 const untilText = (lang, d, now) => {
   const t = Date.parse(d.hold_until) + 7 * HOUR;
   const time = new Date(t).toISOString().slice(11, 16);
@@ -230,7 +279,7 @@ async function sendDetails(chat, lang, d, way, { head = '', now = Date.now() } =
   ui.allowRepeat = true;
   const r = db.getRequest(d.request_id);
   // Пока клиент выбирал, машину могли забронировать в офисе
-  const u = await unitsFor({ type: d.data.type, model: d.model, from: d.date_from, to: d.date_to, dealId: d.id }, now);
+  const u = await stockOf(d, now);
   const row = u.free.find((x) => plateKey(x.plate) === plateKey(d.plate)) || u.free[0];
   if (!row) {
     if (u.held) { put(d, { state: 'queue', vehicle_id: null, plate: null, hold_until: null }); return ui.send(at(lang, 'pay_taken', { model: ui.esc(d.model) })); }
@@ -239,19 +288,23 @@ async function sendDetails(chat, lang, d, way, { head = '', now = Date.now() } =
     return ui.send(at(lang, 'pay_gone', { model: ui.esc(d.model) }));
   }
   const req = requisites()[way];
+  // Один QR магазина, без счёта: нарисовать его нечем или некуда — ведёт человек
+  const shop = way === 'thb' && req?.qr && !req.promptpay ? await picture(ui, req.qr) : null;
+  if (way === 'thb' && req && !req.account && !req.promptpay && !shop) return toManagers(d, 'QR для оплаты не отправился', { tell: chat });
   const pay = req ? payAmount(way, d.prepay_thb, currentRates().rates, req) : null;
   if (!pay) return toManagers(d, 'не посчитать сумму в этой валюте', { tell: chat });
-  d = put(d, { state: 'details', way, pay_amount: pay.amount, pay_cur: pay.cur, vehicle_id: row.id, plate: row.plate, hold_until: iso(holdUntil(d.date_from, now)) }, { sentAt: iso(now), unclear: undefined, reminded: undefined });
+  d = put(d, { state: 'details', way, pay_amount: pay.amount, pay_cur: pay.cur, ...unitPatch(row), hold_until: iso(holdUntil(d.date_from, now)) }, { combo: row.plan, sentAt: iso(now), unclear: undefined, reminded: undefined });
   const sum = pay.cur === 'THB' ? formatThb(pay.amount) : `${sumText(pay.amount, pay.cur)} (${formatThb(d.prepay_thb)})`;
   const v = (x) => (x ? ui.esc(x) : EMPTY);
   let text = '';
-  if (way === 'thb') text = at(lang, 'pay_thb', { sum, bank: v(req.account && req.bank), account: v(req.account), name: v(req.name) });
+  if (way === 'thb') text = at(lang, req.account || req.promptpay ? 'pay_thb' : 'pay_shop', { sum, bank: v(req.account && req.bank), account: v(req.account), name: v(req.name) });
   if (way === 'rub') text = at(lang, 'pay_rub', { sum, bank: v(req.bank), to: [req.card ? at(lang, 'to_card', { n: groups(req.card) }) : '', req.phone ? at(lang, 'to_phone', { n: `+${req.phone}` }) : ''].filter(Boolean).join('\n'), name: v(req.name) });
   if (way === 'usdt') text = at(lang, 'pay_usdt', { sum, network: v(req.network), address: v(req.address) });
+  if (way === 'intl') text = at(lang, 'pay_intl', { sum, bank: v(req.bank), account: v(req.account), name: v(req.name), swift: v(req.swift), address: v(req.address) });
   const after = at(lang, 'pay_after', { model: ui.esc(d.model), until: untilText(lang, d, now) });
-  const qr = way === 'thb' && req.promptpay && ui.photos !== false ? await qrPng(promptPayPayload(req.promptpay, pay.amount)).catch((err) => { console.error('Autopilot: QR failed:', err.message); return null; }) : null;
+  const qr = shop || (way === 'thb' && req.promptpay ? await picture(ui, promptPayPayload(req.promptpay, pay.amount)) : null);
   await ui.send([head, noEmpty(text), qr ? '' : after].filter(Boolean).join('\n\n'));
-  if (qr) { await ui.photo(qr, at(lang, 'pay_qr', { sum })); await ui.send(after); }
+  if (qr) { await ui.photo(qr, at(lang, shop ? 'pay_shop_qr' : 'pay_qr', { sum })); await ui.send(after); }
   logEvent({ module: MODULE, kind: 'details', title: `Реквизиты отправлены: ${r?.client_name || chat.name || 'клиент'}, ${unitName(d)}`, text: `${sumText(pay.amount, pay.cur)}, держим до ${iso(Date.parse(d.hold_until) + 7 * HOUR).slice(11, 16)}.`, chatKey: d.chat_key, requestId: d.request_id, plate: d.plate });
   return true;
 }
@@ -260,7 +313,7 @@ async function sendDetails(chat, lang, d, way, { head = '', now = Date.now() } =
 export async function dealChoice(chat, value, now = Date.now()) {
   const d = activeDeal(chat.key);
   const lang = normalizeLanguage(db.getChatLanguage(chat.key));
-  if (!d || !['way', 'details'].includes(d.state) || !works(d.data.test) || !waysFor(lang).includes(value)) return false;
+  if (!d || !['way', 'details'].includes(d.state) || !works(d.data.test) || !waysFor(lang, d, now).includes(value)) return false;
   await chat.ui.closeChoices?.(at(lang, `way_${value}`));
   await sendDetails(chat, lang, d, value, { now });
   return true;
@@ -298,7 +351,8 @@ export async function dealReply(chat, text, now = Date.now()) {
     await toManagers(d, 'не получилось продолжить', { tell: chat });
     return true;
   }
-  const ways = waysFor(lang);
+  const ways = waysFor(lang, d, now);
+  if (['way', 'details'].includes(d.state) && ways.includes('rub') && asksSbp(said)) return sbpPhone(chat, lang, d, now);
   if (d.state === 'way') {
     const way = wayFrom(said, ways);
     if (way) { await sendDetails(chat, lang, d, way, { now }); return true; }
@@ -313,6 +367,35 @@ export async function dealReply(chat, text, now = Date.now()) {
   }
   return false;
 }
+
+/**
+ * Перевод по СБП идёт по номеру телефона, а его в реквизитах может не быть. Карту отправляем сразу, номер спрашиваем у
+ * диспетчера: он отвечает цифрами, бот запоминает номер и досылает клиенту (решение владельца 01.01.2027)
+ */
+async function sbpPhone(chat, lang, d, now) {
+  if (d.state === 'way' || d.way !== 'rub' || requisites().rub?.phone) await sendDetails(chat, lang, d, 'rub', { now });
+  if (requisites().rub?.phone || activeDeal(chat.key)?.state !== 'details') return true;
+  await chat.ui.send(at(lang, 'pay_sbp_wait'));
+  const e = openEvent({ module: MODULE, kind: 'sbp', level: 'red', key: KEY(d, 'sbp'), chatKey: d.chat_key, requestId: d.request_id, again: true,
+    title: `Номер телефона для СБП: ${db.getRequest(d.request_id)?.client_name || chat.name || 'клиент'}`,
+    text: 'Клиент хочет перевести рубли по номеру телефона. Номер карты у него уже есть. Напишите номер, к которому привязан счёт: отправлю клиенту и запомню.',
+    data: { dealId: d.id, reply: true, own: 'sbp', ownHint: 'Номер телефона, +7…', ownGo: 'Отправить', acts: [] } });
+  if (e.fresh !== false) await notify(e, { icon: '📱' }).catch((err) => console.error('Autopilot: SBP question not sent:', err.message));
+  return true;
+}
+
+onAction('sbp', async ({ event, value, who }) => {
+  if (!event || event.doneAt) return 'Уже решено';
+  const n = String(value || '').replace(/\D/g, '').replace(/^8(?=\d{10}$)/, '7').replace(/^(?=9\d{9}$)/, '7');
+  if (!/^7\d{10}$/.test(n)) return { text: 'Нужен российский номер: +7 и 10 цифр', keep: true };
+  const change = saveRequisites('rub', { ...requisites().rub, phone: n }, who);
+  if (change) tellRequisites(change).catch((err) => console.error('Autopilot: requisites notice failed:', err.message));
+  closeEvent(event.id, { by: who.name || who.email || 'пульт', answer: 'номер внесён' });
+  const d = activeDeal(event.chatKey);
+  if (d?.state !== 'details' || d.way !== 'rub') return 'Запомнил. Этому клиенту номер уже не нужен';
+  const sent = await withChat(event.chatKey, async (chat) => { await sendDetails(chat, normalizeLanguage(db.getChatLanguage(event.chatKey)), d, 'rub'); return true; });
+  return sent ? 'Отправил клиенту и запомнил' : 'Запомнил, но клиенту сейчас не отправить: нет связи с мессенджером';
+});
 
 /* ------------------------------------------------------------ Чек */
 
@@ -348,7 +431,8 @@ export async function dealReceipt(chat, { media, mime = null, load }, now = Date
   let read = null;
   try { read = await readReceipt(file.data, file.mime); } catch (err) { console.error('Autopilot: receipt not read:', err.message); }
   const req = requisites()[d.way] || {};
-  const check = read ? checkReceipt(read, { amount: d.pay_amount, cur: d.pay_cur, since: bangkokDay(Date.parse(d.data.sentAt || d.created_at)), name: req.name, accounts: [req.account, req.promptpay, req.card, req.phone, req.address] }, now)
+  const check = read ? checkReceipt(read, { amount: d.pay_amount, cur: d.pay_cur, since: bangkokDay(Date.parse(d.data.sentAt || d.created_at)), name: req.name, accounts: [req.account, req.promptpay, req.card, req.phone, d.way === 'usdt' && req.address],
+    sure: d.way === 'intl' || (d.way === 'thb' && !req.account && !req.promptpay) }, now)
     : { receipt: true, clear: false, ok: false, problems: [], broken: true };
   if (!check.receipt) return false;
 
@@ -399,7 +483,7 @@ async function askReceipt(d, why, file) {
 /** Поставить бронь: своя машина, а занята — другая той же модели. null — свободных не осталось */
 async function book(d, now) {
   const r = db.getRequest(d.request_id);
-  const u = await unitsFor({ type: d.data.type, model: d.model, from: d.date_from, to: d.date_to, dealId: d.id }, now);
+  const u = await stockOf(d, now);
   const units = [...u.free.filter((x) => plateKey(x.plate) === plateKey(d.plate)), ...u.free.filter((x) => plateKey(x.plate) !== plateKey(d.plate))];
   const ref = d.receipt_ref ? `, ref ${d.receipt_ref}` : '';
   const form = {
@@ -411,9 +495,9 @@ async function book(d, now) {
   };
   for (const x of units) {
     try {
-      if (d.data.test) return put(d, { state: 'booked', vehicle_id: x.id, plate: x.plate, money: 'none' });
-      const done = await botBooking({ ...form, vehicleId: x.id }, BOT_STAFF, { prepaid: d.prepay_thb });
-      return put(d, { state: 'booked', vehicle_id: x.id, plate: x.plate, op_id: done.opId, money: d.prepay_thb ? 'wait' : 'none' });
+      if (d.data.test) return put(d, { state: 'booked', ...unitPatch(x), money: 'none' });
+      const done = await botBooking({ ...form, vehicleId: x.id, ...(x.plan ? { combo: x.plan } : {}) }, BOT_STAFF, { prepaid: d.prepay_thb });
+      return put(d, { state: 'booked', ...unitPatch(x), op_id: done.opId, money: d.prepay_thb ? 'wait' : 'none' }, { combo: x.plan });
     } catch (err) { if (err.code !== 'booking_busy') throw err; }
   }
   return null;
@@ -433,7 +517,7 @@ async function finish(chat, lang, d, now) {
   const rest = d.rent_thb + d.extras_thb - d.prepay_thb;
   const when = [formatShortDate(d.date_from), d.data.time, d.data.delivery ? ui.esc(d.data.place || '') : ''].filter(Boolean).join(', ');
   const how = [at(lang, d.data.delivery ? 'how_delivery' : 'how_pickup', { when }).trim(), at(lang, d.data.deposit ? 'pay_collect_dep' : 'pay_collect', { sum: formatThb(rest), deposit: formatThb(d.data.deposit || 0) })].join('\n');
-  await ui.send(at(lang, d.prepay_thb ? 'pay_done' : 'pay_booked', { model: ui.esc(d.model), from: formatShortDate(d.date_from), to: formatShortDate(d.date_to), id, how }));
+  await ui.send(at(lang, d.prepay_thb ? 'pay_done' : 'pay_booked', { model: ui.esc(label(d)), from: formatShortDate(d.date_from), to: formatShortDate(d.date_to), id, how }));
   logEvent({ module: MODULE, kind: 'booked', title: `Бронь ${id}: ${unitName(d)}, ${period(d)}`, text: d.prepay_thb ? `Предоплата ${sumText(d.pay_amount, d.pay_cur)} по чеку.` : 'Без предоплаты по правилам.', data: { dealId: d.id }, chatKey: d.chat_key, requestId: d.request_id, plate: d.plate });
   // 📄 Договор PDF — сразу следом (apContract.js, свой модуль). Не вышло — допишет раз в минуту
   await (await import('./apContract.js')).contractAfter(chat, lang, d).catch((err) => console.error(`Autopilot: contract for deal ${d.id} failed:`, err.code || err.message));
@@ -514,6 +598,13 @@ onAction(MODULE, async ({ event, value, who }) => {
 
 /* ------------------------------------------------------------ Что знает ИИ */
 
+const WAY_EN = { thb: 'transfer in Thai baht by QR or account number', rub: 'roubles to a Russian card', usdt: 'USDT', intl: 'international bank transfer, Wise or Revolut (not for a rental that starts today)' };
+/** Сделки ещё нет: ИИ отвечает о предоплате сам и ведёт к брони, а не к менеджеру; null — модуль выключен */
+export function payForAi() {
+  if (!isOn(MODULE)) return null;
+  return `booking and prepayment are made right in this chat by the system, without a manager: when the client has chosen the vehicle, the dates and how to get it, use "book"; after the client confirms the request card the system itself names the prepayment and sends the payment details. Ways: ${payWays().map((w) => WAY_EN[w]).join('; ')}. Roubles only for Russian-speaking clients. Cash and cards are not accepted for the prepayment; the rest and the deposit are paid when the client gets the vehicle. Asked how to pay, whether a prepayment is possible or to send a QR or an account — say this briefly and continue the booking, it is not a reason to call a manager. Never write payment details yourself`;
+}
+
 /** Строка для ИИ-консультанта: на каком шаге оформление; null — ни на каком */
 export function dealForAi(chatKey, now = Date.now()) {
   const d = activeDeal(chatKey) || lastDeal(chatKey, now - 14 * 24 * HOUR);
@@ -522,7 +613,7 @@ export function dealForAi(chatKey, now = Date.now()) {
   const never = 'The system itself sends payment details and confirms receipts. Never write or invent any bank account, card, phone or wallet, never say that money has arrived, never promise that a manager will send the details';
   switch (d.state) {
     case 'approve': return `booking in progress (${what}): the system is checking the vehicle and will send the payment details here itself within minutes. ${never}. Answer other questions as usual`;
-    case 'way': return `booking in progress (${what}): the system has asked how the client wants to pay (${payWays().join(', ')}). ${never}. Answer the question and gently bring the client back to choosing the payment method`;
+    case 'way': return `booking in progress (${what}): the system has asked how the client wants to pay (${payWays().map((w) => WAY_EN[w]).join(', ')}). ${never}. Answer the question and gently bring the client back to choosing the payment method`;
     case 'details': return `booking in progress (${what}): the payment details for the prepayment of ${d.prepay_thb} THB are already in this chat, the vehicle is held until ${iso(Date.parse(d.hold_until) + 7 * HOUR).slice(0, 16).replace('T', ' ')} Phuket time. After paying the client sends a photo of the receipt here. ${never}. Answer the question; if it fits, remind briefly about the receipt`;
     case 'receipt': return `the client has sent a payment receipt for ${what}; it is being checked, the system will answer here itself. ${never}`;
     case 'queue': return `the last free ${d.model} for ${d.date_from} – ${d.date_to} is being paid for by another client right now; the system will write if it becomes free. Offer similar free models. ${never}`;
@@ -575,7 +666,7 @@ async function step(d, now) {
   if (d.state === 'queue') {
     if (d.date_from < bangkokDay(now)) { put(d, { state: 'off' }); return true; }
     if (quiet(now)) return false;
-    const u = await unitsFor({ type: d.data.type, model: d.model, from: d.date_from, to: d.date_to, dealId: d.id }, now);
+    const u = await stockOf(d, now);
     if (u.free.length) { put(d, { state: 'again', hold_until: iso(holdUntil(d.date_from, now)) }); await tell('pay_free_again', { model: d.model }); return true; }
     // Тот, кто был первым, оплатил: свободных не осталось
     if (!u.held) { put(d, { state: 'off' }, { why: 'технику забронировали' }); await tell('pay_gone', { model: d.model }); return true; }

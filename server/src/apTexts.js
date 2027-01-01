@@ -114,6 +114,25 @@ const TEXTS = {
   way_thb: { ru: '🇹🇭 Перевод в батах', en: '🇹🇭 Transfer in Thai baht', th: '🇹🇭 โอนเงินบาท', zh: '🇹🇭 泰铢转账' },
   way_rub: { ru: '🇷🇺 Рубли на карту', en: '🇷🇺 Roubles to a card', th: '🇷🇺 รูเบิล', zh: '🇷🇺 卢布转账' },
   way_usdt: { ru: '💲 USDT', en: '💲 USDT', th: '💲 USDT', zh: '💲 USDT' },
+  way_intl: { ru: '🌍 Международный перевод (Wise, Revolut, банк)', en: '🌍 International transfer (Wise, Revolut, bank)', th: '🌍 โอนจากต่างประเทศ (Wise, Revolut)', zh: '🌍 国际汇款（Wise、Revolut、银行）' },
+  pay_shop: {
+    ru: 'К оплате: {sum}\nПолучатель: {name}\nОтсканируйте QR-код ниже в приложении тайского банка и введите сумму {sum}.',
+    en: 'To pay: {sum}\nRecipient: {name}\nPlease scan the QR code below in a Thai banking app and enter the amount {sum}.',
+    th: 'ยอดชำระ: {sum}\nชื่อบัญชี: {name}\nสแกน QR ด้านล่างด้วยแอปธนาคารไทย แล้วใส่ยอด {sum}',
+    zh: '应付：{sum}\n收款人：{name}\n请用泰国银行 App 扫描下方二维码，并输入金额 {sum}。'
+  },
+  pay_shop_qr: {
+    ru: 'QR для приложения тайского банка. Введите сумму {sum}',
+    en: 'QR for a Thai banking app. Please enter the amount {sum}',
+    th: 'QR สำหรับแอปธนาคารไทย กรุณาใส่ยอด {sum}',
+    zh: '泰国银行 App 扫码，请输入金额 {sum}'
+  },
+  pay_intl: {
+    ru: 'К оплате: {sum}. Укажите, пожалуйста, эту сумму в батах как сумму к получению.\nБанк: {bank}\nСчёт: {account}\nПолучатель: {name}\nSWIFT: {swift}\nАдрес банка: {address}',
+    en: 'To pay: {sum}. Please set this amount in Thai baht as the amount to be received.\nBank: {bank}\nAccount: {account}\nRecipient: {name}\nSWIFT: {swift}\nBank address: {address}',
+    th: 'ยอดชำระ: {sum} กรุณาระบุเป็นยอดเงินบาทที่ผู้รับจะได้รับ\nธนาคาร: {bank}\nเลขบัญชี: {account}\nชื่อบัญชี: {name}\nSWIFT: {swift}\nที่อยู่ธนาคาร: {address}',
+    zh: '应付：{sum}。请将此泰铢金额设为收款人到账金额。\n银行：{bank}\n账号：{account}\n收款人：{name}\nSWIFT：{swift}\n银行地址：{address}'
+  },
   pay_thb: {
     ru: 'К оплате: {sum}\nБанк: {bank}\nСчёт: {account}\nПолучатель: {name}',
     en: 'To pay: {sum}\nBank: {bank}\nAccount: {account}\nRecipient: {name}',
@@ -191,6 +210,25 @@ const TEXTS = {
     en: 'On receipt: {sum} and the deposit {deposit}. Please bring your passport and driving licence.',
     th: 'ชำระตอนรับรถ {sum} และมัดจำ {deposit} กรุณานำพาสปอร์ตและใบขับขี่มาด้วยนะคะ',
     zh: '取车时支付：{sum}，押金 {deposit}。请带上护照和驾照。'
+  },
+  pick_dates: {
+    ru: 'Здравствуйте! Дата начала аренды {model} уже прошла. С какого и по какое число она вам нужна? Проверю и сразу оформлю.',
+    en: 'Hello! The start date of your {model} rental has passed. From what date and until what date do you need it? I will check and book it right away.',
+    th: 'สวัสดีค่ะ วันเริ่มเช่า {model} ผ่านไปแล้ว ต้องการเช่าตั้งแต่วันที่เท่าไรถึงวันที่เท่าไรคะ จะเช็กและจองให้ทันทีค่ะ',
+    zh: '您好！{model} 的起租日期已过。您需要从哪天租到哪天？我核对后马上为您预订。'
+  },
+  pick_closed: {
+    ru: 'Здравствуйте! Сегодня офис закрыт, откроемся {open} в 10:00. Оформить {model} с {open}{to}? Если нужны другие даты, напишите их.',
+    en: 'Hello! Our office is closed today and opens on {open} at 10:00. Shall I book {model} from {open}{to}? If you need other dates, just write them.',
+    th: 'สวัสดีค่ะ วันนี้ออฟฟิศปิด จะเปิดวันที่ {open} เวลา 10:00 น. ให้จอง {model} ตั้งแต่วันที่ {open}{to} เลยไหมคะ หากต้องการวันอื่น แจ้งได้เลยค่ะ',
+    zh: '您好！今天办公室休息，{open} 10:00 开门。需要为您预订 {model}，从 {open}{to}吗？如需其他日期，请告诉我。'
+  },
+  pick_closed_to: { ru: ' по {day}', en: ' to {day}', th: ' ถึงวันที่ {day}', zh: '到 {day}' },
+  pay_sbp_wait: {
+    ru: 'Номер телефона для перевода по СБП уточняю и пришлю сюда. Можно не ждать и перевести по номеру карты выше.',
+    en: 'I am checking the phone number for the SBP transfer and will send it here. You can also pay by the card number above without waiting.',
+    th: 'กำลังตรวจสอบเบอร์โทรสำหรับโอน SBP แล้วจะส่งให้ที่นี่ค่ะ หรือโอนตามหมายเลขบัตรด้านบนได้เลย',
+    zh: '我正在核实用于 SBP 转账的手机号，稍后发到这里。您也可以直接按上面的卡号转账，无需等待。'
   },
   pay_gone: {
     ru: 'Пока мы оформляли, {model} на эти даты забронировали. Показать похожие модели, которые свободны?',

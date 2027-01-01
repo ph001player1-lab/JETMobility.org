@@ -1492,15 +1492,19 @@ export async function botBooking(f, staff, { prepaid = 0, method = 'transfer' } 
   if (!name) throw new HttpError(400, 'client_required');
   if (!phone) throw new HttpError(400, 'phone_required');
   if (!total) throw new HttpError(400, 'total_required');
-  if (await vehicleFree(vehicle.id, from, to) !== true) throw new HttpError(409, 'booking_busy');
+  // Комбо: первая машина — vehicleId, остальные куски проверяет comboCheck
+  const combo = Array.isArray(f.combo) && f.combo.length ? await comboCheck(f.combo, from, to) : null;
+  if (combo ? !combo.free || combo.segments[0].vehicleId !== vehicle.id : await vehicleFree(vehicle.id, from, to) !== true) throw new HttpError(409, 'booking_busy');
   // Агент попросил в чате (apStaff.js): условия те же, что у его брони в портале — заявка с его меткой, комиссия, кабинет
   const agent = isExternal(staff);
-  const terms = await agentBookingCheck(staff, vehicle, from, to, { ...f, total });
+  const terms = await agentBookingCheck(staff, vehicle, from, to, { ...f, total }, null, combo);
   const form = { ...f, kind: 'booking', paid: '0', clientName: name, clientPhone: phone, ...(terms?.base ? { priceBase: terms.base } : {}) };
+  if (combo) form.combo = combo.segments.map(({ from: a, to: b, days, vehicleId, plate, model, perDay, total: sum }) => ({ from: a, to: b, days, vehicleId, plate, model, perDay, total: sum }));
+  else delete form.combo;
   const plan = await bookingPrepay({ clientId: f.clientId, phone }, from, to, total);
   form.prepay = { required: plan.required, why: plan.why, season: plan.season?.name || null, level: plan.level, standard: plan.standard, floor: plan.floor,
     paid: prepaid, below: false, under: false, reason: null, comment: null, onsite: !prepaid };
-  form.priceSnap = priceSnap((await getFleet()).pricing, vehicle.plate, from, to);
+  form.priceSnap = combo ? comboSnap(combo) : priceSnap((await getFleet()).pricing, vehicle.plate, from, to);
   const at = new Date().toISOString();
   const opId = Number(q.draftNew.run(staff.email, 'booking', 'Автопилот', at, at).lastInsertRowid);
   const row = q.draft.get(opId);
@@ -1510,10 +1514,15 @@ export async function botBooking(f, staff, { prepaid = 0, method = 'transfer' } 
   try {
     const calc = bookingCalc({ form, from, to, quote: form.priceSnap, prepaid, prepaidMethod: prepaid ? method : null });
     const report = bookingReport({ vehicle: vehicle.clientModel || vehicleName(vehicle), plate: vehicle.plate, from, to, form, prepaid, prepaidMethod: prepaid ? method : null,
-      clientName: name, clientPhone: phone, manager: staff.name || staff.email, agent, prepay: form.prepay, calc, combo: null });
+      clientName: name, clientPhone: phone, manager: staff.name || staff.email, agent, prepay: form.prepay, calc, combo: form.combo || null });
     const note = [`Total: ${moneyText(calc.total, 'THB')}`, prepaid ? `Receipt: ${moneyText(prepaid, 'THB')} (${PAY_EN[method]})` : '',
       `To collect: ${moneyText(calc.collect, 'THB')}${calc.collectForeign ? ` + ${calc.collectForeign.amount} ${calc.collectForeign.cur}` : ''}`, text(f.note, 200)].filter(Boolean).join(' · ');
-    done = await opScope.run({ opId, docs }, async () => [await setStatus(vehicle, { kind: 'reserve', from, to, clientName: name, clientPhone: phone, note }, staff, [], [], report)]);
+    done = await opScope.run({ opId, docs }, async () => {
+      const [first, ...rest] = combo?.segments || [{ from, to }];
+      const list = [await setStatus(vehicle, { kind: 'reserve', from: first.from, to: first.to, clientName: name, clientPhone: phone, note: combo ? `🔀 ${note}`.trim() : note }, staff, [], [], report)];
+      for (const seg of rest) list.push(await setStatus(needVehicle(seg.vehicleId), { kind: 'reserve', from: seg.from, to: seg.to, clientName: name, clientPhone: phone, note: `🔀 combo · ${comboReportLines([first])[0]}` }, staff, [], [], false));
+      return list;
+    });
   } catch (err) {
     await rollbackOp({ ...row, form: JSON.stringify(form) }, docs, staff, `бронь автопилота не завершена: ${err.code || err.message}`)
       .catch((e) => console.error(`Operation #${opId} rollback failed:`, e.message));

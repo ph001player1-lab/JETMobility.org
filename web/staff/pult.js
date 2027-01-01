@@ -176,9 +176,10 @@ The system will appear in the list as Google Chrome (Mac OS). For now it only re
       const field = (way, k, label, more = '') => `<label>${esc(tr(label))}<input name="${k}" value="${val(way, k)}" autocomplete="off" ${more}></label>`;
       const box = (way, title, fields) => `<form class="pl-req" data-pl-req="${way}" data-nodraft autocomplete="off"><h4>${esc(tr(title))}<span>${r[way] ? esc(tr('внесены')) : ''}</span></h4>${fields}<button type="submit" class="pl-go">${esc(tr('Сохранить'))}</button></form>`;
       return `<div class="pl-form"><p>${esc(tr('Эти данные бот отправляет клиентам. Хранятся только на сервере; о каждой правке сразу узнают владелец и админы.'))}</p><div class="pl-reqs">
-        ${box('thb', 'Тайский счёт', field('thb', 'bank', 'Банк') + field('thb', 'account', 'Номер счёта', 'inputmode="numeric"') + field('thb', 'promptpay', 'PromptPay (телефон или номер)', 'inputmode="numeric"') + field('thb', 'name', 'Имя получателя'))}
+        ${box('thb', 'Тайский счёт', field('thb', 'bank', 'Банк') + field('thb', 'account', 'Номер счёта', 'inputmode="numeric"') + field('thb', 'promptpay', 'PromptPay (телефон или номер)', 'inputmode="numeric"') + field('thb', 'name', 'Имя получателя') + field('thb', 'qr', 'QR магазина: текст из кода'))}
         ${box('rub', 'Рубли', field('rub', 'bank', 'Банк') + field('rub', 'card', 'Номер карты', 'inputmode="numeric"') + field('rub', 'phone', 'Телефон для СБП', 'inputmode="tel"') + field('rub', 'name', 'Имя получателя') + field('rub', 'rate', 'Свой курс: рублей за 1 ฿ (пусто – по курсу банка)', 'inputmode="decimal"'))}
         ${box('usdt', 'USDT', `<label>${esc(tr('Сеть'))}<select name="network">${st.d.autopilot.networks.map((n) => `<option${(st.draft.usdt?.network ?? r.usdt?.network) === n ? ' selected' : ''}>${n}</option>`).join('')}</select></label>${field('usdt', 'address', 'Адрес кошелька')}${field('usdt', 'rate', 'Свой курс: ฿ за 1 USDT (пусто – по рынку)', 'inputmode="decimal"')}`)}
+        ${box('intl', 'Перевод из-за границы', field('intl', 'bank', 'Банк') + field('intl', 'account', 'Номер счёта', 'inputmode="numeric"') + field('intl', 'name', 'Имя получателя') + field('intl', 'swift', 'SWIFT') + field('intl', 'address', 'Адрес банка'))}
       </div></div>`;
     }
 
@@ -421,12 +422,22 @@ The system will appear in the list as Google Chrome (Mac OS). For now it only re
     const carNote = (v) => (v.group === 'fix' ? (v.repair === null ? tr('срок не указан') : v.late ? tr('обещали {d}', { d: day(v.repair) }) : tr('до {d}', { d: day(v.repair) }))
       : v.group === 'rent' ? (v.until === null ? tr('срок не указан') : tr('до {d}', { d: day(v.until) })) : v.group === 'ask' ? (v.until !== null && v.until < 0 ? tr('ждали {d}', { d: day(v.until) }) : tr('выдача не записана'))
         : v.next !== null ? tr('выдача {d}', { d: day(v.next) }) : '');
+    /** 🚫 Модель, которой сейчас нет, хотя портал считает её свободной: бот, сайт и агенты её не предлагают */
+    const dayWord = (iso) => new Date(`${iso}T00:00:00Z`).toLocaleDateString(window.STAFF_LANG || 'ru', { day: 'numeric', month: 'long', timeZone: 'UTC' });
+    function noSale() {
+      const stops = st.d.autopilot.saleStops || [];
+      const models = [...new Set(st.d.fleet.map((v) => v.model))].sort((a, b) => a.localeCompare(b));
+      const day = (n) => new Date(Date.parse(`${st.d.day}T00:00:00Z`) + n * 86400000).toISOString().slice(0, 10);
+      return `<div class="pl-nosale"><h4>${esc(tr('Не продаём'))}: ${stops.length}<span>${esc(tr('бот, сайт и агенты не предлагают модель до этой даты'))}</span></h4>
+        ${stops.length ? `<div class="pl-chips">${stops.map((x) => `<span class="pl-stopsale"><b>${esc(x.model)}</b> ${esc(tr('до {d}', { d: dayWord(x.until) }))}${x.why ? `, ${esc(tr(x.why))}` : ''} ${btn(`data-pl-sale="${esc(x.model)}"`, tr('Снова продаём'))}</span>`).join('')}</div>` : ''}
+        <form class="pl-nosaleform" data-pl-nosale data-nodraft><label>${esc(tr('Модель'))}<select name="model">${models.map((m) => `<option>${esc(m)}</option>`).join('')}</select></label><label>${esc(tr('До какого числа'))}<input type="date" name="until" value="${day(7)}" min="${st.d.day}" max="${day(60)}" required></label><button type="submit">${esc(tr('Не продавать'))}</button></form></div>`;
+    }
     function park() {
       const F = st.d.fleet;
       const seg = Object.keys(GROUPS).map((k) => `<button type="button" data-pl-off="${k}" aria-pressed="${!st.off.has(k)}"><i class="is-${k}"></i>${esc(tr(SHORT[k]))} ${F.filter((v) => v.group === k).length}</button>`).join('')
         + Object.entries(TYPES).map(([k, t]) => `<button type="button" data-pl-off="${k}" aria-pressed="${!st.off.has(k)}">${esc(tr(t))} ${F.filter((v) => v.type === k).length}</button>`).join('');
       const order = Object.keys(TYPES);
-      return `<div class="pl-seg">${seg}</div>
+      return `${noSale()}<div class="pl-seg">${seg}</div>
         ${Object.entries(GROUPS).map(([k, [t, sub]]) => {
           const L = F.filter((v) => v.group === k && !st.off.has(k) && !st.off.has(v.type)).sort((a, b) => order.indexOf(a.type) - order.indexOf(b.type) || a.model.localeCompare(b.model));
           return L.length ? `<div class="pl-grp"><h4>${esc(tr(t))}: ${L.length}<span>${sub ? esc(tr(sub)) : ''}</span></h4><div class="pl-tiles">${L.map((v) => `<button type="button" class="pl-tile is-${k}" data-pl-card="v=${v.id}">${esc(v.model)} <b>${esc(v.plate)}</b><small>${esc(carNote(v))}</small></button>`).join('')}</div></div>` : '';
@@ -488,6 +499,7 @@ The system will appear in the list as Google Chrome (Mac OS). For now it only re
         // Пока вносят реквизиты, форму не перерисовываем
         if (k === 'tasks' && document.activeElement?.matches?.('[data-pl-backup]')) continue;
         if (k === 'modules' && st.drawn.modules && document.activeElement?.closest('.pl-form') && /INPUT|SELECT|TEXTAREA/.test(document.activeElement.tagName)) continue;
+        if (k === 'park' && st.drawn.park && document.activeElement?.closest?.('[data-pl-nosale]')) continue;
         put(k, fn());
       }
     }
@@ -531,7 +543,7 @@ The system will appear in the list as Google Chrome (Mac OS). For now it only re
 
     const ERR = {
       not_ready: 'Не хватает данных: модуль не включён', not_written: 'Клиент ещё не писал: первыми не пишем', ai_failed: 'ИИ сейчас не отвечает, попробуйте готовую фразу', send_failed: 'Сообщение не ушло, попробуйте ещё раз',
-      bad_account: 'Проверьте номер счёта: 10–12 цифр', bank_required: 'Укажите банк', bad_promptpay: 'PromptPay: 10 цифр телефона или 13 цифр номера', name_required: 'Укажите имя получателя', bad_card: 'В номере карты опечатка',
+      bad_account: 'Проверьте номер счёта: 10–12 цифр', bank_required: 'Укажите банк', bad_qr: 'Это не QR магазина: вставьте текст из кода целиком', bad_swift: 'SWIFT: 8 или 11 букв и цифр', bad_until: 'Дата – от сегодня и не дальше двух месяцев', bad_promptpay: 'PromptPay: 10 цифр телефона или 13 цифр номера', name_required: 'Укажите имя получателя', bad_card: 'В номере карты опечатка',
       bad_phone: 'Телефон для СБП: 11 цифр, начиная с 7', bad_network: 'Выберите сеть', bad_address: 'В адресе кошелька опечатка', bad_rate: 'Курс похож на опечатку: проверьте число', gone: 'Уже решено',
       bad_phone_number: 'Проверьте номер: с кодом страны, например 66…', not_waiting_for_link: 'Код ещё готовится, попробуйте через несколько секунд', code_is_coming: 'Код уже запрошен, подождите несколько секунд', code_limit: 'WhatsApp просит подождать: слишком много попыток подряд. Повторите через час', code_refused: 'WhatsApp не принял этот номер. Проверьте его и попробуйте ещё раз', not_connected: 'WhatsApp не ответил, попробуйте ещё раз через минуту', already_linked: 'Телефон уже привязан', wabot_unreachable: 'Телефонный модуль ещё запускается, попробуйте через минуту'
     };
@@ -570,6 +582,7 @@ The system will appear in the list as Google Chrome (Mac OS). For now it only re
       const x = b.dataset;
       if ('plStop' in x) post({ stop: !st.d.autopilot.stopped });
       else if (x.plMod) post({ module: x.plMod, on: b.getAttribute('aria-checked') !== 'true' });
+      else if (x.plSale) run(async () => { st.d.autopilot = await api('/autopilot', { body: { allowSale: x.plSale } }); st.drawn.park = ''; }, tr('Модель снова в продаже'));
       else if (x.plForm) { st.form = st.form === x.plForm ? null : x.plForm; st.drawn.modules = ''; paint(); if (st.form === 'phone') loadPhone(); }
       else if ('plUnlink' in x) { if (window.confirm(tr('Отвязать рабочий телефон? Бот перестанет читать его и отвечать.'))) setPhone({ logout: true }); }
       else if (x.plGset) { const f = b.closest('[data-pl-group]'); setPhone({ group: { ...groupOf(f), state: x.plGset } }); }
@@ -629,6 +642,10 @@ The system will appear in the list as Google Chrome (Mac OS). For now it only re
         st.draft[way] = body;
         document.activeElement?.blur();
         run(async () => { st.d.autopilot = await api('/autopilot', { body: { way, requisites: body } }); delete st.draft[way]; st.drawn.modules = ''; }, tr('Реквизиты сохранены'));
+      } else if ('plNosale' in f.dataset) {
+        const stopSale = Object.fromEntries(new FormData(f));
+        document.activeElement?.blur();
+        run(async () => { st.d.autopilot = await api('/autopilot', { body: { stopSale } }); st.drawn.park = ''; }, tr('Больше не предлагаем до этой даты'));
       } else if ('plPair' in f.dataset) {
         const number = f.elements.phone.value;
         document.activeElement?.blur();

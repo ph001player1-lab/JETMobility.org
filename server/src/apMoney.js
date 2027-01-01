@@ -20,7 +20,7 @@ import { activeStaff } from './access.js';
 import { alexeyKey, setMark } from './accountMarks.js';
 import { botBookingPaid } from './operations.js';
 import { sumText, readMoneyAnswer } from './apPay.js';
-import { dealById, moneyDeals, put } from './apDealStore.js';
+import { dealById, moneyDeals, put, paidCount, FIRST_BY_HAND } from './apDealStore.js';
 
 const MODULE = 'pay';
 const HOUR = 3600000;
@@ -30,7 +30,7 @@ const DAY_FROM = 9;
 const URGENT_WAIT = 2 * HOUR;
 const FOOT_DAY = 'autopilot_cash_day';
 const MARK = (id) => `[portal #pay${id}]`;
-const WHERE = { thb: 'счёт компании', rub: 'рубли', usdt: 'USDT' };
+const WHERE = { thb: 'счёт компании', rub: 'рубли', usdt: 'USDT', intl: 'перевод из-за границы, SCB' };
 const hour = (now) => new Date(now + 7 * HOUR).getUTCHours();
 const unit = (d) => [d.model, d.plate].filter(Boolean).join(' ');
 
@@ -66,16 +66,17 @@ async function ask(deals, now, { urgent = false, cash = null } = {}) {
   const items = [...itemsOf(deals), ...handed.map((h, i) => ({ id: h.id, n: deals.length + i + 1, sum: h.sum, cur: h.cur, model: h.model }))];
   const key = `money:${bangkokDay(now)}:${deals[0]?.id || handed[0].id}`;
   const list = [...deals.map((d, i) => line(d, i + 1)), ...handed.map((h, i) => `${deals.length + i + 1}. ${h.line}`)].join('\n');
-  const title = urgent ? 'Выдача сегодня. Деньги пришли?' : `Деньги за день: ${items.length}. Всё пришло?`;
+  const one = deals.length === 1 && !handed.length;
+  const title = urgent ? 'Выдача сегодня. Деньги пришли?' : one ? `Оплата по чеку: ${sumText(deals[0].pay_amount, deals[0].pay_cur)}. Деньги пришли?` : `Деньги за день: ${items.length}. Всё пришло?`;
   const e = openEvent({ module: MODULE, kind: 'money', level: 'yellow', key, title, text: list, data: { items, askedAt: nowIso(), urgent, sentIds: [], acts: actsOf(deals, items) }, again: true });
   const tag = ownerTag();
-  const text = [`${tag ? `@${tag.at} ` : ''}${urgent ? 'выдача сегодня, деньги пришли?' : 'деньги за сегодня. Всё пришло?'}`, '', list, ...(cash?.foot ? ['', cash.foot] : []), '',
+  const text = [`${tag ? `@${tag.at} ` : ''}${urgent ? 'выдача сегодня, деньги пришли?' : one ? 'клиент прислал чек, деньги пришли?' : 'деньги за сегодня. Всё пришло?'}`, '', list, ...(cash?.foot ? ['', cash.foot] : []), '',
     items.length > 1 ? 'Ответьте «ок», или «ок, кроме 2», или «ок, кроме рублей».' : 'Ответьте «ок» или «не пришло».', MARK(e.id)].join('\n');
   const id = await toFinance(text, null, tag ? [tag.id] : []);
   save(e, { sentIds: id ? [id] : [] });
   for (const d of deals) put(d, {}, { asked: e.id, askedAt: new Date(now).toISOString() });
-  // В группу не ушло (бот отключён) — спрашиваем в Telegram, вопрос не пропадёт
-  if (!id) await notify(eventById(e.id), { icon: '💰' }).catch(() => null);
+  // Первые оплаты диспетчер видит в Telegram каждую (решение владельца 01.01); не ушло в группу — тоже: вопрос не пропадёт
+  if (!id || (deals.length && paidCount() <= FIRST_BY_HAND)) await notify(eventById(e.id), { icon: '💰' }).catch(() => null);
   logEvent({ module: MODULE, kind: 'ask', title: urgent ? 'Спросил о деньгах: выдача сегодня' : `Спросил о деньгах за день: ${items.length}`, text: list });
   return e;
 }
@@ -92,7 +93,8 @@ export function moneyOk(d, who) {
   let move = null;
   if (d.op_id) {
     move = botBookingPaid(d.op_id, { thb: d.prepay_thb, amount: d.pay_amount, currency: d.pay_cur === 'USDT' ? 'USD' : d.pay_cur, note: `Предоплата по чеку, подтвердил(а) ${who || 'владелец'}` }, BOT);
-    setMark(`pm${move.id}`, d.way === 'thb' ? 'company' : alexeyKey(d.pay_cur), { who: null, currency: d.pay_cur, by: who || 'autopilot', how: 'autopilot' });
+    // Перевод из-за границы приходит на другой счёт: какой он в «Финансах», решает человек
+    if (d.way !== 'intl') setMark(`pm${move.id}`, d.way === 'thb' ? 'company' : alexeyKey(d.pay_cur), { who: null, currency: d.pay_cur, by: who || 'autopilot', how: 'autopilot' });
   }
   put(d, { money: 'ok', money_at: nowIso(), money_by: who || null }, { asked: undefined, moveId: move?.id });
   closeEvent(`nomoney:${d.id}`, { by: who, answer: 'деньги пришли' });
@@ -216,13 +218,13 @@ export async function moneyTick(now = Date.now()) {
     const h = hour(now);
     const waiting = moneyDeals().filter((d) => d.money === 'wait');
     const fresh = waiting.filter((d) => !d.data.asked);
-    if (h >= DAY_FROM && h < ASK_HOUR) {
-      const urgent = fresh.filter((d) => d.date_from <= day);
-      if (urgent.length) { await ask(urgent, now, { urgent: true }); out.asked += urgent.length; }
-    } else if (h >= ASK_HOUR && h < 23) {
+    // По каждому чеку сразу (решение владельца 01.01.2027): одно сообщение — один ответ. Ночные ждут утра
+    if (h >= DAY_FROM && h < 22) for (const d of fresh) { await ask([d], now, { urgent: d.date_from <= day }); out.asked += 1; }
+    // Вечером — наличные на руках и что осталось
+    if (h >= ASK_HOUR && h < 23) {
       const cash = cashHooks.evening(now);
       const handed = (cash?.items || []).filter((x) => !open.some((e) => e.data.items?.some((i) => i.id === x.id)));
-      if (fresh.length || handed.length) { await ask(fresh, now, { cash: cash && { ...cash, items: handed } }); out.asked += fresh.length + handed.length; }
+      if (handed.length) { await ask([], now, { cash: { ...cash, items: handed } }); out.asked += handed.length; }
       else if (cash?.foot && db.getSetting(FOOT_DAY) !== day) await toFinance(`${cash.foot}\n${MARK('day')}`);
       db.setSetting(FOOT_DAY, day);
     }

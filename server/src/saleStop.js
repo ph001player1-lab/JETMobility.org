@@ -1,0 +1,54 @@
+/**
+ * 🚫 «Не продаём до даты» (авиационная система, 01.01.2027). Менеджер знает, что модели на неделю нет: её обещали на словах,
+ * клиент не вернул, — а портал считает её свободной. Раньше бот, сайт и агенты предлагали её дальше, и клиенту отказывали уже
+ * после оплаты. Теперь диспетчер ставит запрет на модель до даты: для клиентов она занята, сотрудники видят парк как есть.
+ * Срок прошёл — запрет снимается сам.
+ *
+ * Хранится в настройках: [{ model, until, why, by, at }]. Одна запись на модель, last wins.
+ */
+import { getSetting, setSetting } from './db.js';
+import { bangkokDay, nowIso, DAY_MS } from './util.js';
+import { HttpError } from './http.js';
+
+const KEY = 'sale_stops';
+/** Дальше двух месяцев — это уже не «на неделе нет», а бронь или ремонт: их вносят в портал */
+const MAX_DAYS = 62;
+const keyOf = (model) => String(model || '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '');
+
+const all = () => { try { const v = JSON.parse(getSetting(KEY) || '[]'); return Array.isArray(v) ? v : []; } catch { return []; } };
+
+/** Запреты, которые действуют сейчас */
+export const saleStops = (now = Date.now()) => all().filter((x) => x.until >= bangkokDay(now)).sort((a, b) => a.model.localeCompare(b.model));
+
+/** Поставить запрет; прежний по этой модели заменяется */
+export function stopSale({ model, until, why = '' }, staff, now = Date.now()) {
+  const name = String(model || '').trim().slice(0, 80);
+  const day = String(until || '');
+  if (!keyOf(name)) throw new HttpError(400, 'bad_model');
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(day) || Number.isNaN(Date.parse(day)) || day < bangkokDay(now) || Date.parse(day) > now + MAX_DAYS * DAY_MS) throw new HttpError(400, 'bad_until');
+  const row = { model: name, until: day, why: String(why || '').trim().slice(0, 200), by: staff?.name || staff?.email || null, at: nowIso() };
+  setSetting(KEY, JSON.stringify([...saleStops(now).filter((x) => keyOf(x.model) !== keyOf(name)), row]));
+  console.log(`Sale stop: ${name} until ${day}`);
+  return row;
+}
+
+/** Снять запрет. false — его и не было */
+export function allowSale(model, now = Date.now()) {
+  const list = saleStops(now);
+  const left = list.filter((x) => keyOf(x.model) !== keyOf(model));
+  if (left.length === list.length) return false;
+  setSetting(KEY, JSON.stringify(left));
+  console.log(`Sale stop: ${model} is on sale again`);
+  return true;
+}
+
+/** Машины снимка для клиентов: модель под запретом занята с сегодняшнего дня по последний день запрета */
+export function carsForClients(cars, modelOf, now = Date.now()) {
+  const stops = new Map(saleStops(now).map((x) => [keyOf(x.model), x]));
+  if (!stops.size) return cars;
+  const from = `${bangkokDay(now)}T00:00:00+07:00`;
+  return cars.map((c) => {
+    const stop = stops.get(keyOf(modelOf(c)));
+    return stop ? { ...c, ahead: [...(c.ahead || []), { kind: 'reserve', from, to: `${stop.until}T23:59:59+07:00` }] } : c;
+  });
+}

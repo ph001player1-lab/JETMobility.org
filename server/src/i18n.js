@@ -160,6 +160,12 @@ const TEXTS = {
     th: '🔀 {model} ว่าง {n} จาก {days} วันที่คุณต้องการ ขอเสนอแบบคอมโบค่ะ:',
     zh: '🔀 {model} 在您的 {days} 天中有 {n} 天可租。可以为您安排组合方案：'
   },
+  combo_changed: {
+    en: 'I have just checked again: the vehicles for your dates have changed, so the previous combo is no longer available. Here is what I can offer now.',
+    ru: 'Проверил ещё раз: свободная техника на ваши даты изменилась, прежнее комбо уже не собрать. Вот что могу предложить сейчас.',
+    th: 'เช็กอีกครั้งแล้ว รถที่ว่างในวันที่ของคุณเปลี่ยนไป คอมโบเดิมจัดให้ไม่ได้แล้วค่ะ ตอนนี้ขอเสนอแบบนี้แทนค่ะ',
+    zh: '我刚刚重新核对：您日期内的可用车辆有变化，之前的组合已无法安排。现在可以为您提供以下方案。'
+  },
   combo_same: {
     en: '🔀 {model} is free on all your {days} days, but on different vehicles. I can offer a combo:',
     ru: '🔀 {model} есть на все ваши {days} дн., но на разных машинах. Могу предложить комбо:',
@@ -609,6 +615,13 @@ const TEXTS = {
     th: 'อัปเดตคำขอของคุณค่ะ: {model} วันที่ {from}–{to} เพิ่งมีลูกค้าท่านอื่นจองไปแล้ว ขออภัยด้วยนะคะ',
     zh: '关于您的需求有更新：{model}（{from}–{to}）刚刚被其他客户预订了，非常抱歉。'
   },
+  sn_offer_head_self: {
+    en: 'Hello! About your request: {model} is not available for {from}–{to}, sorry about that.',
+    ru: 'Здравствуйте! По вашей заявке: {model} на {from}–{to}, к сожалению, не свободна.',
+    th: 'สวัสดีค่ะ เกี่ยวกับคำขอของคุณ: {model} วันที่ {from}–{to} ไม่ว่าง ขออภัยด้วยนะคะ',
+    zh: '您好！关于您的需求：{model} 在 {from}–{to} 没有空车，非常抱歉。'
+  },
+  sn_offer_ask_self: { en: 'Which one suits you? Just reply and I will book it right here.', ru: 'Какой вариант подходит? Просто ответьте, оформлю бронь прямо здесь.', th: 'สะดวกตัวเลือกไหนคะ? ตอบกลับได้เลย จะจองให้ที่นี่ทันทีค่ะ', zh: '哪个适合您？直接回复即可，我马上在这里为您预订。' },
   sn_offer_alts: { en: 'These similar options are free on your dates:', ru: 'На ваши даты свободны похожие варианты:', th: 'ตัวเลือกที่ใกล้เคียงซึ่งว่างในวันที่ของคุณ:', zh: '您的日期内有以下类似车型可选：' },
   sn_line: { en: '• {model} — {perDay}/day, {total} for {days} days', ru: '• {model} — {perDay}/сутки, {total} за {days} дн.', th: '• {model} — {perDay}/วัน รวม {total} สำหรับ {days} วัน', zh: '• {model} — {perDay}/天，{days} 天共 {total}' },
   sn_line_from: { en: '• {model} — from {perDay}/day', ru: '• {model} — от {perDay}/сутки', th: '• {model} — เริ่มต้น {perDay}/วัน', zh: '• {model} — {perDay}/天起' },

@@ -11,6 +11,8 @@ import { nowIso } from './util.js';
 
 export const AUTO_ID = 'autopilot';
 export const AUTO_NAME = 'Автопилот';
+/** Столько первых оплат — только через кнопку диспетчера, и о каждом чеке он узнаёт в Telegram */
+export const FIRST_BY_HAND = 20;
 /** Шаги, на которых клиента ведёт бот, — и на которых за сделкой держится машина */
 export const LEADS = ['approve', 'way', 'details', 'receipt', 'queue', 'again'];
 export const HOLDS = ['approve', 'way', 'details', 'receipt'];
@@ -59,6 +61,9 @@ export const paidCount = () => q().paid.get().n;
 export const refUsed = (ref, id) => Boolean(q().ref.get(String(ref), Number(id)));
 /** Заявку сейчас ведёт бот: в группу о ней не пишем, напоминаний «ещё актуально?» не шлём */
 export const autopilotLeads = (requestId) => Boolean(q().leads.get(Number(requestId) || 0));
+
+/** Какие машины и на какие дни держит сделка: у комбо их несколько */
+export const holdsOf = (d) => (d.data.combo?.length ? d.data.combo : [{ plate: d.plate, from: d.date_from, to: d.date_to }]).filter((h) => h.plate);
 
 /** Записать шаг: patch — столбцы, more — добавить в data (undefined — убрать) */
 export function put(d, patch = {}, more = null) {

@@ -2428,9 +2428,39 @@ export function closeIdea799() {
   return true;
 }
 
+/**
+ * Автопилот включён (решение владельца 01.01.2027, «Врубай»): реквизиты из запечатанного файла — только на сервер, модули оплаты,
+ * скидок, тревог и рабочего телефона. Уже внесённое в портале не трогаем. Больших скутеров, по словам менеджера, на неделю нет,
+ * хотя портал считает два свободными: до 8 января не продаём.
+ */
+export async function autopilotOn884(file = new URL('./sealed/pay884.txt', import.meta.url), now = Date.now()) {
+  const FLAG = 'fix:autopilot-on-884';
+  if (db.getSetting(FLAG)) return;
+  let data;
+  try { data = JSON.parse(openSealed(fs.readFileSync(file, 'utf8').trim())); } catch (err) {
+    console.log(`One-off: payment details are not for this server (${err.message})`);
+    return;
+  }
+  const ap = await import('./autopilot.js');
+  await Promise.all(['./apDeal.js', './apDiscount.js', './apAlerts.js', './workPhone.js'].map((m) => import(m)));
+  const had = ap.requisites();
+  const changes = ap.PAY_WAYS.filter((w) => data[w] && !had[w]).map((w) => ap.saveRequisites(w, data[w], FIXER)).filter(Boolean);
+  if (changes.length) await ap.tellRequisites(...changes);
+  const { stopSale, saleStops } = await import('./saleStop.js');
+  if (now < Date.parse('2027-01-09T00:00:00+07:00')) {
+    for (const model of ['Honda ADV 350', 'Yamaha XMAX', 'Honda Forza 300']) if (!saleStops(now).some((x) => x.model === model)) stopSale({ model, until: '2027-01-08', why: 'менеджер: на неделю нет' }, FIXER, now);
+  }
+  const on = [], off = [];
+  for (const key of ['pay', 'discount', 'alerts', 'phone']) {
+    try { ap.setModule(key, true, FIXER); on.push(key); } catch (err) { off.push(`${key} (${err.message})`); }
+  }
+  db.setSetting(FLAG, `done ${new Date(now).toISOString()}: on ${on.join(', ')}${off.length ? `; not ready ${off.join(', ')}` : ''}`);
+  console.log(`One-off: autopilot on — ${on.join(', ') || 'nothing'}${off.length ? `; not ready: ${off.join(', ')}` : ''}`);
+}
+
 const FIXES = [fixRequest47, mergeRequests48to50, presetAvatars, markRequest83Staff, glueRepeats, fixAnalystIssued, closeTestRequest82, fixPlate9534,
   fixBooking4039Parts, fixJolionPeak, rereadMultiBlockReports, adsAgentSource, agentCommission10, markRent198Agent, mergeAgentDuplicates75,
-  fixAgentAdvance5257, markPartners434, linkAgentMarks437, reapplyBookingAnswers440, fixBooking3961Moved, restoreContacts475, fixTwoOrders479, fixOldTwoOrders483, archiveMoneyRequests484, fixSwap486, rereadReports488, forgetBotQuestions489, provenReports494, delivery1367Euro499, rental3961ToRequest107, reportQuestions514, aiLimit100, booking1788Note519, rent744November525, splitRent276On527, returnFiveRents528, inventoryQuestion550, stockCheck554, swapBookings558, portalTagPlates568, linkMoney575, rent4198Zero581, dupExpense3954, fixMileageScore616, fixMileage3652, askDebt3782, askCost188, returnExpenseNotes735, withdrawCostAsk188, cancelBooking9546On636, rent4198Reread643, wsStatusesToPortal643, correctionQuestions647, swap3954To284On654, twoCarsOrder660, requestSources663, catalogSpecs670, deposit9321Reread715, twin1455712, investorLedger716, olderRents828, investorSheets747, swapPlan752, taxDates753, splitRequest756, cashHistory778, closeIdea799, investorBuyout806, batteryVehicle817, investorClosings868];
+  fixAgentAdvance5257, markPartners434, linkAgentMarks437, reapplyBookingAnswers440, fixBooking3961Moved, restoreContacts475, fixTwoOrders479, fixOldTwoOrders483, archiveMoneyRequests484, fixSwap486, rereadReports488, forgetBotQuestions489, provenReports494, delivery1367Euro499, rental3961ToRequest107, reportQuestions514, aiLimit100, booking1788Note519, rent744November525, splitRent276On527, returnFiveRents528, inventoryQuestion550, stockCheck554, swapBookings558, portalTagPlates568, linkMoney575, rent4198Zero581, dupExpense3954, fixMileageScore616, fixMileage3652, askDebt3782, askCost188, returnExpenseNotes735, withdrawCostAsk188, cancelBooking9546On636, rent4198Reread643, wsStatusesToPortal643, correctionQuestions647, swap3954To284On654, twoCarsOrder660, requestSources663, catalogSpecs670, deposit9321Reread715, twin1455712, investorLedger716, olderRents828, investorSheets747, swapPlan752, taxDates753, splitRequest756, cashHistory778, closeIdea799, investorBuyout806, batteryVehicle817, investorClosings868, autopilotOn884];
 export const _oneOffFixes = FIXES;
 
 /** after — что сделать, когда все правки внесены (таблицы инвесторов берут уже исправленные данные) */

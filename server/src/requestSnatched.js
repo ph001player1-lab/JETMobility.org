@@ -211,13 +211,14 @@ export async function alternativesFor(model, type, from, to, refPerDay = 0) {
   const want = modelKey(model);
   const seats = type === 'car' ? seatsOf(model) : 0;
   const pick = (list) => list.filter((o) => modelKey(o.model) !== want && (!seats || seatsOf(o.model) >= seats));
-  let list = pick(await findAvailableModels(type, from, to));
+  let list = pick(await findAvailableModels(type, from, to)).map((o) => ({ ...o, own: 1 }));
   if (BIKES.includes(type) && list.length < MAX_ALTS) {
     const other = BIKES.find((x) => x !== type);
     list = [...list, ...pick(await findAvailableModels(other, from, to))];
   }
   const near = (o) => (refPerDay && perDayOf(o.price) ? Math.abs(perDayOf(o.price) - refPerDay) : Number.MAX_SAFE_INTEGER - perDayOf(o.price));
-  return list.sort((a, b) => near(a) - near(b)).slice(0, MAX_ALTS).map((o) => ({
+  // Просил скутер — сначала скутеры: на мотоцикл нужны другие права
+  return list.sort((a, b) => (b.own || 0) - (a.own || 0) || near(a) - near(b)).slice(0, MAX_ALTS).map((o) => ({
     model: o.model, perDay: o.price?.perDay || null, fromPerDay: o.price?.fromPerDay || null, total: o.price?.total || null, free: o.units || o.freePlates?.length || 1
   }));
 }
@@ -244,12 +245,13 @@ function altLine(lang, a, days) {
 const comboParts = (combo) => combo.segments.map((s) => `${s.model} ${dm(s.from)}–${dm(s.to)}`).join(' → ');
 
 /** Готовый текст клиенту на его языке (кнопка «📨 Предложить клиенту» и сообщение бота) */
-export function offerText(lang, { model, from, to, alts, combo }) {
+export function offerText(lang, { model, from, to, alts, combo, self = false }) {
   const days = Math.round((Date.parse(to) - Date.parse(from)) / DAY_MS) + 1;
-  const lines = [t(lang, 'sn_offer_head', { model: cleanModel(model), from: dm(from), to: dm(to) })];
+  // self — бот оформляет бронь сам (автопилот): менеджера не обещаем и не говорим, что технику «только что» забрали
+  const lines = [t(lang, self ? 'sn_offer_head_self' : 'sn_offer_head', { model: cleanModel(model), from: dm(from), to: dm(to) })];
   if (alts.length) lines.push(t(lang, 'sn_offer_alts'), ...alts.map((a) => altLine(lang, a, days)));
   if (combo) lines.push(t(lang, combo.total ? 'sn_offer_combo' : 'sn_offer_combo_nototal', { parts: comboParts(combo), total: price(combo.total) }));
-  lines.push(t(lang, alts.length || combo ? 'sn_offer_ask' : 'sn_offer_none'));
+  lines.push(t(lang, alts.length || combo ? (self ? 'sn_offer_ask_self' : 'sn_offer_ask') : 'sn_offer_none'));
   return lines.join('\n');
 }
 

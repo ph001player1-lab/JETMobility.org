@@ -300,6 +300,11 @@ dialog.pc::backdrop { background: #000000b3; }
 .pult .pc-wait { display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: center; justify-content: space-between; color: var(--p-or); font-size: 14.5px; } .pult .pc-wait.is-red { color: #ff9d92; font-weight: 700; }
 .pc [data-pc="acts"] h3 { margin-top: 20px; } .pult .pc-acts button { min-height: 46px; }
 .pc-will { background: var(--p-up); border-radius: 10px; padding: 13px 14px; } .pc-will ul { margin: 4px 0 12px; padding-inline-start: 20px; } .pc-will .pl-acts button { min-height: 46px; } .pc-will input, .pc-will select, .pc-will textarea { background: var(--p-bg); }
+.pl-nosale { display: grid; gap: 10px; margin-bottom: 14px; padding-bottom: 14px; border-bottom: 1px solid var(--p-line); }
+.pl-nosale h4 span { margin-inline-start: 8px; } .pl-nosale .pl-chips { margin: 0; gap: 8px; }
+.pl-stopsale { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; background: var(--p-up); border-inline-start: 4px solid var(--p-red); border-radius: 8px; padding: 6px 8px 6px 12px; font-size: 15px; }
+.pl-nosaleform { display: flex; flex-wrap: wrap; gap: 8px; align-items: end; } .pl-nosaleform label { display: grid; gap: 3px; font-size: 14px; color: var(--p-dim); flex: 1 1 170px; max-width: 300px; }
+.pl-nosaleform input, .pl-nosaleform select { background: var(--p-bg); border: 1px solid #4a4f57; border-radius: 8px; padding: 0 12px; min-height: 42px; color: var(--p-ink); width: 100%; }
 @media (max-width: 860px) { .pc-desk { grid-template-columns: minmax(0, 1fr); gap: 16px; } }
 @media (max-width: 600px) {
   dialog.pc { width: 100vw; height: 100dvh; max-height: none; border: 0; border-radius: 0; padding: 0 14px 24px; }

@@ -2,7 +2,10 @@
 // Первые оплаты — через кнопку диспетчера; чужой, старый или неполный чек бронь не ставит; деньги в «Финансы» — только после ответа владельца.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
+import fs from 'node:fs';
 import http from 'node:http';
+import path from 'node:path';
 import sharp from 'sharp';
 import { tempDataDir } from './helpers.js';
 
@@ -367,22 +370,27 @@ test('тот же чек у другого клиента бронь не ста
   assert.equal(store.dealById(d.id).state, 'booked');
 });
 
-test('20:00: одно сообщение владельцу в финансовую группу; «ок, кроме 2» – записано одно, второго клиента просим проверить', async () => {
+test('по каждому чеку сразу: вопрос владельцу в финансовую группу и диспетчеру; «ок» – записано, «не пришло» – клиента просим проверить', async () => {
   wa.length = 0;
+  const before = toBoss().length;
   const out = await money.moneyTick(bkk(todayIso(), '20:01'));
   assert.equal(out.asked, 2);
   const fin = wa.filter((m) => m.to === FIN);
-  assert.equal(fin.length, 1);
-  assert.match(fin[0].text, /@66800000001/);
-  assert.match(fin[0].text, /1\. Test Client: .* ฿, счёт компании/);
+  assert.equal(fin.length, 2);
+  for (const m of fin) { assert.match(m.text, /@66800000001 (?:клиент прислал чек|выдача сегодня), деньги пришли\?/); assert.match(m.text, /1\. Test Client: .* ฿, счёт компании/); }
+  // Первые оплаты диспетчер видит в Telegram каждую
+  assert.equal(toBoss().slice(before).filter((t) => /Деньги пришли\?/.test(t)).length, 2);
   assert.equal((await money.moneyTick(bkk(todayIso(), '20:05'))).asked, 0);
   const [a, b] = store.moneyDeals();
   const said = [];
-  const qid = live('money')[0].data.sentIds[0];
+  const quote = (d) => live('money').find((e) => e.data.items[0].id === d.id).data.sentIds[0];
+  const [qa, qb] = [quote(a), quote(b)];
   assert.equal(await money.payFinReply('чужое', 'ок', async (t) => said.push(t)), false);
-  assert.equal(await money.payFinReply(qid, 'ок, кроме 2', async (t) => said.push(t), bkk(todayIso(), '20:10')), true);
+  assert.equal(await money.payFinReply(qa, 'ок', async (t) => said.push(t), bkk(todayIso(), '20:10')), true);
+  assert.equal(await money.payFinReply(qb, 'не пришло', async (t) => said.push(t), bkk(todayIso(), '20:10')), true);
   await settle();
-  assert.match(said[0], /Не дошло: Honda ADV 350/);
+  assert.match(said[0], /Записал/);
+  assert.match(said[1], /Не дошло: Honda ADV 350/);
   assert.equal(store.dealById(a.id).money, 'ok');
   assert.equal(store.dealById(b.id).money, 'missing');
   assert.equal(cash().length, 1);
@@ -478,4 +486,201 @@ test('остановили автопилот: незаконченное ухо
   assert.equal(store.dealById(d.id).state, 'off');
   assert.equal(db.getRequest(d.request_id).status, 'new');
   ap.setStopped(false, boss);
+});
+
+/* ------------------------------------------------------------ Незанятые заявки и запрет продажи */
+
+const { pickupTick, setReplay, readyToBook } = await import('../src/apPickup.js');
+const { stopSale, allowSale, saleStops } = await import('../src/saleStop.js');
+const { setDayOff } = await import('../src/daysOff.js');
+const push = await import('../src/push.js');
+/** Как шифрует разработчик: открытым ключом сервера */
+const seal = (text) => {
+  const pub = Buffer.from(push.vapidKeys().pub, 'base64url');
+  const e = crypto.createECDH('prime256v1');
+  e.generateKeys();
+  const eph = e.getPublicKey();
+  const key = Buffer.from(crypto.hkdfSync('sha256', e.computeSecret(pub), Buffer.concat([eph, pub]), 'kokon one-off sealed', 32));
+  const iv = crypto.randomBytes(12);
+  const c = crypto.createCipheriv('aes-256-gcm', key, iv);
+  const ct = Buffer.concat([c.update(text), c.final()]);
+  return Buffer.concat([eph, iv, c.getAuthTag(), ct]).toString('base64url');
+};
+const noon = () => bkk(shift(todayIso(), 1), '12:00');
+/** Заявка, которую создали при выключенном автопилоте: её никто не взял */
+async function untaken(opts) {
+  ap.setModule('pay', false, boss);
+  const c = client(opts);
+  await c.confirm();
+  ap.setModule('pay', true, boss);
+  const r = db.raw.prepare('SELECT * FROM requests WHERE client_chat_id = ? ORDER BY id DESC LIMIT 1').get(String(c.id));
+  assert.equal(r.status, 'new');
+  c.mark();
+  return { c, r };
+}
+
+test('«не продаём до даты»: клиентам модели нет, сотрудники видят парк; срок прошёл или сняли – снова в продаже', async () => {
+  const [a, b] = [shift(FROM, 200), shift(TO, 200)];
+  const has = async (staff) => (await fleet.findAvailableModels('scooter', a, b, { staff })).some((o) => o.model === ADV && o.units > 0);
+  assert.equal(await has(false), true);
+  const day = Date.parse(`${shift(a, -3)}T12:00:00+07:00`);
+  // Опечатки в пробелах и регистре не мешают
+  stopSale({ model: 'honda adv350', until: shift(todayIso(), 30) }, boss);
+  assert.equal(saleStops().length, 1);
+  assert.equal(await has(false), true, 'после срока модель свободна');
+  const near = async (staff) => (await fleet.findAvailableModels('scooter', shift(todayIso(), 2), shift(todayIso(), 4), { staff })).some((o) => o.model === ADV && o.units > 0);
+  assert.equal(await near(false), false);
+  assert.equal(await near(true), true);
+  assert.equal(saleStops(day).length, 0);
+  assert.throws(() => stopSale({ model: ADV, until: shift(todayIso(), 90) }, boss), /bad_until/);
+  assert.equal(allowSale(ADV), true);
+  assert.equal(allowSale(ADV), false);
+  assert.equal(await near(false), true);
+});
+
+test('заявку никто не взял: автопилот ведёт её к оплате, один раз', async () => {
+  const { c, r } = await untaken({ from: shift(FROM, 200), to: shift(TO, 200) });
+  // Ночью и сразу после создания не трогаем
+  assert.deepEqual(await pickupTick(bkk(shift(todayIso(), 1), '03:00')), []);
+  assert.deepEqual((await pickupTick(noon())).filter((x) => x.id === r.id), [{ id: r.id, did: 'deal' }]);
+  await settle();
+  assert.equal(store.activeDeal(c.key).state, 'approve');
+  assert.match(toBoss().at(-1), /Отправить реквизиты/);
+  assert.equal(c.said().length, 1);
+  assert.deepEqual((await pickupTick(noon())).filter((x) => x.id === r.id), []);
+  await go(c);
+  assert.match(c.said().join('\n'), /1234567890/);
+  await c.say('передумал');
+});
+
+test('техники нет – сразу похожая; дата прошла – спрашиваем новую; отвечает человек – не вмешиваемся', async () => {
+  const gone = await untaken({ model: XMAX, from: shift(todayIso(), 2), to: shift(todayIso(), 5) });
+  const late = await untaken({ from: todayIso(), to: shift(todayIso(), 5) });
+  const own = await untaken({ from: shift(FROM, 220), to: shift(TO, 220) });
+  db.raw.prepare("INSERT INTO bot_messages (chat_key, at, who, text) VALUES (?, ?, 'manager', 'Здравствуйте, я вам помогу')").run(own.c.key, new Date(Date.now() + 1000).toISOString());
+  stopSale({ model: XMAX, until: shift(todayIso(), 10) }, boss);
+  const did = [...await pickupTick(noon()), ...await pickupTick(noon())];
+  await settle();
+  assert.equal(did.find((x) => x.id === gone.r.id)?.did, 'offer');
+  assert.match(gone.c.said().join('\n'), /Honda ADV 350/);
+  assert.equal(db.getSession(gone.c.key).dateFrom, gone.r.date_from);
+  assert.equal(did.find((x) => x.id === late.r.id)?.did, 'dates');
+  assert.match(late.c.said().join('\n'), /уже прошла/);
+  assert.equal(did.some((x) => x.id === own.r.id), false);
+  assert.deepEqual(own.c.said(), []);
+  allowSale(XMAX);
+});
+
+test('вопрос, где даты и техника уже выбраны: бот отвечает на последнее сообщение ещё раз, один раз', async () => {
+  const c = client();
+  await c.say('Здравствуйте');
+  await c.say('Можно QR для депозита, чтобы забронировать?');
+  db.saveSession(c.key, { step: 'combo', vehicleType: 'scooter', dateFrom: FROM, dateTo: TO, combo: { segments: [] }, at: new Date().toISOString() });
+  const id = Number(db.raw.prepare("INSERT INTO requests (created_at, channel, client_chat_id, client_name, status, kind, lang, comment) VALUES (?, 'telegram', ?, 'Test', 'new', 'question', 'ru', 'вопрос')").run(new Date().toISOString(), String(c.id)).lastInsertRowid);
+  const calls = [];
+  setReplay(async (chat, text) => { calls.push(text); return true; });
+  const did = await pickupTick(noon());
+  assert.deepEqual(did.filter((x) => x.id === id), [{ id, did: 'answer' }]);
+  assert.deepEqual(calls, ['Можно QR для депозита, чтобы забронировать?']);
+  await pickupTick(noon());
+  assert.equal(calls.length, 1);
+  assert.equal(readyToBook({ step: 'ai', dateFrom: FROM, dateTo: TO }), false);
+  assert.equal(readyToBook({ step: 'ai', dateFrom: '2020-01-01', dateTo: TO, model: ADV }), false);
+});
+
+test('подхват: «Thank you» после просьбы об оплате не мешает; по заявке «Бот зовёт человека» второй раз не приходит', async () => {
+  const c = client({ lang: 'en' });
+  await c.say('Could you send the QR for deposit to reserve?');
+  await c.say('Thank you');
+  db.saveSession(c.key, { step: 'ai', vehicleType: 'scooter', dateFrom: FROM, dateTo: TO, focus: ADV, at: new Date().toISOString() });
+  db.raw.prepare("INSERT INTO requests (created_at, channel, client_chat_id, client_name, status, kind, lang, comment) VALUES (?, 'telegram', ?, 'Test', 'new', 'question', 'en', 'question')").run(new Date().toISOString(), String(c.id));
+  const calls = [];
+  setReplay(async (chat, text) => { if (chat.chat_key === c.key) calls.push(text); return true; });
+  await pickupTick(noon());
+  assert.deepEqual(calls, ['Could you send the QR for deposit to reserve?']);
+});
+
+test('выдача сегодня, а офис закрыт: бот предлагает первый рабочий день, а не отправляет реквизиты', async () => {
+  const day = shift(todayIso(), 1);
+  const { c, r } = await untaken({ from: day, to: shift(day, 4), lang: 'en' });
+  setDayOff(day, true);
+  try {
+    const did = await pickupTick(noon());
+    await settle();
+    assert.equal(did.find((x) => x.id === r.id)?.did, 'open');
+    const said = c.said().join('\n');
+    assert.match(said, /office is closed today/);
+    assert.match(said, /Honda ADV 350/);
+    assert.equal(db.getSession(c.key).dateFrom, shift(day, 1));
+    assert.equal(db.getSession(c.key).dateTo, r.date_to);
+    assert.equal(store.activeDeal(c.key), null);
+  } finally { setDayOff(day, false); }
+});
+
+test('номер для СБП: карта – сразу, номер спрашиваем у диспетчера один раз, ответ цифрами уходит клиенту и запоминается', async () => {
+  const before = ap.requisites().rub;
+  ap.saveRequisites('rub', { card: '2200 0000 0000 0004', bank: 'Test Bank', name: 'Test Owner' }, boss);
+  const c = client({ from: shift(FROM, 260), to: shift(TO, 260) });
+  await c.confirm();
+  await go(c);
+  await c.say('А можно по СБП, по номеру телефона?');
+  assert.match(c.said().join('\n'), /2200/);
+  assert.match(c.said().join('\n'), /уточняю/);
+  const e = live('sbp')[0];
+  assert.match(e.title, /Номер телефона для СБП/);
+  // Опечатка в номере не проходит, вопрос остаётся
+  assert.match((await alerts.decideOnPult(e.id, { act: 'sbp', value: 'own:900 000' }, { ...boss })).text, /Нужен российский номер/);
+  assert.equal(ev.eventById(e.id).doneAt, null);
+  c.mark();
+  const said = await alerts.decideOnPult(e.id, { act: 'sbp', value: 'own:8 900 000-00-01' }, { ...boss });
+  await settle();
+  assert.match(said.text, /Отправил клиенту/);
+  assert.match(c.said().join('\n'), /7 ?\(?900\)?/);
+  assert.equal(ap.requisites().rub.phone, '79000000001');
+  await c.say('передумал');
+  if (!before) db.setSetting('autopilot_requisites', JSON.stringify({ ...ap.requisites(), rub: undefined }));
+});
+
+test('слова клиента про СБП и дата рядом с адресом', () => {
+  assert.equal(P.asksSbp('по номеру телефона можно?'), true);
+  assert.equal(P.asksSbp('мой номер телефона +7 900 000-00-01'), false);
+  for (const [text, time] of [['on 01.01 Test Hotel', null], ['с 02.01 Test Hotel', null], ['14:30, Test Hotel', '14:30'], ['Test Hotel 10.30', '10:30']]) {
+    assert.equal(P.splitPlace(text).time || null, time, text);
+  }
+});
+
+test('разовая правка: реквизиты из зашифрованного файла, модули включены, продажа остановлена; чужой сервер – ничего', async () => {
+  const { autopilotOn884 } = await import('../src/oneOffFixes.js');
+  const now = Date.parse('2027-01-01T20:00:00+07:00');
+  const dir = fs.mkdtempSync(path.join(process.env.DATA_DIR, 'sealed-'));
+  const file = path.join(dir, 'x.txt');
+  fs.writeFileSync(file, 'не тот ключ');
+  await autopilotOn884(file, now);
+  assert.equal(db.getSetting('fix:autopilot-on-884') || '', '');
+  const had = ap.requisites().thb;
+  fs.writeFileSync(file, seal(JSON.stringify({ thb: { bank: 'Other Bank', account: '9999999999', name: 'OTHER' }, usdt: { network: 'TRC20', address: `T${'x'.repeat(33)}` } })));
+  await autopilotOn884(file, now);
+  // Внесённое в портале не трогаем
+  assert.deepEqual(ap.requisites().thb, had);
+  assert.match(db.getSetting('fix:autopilot-on-884'), /^done .*: on pay, discount, alerts/);
+  assert.equal(ap.isOn('pay') && ap.isOn('alerts'), true);
+  assert.deepEqual(saleStops(now).map((x) => x.model), ['Honda ADV 350', 'Honda Forza 300', 'Yamaha XMAX']);
+  assert.equal(JSON.stringify(db.getSetting('fix:autopilot-on-884')).includes('9999'), false);
+  // Второй запуск ничего не меняет
+  allowSale('Honda ADV 350', now);
+  await autopilotOn884(file, now);
+  assert.equal(saleStops(now).length, 2);
+  for (const m of ['Honda Forza 300', 'Yamaha XMAX']) allowSale(m, now);
+});
+
+test('никто не ответил: диспетчер пишет ответ своими словами в Telegram – клиент получает его', async () => {
+  const c = client();
+  await c.say('Здравствуйте');
+  const e = ev.openEvent({ module: 'alerts', kind: 'promise', level: 'red', key: `promise:${c.key}:test`, chatKey: c.key, title: 'Бот обещал менеджера, никто не ответил', text: 'Клиент: «Можно кофр?»', data: { reply: true, own: 'answer', acts: [] }, again: true });
+  c.mark();
+  const said = await alerts.decideOnPult(e.id, { act: 'answer', value: 'own:Кофр есть, поставим бесплатно' }, { ...boss });
+  await settle();
+  assert.match(said.text, /Отправил клиенту/);
+  assert.match(c.said().join('\n'), /Кофр есть/);
+  assert.equal(ev.eventById(e.id).doneAt !== null, true);
 });

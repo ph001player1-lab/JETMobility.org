@@ -143,6 +143,19 @@ test('ответ на комбо: «1» — к заявке, «другую мо
   assert.equal(db.getSession(c.chat.key).step, 'when');
 });
 
+test('показанное раньше комбо изменилось: модель сняли с продажи – бот не оформляет старое, показывает новое', async () => {
+  const c = await atCombo(4378);
+  const { stopSale, allowSale } = await import('../src/saleStop.js');
+  stopSale({ model: ADV, until: shift(FROM, 3) }, BY);
+  fresh();
+  try {
+    await handleClientText(c.chat, '1');
+    const s = db.getSession(c.chat.key);
+    assert.notEqual(s.step, 'when');
+    assert.ok(c.out.some((m) => /измени/i.test(m.text)), 'клиенту сказали, что вариант изменился');
+  } finally { allowSale(ADV); fresh(); }
+});
+
 test('после комбо клиент сменил выбор — «Изменить» снимает комбо, заявка без кусков', async () => {
   const c = await atCombo(4376);
   await handleClientText(c.chat, 'Да, подходит');

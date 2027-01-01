@@ -17,17 +17,21 @@ import { openEvent, keepOnly, closeEvent, eventById, saveSent, logEvent, liveEve
 import { fleetRows, freeOn, insteadOf, dayNo, AHEAD } from './pultFacts.js';
 import { openPromises, RED_AFTER_MS } from './promises.js';
 import { checkChange, changeNote } from './rentChange.js';
-import { chatByKey, chatForRequest, markNoReply } from './botChats.js';
+import { chatByKey, chatForRequest, markNoReply, holdChat } from './botChats.js';
 import { senderOf } from './staffSender.js';
 import { urgentWords } from './botHandoff.js';
 import { sendMessage, inlineKeyboard, answerCallback, telegramEnabled, tg } from './telegram/api.js';
 import { candidates } from './dailyReports.js';
+import { normalizeLanguage } from './i18n.js';
 
 const MIN = 60000;
 const HOUR = 60 * MIN;
 const MODULE = 'alerts';
 /** Больше стольких новых красных за раз — одно общее сообщение */
+/** Заявку взяли, клиент написал, а ведущий молчит: столько ждём, прежде чем спросить диспетчера */
+const LEAD_MS = 3 * HOUR;
 const FLOOD = 3;
+const MAX_ASKS = 8;
 const NIGHT = { from: 22, to: 8 };
 
 registerModule(MODULE, (staff) => telegramMissing(staff));
@@ -89,27 +93,33 @@ export async function conditions(now = Date.now(), { rows = null, board = null }
       { plate: c.plate, data: { dealId: c.link?.deal || null, vehicleId: r?.id || null } });
   }
 
+  // Бот обещал менеджера, а человек не ответил (promises.js): отдельной строкой, «зовёт человека» про тот же разговор не повторяем
+  const owed = openPromises(now);
+  const called = new Set();
   for (const c of [...b.requests, ...b.pickups]) {
     const link = c.link || {};
     const what = [c.model === 'Question' ? '' : c.model, c.plate].filter(Boolean).join(' ');
     if (c.say === 'here') add('here', c.level >= 2 ? 'red' : 'yellow', `${link.chat || link.request || c.plate}:${bangkokDay(now)}`, `Клиент ждёт в офисе: ${what || 'без заявки'}`,
       `Пришёл ${Math.max(1, Math.floor((now - c.since) / MIN))} мин назад.`, { plate: c.plate || null, chatKey: link.chat || null, requestId: link.request || null, data: { dealId: link.deal || null } });
+    const callKey = link.chat || (link.request ? chatForRequest(db.getRequest(link.request) || {})?.chat_key : null) || null;
+    if (owed.has(callKey) ? owed.get(callKey).kind !== 'lead' : c.say === 'bot' && db.getRequest(link.request)?.kind === 'question') continue;
+    if (c.say === 'bot' || c.say === 'wait') called.add(callKey);
     if (c.say === 'bot' || c.say === 'wait') add('call', c.level >= 2 ? 'red' : 'yellow', `${link.request || link.chat}:${bangkokDay(c.since)}`,
       `${c.say === 'bot' ? 'Бот зовёт человека' : 'Клиент ждёт ответа'}: ${what || 'вопрос'}`, `${link.request ? `Заявка ${link.request}. ` : ''}Ждёт с ${new Date(c.since + 7 * HOUR).toISOString().slice(11, 16)}.`,
-      { chatKey: link.chat || (link.request ? chatForRequest(db.getRequest(link.request) || {})?.chat_key : null) || null, requestId: link.request || null });
+      { chatKey: callKey, requestId: link.request || null });
   }
 
-  // Бот обещал менеджера, а человек не ответил (promises.js): видно, даже если у клиента уже есть бронь. Взятый разговор — в «call»
-  for (const [chatKey, x] of openPromises(now)) {
-    if (x.kind === 'lead') continue;
+  // Видно, даже если у клиента уже есть бронь. Взятый разговор — в «call», а ведущий молчит давно — здесь
+  for (const [chatKey, x] of owed) {
     const red = x.urgent || now - x.since >= RED_AFTER_MS;
+    if (x.kind === 'lead' && (now - x.since < LEAD_MS || called.has(chatKey))) continue;
     const chat = chatByKey(chatKey);
     const who = chat?.name || '';
     // Просит замену или перенос — тут же, что подходит по календарю
     const change = chat ? await checkChange({ key: chatKey, id: chat.address, channel: chat.channel, phone: chat.phone, username: chat.username }, '', { now, rows, talk: now - x.since + 12 * HOUR }).catch(() => null) : null;
-    add('promise', red ? 'red' : 'yellow', `${chatKey}:${x.since}`, `Бот обещал менеджера, никто не ответил${who ? `: ${who}` : ''}`,
-      `Заявка ${x.requestId}. Ждёт с ${new Date(x.since + 7 * HOUR).toISOString().slice(11, 16)}, ${dayText(dayNo(new Date(x.since).toISOString(), now), now)}.${x.text ? ` Клиент: «${x.text.slice(0, 200)}»` : ''}${change ? `\n${changeNote(change, 'ru', now)}` : ''}`,
-      { chatKey, requestId: x.requestId, data: { urgent: x.urgent, acts: [{ act: 'noreply', value: '1', label: 'Ответ не нужен' }] } });
+    add('promise', red || x.why ? 'red' : 'yellow', `${chatKey}:${x.since}`, x.why ? `Бот не оформит заявку ${x.requestId}${who ? `, ${who}` : ''}: ${x.why}` : `${x.kind === 'lead' ? 'Клиент ждёт ответа менеджера' : 'Бот обещал менеджера, никто не ответил'}${who ? `: ${who}` : ''}`,
+      `${x.requestId ? `Заявка ${x.requestId}. ` : ''}Ждёт с ${new Date(x.since + 7 * HOUR).toISOString().slice(11, 16)}, ${dayText(dayNo(new Date(x.since).toISOString(), now), now)}.${x.text ? ` Клиент: «${x.text.slice(0, 700)}»` : ''}${change ? `\n${changeNote(change, 'ru', now)}` : ''}`,
+      { chatKey, requestId: x.requestId, data: { urgent: x.urgent, reply: true, own: 'answer', ownHint: 'Ответ клиенту', ownGo: 'Отправить', acts: [{ act: 'takereq', value: '1', label: 'Возьму сам' }, { act: 'noreply', value: '1', label: 'Ответ не нужен' }] } });
   }
 
   const seen = new Set();
@@ -236,8 +246,12 @@ export async function alertsTick(now = Date.now()) {
     if (!telegramEnabled || !isOn(MODULE)) return { sent: 0, fresh: fresh.length };
     for (const e of today) await deliver(e, { icon: '🛵' });
     const send = fresh.filter((e) => e.kind === 'trouble' || !isNight(now));
-    if (send.length > FLOOD) await deliverMany(send);
-    else for (const e of send) await deliver(e);
+    // Клиент ждёт ответа — отдельным сообщением: на него отвечают прямо в Telegram. Остальное, если много, — одним
+    const asks = send.filter((e) => e.kind === 'promise').slice(0, MAX_ASKS);
+    const rest = send.filter((e) => !asks.includes(e));
+    for (const e of asks) await deliver(e, { icon: '🙋' });
+    if (rest.length > FLOOD) await deliverMany(rest);
+    else for (const e of rest) await deliver(e);
     return { sent: send.length + today.length, fresh: fresh.length };
   } finally { busy = false; }
 }
@@ -319,6 +333,35 @@ onAction('ok', ({ event, who }) => {
   if (!event) return 'Уже решено';
   if (event.data?.acts && !event.doneAt) return { text: 'Здесь нужно решение: выберите кнопку', keep: true };
   return closeEvent(event.id, { by: who.name, answer: 'принял' }) ? 'Принято' : 'Уже решено';
+});
+
+// Диспетчер ответил клиенту своими словами — из Telegram или с пульта: бот переводит и отправляет туда, где клиент писал сам
+onAction('answer', async ({ event, value, who }) => {
+  if (!event || event.doneAt) return 'Уже решено';
+  const text = String(value || '').startsWith('own:') ? String(value).slice(4).trim() : '';
+  const chat = event.chatKey ? chatByKey(event.chatKey) : null;
+  if (text.length < 2 || !chat) return { text: 'Напишите ответ клиенту', keep: true };
+  const { send, clientChannels } = await import('./apTasks.js');
+  const to = { type: 'client', chats: [chat.chat_key], phone: chat.phone || null, name: chat.name || '', lang: normalizeLanguage(db.getChatLanguage(chat.chat_key) || 'en') };
+  const line = clientChannels(to).find((c) => c.chat === chat.chat_key);
+  if (!line || line.state !== 'open') return { text: 'Сейчас не отправить: нет связи с WhatsApp', keep: true };
+  await send({ kind: 'note', to, channel: line.id, text, title: event.title, requestId: event.requestId || null }, { name: who.name || 'Диспетчер', email: who.email || null });
+  closeEvent(event.id, { by: who.name || who.email || 'пульт', answer: text.slice(0, 200) });
+  return 'Отправил клиенту. Дальше разговор ведёт бот';
+});
+
+// «Возьму сам»: заявка за диспетчером, бот в этом разговоре молчит два часа
+onAction('takereq', async ({ event, who }) => {
+  if (!event || event.doneAt) return 'Уже решено';
+  const staff = { email: who.email || null, name: who.name || 'Диспетчер', role: who.role || 'admin' };
+  if (!staff.email) return { text: 'Возьмите заявку в портале', keep: true };
+  if (event.requestId && db.getRequest(event.requestId)?.status === 'new') {
+    const { takeFromPortal } = await import('./requestWork.js');
+    await takeFromPortal(event.requestId, staff);
+  }
+  if (event.chatKey) holdChat(event.chatKey, staff);
+  closeEvent(event.id, { by: staff.name, answer: 'взял сам' });
+  return 'Заявка ваша. Бот в этом разговоре молчит два часа';
 });
 
 // Бот обещал менеджера, а отвечать уже не на что: клиент больше не ждёт, пока не напишет снова

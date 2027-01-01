@@ -35,8 +35,10 @@ const PARTS = [
 const two = (n) => String(n).padStart(2, '0');
 
 /** «к 14:00, Rawai Beach», «around 9am» → { time: '14:00' | null, sure, place } */
+// «on 01.01», «05.10» — число и месяц, а не время; «10.30» и «в 9.00» — время
+const DAY_MONTH = /(?<![\d:.])(?:(0?[1-7])\.(0[1-9]|1[0-2])|(?<=(?:on|from|till|until|с|со|на|по|до|от)\s)([0-2]?\d|3[01])\.(0[1-9]|1[0-2])|([0-2]?\d|3[01])\.(0[1-46-9]|1[12]))(?:\.(?:20)?\d\d)?(?![\d:])(?!\s*(?:[ap]m(?!\p{L})|утр|дня|вечер))/giu;
 export function splitPlace(text) {
-  const s = String(text || '').replace(/\s+/g, ' ').trim();
+  const s = String(text || '').replace(DAY_MONTH, ' ').replace(/\s+/g, ' ').trim();
   let time = null, sure = false, used = '';
   const m = /(?<!\d)([01]?\d|2[0-3])\s*[:.]\s*([0-5]\d)(?!\d)\s*(am|pm)?/iu.exec(s) || /(?<![\d.,])(1[0-2]|0?[1-9])()\s*(am|pm)(?!\p{L})/iu.exec(s)
     || /(?<![\p{L}\d])(?:к|в|at|around|about|by|after|после|около|примерно)\s+([01]?\d|2[0-3])()()(?![\d:.%])(?!\s*(?:дн|сут|day|мин|min|км|km))/iu.exec(s);
@@ -65,7 +67,8 @@ export function deliveryFee(time, prices) {
 
 /** Предоплата в валюте способа. rates — ฿ за единицу; own — реквизиты со своим курсом. Округляем в большую сторону */
 export function payAmount(way, thb, rates, own = null) {
-  if (way === 'thb') return { amount: thb, cur: 'THB' };
+  // Перевод из-за границы тоже считаем в батах: банк клиента переводит по своему курсу
+  if (way === 'thb' || way === 'intl') return { amount: thb, cur: 'THB' };
   if (way === 'rub') {
     const perBaht = Number(own?.rate) > 0 ? Number(own.rate) : 1 / (Number(rates?.RUB) || 0);
     return Number.isFinite(perBaht) && perBaht > 0 ? { amount: Math.ceil((thb * perBaht) / 10 - 1e-9) * 10, cur: 'RUB' } : null;
@@ -95,6 +98,7 @@ const NOT_YET = new RegExp(`${W('не|ещё|еще|когда|как|если|n
 export const saysPaid = (text) => PAID.test(String(text || '')) && !NOT_YET.test(String(text || '')) && String(text).length <= 200;
 
 const WAYS = {
+  intl: new RegExp(`${W('swift|свифт|wise|вайз|revolut|револют|iban|sepa|international|foreign\\s+bank|международн\\p{L}*|из-?\\s?за\\s?границ\\p{L}*|зарубежн\\p{L}*|иностранн\\p{L}*')}|ต่างประเทศ|国际|境外`, 'iu'),
   rub: new RegExp(`${W('рубл\\p{L}*|руб|сбер\\p{L}*|тинь\\p{L}*|т-?банк\\p{L}*|альфа\\p{L}*|сбп|roubles?|rubles?|rub')}|₽|รูเบิล|卢布`, 'iu'),
   usdt: new RegExp(`${W('usdt|юсдт|узд[тс]\\p{L}*|тез[еэ]р\\p{L}*|tether|крипт\\p{L}*|crypto|trc-?\\s?20')}`, 'iu'),
   thb: new RegExp(`${W('бат[аыов]*|тайск\\p{L}*|промптпей|prompt\\s?pay|baht|thb|thai|qr|куар\\p{L}*')}|฿|บาท|พร้อมเพย์|คิวอาร์|泰铢|二维码`, 'iu')
@@ -108,6 +112,11 @@ export function wayFrom(text, ways) {
 }
 const AGAIN = new RegExp(`${W('реквизит\\p{L}*|номер\\s+(?:карты|сч[её]та)|куда\\s+(?:платить|переводить|перевести|оплатить|скинуть)|как\\s+(?:оплатить|заплатить)|(?:payment|bank)\\s+details|account\\s+number|where\\s+to\\s+pay|how\\s+(?:do\\s+i|to|can\\s+i)\\s+pay')}|เลขบัญชี|โอนไปที่ไหน|账号|怎么付|付款方式`, 'iu');
 export const asksDetails = (text) => AGAIN.test(String(text || ''));
+// «на какой номер телефона перевести», «сбер по номеру телефона?», «к какому номеру привязан» — номер карты и счёта сюда не относится
+const SBP = new RegExp(`${W('сбп|sbp')}[^.!\\n]{0,60}(?:номер|телефон|phone|number)|(?:номер|телефон|phone|number)[^.!\\n]{0,60}${W('сбп|sbp')}|номер\\p{L}*\\s+(?:тел\\p{L}*|т\\.)|телефон\\p{L}*[^.!\\n]{0,40}(?:привязан|перев[её]|перекин|скин|карт|сбер)|(?:какому|какой)\\s+номер\\p{L}*[^.!\\n]{0,30}привязан|phone\\s+number[^.!\\n]{0,40}(?:sber|transfer|pay|send)`, 'iu');
+/** Клиент хочет перевести рубли по номеру телефона (СБП) */
+// Свой номер клиент тоже пишет: «мой телефон +7…» — это не вопрос
+export const asksSbp = (text) => SBP.test(String(text || '')) && String(text).length <= 300 && String(text).replace(/\D/g, '').length < 10;
 const QUIT = new RegExp(`${W('передумал\\p{L}*|отменя\\p{L}*|отмени\\p{L}*|отмена|не\\s+(?:буду|будем)\\s+(?:брать|бронировать|арендовать|оплачивать)|(?:больше\\s+)?не\\s+(?:нужн\\p{L}*|актуально)|нашли\\s+друг\\p{L}*|уже\\s+взял\\p{L}*|cancel(?:\\s+(?:it|my\\s+booking|the\\s+booking))?|changed\\s+my\\s+mind|no\\s+longer\\s+need|found\\s+another')}|ยกเลิก|不要了|取消`, 'iu');
 /** Клиент отказался от брони (а не от страховки или шлема): коротко и без вопроса */
 export const quits = (text) => QUIT.test(String(text || '')) && !/[?？]/.test(String(text)) && String(text).trim().length <= 120
@@ -138,12 +147,18 @@ export async function readReceipt(buffer, mime) {
   return result;
 }
 
+// «Co., Ltd.» есть у любой компании: по этим словам получателя не узнать
+const FORM = new Set(['co', 'ltd', 'company', 'limited', 'inc', 'llc', 'บจก', 'บริษัท', 'จำกัด', 'ооо', 'ип', 'mr', 'mrs', 'ms', 'นาย', 'นาง', 'นางสาว']);
 const script = (s) => (/\p{Script=Cyrillic}/u.test(s) ? 'ru' : /\p{Script=Thai}/u.test(s) ? 'th' : /\p{Script=Latin}/u.test(s) ? 'en' : '');
 const words = (s) => String(s || '').toLowerCase().replace(/ё/g, 'е').match(/[\p{L}\p{M}]{2,}/gu) || [];
-/** Совпадает ли имя получателя: true / false; null — не сравнить (другая письменность, инициалы) */
+/** Совпадает ли имя получателя: true / false; null — не сравнить (другая письменность, инициалы). own — можно два написания через «/» */
 export function sameName(seen, own) {
+  if (String(own || '').includes('/')) {
+    const got = String(own).split('/').map((x) => sameName(seen, x.trim())).filter((x) => x !== null);
+    return got.length ? got.some(Boolean) : null;
+  }
   if (!seen || !own || script(seen) !== script(own)) return null;
-  const a = words(seen), b = words(own);
+  const a = words(seen).filter((x) => !FORM.has(x)), b = words(own).filter((x) => !FORM.has(x));
   if (!a.length || !b.length) return null;
   return b.some((x) => a.some((y) => (x.length >= 3 && y.length >= 3) && (x === y || x.startsWith(y) || y.startsWith(x))));
 }
@@ -176,11 +191,11 @@ export const toNumber = (v) => {
 const CURRENCY = { BAHT: 'THB', '฿': 'THB', TH: 'THB', RUR: 'RUB', '₽': 'RUB', USDC: 'USDT', USD: 'USDT', $: 'USDT' };
 
 export const RECEIPT_PROBLEMS = {
-  amount: 'сумма меньше нужной', more: 'сумма больше нужной', currency: 'другая валюта', old: 'старая дата', future: 'дата в будущем', name: 'другой получатель', account: 'другой счёт', status: 'перевод не завершён', used: 'этот чек уже присылали'
+  amount: 'сумма меньше нужной', more: 'сумма больше нужной', currency: 'другая валюта', old: 'старая дата', future: 'дата в будущем', name: 'другой получатель', who: 'получателя не видно', account: 'другой счёт', status: 'перевод не завершён', used: 'этот чек уже присылали'
 };
 
 /**
- * Подходит ли чек. want: { amount, cur, since: ISO-день сделки, name, accounts: [] }
+ * Подходит ли чек. want: { amount, cur, since: ISO-день сделки, name, accounts: [], sure }. sure — без узнанного получателя чек смотрит человек
  * → { receipt, clear, ok, problems, amount, ref }; ref — номер операции (нет — «дата время сумма»)
  */
 export function checkReceipt(read, want, now = Date.now()) {
@@ -205,6 +220,7 @@ export function checkReceipt(read, want, now = Date.now()) {
   if (account === false) problems.push('account');
   // Счёт сошёлся — имя могли написать иначе (латиницей, с инициалом)
   else if (name === false && account !== true) problems.push('name');
+  else if (want.sure && name !== true && account !== true) problems.push('who');
   if (['pending', 'failed'].includes(read.status)) problems.push('status');
   const own = String(read.ref || '').replace(/\s+/g, '').toUpperCase();
   const ref = own.length >= 5 ? own : `${read.date || '?'} ${read.time || '?'} ${amount} ${want.cur}`;

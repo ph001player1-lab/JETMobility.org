@@ -262,7 +262,8 @@ async function deliver(chat, lang, d, key, waits) {
 
 /** Бронь только что встала (apDeal.finish): договор сразу. PDF не успел — просим документы, договор придёт следом */
 export async function contractAfter(chat, lang, d) {
-  if (!works(d)) return false;
+  // Комбо: договор на две машины пишет человек
+  if (!works(d) || d.data.combo?.length) return false;
   if (await deliver(chat, lang, d, 'doc_ask', [_timing.pdfMs])) return true;
   const cur = dealById(d.id);
   const need = settled(cur) ? [] : asksOf(verdictOf(cur));

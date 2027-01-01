@@ -21,6 +21,8 @@ import { isOwnerOrAdmin } from './opPerms.js';
 import { logEvent } from './apEvents.js';
 import { candidates } from './dailyReports.js';
 import { MODULES, checks, registerModule } from './apRegistry.js';
+import { saleStops, stopSale, allowSale } from './saleStop.js';
+import { shopQrOk } from './docs/promptpay.js';
 
 export { MODULES, registerModule };
 
@@ -154,8 +156,11 @@ const rateOf = (v, min, max) => {
 
 const CLEAN = {
   thb(x) {
-    const out = { bank: clip(x.bank, 60), account: digits(x.account), name: clip(x.name, 80), promptpay: digits(x.promptpay) };
-    if (!out.account && !out.promptpay) return null;
+    // qr — содержимое QR магазина: бот рисует тот же код, сумму клиент вводит сам
+    const qr = String(x.qr || '').trim();
+    const out = { bank: clip(x.bank, 60), account: digits(x.account), name: clip(x.name, 120), promptpay: digits(x.promptpay), ...(qr ? { qr } : {}) };
+    if (!out.account && !out.promptpay && !qr) return null;
+    if (qr && !shopQrOk(qr)) throw new HttpError(400, 'bad_qr');
     if (out.account && (out.account.length < 10 || out.account.length > 12)) throw new HttpError(400, 'bad_account');
     if (out.account && !out.bank) throw new HttpError(400, 'bank_required');
     if (out.promptpay && !promptPayOk(out.promptpay)) throw new HttpError(400, 'bad_promptpay');
@@ -180,6 +185,16 @@ const CLEAN = {
     if (!NETWORKS[network].test(address)) throw new HttpError(400, 'bad_address');
     // rate — бат за 1 USDT
     return { network, address, ...rateOf(x.rate, 15, 60) };
+  },
+  // Перевод из-за границы (Wise, Revolut, банк): приходит в батах на тайский счёт
+  intl(x) {
+    const out = { bank: clip(x.bank, 60), account: digits(x.account), name: clip(x.name, 80), swift: String(x.swift || '').toUpperCase().replace(/[^A-Z0-9]/g, ''), address: clip(x.address, 200) };
+    if (!out.account) return null;
+    if (out.account.length < 10 || out.account.length > 12) throw new HttpError(400, 'bad_account');
+    if (!out.bank) throw new HttpError(400, 'bank_required');
+    if (!/^[A-Z]{6}[A-Z0-9]{2}(?:[A-Z0-9]{3})?$/.test(out.swift)) throw new HttpError(400, 'bad_swift');
+    if (!out.name) throw new HttpError(400, 'name_required');
+    return out;
   }
 };
 export const PAY_WAYS = Object.keys(CLEAN);
@@ -188,7 +203,7 @@ export const PAY_WAYS = Object.keys(CLEAN);
 export const requisites = () => parse(db.getSetting(PAY_KEY), {}) || {};
 export const payWays = () => PAY_WAYS.filter((k) => requisites()[k]);
 const tail = (v) => (v ? `…${String(v).slice(-4)}` : '');
-const shortWay = (k, x) => (!x ? 'нет' : k === 'usdt' ? `${x.network} ${tail(x.address)}` : tail(x.account || x.promptpay || x.card || x.phone));
+const shortWay = (k, x) => (!x ? 'нет' : k === 'usdt' ? `${x.network} ${tail(x.address)}` : [tail(x.account || x.promptpay || x.card || x.phone), x.qr ? `QR ${tail(x.qr)}` : ''].filter(Boolean).join(' + '));
 
 /** Сохранить один способ оплаты. Возвращает, что изменилось, — для уведомления владельцу и админам */
 export function saveRequisites(way, input, staff) {
@@ -205,12 +220,12 @@ export function saveRequisites(way, input, staff) {
 }
 
 // Подменить реквизиты — увести деньги клиентов: о каждой правке сразу узнают все владельцы и админы
-async function tellRequisites(change) {
+export async function tellRequisites(...changes) {
   const { sendMessage, telegramEnabled } = await import('./telegram/api.js');
   if (!telegramEnabled) return;
-  const text = `🔐 Реквизиты для клиентов изменены: ${change.way.toUpperCase()} ${change.was} → ${change.now}. Изменил(а): ${change.by}. Если это не вы – остановите автопилот на пульте.`;
-  for (const c of candidates().filter((x) => x.telegramId)) {
-    await sendMessage(c.telegramId, text).catch((err) => console.error('Autopilot: requisites notice failed:', err.message));
+  const text = `🔐 Реквизиты для клиентов изменены: ${changes.map((c) => `${c.way.toUpperCase()} ${c.was} → ${c.now}`).join('; ')}. Изменил(а): ${changes[0].by}. Если это не вы – остановите автопилот на пульте.`;
+  for (const id of new Set(candidates().map((x) => x.telegramId).filter(Boolean).map(String))) {
+    await sendMessage(id, text).catch((err) => console.error('Autopilot: requisites notice failed:', err.message));
   }
 }
 
@@ -223,13 +238,13 @@ export function autopilotView(staff) {
     modules, stopped: s.stopped || null, working: modules.filter((m) => m.working).length,
     recipients: recipients().map((c) => c.id),
     people: candidates().map((c) => ({ id: c.id, name: c.name, telegram: Boolean(c.telegramId) })),
-    requisites: requisites(), networks: Object.keys(NETWORKS), staff: peopleNow(), dayLimit: DAY_LIMIT
+    requisites: requisites(), saleStops: saleStops(), networks: Object.keys(NETWORKS), staff: peopleNow(), dayLimit: DAY_LIMIT
   };
 }
 
 const boss = (staff) => { if (!isOwnerOrAdmin(staff)) throw new HttpError(403, 'forbidden'); };
 
-/** GET — состояние; POST { module, on } | { stop } | { recipients } | { person, lang } | { way, requisites } */
+/** GET — состояние; POST { module, on } | { stop } | { recipients } | { person, lang } | { way, requisites } | { stopSale: { model, until } } | { allowSale: model } */
 export async function autopilotRoute(staff, req, res) {
   boss(staff);
   if (req.method === 'POST') {
@@ -237,7 +252,7 @@ export async function autopilotRoute(staff, req, res) {
     if (typeof body.stop === 'boolean') setStopped(body.stop, staff);
     else if (body.module) setModule(String(body.module), body.on === true, staff);
     else if (body.recipients) setRecipients(body.recipients, staff);
-    else if (body.person) setLang(String(body.person), body.lang ? String(body.lang) : null, { by: staff.name || staff.email });
+    else if (body.stopSale) { const x = stopSale(body.stopSale, staff); note(staff, `Не продаём до ${x.until}: ${x.model}`); } else if (body.allowSale) { if (allowSale(String(body.allowSale))) note(staff, `Снова продаём: ${String(body.allowSale).slice(0, 80)}`); } else if (body.person) setLang(String(body.person), body.lang ? String(body.lang) : null, { by: staff.name || staff.email });
     else if (body.way) {
       const change = saveRequisites(String(body.way), body.requisites, staff);
       if (change) tellRequisites(change).catch((err) => console.error('Autopilot: requisites notice failed:', err.message));

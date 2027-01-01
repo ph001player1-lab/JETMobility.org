@@ -177,3 +177,17 @@ test('напоминание: завтра офис закрыт — пишем 
   assert.match(t('ru', 'remind_return_closed', {}), /не приезжайте/);
   assert.ok(chatByKey('wa:10000003191'));
 });
+
+test('разговор взяли, а ведущий молчит больше трёх часов: приходит «Клиент ждёт ответа менеджера», раньше – нет', async () => {
+  const at = NOW - 4 * HOUR;
+  const key = wrote(3190, 'А переводом куда можно внести оплату?', at);
+  const id = ask(3190, { kind: 'booking', priority: 'booking', at: at - HOUR });
+  run("UPDATE requests SET status = 'taken', taken_by_id = 'portal:ben@test.dev', taken_by_name = 'Test Ben', taken_at = ? WHERE id = ?", iso(at - HOUR / 2), id);
+  run('INSERT INTO lead_waits (chat_key, request_id, since) VALUES (?, ?, ?)', key, id, iso(at));
+  const mine = async (now) => (await alerts.conditions(now, { rows: [], board: NO_BOARD })).find((c) => c.kind === 'promise' && c.chatKey === key);
+  assert.equal(await mine(at + 2 * HOUR), undefined);
+  const c = await mine(NOW);
+  assert.match(c.title, /Клиент ждёт ответа менеджера/);
+  assert.match(c.text, /куда можно внести оплату/);
+  assert.equal(c.data.reply, true);
+});

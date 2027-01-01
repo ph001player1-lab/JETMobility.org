@@ -25,14 +25,19 @@ const q = () => Q || (Q = {
   // «Ответ не нужен» на пульте: последнее слово могло быть за ботом, поэтому решение помнит само событие
   waved: db.raw.prepare("SELECT MAX(done_at) AS at FROM ap_events WHERE kind = 'promise' AND chat_key = ? AND done_by IS NOT NULL"),
   handed: db.raw.prepare("SELECT at FROM bot_handoffs WHERE chat_key = ? AND outcome IN ('now', 'accepted') AND at > ? ORDER BY at LIMIT 1"),
+  // Автопилот: почему заявку не оформит бот (apDeal.js) и когда он сам взялся за ожидающую (apPickup.js)
+  refused: db.raw.prepare("SELECT at, json_extract(data, '$.why') AS why FROM ap_events WHERE kind = 'manager' AND request_id = ? AND at >= ? AND json_extract(data, '$.why') NOT LIKE 'взял(а)%' ORDER BY id DESC LIMIT 1"),
+  picked: db.raw.prepare("SELECT MAX(at) AS at FROM ap_events WHERE kind = 'picked' AND request_id = ?"),
   asked: db.raw.prepare("SELECT text FROM bot_messages WHERE chat_key = ? AND who = 'client' AND deleted_at IS NULL AND text IS NOT NULL AND text != '' ORDER BY id DESC LIMIT 1")
 });
 
+const HOLD_PICK_MS = 10 * 60000;
 const later = (...list) => list.filter(Boolean).sort().pop() || '';
 
 /**
  * Кому обещали и не ответили: Map чат → { since, urgent, requestId, kind, text }. kind: question — вопрос менеджеру никто не
- * взял, request — никто не взял заявку, а бот ещё и передал вопрос, lead — разговор взяли, клиент ждёт ведущего
+ * взял, request — никто не взял заявку, а бот ещё и передал вопрос или не может её оформить (why), lead — разговор взяли, клиент
+ * ждёт ведущего
  */
 export function openPromises(now = Date.now(), { requests = null } = {}) {
   const from = new Date(now - FRESH_MS).toISOString();
@@ -48,12 +53,16 @@ export function openPromises(now = Date.now(), { requests = null } = {}) {
     if (!untakenNew(r) || directOf(r.id)) continue;
     const c = chatForRequest(r);
     if (!c) continue;
-    const done = answered(c.chat_key);
     const question = r.kind === 'question';
+    const picked = q().picked.get(r.id)?.at || '';
+    // Автопилот только что взялся за вопрос сам: ждём, чем кончится. Заявку он или оформляет, или объяснил, почему нет
+    if (question && picked && now - Date.parse(picked) < HOLD_PICK_MS) continue;
+    const done = later(answered(c.chat_key), question ? '' : picked);
     // Вопрос — сам по себе обещание; у заявки обещание — переданный в неё вопрос
-    const first = question && r.created_at > done ? r.created_at : q().handed.get(c.chat_key, later(r.created_at, done))?.at;
+    const no = question ? null : q().refused.get(r.id, later(r.created_at, done));
+    const first = question && r.created_at > done ? r.created_at : q().handed.get(c.chat_key, later(r.created_at, done))?.at || no?.at;
     if (!first || first < from) continue;
-    put(c.chat_key, { since: Date.parse(first), urgent: r.priority === 'urgent', requestId: r.id, kind: question ? 'question' : 'request', text: q().asked.get(c.chat_key)?.text || '' });
+    put(c.chat_key, { since: Date.parse(first), urgent: r.priority === 'urgent', requestId: r.id, kind: question ? 'question' : 'request', why: no?.why || '', text: q().asked.get(c.chat_key)?.text || '' });
   }
   for (const w of clientsWaiting(now)) {
     if (w.since < from) continue;

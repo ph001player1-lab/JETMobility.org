@@ -125,6 +125,24 @@ async function offerCombo(chat, lang, state, combo) {
   ]));
 }
 
+const comboSign = (c) => c.segments.map((s) => `${s.model}|${s.from}|${s.to}`).join(';');
+/**
+ * Комбо показали раньше, а технику с тех пор могли забронировать или снять с продажи. true — оно ещё собирается;
+ * false — клиенту уже предложили новое (или модели на все дни)
+ */
+async function comboHolds(chat, lang, session) {
+  const old = comboOf(session.combo);
+  if (!old || !validDates(session.dateFrom, session.dateTo)) return true;
+  let now;
+  try { now = await comboPlan(old.model, session.dateFrom, session.dateTo, { vehicleType: session.vehicleType }); }
+  catch (err) { console.error('Combo not checked again:', err.message); return true; }
+  if (now && comboSign(now) === comboSign(old) && (!old.total || !now.total || old.total === now.total)) return true;
+  await chat.ui.send(t(lang, 'combo_changed'));
+  if (now) await offerCombo(chat, lang, session, old.total ? now : { ...now, total: null, deposit: null, segments: now.segments.map((x) => ({ ...x, total: null, perDay: null })) });
+  else await offerModels(chat, lang, { vehicleType: session.vehicleType, dateFrom: session.dateFrom, dateTo: session.dateTo, noCombo: true });
+  return false;
+}
+
 /** Ответ на комбо: подходит — к заявке (как и когда, подтверждение); другая модель — свободные на все дни; другие даты */
 async function chooseCombo(chat, lang, value, { button = false } = {}) {
   const session = db.getSession(chat.key);
@@ -136,6 +154,7 @@ async function chooseCombo(chat, lang, value, { button = false } = {}) {
   }
   if (value === 'yes') {
     if (button) await chat.ui.closeChoices(t(lang, 'you_chose', { what: t(lang, 'combo_yes') }));
+    if (!await comboHolds(chat, lang, session)) return undefined;
     markStage(chat.key, 'model');
     return afterModel(chat, lang, { ...session, step: 'ai', model: combo.model, estimateThb: combo.total || null, freeUnits: comboPlates(combo), combo });
   }
@@ -1138,6 +1157,7 @@ export async function handleClientText(chat, text, contact = null) {
     const lang = normalizeLanguage(chatLanguage(chat));
     const answer = comboAnswer(text);
     if (answer) return chooseCombo(chat, lang, answer);
+    if (!await comboHolds(chat, lang, session)) return undefined;
     if (leadOn(chat) && await aiLead(chat, text, session)) return undefined;
     if (comboOf(session.combo)) return offerCombo(chat, lang, session, comboOf(session.combo));
   }

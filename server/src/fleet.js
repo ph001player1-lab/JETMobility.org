@@ -15,6 +15,7 @@ import { parsePrice, buildPricing, priceSheetNames, SEASONS_SHEET, quotePlate, q
 import { priceActive, importFromSheets, buildPortalPricing, priceFromByModel } from './price.js';
 import { getSetting, raw } from './db.js';
 import { portalSnapshot, freeOnDates, freeChecker } from './vehicleStatus.js';
+import { carsForClients } from './saleStop.js';
 import { isSold, rememberSoldModels } from './sold.js';
 import { coloursIn, fleetNames, modelsNamed, vehicleColours } from './vehicleNames.js';
 
@@ -251,9 +252,15 @@ async function clientUnits(units) {
  * Свободные единицы по статусам портала (отчёты рабочей группы, события портала,
  * ремонт из карточки — vehicleStatus.js). WS.Автопрокат сюда не смотрит: он только сверяется.
  */
-function freeByPortal(units, vehicleType, from, to) {
-  const snapshot = portalSnapshot(units);
-  const carByPlate = new Map(snapshot.cars.map((c) => [plateKey(c.plate), c]));
+/** Машины по номеру, какими их видят клиенты: модель «не продаём до даты» (saleStop.js) занята */
+function clientCars(units) {
+  const modelOf = new Map(units.map((u) => [plateKey(u.plate), u.model]));
+  return new Map(carsForClients(portalSnapshot(units).cars, (c) => modelOf.get(plateKey(c.plate)) || c.model).map((c) => [plateKey(c.plate), c]));
+}
+const staffCars = (units) => new Map(portalSnapshot(units).cars.map((c) => [plateKey(c.plate), c]));
+
+function freeByPortal(units, vehicleType, from, to, staff = false) {
+  const carByPlate = staff ? staffCars(units) : clientCars(units);
   const byModel = new Map();
   for (const unit of units) {
     if (unit.type !== vehicleType || !unit.model) continue;
@@ -276,7 +283,7 @@ export async function findAvailableModels(vehicleType, from, to, { staff = false
   // Все дни по календарю: с 28 по 30 — 3 суток
   const days = Math.round((Date.parse(to) - Date.parse(from)) / 86400000) + 1;
 
-  const byModel = freeByPortal(units, vehicleType, from, to);
+  const byModel = freeByPortal(units, vehicleType, from, to, staff);
 
   const result = [];
   for (const [model, { plates }] of byModel) {
@@ -308,9 +315,7 @@ export async function findAvailableModels(vehicleType, from, to, { staff = false
 export async function comboGrid(from, to, { staff = false } = {}) {
   const { catalog, pricing } = await loadFleet();
   const units = staff ? loadedUnits() : await clientUnits(loadedUnits());
-  const snapshot = portalSnapshot(units);
-  const carByPlate = new Map(snapshot.cars.map((c) => [plateKey(c.plate), c]));
-  return { units, carByPlate, pricing, catalog };
+  return { units, carByPlate: staff ? staffCars(units) : clientCars(units), pricing, catalog };
 }
 
 /**
@@ -337,8 +342,7 @@ export async function busyModels(vehicleType, from, to, freeNames = []) {
   await loadFleet();
   const units = await clientUnits(loadedUnits());
   const skip = new Set(freeNames);
-  const snapshot = portalSnapshot(units);
-  const carByPlate = new Map(snapshot.cars.map((c) => [plateKey(c.plate), c]));
+  const carByPlate = clientCars(units);
   const byModel = new Map();
   for (const u of units) {
     if (u.type !== vehicleType || !u.model || skip.has(u.model)) continue;
@@ -367,8 +371,7 @@ export async function budgetModels(from, to, { type = null } = {}) {
   const { pricing } = await loadFleet();
   const all = await clientUnits(loadedUnits());
   const units = all.filter((u) => u.model && u.plate && (!type || u.type === type));
-  const snapshot = portalSnapshot(units);
-  const carByPlate = new Map(snapshot.cars.map((c) => [plateKey(c.plate), c]));
+  const carByPlate = clientCars(units);
   const byModel = new Map();
   for (const u of units) {
     const row = byModel.get(u.model) || { model: u.model, type: u.type || null, plates: [], freePlates: [] };
@@ -441,8 +444,7 @@ export async function wantedModelOffer(model, from, to, vehicleType = null) {
   const type = vehicleType || mine[0]?.type || catalog.get(model)?.type || null;
   const dayList = [];
   for (let t = Date.parse(`${from}T00:00:00Z`); t <= Date.parse(`${to}T00:00:00Z`); t += 86400000) dayList.push(new Date(t).toISOString().slice(0, 10));
-  const snapshot = portalSnapshot(units);
-  const carByPlate = new Map(snapshot.cars.map((c) => [plateKey(c.plate), c]));
+  const carByPlate = clientCars(units);
   let best = null;
   for (const u of mine) {
     const car = carByPlate.get(plateKey(u.plate));
@@ -490,8 +492,7 @@ export async function modelFreeRanges(model, from, days = 60) {
   if (!name && want.length >= 3) name = units.find((u) => u.model && (u.model.toLowerCase().includes(want) || want.includes(u.model.toLowerCase())))?.model;
   if (!name) return null;
   const mine = units.filter((u) => u.model === name);
-  const snapshot = portalSnapshot(units);
-  const carByPlate = new Map(snapshot.cars.map((c) => [plateKey(c.plate), c]));
+  const carByPlate = clientCars(units);
   const cars = mine.map((u) => carByPlate.get(plateKey(u.plate))).filter(Boolean);
   const list = Array.from({ length: days }, (_, i) => new Date(Date.parse(`${from}T00:00:00Z`) + i * 86400000).toISOString().slice(0, 10));
   return {

@@ -69,6 +69,7 @@ import { startAlerts } from './apAlerts.js';
 import { startDiscounts } from './apDiscount.js';
 import { startDeals } from './apDeal.js';
 import { startMoney } from './apMoney.js';
+import { startPickup } from './apPickup.js';
 import { startStaff } from './apStaff.js';
 import { startTasks } from './apTasks.js';
 import { startCash } from './apCash.js';
@@ -313,7 +314,7 @@ server.listen(config.port, () => {
   startAlerts();
   startDiscounts();
   startDeals();
-  startMoney();
+  startMoney(); startPickup();
   startStaff(staffLink);
   // ❓ Вопросы и задания с пульта: ответы, запасной, красное
   startTasks();
