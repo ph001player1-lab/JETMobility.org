@@ -149,7 +149,7 @@ const aiReady = (now) => spent(now) < DAY_USD;
 
 /* ------------------------------------------------------------ Что можно сделать с этим делом */
 
-const ALERTS = new Set(['clash', 'promise', 'call', 'here', 'late', 'noreturn', 'ready', 'repair', 'tax', 'trouble', 'noanswer']);
+const ALERTS = new Set(['clash', 'courier', 'promise', 'call', 'here', 'late', 'noreturn', 'ready', 'repair', 'tax', 'trouble', 'noanswer']);
 const ours = (e) => (ALERTS.has(e.kind) && ['alerts', 'base'].includes(e.module)) || (e.kind === 'phone_wait' && e.module === 'phone');
 /** События модулей, где рекомендация уже есть (main): владельцу — решение с основанием, а не голые кнопки */
 const ASKS = new Set(['approve', 'receipt', 'nocar', 'unpaid', 'discount', 'phone_group']);
@@ -269,6 +269,8 @@ function rule(e, card, opts, now, back = null) {
     if (!o || waiting.length || (before && now - Date.parse(before.at) < pause)) return { wait: 180 };
     return { option: o, because: back && ['late', 'noreturn'].includes(e.kind) ? BACK_WORDS(back) : clip(`${e.text}`, 300) || because };
   }
+  // Взять доставку или забор просим того, кто на смене (он в списке первый)
+  if (e.kind === 'courier') { const o = person(opts, e.data?.deliver ? 'deliver' : 'collect'); return o ? { option: o, because: clip(e.text, 300) } : null; }
   if (e.kind === 'here') { const o = person(opts, 'here'); return o ? { option: o, because: clip(e.text, 300) } : null; }
   if (e.kind === 'trouble') { const o = client(opts, 'trouble'); return o ? { option: o, because: `Клиент написал: ${clip(e.text, 240)}` } : { wait: 30 }; }
   return null;

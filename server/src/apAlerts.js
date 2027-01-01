@@ -10,11 +10,12 @@
 import { autopilotLeads, dealOfRequest } from './apDealStore.js';
 import * as db from './db.js';
 import { config } from './config.js';
-import { bangkokDay, escapeHtml, DAY_MS } from './util.js';
+import { bangkokDay, escapeHtml, workingMinutes, DAY_MS } from './util.js';
 import { telegramMissing, recipients, isOn } from './autopilot.js';
 import { registerModule, onAction, actions, desk, monthHooks } from './apRegistry.js';
 import { openEvent, keepOnly, closeEvent, eventById, saveSent, logEvent, liveEvents } from './apEvents.js';
-import { fleetRows, freeOn, insteadOf, dayNo, AHEAD } from './pultFacts.js';
+import { fleetRows, freeOn, insteadOf, dayNo, couriersNow, AHEAD } from './pultFacts.js';
+import { plateKey } from './fleet.js';
 import { openPromises, RED_AFTER_MS } from './promises.js';
 import { checkChange, changeNote } from './rentChange.js';
 import { J, L } from './phrase.js';
@@ -32,6 +33,10 @@ const MODULE = 'alerts';
 /** Заявку взяли, клиент написал, а ведущий молчит: столько ждём, прежде чем спросить диспетчера */
 const LEAD_MS = 3 * HOUR;
 const FLOOD = 3;
+/** О двойной брони спросили в группе: столько рабочих минут ждём ответа, дальше решает владелец (решение 01.01.2027) */
+const CLASH_MIN = 60;
+/** «Time: now», а курьера нет: столько ждём, пока кто-то возьмёт */
+const COURIER_MIN = 15;
 const MAX_ASKS = 8;
 const NIGHT = { from: 22, to: 8 };
 
@@ -41,8 +46,31 @@ let Q = null;
 const q = () => Q || (Q = {
   said: db.raw.prepare("SELECT chat_key, at, text FROM bot_messages WHERE who = 'client' AND at >= ? AND text IS NOT NULL ORDER BY at"),
   requests: db.raw.prepare("SELECT * FROM requests WHERE created_at >= ? AND date_from = ? AND channel != 'test' AND merged_into IS NULL AND archived_at IS NULL AND kind != 'question'"),
-  group: db.raw.prepare('SELECT text FROM wa_messages WHERE ts >= ? AND text IS NOT NULL AND length(text) <= 200')
+  group: db.raw.prepare('SELECT text FROM wa_messages WHERE ts >= ? AND text IS NOT NULL AND length(text) <= 200'),
+  clashAsked: db.raw.prepare(`SELECT h.target, q.asked_at FROM analyst_hypotheses h JOIN analyst_questions q ON q.deal = 'hyp:' || h.id
+    WHERE h.state = 'open' AND h.rule IN ('booking_clash', 'booking_ahead') AND q.state IN ('asked', 'escalated') AND q.asked_at IS NOT NULL AND q.answered_at IS NULL`),
+  replies: db.raw.prepare("SELECT author_name, text FROM wa_messages WHERE quoted_id = ? AND text IS NOT NULL ORDER BY ts LIMIT 20")
 });
+
+/** Техника, о двойной брони которой в группе спросили час назад и больше, а ответа нет */
+function silentClash(now) {
+  const out = new Set();
+  for (const r of q().clashAsked.all()) if (workingMinutes(Date.parse(r.asked_at), now) >= CLASH_MIN) out.add(String(r.target).replace(/^car:/, ''));
+  return out;
+}
+
+/**
+ * «Time: now», а везти некому: задания группы и доставки броней без «@», которые никто не взял. Взял — значит, ответил
+ * «ok» на сообщение в группе или на вопрос с пульта; спросили с пульта и ждём ответа — об этом своя тревога
+ */
+async function noCourier(tasks, now) {
+  const late = tasks.filter((t) => t.now && t.nobody && !t.day && t.ts && now - Date.parse(t.ts) >= COURIER_MIN * MIN);
+  if (!late.length) return [];
+  const { tasksOfCard } = await import('./apTasks.js');
+  const { readReply } = await import('./apPeople.js');
+  return late.filter((t) => !q().replies.all(t.msg || t.id).some((m) => readReply(m.text) === 'ok')
+    && !(t.vehicleId && tasksOfCard(`v:${t.vehicleId}`, now).some((x) => x.kind === 'task' && x.at >= t.ts && ['wait', 'taken', 'answered'].includes(x.state))));
+}
 
 const name = (r) => `${r.model} ${r.plate}`.trim();
 const MONTHS = ['января', 'февраля', 'марта', 'апреля', 'мая', 'июня', 'июля', 'августа', 'сентября', 'октября', 'ноября', 'декабря'];
@@ -68,21 +96,29 @@ export const saysTrouble = (text) => { const s = String(text || '').trim(); retu
 
 /* ------------------------------------------------------------ Что сейчас не так */
 
+/** Задания курьерам — как на пульте */
+async function tasksNow(now) {
+  const { fleetNow } = await import('./gameDesk.js');
+  return (await couriersNow(await fleetNow(), now)).tasks;
+}
+
 /** Все условия на сейчас: [{ kind, level, key, title, text, … }] — без записи в базу */
-export async function conditions(now = Date.now(), { rows = null, board = null } = {}) {
+export async function conditions(now = Date.now(), { rows = null, board = null, tasks = [] } = {}) {
   const cars = rows || await fleetRows(now);
   const { staffBoard, saysReady } = await import('./monitor.js');
   const b = board || await staffBoard(now);
   const out = [];
   const add = (kind, level, key, title, text, more = {}) => out.push({ kind, level, key: `${kind}:${key}`, title, text, ...more });
   const byPlate = new Map(cars.map((c) => [c.plate, c]));
+  const silent = silentClash(now);
 
   for (const r of cars) for (const { first, second } of r.clash) {
     if (second.a > AHEAD) continue;
     const alt = second.b === null ? [] : insteadOf(cars, r, Math.max(0, second.a), second.b);
     const till = first.k === 'r' ? L`в аренде до ${dayText(first.b, now)}` : L`забронирована ${dayText(first.a, now)} – ${dayText(first.b, now)}`;
-    add('clash', second.a <= 3 ? 'red' : 'yellow', `${r.plate}:${isoOf(second.a, now)}`, L`Два клиента на одну технику: ${name(r)}`,
-      J([L`Она ${till}, а ${dayText(second.a, now)} её ждёт другой клиент${second.client?.name ? L` (${second.client.name})` : ''}.`, alt.length ? L`Свободны на эти дни: ${alt.map(name).join(', ')}.` : 'Свободной замены такого типа нет.']),
+    const mute = silent.has(plateKey(r.plate));
+    add('clash', second.a <= 3 || mute ? 'red' : 'yellow', `${r.plate}:${isoOf(second.a, now)}`, L`Два клиента на одну технику: ${name(r)}`,
+      J([L`Она ${till}, а ${dayText(second.a, now)} её ждёт другой клиент${second.client?.name ? L` (${second.client.name})` : ''}.`, alt.length ? L`Свободны на эти дни: ${alt.map(name).join(', ')}.` : 'Свободной замены такого типа нет.', mute ? 'В группе спросили, за час никто не ответил.' : '']),
       { plate: r.plate, data: { vehicleId: r.id, from: isoOf(second.a, now), instead: alt } });
   }
 
@@ -130,6 +166,13 @@ export async function conditions(now = Date.now(), { rows = null, board = null }
     if (senderOf({ channel: chat?.channel, phone: chat?.phone, chatId: chat?.address })) continue;
     seen.add(m.chat_key);
     add('trouble', 'red', `${m.chat_key}:${bangkokDay(Date.parse(m.at))}`, L`Авария или поломка у клиента${chat?.name ? L`: ${chat.name}` : ''}`, L`«${String(m.text).slice(0, 300)}»`, { chatKey: m.chat_key });
+  }
+
+  for (const t of await noCourier(tasks, now)) {
+    const r = byPlate.get(t.plate);
+    add('courier', 'red', t.id, L`Нужно сейчас, а курьера нет: ${`${t.model} ${t.plate}`.trim()}`,
+      J([t.task === 'deliver' ? 'Отвезти клиенту.' : t.task === 'change' ? 'Поменять у клиента.' : 'Забрать у клиента.', L`Написали в группе в ${new Date(Date.parse(t.ts) + 7 * HOUR).toISOString().slice(11, 16)}, никто не взял.`, t.location ? L`Место: ${t.location}` : '']),
+      { plate: t.plate, data: { vehicleId: r?.id || null, task: t.id, deliver: t.task === 'deliver' } });
   }
 
   const ask = cars.filter((r) => r.group === 'ask');
@@ -237,8 +280,9 @@ export async function alertsTick(now = Date.now()) {
   busy = true;
   try {
     const cars = await fleetRows(now);
-    const list = await conditions(now, { rows: cars });
-    const kinds = new Map(['clash', 'late', 'here', 'call', 'promise', 'trouble', 'noreturn', 'noissue', 'tax', 'repair', 'service', 'ready'].map((k) => [k, []]));
+    const tasks = await tasksNow(now).catch((err) => { console.error('Autopilot: couriers not checked:', err.message); return []; });
+    const list = await conditions(now, { rows: cars, tasks });
+    const kinds = new Map(['clash', 'courier', 'late', 'here', 'call', 'promise', 'trouble', 'noreturn', 'noissue', 'tax', 'repair', 'service', 'ready'].map((k) => [k, []]));
     const fresh = [];
     for (const c of list) {
       kinds.get(c.kind).push(c.key);

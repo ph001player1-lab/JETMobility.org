@@ -37,13 +37,14 @@
   const KINDS = { client: 'Клиенты', staff: 'Сотрудники', agent: 'Агенты' };
   const ICON = {
     promise: '<path d="M21 11.5a8.5 8.5 0 0 1-12.6 7.4L3 20.5l1.6-5.2A8.5 8.5 0 1 1 21 11.5z"/><path d="M12.5 7.5v4.5"/><path d="M12.5 15.4v.1"/>',
+    courier: '<circle cx="6" cy="17" r="3"/><circle cx="18" cy="17" r="3"/><path d="M9 17h6l-3-8H8M14 5h3l1.5 9"/>',
     here: '<circle cx="12" cy="7" r="4"/><path d="M4 21c0-5 4-7 8-7s8 2 8 7"/>', late: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l4 2"/>', tax: '<path d="M6 3h8l4 4v14H6zM9 12h6M9 16h6"/>',
     repair: '<path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/>',
     // Самолёт садится — возврат, взлетает — выдача
     in: '<path d="M2 22h20"/><path class="f" d="M3.77 10.77 2 9l2-4.5 1.1.55c.55.28.9.84.9 1.45s.35 1.17.9 1.45L8 8.5l3-6 1.05.53a2 2 0 0 1 1.09 1.52l.72 5.4a2 2 0 0 0 1.09 1.52l4.4 2.2c.42.22.78.55 1.01.96l.6 1.03c.49.88-.06 1.98-1.06 2.1l-1.18.15c-.47.06-.95-.02-1.37-.24L4.29 11.15a2 2 0 0 1-.52-.38Z"/>',
     out: '<path d="M2 22h20"/><path class="f" d="M6.36 17.4 4 17l-2-4 1.1-.55a2 2 0 0 1 1.8 0l.17.1a2 2 0 0 0 1.8 0L8 12 5 6l.9-.45a2 2 0 0 1 2.09.2l4.02 3a2 2 0 0 0 2.1.2l4.19-2.06a2.41 2.41 0 0 1 1.73-.17L21 7a1.4 1.4 0 0 1 .87 1.99l-.38.76c-.23.46-.6.84-1.07 1.08L7.58 17.2a2 2 0 0 1-1.22.18Z"/>', trouble: '<path d="M12 3l10 18H2zM12 10v5M12 18v.5"/>'
   };
-  const COLOUR = { here: 'var(--p-or)', promise: 'var(--p-red)', late: 'var(--p-red)', tax: 'var(--p-red)', repair: 'var(--p-yel)', trouble: 'var(--p-red)' };
+  const COLOUR = { here: 'var(--p-or)', courier: 'var(--p-red)', promise: 'var(--p-red)', late: 'var(--p-red)', tax: 'var(--p-red)', repair: 'var(--p-yel)', trouble: 'var(--p-red)' };
   const svg = (k) => `<svg viewBox="0 0 24 24" aria-hidden="true">${ICON[k] || ICON.late}</svg>`;
   const keep = {
     get(k, d) { try { return JSON.parse(localStorage.getItem(`jm_pult_${k}`)) ?? d; } catch { return d; } },
@@ -386,7 +387,9 @@ The system will appear in the list as Google Chrome (Mac OS). For now it only re
     function couriers() {
       const { people, tasks } = st.d.couriers;
       const who = people.map((p) => `<button type="button" class="pl-man${p.shift ? ' is-on' : ''}" data-pl-card="${ref({ person: p.id })}"><b>${esc(p.name || tr('Имя не записано'))}</b><span>${esc(p.shift ? tr('на смене') : tr('сегодня не писал'))}</span><small>${esc([p.at ? tr('был на связи {t} назад', { t: ago(p.at) }) : '', p.tasks.length ? tr('заданий: {n}', { n: p.tasks.length }) : tr('свободен')].filter(Boolean).join(', '))}</small></button>`).join('');
-      const list = tasks.map((t) => `<article class="pl-al ${t.nobody ? '' : 'is-y'}"><b>${esc(t.task === 'change' ? tr('Поменять {a} на {b}', { a: `${t.model} ${t.plate}`, b: `${t.modelTo || ''} ${t.plateTo || ''}` }) : tr('Забрать {a}', { a: `${t.model} ${t.plate}` }))}</b><p>${esc([t.time, ...(t.money || []), t.helmets].filter(Boolean).map((x) => tr(x)).join(', '))}</p><p>${esc(t.nobody ? tr('никто не взял') : tr('назначены: {n}', { n: t.who.join(', ') }))}</p><div class="pl-acts">${btn(`data-pl-card="${ref({ task: t.id })}"`, tr('Спросить и сделать'), t.nobody ? 'pl-go' : '')}</div></article>`).join('');
+      const place = (x) => (/^https?:\/\/\S+$/i.test(x || '') ? `<p><a href="${esc(x)}" target="_blank" rel="noopener">${esc(tr('Место на карте'))}</a></p>` : x ? `<p>${esc(x)}</p>` : '');
+      // Красным — только «сейчас» без курьера: у остальных есть время
+      const list = tasks.map((t) => `<article class="pl-al ${t.nobody && t.now && !t.day ? '' : 'is-y'}"><b>${esc(t.task === 'change' ? tr('Поменять {a} на {b}', { a: `${t.model} ${t.plate}`, b: `${t.modelTo || ''} ${t.plateTo || ''}` }) : tr(t.task === 'deliver' ? 'Отвезти {a}' : 'Забрать {a}', { a: `${t.model} ${t.plate}` }))}</b><p>${esc([t.day ? tr('завтра') : t.task === 'deliver' ? tr('сегодня') : '', t.now ? tr('сейчас') : t.time, ...(t.money || []), t.helmets ? tr('шлемов: {n}', { n: t.helmets }) : ''].filter(Boolean).map((x) => tr(x)).join(', '))}</p>${place(t.location)}<p>${esc(t.nobody ? tr('никто не взял') : tr('назначены: {n}', { n: t.who.join(', ') }))}</p><div class="pl-acts">${btn(`data-pl-card="${ref({ task: t.id })}"`, tr('Спросить и сделать'), t.nobody && !t.day ? 'pl-go' : '')}</div></article>`).join('');
       return `<div class="pl-men">${who || `<p class="pl-dim">${esc(tr('Курьеров в «Доступах» нет.'))}</p>`}</div>${list || `<p class="pl-dim">${esc(tr('Открытых заданий нет.'))}</p>`}`;
     }
 

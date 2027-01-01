@@ -28,6 +28,8 @@
  *    Две брони разных клиентов поменяли машинами (решение владельца 24.12): новый отчёт — на машину старой брони,
  *    а в Автопрокате даты старой брони уже на другой такой же машине — переносит старую бронь туда сам (93),
  *    прежнюю бронь нового клиента там закрывает.
+ *    Бронь легла на занятые дни, а такая же техника свободна на весь её срок (решение владельца 01.01.2027) — переносит
+ *    туда сам (93) и пишет об этом в рабочую группу; выдача сегодня, мощный мотоцикл, комбо, готовый договор — спрашивает.
  *    Бронь из Автопроката без денег в портале (перенос по скриншоту) при переезде закрывает сам: предоплата
  *    записана отчётом группы. С деньгами в «＋ Операция» — спрашивает.
  *    Ответ запоминается: выполненная бронь уходит в аренду (bookingMarks), дубль — не бронь,
@@ -48,6 +50,9 @@ import {
   addStatusEvent, freeOnDates, modelKey, statusHistories
 } from './vehicleStatus.js';
 import { spansFor } from './journal/parse.js';
+import { monthHooks } from './apRegistry.js';
+import { isPowerful } from './apPay.js';
+import { compose, contactBlock, datesBlock, vehicleTitle } from './groupReport.js';
 
 export const BOOKING_RULES = {
   booking_group_ws: 95, booking_group_portal: 92, booking_dates: 65, booking_overlap: 60,
@@ -59,7 +64,9 @@ export const BOOKING_RULES = {
   // Одна бронь двумя записями: те же даты и тот же ник (решение 25.12)
   booking_twin: 93,
   // Новая бронь попала на чужую (решение 29.12): сам не решает — спрашивает автора сразу, кому дать другую машину
-  booking_clash: 60
+  booking_clash: 60,
+  // На все дни брони свободна такая же техника (решение 01.01.2027): переносит сам, с отменой и сообщением в группу
+  booking_same_car: 93
 };
 export const BOOKING_MODES = new Set(['booking_dates', 'book_overlap']);
 export const isBookingMode = (d) => BOOKING_MODES.has(d?.mode);
@@ -324,6 +331,33 @@ function bookingDraft(plate, b) {
   return null;
 }
 
+/**
+ * Такая же свободная техника на весь срок брони b — бронь переносится сама (решение владельца 01.01.2027). Только там, где
+ * ошибиться нельзя: выдача не сегодня (технику уже готовят или везут), не комбо и не бронь на несколько машин, договора
+ * на этот номер ещё нет. Мощные мотоциклы — всегда решение владельца
+ */
+function sameFree(d, b, cars, now) {
+  if (!b?.from || !b.to || b.from <= dayOf(now) || b.multi) return null;
+  const key = plateKey(d.plate);
+  const me = cars.find((c) => plateKey(c.plate) === key);
+  if (!me?.model || isPowerful(me.model, me.type) || isComboPart(b) || bookingDraft(d.plate, b)) return null;
+  return aheadAlts({ ...d, a: {}, b }, cars).alts.find((c) => modelKey(c.model) === modelKey(me.model)) || null;
+}
+
+/**
+ * Клиента пересадили сюда с другой машины и он ещё может на неё вернуться: та в ремонте или свободна на дни брони b.
+ * Её уже отдали другому — пересадка насовсем, ждать обратной нечего
+ */
+function canGoBack(a, b, cars) {
+  const first = a.swapFrom ? cars.find((c) => plateKey(c.plate) === plateKey(a.swapFrom)) : null;
+  return Boolean(first) && !(first.plan || []).some((p) => p.src !== 'ws' && ['rent', 'reserve'].includes(p.kind) && p.from <= b.to && (!p.to || p.to >= b.from));
+}
+
+/** Часть брони-комбо: соседний кусок на другой машине, по одному их не переносят */
+function isComboPart(b) {
+  return [b, ...(b.dups || [])].some((x) => x?.src === 'portal' && (/🔀/u.test(getEvent(x.ref)?.note || '') || parseJson(oq().op.get(Number(x.opId) || 0)?.form, {})?.combo?.length > 1));
+}
+
 /** Аренда ↔ бронь: аренда — факт, выясняем только, что с бронью (решение 18.12) */
 function rentOverlap(car, x, now, cars) {
   const key = plateKey(car.plate);
@@ -355,8 +389,16 @@ function rentOverlap(car, x, now, cars) {
     // Выдача впереди: брони нужна другая машина. Сам не решает (решение 22.12) — вопрос в рабочую группу
     // «куда переносим?» со свободными машинами (ключ свой: прежние «нужна другая машина» тоже станут вопросом)
     const alt = aheadAlts({ ...data, a, b }, cars);
+    // Клиента пересадили сюда на время — он ещё вернётся на свою: переносить нечего
+    const back = canGoBack(a, b, cars);
+    const twin = back ? null : sameFree(data, b, cars, now);
+    if (twin) {
+      const to = `to:${plateKey(twin.plate)}`;
+      return { ...base, key: `bahead:${key}:${x.key}`, rule: 'booking_same_car', confidence: BOOKING_RULES.booking_same_car,
+        data: { ...data, case: 'ahead', alts: alt.alts, combo: alt.combo, best: to, auto: to, tell: true } };
+    }
     return { ...base, key: `bahead:${key}:${x.key}`, rule: 'booking_ahead', confidence: BOOKING_RULES.booking_ahead, ask: true,
-      data: { ...data, case: 'ahead', alts: alt.alts, combo: alt.combo, best: a.swapFrom ? 'back' : alt.alts[0] ? `to:${plateKey(alt.alts[0].plate)}` : alt.combo ? 'combo' : 'other' } };
+      data: { ...data, case: 'ahead', alts: alt.alts, combo: alt.combo, best: back ? 'back' : alt.alts[0] ? `to:${plateKey(alt.alts[0].plate)}` : alt.combo ? 'combo' : 'other' } };
   }
   // Клиента не понять: бронь внесли до выдачи и она внутри аренды — скорее тот же клиент приехал раньше
   const tA = msOf(a.at);
@@ -405,7 +447,10 @@ export function aheadAlts(d, cars, pricing = pricingNow()) {
   const rank = (c) => [modelKey(c.model) === modelKey(model) ? 0 : 1, c.type === type ? 0 : 1,
     ref && price(c) ? Math.abs(price(c) - ref) : 1e9, Number(String(c.plate).replace(/\D/g, '')) || 0];
   const byRank = (x, y) => { const p = rank(x); const r = rank(y); for (let i = 0; i < p.length; i += 1) if (p[i] !== r[i]) return p[i] - r[i]; return 0; };
-  const pool = cars.filter(fits).sort(byRank);
+  // Помесячная техника занята и после оплаченного месяца: клиент обычно продлевает (monthPay.js)
+  const months = monthHooks.holds();
+  const kept = (c) => { const h = months.get(plateKey(c.plate)); return Boolean(h && b.from && b.to && b.from <= h.to && b.to >= h.from); };
+  const pool = cars.filter((c) => fits(c) && !kept(c)).sort(byRank);
   const view = (c) => ({ plate: c.plate, model: c.model || '', vehicleId: c.vehicleId || null });
   // Та же модель — любые номера; другие модели — по одной машине: «три одинаковых скутера» — это не выбор
   const seen = new Set();
@@ -489,27 +534,55 @@ export function clashAlts(d, cars) {
  * Это не «дубль или два клиента?», а «кому дать другую машину?». a — кто записан раньше, b — новая бронь.
  * Дни почти те же — может быть и правка той же брони: тогда прежний вопрос. По старому вопросу второй раз не спрашиваем
  */
-function clashOf(car, x, cars) {
+function clashOf(car, x, cars, now = Date.now()) {
   if (x.type !== 'book' || !personOf(x.a.client)?.phone || !personOf(x.b.client)?.phone || sameClientOf(x.a.client, x.b.client) !== false) return null;
   const key = plateKey(car.plate);
   if (sameDays(x.a, x.b) || q.hyp.get(`bover:${key}:${x.key}`)) return null;
   const [a, b] = msOf(x.a.at) <= msOf(x.b.at) ? [x.a, x.b] : [x.b, x.a];
   const data = { mode: 'book_overlap', case: 'clash', plate: car.plate, model: car.model || '', vehicleId: car.vehicleId || null, type: 'book', pair: x.key, a, b,
     msgId: b.src === 'group' ? b.ref : a.src === 'group' ? a.ref : null, days: [minDay(a.from, b.from), maxDay(a.to, b.to)] };
-  return { key: `bclash:${key}:${[refOf(a), refOf(b)].sort().join('|')}`, rule: 'booking_clash', kind: 'status', target: `car:${key}`,
-    confidence: BOOKING_RULES.booking_clash, ask: true, data: { ...data, ...clashAlts(data, cars) } };
+  const base = { key: `bclash:${key}:${[refOf(a), refOf(b)].sort().join('|')}`, kind: 'status', target: `car:${key}` };
+  const alts = clashAlts(data, cars);
+  // Такая же свободна — переезжает новая бронь; её выдают сегодня — прежняя, если до неё ещё есть время
+  const twinB = sameFree(data, b, cars, now);
+  const twinA = twinB ? null : sameFree(data, a, cars, now);
+  if (twinB || twinA) {
+    const auto = twinB ? `to:${plateKey(twinB.plate)}` : `a:${plateKey(twinA.plate)}`;
+    return { ...base, rule: 'booking_same_car', confidence: BOOKING_RULES.booking_same_car, data: { ...data, ...alts, best: auto, auto, tell: true } };
+  }
+  return { ...base, rule: 'booking_clash', confidence: BOOKING_RULES.booking_clash, ask: true, data: { ...data, ...alts } };
+}
+
+/** Перед переносом: обе записи ещё на этой машине и всё ещё мешают друг другу (снимок свежий) */
+export function stillClash(d, cars) {
+  const car = (cars || []).find((c) => plateKey(c.plate) === plateKey(d.plate));
+  return car && overlapPairs(car).some((x) => x.key === d.pair) ? car : null;
+}
+
+/** Что написать в рабочую группу о переносе, который сделали сами; back — перенос отменили. mark — метка портала */
+export function movedText(d, { mark = null, back = false } = {}) {
+  const o = bookingOptionOf(d, bookingOptions(d), d.auto);
+  const b = o?.side === 'a' ? d.a : d.b;
+  if (!o?.plate || !b) return '';
+  const here = vehicleTitle(d.model, d.plate);
+  const there = vehicleTitle(o.model, o.plate);
+  return compose([
+    ['Booking changed', back ? `${there} → ${here}` : `${here} → ${there}`], datesBlock(b.from, b.to), contactBlock(b.client?.name, b.client?.phone),
+    back ? ['The booking is back on its first vehicle.']
+      : [`#${d.plate} has another client on these days. #${o.plate} is the same model, free for the whole booking.`]
+  ], mark);
 }
 
 /**
  * Бронь из этого сообщения группы легла на бронь другого клиента — вопрос по самой срочной из таких машин,
  * сразу после чтения отчёта (groupReader.js). cars — свежий снимок
  */
-export function clashOfMessage(id, cars) {
+export function clashOfMessage(id, cars, now = Date.now()) {
   const out = [];
   for (const car of cars || []) {
     for (const x of overlapPairs(car)) {
       if (![x.a, x.b].some((p) => p.src === 'group' && String(p.ref) === String(id))) continue;
-      const p = twinOf(car, x) ? null : clashOf(car, x, cars);
+      const p = twinOf(car, x) ? null : clashOf(car, x, cars, now);
       if (p && p.data.b.src === 'group' && String(p.data.b.ref) === String(id)) out.push(p);
     }
   }
@@ -524,7 +597,7 @@ function overlapProposal(car, x, now, cars, wsOn) {
   if (twin) return twin;
   const swap = swapOf(car, x, cars, wsOn);
   if (swap) return swap;
-  const clash = clashOf(car, x, cars);
+  const clash = clashOf(car, x, cars, now);
   if (clash) return clash;
   // Две брони: новая — скорее исправление старой
   const best = msOf(x.b.at) >= msOf(x.a.at) ? 'keepB' : 'keepA';
@@ -551,7 +624,7 @@ export function bookingRuleProposals(car, now, out, hyps, cars = [], repeats = [
     const early = last && workingMinutes(last, now) < WAIT_MIN;
     if (early && now - last < CLASH_WAIT_MS) continue;
     const p = overlapProposal(car, x, now, cars, wsOn);
-    if (!p || (early && !(p.data?.case === 'clash' && p.data.b.src === 'group'))) continue;
+    if (!p || (early && p.rule !== 'booking_same_car' && !(p.data?.case === 'clash' && p.data.b.src === 'group'))) continue;
     // Снятие брони «перенесена»: повторы её предоплаты — в данные, чтобы «↩ Отменить» вернул им деньги
     if (p.data?.case === 'moved' && p.data.b?.src === 'group') {
       const ids = (repeats || []).filter((r) => String(r.of) === String(p.data.b.ref)).map((r) => r.id);

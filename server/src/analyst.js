@@ -52,13 +52,16 @@ import { unmergeRequest, wasSplit } from './requestMerge.js';
 import { getPortalSnapshot, portalSnapshotNow, invalidateFleet, plateKey } from './fleet.js';
 import { addCheck, lastCheckOf, checksAfter, removeCheck, getEvent, setEventWa, statusChangeText } from './vehicleStatus.js';
 import { postFleetEvent } from './wabot.js';
+import { portalMark } from './groupReport.js';
+import { logEvent } from './apEvents.js';
+import { L } from './phrase.js';
 import { listVehicles, fillVehicleField, clearFilledField, getVehicle } from './fleetStore.js';
 import { isSold } from './sold.js';
 import { tail9 } from './agentClients.js';
 import * as ws from './ws/api.js';
 import { STATUS_RULES, statusRuleProposals, statusOptions, statusView, optionOf, bestKey, applyStatusOption, undoEndService, undoRentUntil, statusRuleValid, doneMsgApplied, MONEY_MODES } from './analystStatus.js';
 import { unmarkWsMistake } from './wsMissing.js';
-import { isBookingMode, undoBooking, movesBooking } from './analystBookings.js';
+import { isBookingMode, undoBooking, movesBooking, stillClash, movedText } from './analystBookings.js';
 import { oldMatter } from './analystQuiet.js';
 import { staleProposals, staleOpen, closeStale, issuedAfterClose } from './analystStale.js';
 import { issueStale, undoIssued, issuedUndone } from './analystIssued.js';
@@ -92,6 +95,20 @@ async function groupStatusUpdate(eventId, vehicle, before, reason, who = 'Analys
     const wa = await postFleetEvent(statusChangeText(e, vehicle, before, reason, who));
     setEventWa(e.id, wa.status, wa.error || null);
   } catch (err) { console.error(`Analyst status update #${eventId}:`, err.message); }
+}
+
+/**
+ * Бронь перенесли сами на такую же технику (решение владельца 01.01.2027) — рабочая группа и пульт узнают сразу:
+ * курьер повезёт ту, что в сообщении. undone — кто отменил перенос
+ */
+function tellMoved(d, undone = null) {
+  const id = d.moveTo?.added?.[0] || d.moveTo?.moved?.[0]?.id || null;
+  const text = movedText(d, { mark: portalMark(id, undone?.name || 'Analyst'), back: Boolean(undone) });
+  if (!text) return;
+  logEvent({ module: 'alerts', kind: 'moved', plate: d.plate,
+    title: undone ? L`Перенос брони отменён: ${d.model} ${d.moveTo?.to || ''} → ${d.plate}` : L`Бронь перенесена сама: ${d.model} ${d.plate} → ${d.moveTo?.to || ''}`,
+    text: undone ? '' : 'Модель та же, все дни свободна. Отменить: «Аналитик» → «Сделал сам».', by: undone?.name || BY.name });
+  postFleetEvent(text).catch((err) => console.error('Analyst: moved booking not told to the group:', err.message));
 }
 
 /** Причина возврата по деньгам — для группы, по-английски */
@@ -526,6 +543,12 @@ function stillValid(p, snap) {
 
 /** Сделать предложение; data дополняется тем, что нужно для отмены (номер проверки). false — уже не в силе */
 async function apply(p, snap) {
+  if (p.data?.tell) {
+    // Переносит бронь сам: за этот же обход её могли уже перенести или отменить, а из чтения отчёта снимка нет — смотрим на сейчас
+    invalidateFleet();
+    snap = await getPortalSnapshot();
+    if (!stillClash(p.data, snap?.cars)) return false;
+  }
   if (!stillValid(p, snap)) return false;
   const d = p.data;
   if (MONEY_KINDS.has(p.kind)) return moneyApply(p, BY);
@@ -551,6 +574,7 @@ async function apply(p, snap) {
     if (!done) return false;
     Object.assign(d, done);
     invalidateFleet();
+    if (d.tell) tellMoved(d);
     return true;
   }
   // Деньги как факты: «вернули» (событие «свободна») или «продлили до даты Автопроката» («Верно: Автопрокат»)
@@ -703,7 +727,7 @@ export function undoAction(id, staff) {
   if (a.kind === 'link') unlinkRequest(d.requestId, d.ref, by);
   else if (a.kind === 'merge') { if (!unmergeRequest(d.undo, staff)) throw new HttpError(409, 'not_applied'); }
   else if (a.kind === 'status') {
-    if (isBookingMode(d)) undoBooking(d, staff);
+    if (isBookingMode(d)) { undoBooking(d, staff); if (d.tell) tellMoved(d, by); }
     if (d.eventId || d.logId) undoEndService(d, staff);
     if (d.checkId) removeCheck(d.checkId, staff);
     if (d.wsMistake) unmarkWsMistake(d.wsMistake);
@@ -888,7 +912,7 @@ let running = false;
 const aiSeen = new Map();
 // Факты портала, а не прочитанное сообщение: мнение ИИ не нужно
 // (photo_km — пробег на фото немного больше карточки: раньше спрашивал, теперь ставит сам — решение 27.12)
-const FACT_RULES = new Set(['rent_ends_repair', 'money_return', 'rent_stale', 'photo_km']);
+const FACT_RULES = new Set(['rent_ends_repair', 'money_return', 'rent_stale', 'photo_km', 'booking_same_car']);
 
 /** Обход: найти, сделать (или запланировать), спросить. { applied, planned, asked } */
 export async function scanAnalyst(now = Date.now()) {

@@ -239,11 +239,15 @@
      * кнопка в карточке). Кнопки действия нет, если уже сделано или прав нет.
      */
     function planRow(x, key, { place = false, acts = false } = {}) {
-      const where = place && x.place ? (x.place.delivery ? `🚚 ${x.place.address || t('home.deliveryNoAddr')}` : `🏢 ${t('home.inOffice')}`) : '';
+      // Адрес из отчёта группы — часто ссылка на карту: она отдельной кнопкой, а не длинной строкой
+      const map = place && /^https?:\/\/\S+$/i.test(x.place?.address || '') ? x.place.address : '';
+      const where = place && x.place ? [x.place.delivery ? `🚚 ${map ? t('home.delivery') : x.place.address || t('home.deliveryNoAddr')}` : `🏢 ${t('home.inOffice')}`,
+        x.place.delivery && x.kind === 'pickup' && x.who ? `👤 ${x.who.join(', ') || t('home.task.nobody')}` : ''].filter(Boolean).join(' · ') : '';
       const kind = x.kind === 'pickup' ? 'issue' : 'return';
       const doIt = acts && !x.done && x.dealCard?.id && ctx.mayOp(kind)
         ? `<button type="button" class="btn btn--small" data-hm-deal="${esc(key)}" data-hm-do="${kind}">${kind === 'issue' ? `🔑 ${esc(t('home.doIssue'))}` : `↩️ ${esc(t('home.doReturn'))}`}</button>` : '';
-      const btns = acts && !x.done && x.dealCard?.id ? `<span class="hm-bt"><button type="button" class="btn btn--small btn--primary" data-hm-plan="${esc(key)}">👁 ${esc(t('home.view'))}</button>${doIt}</span>` : '';
+      const go = map ? `<a class="btn btn--small" href="${esc(map)}" target="_blank" rel="noopener">📍 ${esc(t('home.task.map'))}</a>` : '';
+      const btns = (!acts || x.done || !x.dealCard?.id) && go ? `<span class="hm-bt">${go}</span>` : acts && !x.done && x.dealCard?.id ? `<span class="hm-bt"><button type="button" class="btn btn--small btn--primary" data-hm-plan="${esc(key)}">👁 ${esc(t('home.view'))}</button>${doIt}${go}</span>` : '';
       return `<li class="hm-plan${x.done ? ' is-done' : ''}${x.late ? ' is-hot' : ''}${btns ? ' has-bt' : ''}"><button type="button" class="hm-plan__main" data-hm-plan="${esc(key)}">
         <time>${esc(timeOf(x))}</time><span>${x.kind === 'pickup' ? '🔑' : '↩️'} ${esc(kindWord(x))} ·<b>${esc(car(x))}</b>${x.client ? ` · ${esc(x.client)}` : ''}${x.done ? ' ✓' : ''}
         ${where ? `<small>${esc(where)}</small>` : ''}</span></button>${btns}</li>`;

@@ -36,8 +36,8 @@ import { directOf } from './requestDirect.js';
 import { samePhone } from './phoneMatch.js';
 import { getCatalog } from './publicApi.js';
 import { saysArrived } from './botArrived.js';
-import { handoverSaid } from './bookingWhen.js';
-import { datesFor, serviceDoneOf } from './journal/parse.js';
+import { whereTo } from './deliveries.js';
+import { serviceDoneOf } from './journal/parse.js';
 import { tvVersion } from './site/assets.js';
 import { roleOf } from './roles.js';
 import { isOwnerOrAdmin } from './opPerms.js';
@@ -112,8 +112,6 @@ const stmts = () => {
     guarded: db.raw.prepare("SELECT chat_key, detail AS request_id, at FROM bot_guard_log WHERE action = 'asked' AND at >= ? AND detail IS NOT NULL ORDER BY at"),
     answered: db.raw.prepare("SELECT 1 FROM bot_messages WHERE chat_key = ? AND who = 'manager' AND at >= ? LIMIT 1"),
     request: db.raw.prepare('SELECT * FROM requests WHERE id = ?'),
-    booked: db.raw.prepare(`SELECT m.ts, m.text, m.data FROM wa_message_plates p JOIN wa_messages m ON m.id = p.message_id
-      WHERE p.plate = ? AND m.kind = 'booking' AND m.status != 'ignored' ORDER BY m.ts DESC LIMIT 12`),
     clientSaid: db.raw.prepare("SELECT chat_key, at, text FROM bot_messages WHERE who = 'client' AND at >= ? AND text IS NOT NULL ORDER BY at")
   };
   return q;
@@ -176,30 +174,6 @@ function requestCards(now, here) {
       link: { request: r?.id || null, chat, take: Boolean(r && untakenNew(r)), type: r?.model ? '' : r?.kind === 'question' ? 'question' : TYPE_NAMES[r?.vehicle_type] ? r.vehicle_type : 'request' }
     };
   });
-}
-
-/**
- * Где и когда выдаём: форма брони в портале, а чего в ней нет — отчёт группы об этой же брони (машина и первый день).
- * Место и время, которые перенос из Автопроката поставил сам, не считаем: лучше без времени, чем ложная тревога
- */
-function whereTo(x) {
-  if (x.kind !== 'pickup') return x;
-  const p = x.place;
-  const mine = { delivery: p && !p.placeGuess ? p.delivery : null, time: p && !p.timeGuess ? p.time : '' };
-  if (mine.delivery !== null && mine.time) return x;
-  const day = new Date(Date.parse(x.at) + 7 * HOUR).toISOString().slice(0, 10);
-  for (const r of stmts().booked.all(String(x.plate))) {
-    let fields = {};
-    try { fields = JSON.parse(r.data || '{}')?.fields || {}; } catch { continue; }
-    if (datesFor(fields, String(x.plate)).from !== day) continue;
-    const said = handoverSaid(r.text, fields, day);
-    // «Time: now» — везём сразу: время отчёта
-    const time = said.time === 'now' ? new Date(Date.parse(r.ts) + 7 * HOUR).toISOString().slice(11, 16) : said.time;
-    mine.delivery ??= said.delivery;
-    mine.time ||= time;
-    break;
-  }
-  return { ...x, place: mine.delivery === null && !mine.time ? null : mine };
 }
 
 /** Время выдачи или возврата: из формы брони («к 15:00»), иначе из статуса; выдача без времени — null */

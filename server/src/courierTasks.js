@@ -12,6 +12,7 @@
 import { listMessages, toEvent } from './journal/journal.js';
 import { staffPhones } from './staffUsers.js';
 import { plateKey } from './fleet.js';
+import { handoverSaid } from './bookingWhen.js';
 
 let offNow = () => [];
 /** Снятые на пульте задания (pultFacts.js) */
@@ -71,6 +72,9 @@ export function taskOf(row, phones, withClients) {
 /** Поручено этому сотруднику: имя из «Доступов» совпадает с «@…» (номер наблюдатель уже заменил именем) */
 export const assignedTo = (task, name) => Boolean(name) && task.assignees.some((a) => norm(a) === norm(name));
 
+/** Снято на пульте (pultFacts.js) */
+export const isTaskOff = (id) => offNow().includes(String(id));
+
 /**
  * Открытые задания для «Мой маршрут». who — имя курьера (null — все: владелец и админ «смотрят как»).
  * cars — снимок портала: событие по машине после задания (возврат, замена в портале) закрывает его.
@@ -102,7 +106,7 @@ export async function courierTasks({ who = null, now = Date.now(), cars = [], wi
     if (car && lastAt > Date.parse(t.ts) && closing.has(car.last.kind)) continue;
     const mine = who ? assignedTo(t, who) : false;
     if (who && t.assignees.length && !mine) continue;
-    out.push({ ...t, kind: 'task', mine, nobody: !t.assignees.length });
+    out.push({ ...t, kind: 'task', day: 0, now: !t.at && handoverSaid(row.text, { time: t.time }).time === 'now', mine, nobody: !t.assignees.length });
   }
   // Сначала по времени из «Time:» (без времени — в конце), затем по порядку сообщений
   return out.sort((a, b) => (a.at || '99').localeCompare(b.at || '99') || a.ts.localeCompare(b.ts)).slice(0, 20);

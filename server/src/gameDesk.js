@@ -40,7 +40,9 @@ import { attentionList } from './botsPortal.js';
 import { botChatsActive } from './gameLive.js';
 import { dealAt } from './deals.js';
 import { layoutsFor, saveMyLayout, saveRoleLayout } from './gameLayout.js';
-import { courierTasks } from './courierTasks.js';
+import { courierTasks, taskOf } from './courierTasks.js';
+import { whereTo } from './deliveries.js';
+import { staffPhones } from './staffUsers.js';
 import { comboSwapTasks } from './opsRegistry.js';
 import { wsAskItems } from './wsImport.js';
 import { inventoryItems } from './inventory.js';
@@ -590,10 +592,20 @@ function placeOf(x) {
 }
 export const withPlaces = (list) => list.map((x) => ({ ...x, place: placeOf(x) }));
 
+/** Выдачи из группы: место, время и «@» курьера — из отчёта о брони (deliveries.js) */
+async function routeOf(list) {
+  const phones = await staffPhones().catch(() => new Map());
+  return withPlaces(list).map(whereTo).map(({ report, ...x }) => {
+    if (!report || !x.place?.delivery) return x;
+    const t = taskOf(report.row, phones, false);
+    return { ...x, place: { ...x.place, address: x.place.address || t.location }, who: t.assignees };
+  });
+}
+
 async function deliveryDesk(staff, ctx) {
   const { now, cars, viewAs } = ctx;
   const withClients = can(staff, 'clients.view');
-  const plan = withPlaces(todayPlan(cars, now, withClients));
+  const plan = await routeOf(todayPlan(cars, now, withClients));
   const wallet = viewAs ? null : await safe('wallet', () => walletOf(staff.name, now));
   const done = plan.filter((x) => x.done).length;
   // Задания из рабочей группы «To pick up / To change» с @курьером — свои и никому не поручённые;
@@ -605,7 +617,7 @@ async function deliveryDesk(staff, ctx) {
   return {
     inbox: [...taskItems(staff, now), ...soonItems(plan, now)],
     // Маршрут на сегодня и что на завтра — по времени, с адресом доставки или забора
-    panel: { kind: 'delivery', route: plan.slice(0, 12), tasks, tomorrow: withPlaces(dayPlan(cars, now, withClients, 1)).slice(0, 12) },
+    panel: { kind: 'delivery', route: plan.slice(0, 12), tasks, tomorrow: (await routeOf(dayPlan(cars, now, withClients, 1))).slice(0, 12) },
     gauges: [
       { k: 'route', v: done, of: plan.length },
       { k: 'wallet', v: wallet ? wallet.op : null, dep: wallet ? wallet.dep : null }

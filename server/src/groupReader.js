@@ -417,7 +417,10 @@ export async function askClash(id, put = propose, ask = null) {
   const list = clashOfMessage(id, (await getPortalSnapshot())?.cars);
   let done = false;
   for (const p of list) {
-    if (await put(p) !== 'asked' || done) continue;
+    const got = await put(p);
+    // Такая же свободна — бронь уже переехала сама: остальные пересечения посчитает обход, их может уже не быть
+    if (got === 'applied') break;
+    if (got !== 'asked' || done) continue;
     const h = q().hypByKey.get(p.key);
     if (h) { await (ask || askHypNow)(h.id); done = true; }
   }

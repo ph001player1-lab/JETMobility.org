@@ -16,7 +16,8 @@ import { lightDeals } from './requestDeals.js';
 import { senderOf } from './staffSender.js';
 import { isWorkKey, workLine } from './waLine.js';
 import { dealAt, dealsOfVehicle, bookingCards, bookingPaidThb } from './deals.js';
-import { courierTasks, setTasksOff } from './courierTasks.js';
+import { courierTasks, setTasksOff, isTaskOff } from './courierTasks.js';
+import { deliveryTasks } from './deliveries.js';
 import { activeStaff } from './access.js';
 import { staffPhones } from './staffUsers.js';
 import { listMessages, toEvent } from './journal/journal.js';
@@ -301,8 +302,17 @@ export function setTaskOff(id, off) {
 setTasksOff(() => saved(TASKS_OFF, []));
 
 /**
- * Курьеры: на смене — сегодня писал в рабочую группу или открыт портал; задания — из группы («To pick up», «To change»).
- * done — отчёт «Accepted» по этой машине уже есть (такое задание courierTasks не отдаёт)
+ * Смена начинается утром (решение владельца 01.01.2027): кто писал в 00:30, закончил вчера, а не вышел сегодня. До первого
+ * утреннего сообщения курьер не на смене; ночью на смене — кто писал только что
+ */
+const MORNING_H = 6;
+const NIGHT_ON_MS = 2 * HOUR;
+export const shiftFrom = (now) => { const six = Date.parse(`${bangkokDay(now)}T00:00:00+07:00`) + MORNING_H * HOUR; return now >= six ? six : now - NIGHT_ON_MS; };
+
+/**
+ * Курьеры: на смене — с утра писал в рабочую группу или открыт портал. Задания — из группы («To pick up», «To change») и
+ * доставки броней на сегодня и завтра (deliveries.js). done — отчёт «Accepted» по этой машине уже есть (такое задание
+ * courierTasks не отдаёт)
  */
 export async function couriersNow(cars, now = Date.now()) {
   const today = Date.parse(`${bangkokDay(now)}T00:00:00+07:00`);
@@ -313,15 +323,20 @@ export async function couriersNow(cars, now = Date.now()) {
     try { name = toEvent(m, phones, false).author || ''; } catch { continue; }
     if (name && !last.has(low(name))) last.set(low(name), Date.parse(m.ts));
   }
-  const tasks = await courierTasks({ now, cars, withClients: true }).catch((err) => { console.error('Pult: courier tasks failed:', err.message); return []; });
+  const group = await courierTasks({ now, cars, withClients: true }).catch((err) => { console.error('Pult: courier tasks failed:', err.message); return []; });
+  const { dayPlan, withPlaces } = await import('./gameDesk.js');
+  let bring = [];
+  try { bring = deliveryTasks([0, 1].flatMap((n) => withPlaces(dayPlan(cars, now, true, n)).map((x) => ({ ...x, day: n }))), { phones }).filter((t) => !isTaskOff(t.id)); } catch (err) { console.error('Pult: deliveries failed:', err.message); }
+  const tasks = [...group, ...bring].sort((a, b) => a.day - b.day || Number(b.now) - Number(a.now) || (a.at || '99').localeCompare(b.at || '99'));
+  const from = shiftFrom(now);
   const sh = saved(SHIFTS, {});
   const marks = sh.day === bangkokDay(now) ? sh.on : {};
   const people = activeStaff().filter((s) => COURIER_ROLES.has(s.roleId)).map((s) => {
     const at = last.get(low(s.name)) || null;
     const p = s.email ? presenceOf(s.email, now) : null;
-    return { id: s.id, name: /^name\W*$/i.test(String(s.name || '').trim()) ? '' : s.name || s.email, at: Math.max(at || 0, p?.inputAt || 0) || null, shift: marks[s.id] ?? Boolean((at && at >= today) || p), tasks: tasks.filter((t) => t.assignees.some((a) => low(a) === low(s.name))).map((t) => t.id) };
+    return { id: s.id, name: /^name\W*$/i.test(String(s.name || '').trim()) ? '' : s.name || s.email, at: Math.max(at || 0, p?.inputAt || 0) || null, shift: marks[s.id] ?? Boolean((at && at >= from) || p), tasks: tasks.filter((t) => t.assignees.some((a) => low(a) === low(s.name))).map((t) => t.id) };
   });
-  return { people, tasks: tasks.map((t) => ({ id: t.id, ts: t.ts, task: t.task, plate: t.plate, model: t.model, plateTo: t.plateTo, modelTo: t.modelTo, time: t.time, location: t.location, money: t.money, helmets: t.helmets,
+  return { people, tasks: tasks.map((t) => ({ id: t.id, msg: t.msg || t.id, vehicleId: cars.find((c) => c.plate === t.plate)?.vehicleId || null, ts: t.ts, task: t.task, day: t.day, now: t.now, plate: t.plate, model: t.model, plateTo: t.plateTo, modelTo: t.modelTo, time: t.time, location: t.location, money: t.money, helmets: t.helmets,
     who: t.assignees, nobody: t.nobody })) };
 }
 

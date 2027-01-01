@@ -12,7 +12,7 @@
 import * as db from './db.js';
 import { HttpError, readJson, sendJson } from './http.js';
 import { isOwnerOrAdmin } from './opPerms.js';
-import { bangkokDay, digits, DAY_MS } from './util.js';
+import { addDaysIso, bangkokDay, digits, DAY_MS } from './util.js';
 import { eventById, liveEvents } from './apEvents.js';
 import { decideOnPult, resolveEvent, alertsTick } from './apAlerts.js';
 import { AHEAD, dayNo, insteadOf, saidLast, swapOf, swapPaid, turnOf } from './pultFacts.js';
@@ -20,6 +20,7 @@ import { pultFactsNow, dropPultCache } from './pult.js';
 import { dealAt, dealById, dealsOfVehicle } from './deals.js';
 import { chatByKey, heldBy, releaseChat } from './botChats.js';
 import { isWorkKey } from './waLine.js';
+import { bookedReport } from './deliveries.js';
 import { roster, clientChannels, send, tasksOfCard, closeTask, setBackup } from './apTasks.js';
 import { readReply } from './apPeople.js';
 import { scriptOf } from './chatTranslate.js';
@@ -226,10 +227,14 @@ function vehicleCard(env, r, { d, o = null, event = null }) {
   const act = (...list) => { for (const a of list) if (a) acts.push(a); };
   const nextAfter = (from) => r.segs.filter((s) => s.k === 'b' && s.a >= from).sort((x, y) => x.a - y.a)[0] || null;
   const taxLine = () => { if (r.tax && r.tax.days <= 30) add('Налог и ОСАГО', r.tax.days < 0 ? L`истекли ${w.date(r.tax.days)}` : L`до ${w.date(r.tax.days)}`, r.tax.days < 0 ? 'bad' : 'warn'); };
-  const tasks = env.view.couriers.tasks.filter((t) => t.plate === r.plate || t.plateTo === r.plate);
+  // Выдача — что сюда везут (доставка, замена на эту технику); возврат — что отсюда забирают
+  const bring = mode === 'out' || mode === 'noissue';
+  const tasks = env.view.couriers.tasks.filter((t) => (bring ? (t.task === 'deliver' && t.plate === r.plate && (o === null || t.day === o)) || (t.task === 'change' && t.plateTo === r.plate)
+    : t.task !== 'deliver' && (t.plate === r.plate || t.plateTo === r.plate)));
   const taken = asked.filter((t) => t.kind === 'task' && ['taken', 'answered'].includes(t.state)).pop();
-  const road = taken ? [L`${taken.answer?.by || taken.name}, подтверждено`, 'ok'] : tasks.length ? [tasks[0].who.length ? L`${tasks[0].who.join(', ')}, задание в группе` : 'задание в группе, никто не назначен', tasks[0].who.length ? '' : 'bad'] : null;
-  const taskPlace = tasks[0] ? [tasks[0].time, tasks[0].location].filter(Boolean).join(', ') : '';
+  const road = taken ? [L`${taken.answer?.by || taken.name}, подтверждено`, 'ok'] : tasks.length && tasks[0].task === 'deliver' ? [tasks[0].who.length ? L`${tasks[0].who.join(', ')}, отмечен в отчёте о брони` : 'никто не назначен', tasks[0].who.length ? '' : 'bad']
+    : tasks.length ? [tasks[0].who.length ? L`${tasks[0].who.join(', ')}, задание в группе` : 'задание в группе, никто не назначен', tasks[0].who.length ? '' : 'bad'] : null;
+  const taskPlace = tasks[0] ? [tasks[0].now ? 'сейчас' : tasks[0].time, tasks[0].location].filter(Boolean).join(', ') : '';
   const places = (p) => [p?.request?.handover_time || p?.extras?.time, p?.request?.client_stay || p?.extras?.address].filter(Boolean).join(', ');
 
   if (mode === 'clash') {
@@ -298,9 +303,12 @@ function vehicleCard(env, r, { d, o = null, event = null }) {
     const p = party(env, r, s);
     clients = [p];
     const slot = env.board.pickups.find((c) => c.plate === r.plate) || null;
-    const how = p.request?.handover || p.extras?.handover || '';
-    add(mode === 'noissue' ? 'Выдача была' : 'Выдача', [w.day(s.a), p.request?.handover_time || p.extras?.time || ''].filter(Boolean).join(', '), mode === 'noissue' ? 'bad' : '');
-    add('Как получит', how === 'delivery' ? L`доставка${places(p) ? `: ${places(p)}` : ''}` : how === 'pickup' ? 'заберёт в офисе' : 'не сказал', how ? '' : 'warn');
+    // В заявке и форме брони места нет — оно в отчёте группы о брони
+    const rep = bookedReport(r.plate, addDaysIso(env.today, s.a));
+    const how = p.request?.handover || p.extras?.handover || (tasks.some((t) => t.task === 'deliver') || rep?.delivery ? 'delivery' : rep?.delivery === false ? 'pickup' : '');
+    const where = places(p) || (how === 'delivery' ? taskPlace || (rep?.now ? '' : rep?.time) || '' : '');
+    add(mode === 'noissue' ? 'Выдача была' : 'Выдача', [w.day(s.a), p.request?.handover_time || p.extras?.time || (rep?.now && s.a !== 0 ? '' : rep?.time) || ''].filter(Boolean).join(', '), mode === 'noissue' ? 'bad' : '');
+    add('Как получит', how === 'delivery' ? L`доставка${where ? `: ${where}` : ''}` : how === 'pickup' ? 'заберёт в офисе' : 'не сказал', how ? '' : 'warn');
     if (how === 'delivery' || road) add('Кто везёт', road?.[0] || 'никто не назначен', road?.[1] ?? 'bad');
     add('Клиент подтвердил', p.confirmed ? 'да' : 'ещё нет', p.confirmed ? 'ok' : 'warn');
     add('Переписка', talkWord(p, env.now), p.last?.wait === 'client' ? 'bad' : '');
@@ -310,15 +318,17 @@ function vehicleCard(env, r, { d, o = null, event = null }) {
     const doc = env.view.contracts?.flatMap((x) => x.items).find((c) => c.plate === r.plate);
     if (doc) add('Договор', doc.docId ? doc.num || 'есть' : 'ещё нет', doc.docId ? 'ok' : 'warn');
     taxLine();
-    const at = places(p) ? `, ${places(p)}` : '';
-    ask = askList(env, { clients: [[p, mode === 'noissue' ? ['got_it'] : p.paid || p.receipt ? ['when_take', 'will_take'] : ['will_take', 'when_take', 'prepay'], { car, o: s.a }]], staff: mode === 'noissue' ? ['issued', 'where'] : ['ready', 'deliver', 'said_when'], order: how === 'delivery' ? ROAD : MECH,
+    const at = where ? `, ${where}` : '';
+    // Доставку никто не взял: первым стоит вопрос, который это решает
+    const alone = how === 'delivery' && (!road || road[1] === 'bad');
+    ask = askList(env, { clients: [[p, mode === 'noissue' ? ['got_it'] : p.paid || p.receipt ? ['when_take', 'will_take'] : ['will_take', 'when_take', 'prepay'], { car, o: s.a }]], staff: mode === 'noissue' ? ['issued', 'where'] : alone ? ['deliver', 'ready', 'said_when'] : ['ready', 'deliver', 'said_when'], order: how === 'delivery' ? ROAD : MECH,
       vars: { car, name: p.name, o: s.a, at } });
     const t = answerOf(asked, (x) => x.target === 'client');
     const alt = s.b === null ? [] : insteadOf(env.rows, r, Math.max(0, s.a), s.b);
     const here = event?.kind === 'here' || slot?.say === 'here';
     advice = here ? 'Клиент уже в офисе. Позовите того, кто рядом, и начните выдачу.' : saidNo(t) ? 'Клиент ответил, что техника не нужна. Снимите бронь.' : mode === 'noissue' ? 'Узнайте, выдали ли технику: запишите выдачу или снимите бронь.'
       : r.group === 'fix' ? (alt.length ? L`Техника в сервисе. Можно перенести бронь на ${full(alt[0])}.` : 'Техника в сервисе, замены нет. Спросите механика, когда будет готова.')
-        : how === 'delivery' && (!road || road[1] === 'bad') ? 'Назначьте курьера на доставку.' : !p.confirmed && !t ? 'Спросите клиента, во сколько и где получит.' : s.a === 0 && !ready && !busy ? 'Спросите механика, готова ли техника.' : 'Всё в порядке, делать ничего не нужно.';
+        : alone ? 'Назначьте курьера на доставку.' : !p.confirmed && !t ? 'Спросите клиента, во сколько и где получит.' : s.a === 0 && !ready && !busy ? 'Спросите механика, готова ли техника.' : 'Всё в порядке, делать ничего не нужно.';
     if (here) { const list = askList(env, { staff: ['here'], vars: { name: p.name } }); for (const x of ask) { const y = list.find((z) => z.id === x.id); if (y) x.texts = [...y.texts, ...x.texts]; } }
     const drop = p.dealId && !p.swap ? cancelAct(env, r, p) : null;
     if (drop && saidNo(t)) drop.tone = 'go';
@@ -455,10 +465,10 @@ function personCard(env, id) {
   const nobody = env.view.couriers.tasks.filter((t) => t.nobody);
   const name = c.name || 'Имя не записано';
   const ask = askList(env, { staff: ['free_now'], order: ROAD }).filter((t) => t.type === 'person' && t.to.key === p?.key);
-  for (const t of nobody) for (const a of ask) a.texts.push({ ...forStaff('collect', { car: `${t.model} ${t.plate}`, o: 0, at: [t.time, t.location].filter(Boolean).length ? `, ${[t.time, t.location].filter(Boolean).join(', ')}` : '' }, a.lang, env.today), key: `collect:${t.id}`, title: L`Забрать ${t.model} ${t.plate}` });
+  for (const t of nobody) for (const a of ask) a.texts.push({ ...forStaff(t.task === 'deliver' ? 'deliver' : 'collect', { car: `${t.model} ${t.plate}`, o: t.day || 0, at: [t.time, t.location].filter(Boolean).length ? `, ${[t.time, t.location].filter(Boolean).join(', ')}` : '' }, a.lang, env.today), key: `${t.task === 'deliver' ? 'deliver' : 'collect'}:${t.id}`, title: t.task === 'deliver' ? L`Отвезти ${t.model} ${t.plate}` : L`Забрать ${t.model} ${t.plate}` });
   return {
     key: `p:${p?.key || id}`, kind: 'person', title: name, sub: c.shift ? 'на смене' : 'сегодня не на смене', plate: null, clients: [],
-    facts: [['Был на связи', c.at ? L`${ago(env.now - c.at)} назад` : 'не видели', c.shift ? 'ok' : 'warn'], ['Заданий', String(mine.length || 'нет'), ''], ...mine.map((t) => ['Задание', [`${t.model} ${t.plate}`, t.time, t.location].filter(Boolean).join(', '), ''])],
+    facts: [['Был на связи', c.at ? L`${ago(env.now - c.at)} назад` : 'не видели', c.shift ? 'ok' : 'warn'], ['Заданий', String(mine.length || 'нет'), ''], ...mine.map((t) => [t.task === 'deliver' ? 'Отвезти' : 'Задание', [t.day ? 'завтра' : '', `${t.model} ${t.plate}`, t.time, t.location].filter(Boolean).join(', '), ''])],
     advice: !p ? 'В «Доступах» нет номера WhatsApp: написать отсюда нельзя.' : nobody.length ? L`Без курьера заданий: ${nobody.length}. Можно отдать ему.` : 'Спросите, где сейчас и свободен ли.',
     ask, acts: [shiftAct({ ...c, name }, env.today), ...mine.map(taskOffAct)], asked: tasksOfCard(`p:${p?.key || id}`, env.now), open: {}
   };
@@ -485,7 +495,7 @@ function eventCard(env, e) {
 
 /* ------------------------------------------------------------ Сборка */
 
-const FROM_EVENT = { clash: 'clash', late: 'late', noreturn: 'noreturn', noissue: 'noissue', ready: 'out', tax: 'doc', repair: 'svc', service: 'svc' };
+const FROM_EVENT = { courier: 'out', clash: 'clash', late: 'late', noreturn: 'noreturn', noissue: 'noissue', ready: 'out', tax: 'doc', repair: 'svc', service: 'svc' };
 const CHATTY = new Set(['promise', 'call', 'trouble', 'here', 'today', 'papers', 'nocontract', 'discount']);
 /** Тревоги этого объекта: их решения и «Принял» — в той же карточке */
 const eventsFor = (card, list) => list.filter((e) => e.level !== 'info' && ((card.vehicleId && e.plate === card.plate && (e.kind in FROM_EVENT || e.kind === 'here')) || (card.key.startsWith('c:') && e.chatKey === card.key.slice(2))));
@@ -510,9 +520,9 @@ export async function cardOf(ref, staff, now = Date.now()) {
     const from = event.kind === 'noanswer' ? event.data?.card : null;
     if (from && from !== `e:${event.id}`) { try { card = await cardOf({ card: from }, staff, now); } catch { card = null; } }
     const r = byId(event.data?.vehicleId) || byPlate(event.plate);
-    const d = FROM_EVENT[event.kind];
+    const d = event.kind === 'courier' && !event.data?.deliver ? 'in' : FROM_EVENT[event.kind];
     if (card) { /* карточка вопроса уже собрана */ }
-    else if (d && r) card = vehicleCard(env, r, { d, o: event.kind === 'clash' ? dayNo(event.data?.from, now) : event.kind === 'ready' ? 1 : null, event });
+    else if (d && r) card = vehicleCard(env, r, { d, o: event.kind === 'clash' ? dayNo(event.data?.from, now) : event.kind === 'ready' ? 1 : event.kind === 'courier' && event.data?.deliver ? 0 : null, event });
     else if (event.kind === 'here' && r) card = vehicleCard(env, r, { d: 'out', event });
     else if (CHATTY.has(event.kind) && event.chatKey) card = chatCard(env, event.chatKey, event);
     else card = eventCard(env, event);
@@ -527,7 +537,7 @@ export async function cardOf(ref, staff, now = Date.now()) {
     const t = env.view.couriers.tasks.find((x) => String(x.id) === String(ref.task));
     const r = t && byPlate(t.plate);
     if (!r) throw new HttpError(404, 'not_found');
-    card = vehicleCard(env, r, { d: 'in' });
+    card = vehicleCard(env, r, t.task === 'deliver' ? { d: 'out', o: t.day } : { d: 'in' });
   } else throw new HttpError(400, 'bad_request');
 
   // Решения самой тревоги (скидка, деньги, «Ответ не нужен») и «Принял» — там же
