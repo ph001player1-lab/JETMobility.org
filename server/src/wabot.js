@@ -25,6 +25,7 @@
 import { autopilotLeads, AUTO_ID } from './apDealStore.js';
 import { dealReply } from './apDeal.js';
 import { clientCashReply } from './apClientCash.js';
+import { returnReply } from './apReturns.js';
 import { clientFile } from './apContract.js';
 import { discountReply } from './apDiscount.js';
 import { digits } from './util.js';
@@ -1140,6 +1141,8 @@ async function handleClient(c, rawBody, more = null) {
     if (text && await discountReply(chat, text)) return undefined;
     // Бот сверял наличные: «да», другая сумма (apClientCash.js)
     if (text && !body.media && await clientCashReply(chat, text)) return undefined;
+    // Вечером спросили, привезёт технику или забирать: «привезу», «заберите в 12», «там же» (apReturns.js)
+    if (text && ['', 'location'].includes(body.media || '') && await returnReply(chat, text)) return undefined;
     // Автопилот ведёт оплату (apDeal.js): чек — фото или PDF, «оплатил», другой способ, «пришлите реквизиты ещё раз»
     // Не чек — может быть паспорт или права к договору (apContract.js)
     if (['photo', 'document'].includes(body.media) && await clientFile(chat, { media: body.media, mime: body.mime || null, load: () => (body.id ? waMedia(body.id) : null) })) return undefined;

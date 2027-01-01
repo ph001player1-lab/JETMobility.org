@@ -42,6 +42,8 @@ import { dealAt } from './deals.js';
 import { layoutsFor, saveMyLayout, saveRoleLayout } from './gameLayout.js';
 import { courierTasks, taskOf } from './courierTasks.js';
 import { whereTo } from './deliveries.js';
+import { returnPlace } from './returnPlan.js';
+import { bangkokDay } from './util.js';
 import { staffPhones } from './staffUsers.js';
 import { comboSwapTasks } from './opsRegistry.js';
 import { wsAskItems } from './wsImport.js';
@@ -580,11 +582,16 @@ function placeOf(x) {
       return { delivery: e.handover ? e.handover === 'delivery' : Boolean(e.address || e.deliveryFee), address: e.address || '', time: e.time || '',
         ...(ws && e.handover !== 'delivery' && !ws.placeFrom ? { placeGuess: true } : {}), ...(ws && e.time === ws.startTime ? { timeGuess: true } : {}) };
     }
+    // Сказал клиент или решил диспетчер — это новее договора (returnPlan.js)
+    const own = returnPlace(x.plate, bangkokDay(Date.parse(x.at)));
     const doc = parse(q.rentDoc.get(x.plate)?.data);
     const pick = (doc.extras || []).find((v) => v.key === 'pickup');
     const e = doc.bookingOpId ? bookingExtras(formOf(doc.bookingOpId) || {}) : null;
-    if (!pick && !e?.returnPickup) return null;
-    return { delivery: true, address: e?.address || '', time: e?.returnTime || pick?.time || '' };
+    // Забор оплачен в договоре: второй раз деньги за него не берём
+    const paid = Boolean(pick || e?.returnPickup);
+    if (own) return { ...own, address: own.address || (own.delivery ? e?.address || '' : ''), ...(paid ? { fee: 0 } : {}) };
+    if (!paid) return null;
+    return { delivery: true, address: e?.address || '', time: e?.returnTime || pick?.time || '', fee: 0 };
   } catch (err) {
     console.error('Game desk: place failed:', err.message);
     return null;

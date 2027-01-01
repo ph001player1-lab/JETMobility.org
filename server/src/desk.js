@@ -149,7 +149,7 @@ const aiReady = (now) => spent(now) < DAY_USD;
 
 /* ------------------------------------------------------------ Что можно сделать с этим делом */
 
-const ALERTS = new Set(['clash', 'courier', 'promise', 'call', 'here', 'late', 'noreturn', 'ready', 'repair', 'tax', 'trouble', 'noanswer']);
+const ALERTS = new Set(['clash', 'courier', 'promise', 'call', 'here', 'late', 'noreturn', 'howreturn', 'ready', 'repair', 'tax', 'trouble', 'noanswer']);
 const ours = (e) => (ALERTS.has(e.kind) && ['alerts', 'base'].includes(e.module)) || (e.kind === 'phone_wait' && e.module === 'phone');
 /** События модулей, где рекомендация уже есть (main): владельцу — решение с основанием, а не голые кнопки */
 const ASKS = new Set(['approve', 'receipt', 'nocar', 'unpaid', 'discount', 'phone_group']);
@@ -158,7 +158,7 @@ const leanOf = (e) => (e.data?.acts || []).find((a) => a.main) || null;
 const EMPTY_TEXTS = new Set(['sorry', 'back', 'prepay']);
 /** «клиента Клиент …018» → «клиента …018» */
 const nm = (name) => String(name || '').replace(/^Клиент\s+(?=…|без)/, '');
-const SKIP_ACTS = /^(?:self|parking|handover|tax|fixed|repair|hold|until|seen|form|form:.*|shift.*|taskoff.*|notclient|own:.*|ask:.*|release)$/;
+const SKIP_ACTS = /^(?:retplan:.*|self|parking|handover|tax|fixed|repair|hold|until|seen|form|form:.*|shift.*|taskoff.*|notclient|own:.*|ask:.*|release)$/;
 const NOT_ASKED = new Set(['admin', 'owner', 'finance', 'agent', 'investor', 'guest']);
 
 /** Все действия, доступные по этому делу: [{ id, trust, label, about, … }]. Только то, что код сможет выполнить */
@@ -258,11 +258,13 @@ function rule(e, card, opts, now, back = null) {
     const same = opts.find((o) => o.trust === 'move_same');
     if (same) return { option: same, because: `${because}` };
   }
-  if (['late', 'noreturn', 'ready', 'repair', 'tax'].includes(e.kind)) {
-    const o = e.kind === 'late' ? (back ? null : client(opts, 'late')) || person(opts, 'returned') : e.kind === 'noreturn' ? (e.data?.month ? client(opts, 'extend') : null) || person(opts, 'returned') || client(opts, 'late')
+  // Вечером бот уже спросил клиента: ждём до утра. Клиент не пишет боту — спрашиваем того, кто с ним говорил
+  if (e.kind === 'howreturn' && e.data?.asked && e.data.o) return { wait: 60 };
+  if (['late', 'noreturn', 'howreturn', 'ready', 'repair', 'tax'].includes(e.kind)) {
+    const o = e.kind === 'howreturn' ? client(opts, 'how_return') || person(opts, 'said_when') : e.kind === 'late' ? (back ? null : client(opts, 'late')) || person(opts, 'returned') : e.kind === 'noreturn' ? (e.data?.month ? client(opts, 'extend') : null) || person(opts, 'returned') || client(opts, 'late')
       : e.kind === 'ready' ? opts.find((x) => x.trust === 'ready') || person(opts, 'ready') : e.kind === 'repair' ? person(opts, 'repair') : (e.data?.days ?? 99) <= 7 ? person(opts, 'tax_paid') : null;
     // Просрочку ТО, налог и ремонт напоминаем не каждый день
-    const pause = { repair: 2, tax: 7, noreturn: 1, ready: 1, late: 0 }[e.kind] * DAY_MS;
+    const pause = { repair: 2, tax: 7, noreturn: 1, howreturn: 1, ready: 1, late: 0 }[e.kind] * DAY_MS;
     const before = q().last.all(e.key).find((c) => c.trust === 'ask_staff' && c.state === 'done');
     // Возврат не записан: сначала спрашиваем своих. Офис закрыт – ждём утра, клиента в выходной вечер не тревожим
     if (e.kind === 'noreturn' && o?.to?.startsWith('client') && (dayOffNow(now) || !isWorkTime(now))) return { wait: 60 };

@@ -362,6 +362,31 @@ const TEXTS = {
   doc_remind: {
     ru: 'Завтра выдача: {model}. Чтобы всё прошло быстро, пришлите сюда, пожалуйста, фото {list}.', en: 'Your {model} is tomorrow. To make the handover quick, please send here a photo of {list}.',
     th: 'พรุ่งนี้รับรถ {model} นะคะ เพื่อให้รวดเร็ว รบกวนส่งรูป{list}มาที่นี่ค่ะ', zh: '明天取车：{model}。为了更快办理，请把{list}的照片发到这里。'
+  },
+  /* ------------------------------------------------------------ Возврат: привезёт сам или забираем (apReturns.js) */
+  ret_office: {
+    ru: 'Спасибо, записали: {what} вы привезёте в офис {date}. Ждём до {hour}.', en: 'Thank you, noted: you will bring the {what} to our office on {date}. We expect you by {hour}.',
+    th: 'ขอบคุณค่ะ รับทราบว่าคุณจะนำ {what} มาคืนที่ออฟฟิศวันที่ {date} ภายในเวลา {hour} น. ค่ะ', zh: '谢谢，已记录：您将于 {date} {hour} 前把 {what} 送到我们办公室。'
+  },
+  ret_pickup: {
+    ru: 'Записали: {date} в {time} заберём {what}. Место: {place}. Стоимость {fee} ฿. Если что-то не так, напишите, пожалуйста.', en: 'Noted: on {date} at {time} we will pick up the {what}. Place: {place}. The price is {fee} THB. If anything is wrong, please write to us.',
+    th: 'รับทราบค่ะ วันที่ {date} เวลา {time} น. เราจะไปรับ {what} ที่ {place} ค่าบริการ {fee} บาท หากมีอะไรไม่ถูกต้อง รบกวนแจ้งเราค่ะ', zh: '已记录：{date} {time} 我们来取 {what}。地点：{place}。费用 {fee} 泰铢。如有不对，请告诉我们。'
+  },
+  ret_where: {
+    ru: 'Хорошо, заберём {what}. Напишите, пожалуйста, во сколько и откуда. С 11:00 до 18:00 это {fee} ฿.', en: 'Sure, we will pick up the {what}. Please write what time and where. Between 11:00 and 18:00 it is {fee} THB.',
+    th: 'ได้ค่ะ เราจะไปรับ {what} รบกวนแจ้งเวลาและสถานที่ค่ะ ระหว่าง 11:00–18:00 น. ค่าบริการ {fee} บาท', zh: '好的，我们来取 {what}。请告诉我们时间和地点。11:00 至 18:00 费用为 {fee} 泰铢。'
+  },
+  ret_place: {
+    ru: 'Хорошо, в {time}. Напишите, пожалуйста, адрес или пришлите геоточку.', en: 'Sure, at {time}. Please write the address or send your location.',
+    th: 'ได้ค่ะ เวลา {time} น. รบกวนแจ้งที่อยู่หรือส่งโลเคชั่นค่ะ', zh: '好的，{time}。请告诉我们地址或发送定位。'
+  },
+  ret_time: {
+    ru: 'Заберём здесь: {place}. Во сколько вам удобно?', en: 'We will pick it up here: {place}. What time suits you?',
+    th: 'เราจะไปรับที่ {place} สะดวกเวลาไหนคะ?', zh: '我们到这里取车：{place}。您几点方便？'
+  },
+  ret_which: {
+    ru: 'Уточните, пожалуйста: вы привезёте {what} в офис или забрать у вас?', en: 'Could you please clarify: will you bring the {what} to the office, or should we pick it up?',
+    th: 'รบกวนยืนยันค่ะ คุณจะนำ {what} มาคืนที่ออฟฟิศ หรือให้เราไปรับคะ?', zh: '请确认一下：您把 {what} 送到办公室，还是我们去取？'
   }
 };
 

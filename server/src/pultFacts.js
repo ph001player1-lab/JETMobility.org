@@ -18,6 +18,8 @@ import { isWorkKey, workLine } from './waLine.js';
 import { dealAt, dealsOfVehicle, bookingCards, bookingPaidThb } from './deals.js';
 import { courierTasks, setTasksOff, isTaskOff } from './courierTasks.js';
 import { deliveryTasks } from './deliveries.js';
+import { pickupTasks } from './returnPlan.js';
+import { jobOf, runsByJob } from './courierRuns.js';
 import { activeStaff } from './access.js';
 import { staffPhones } from './staffUsers.js';
 import { listMessages, toEvent } from './journal/journal.js';
@@ -310,8 +312,9 @@ const NIGHT_ON_MS = 2 * HOUR;
 export const shiftFrom = (now) => { const six = Date.parse(`${bangkokDay(now)}T00:00:00+07:00`) + MORNING_H * HOUR; return now >= six ? six : now - NIGHT_ON_MS; };
 
 /**
- * Курьеры: на смене — с утра писал в рабочую группу или открыт портал. Задания — из группы («To pick up», «To change») и
- * доставки броней на сегодня и завтра (deliveries.js). done — отчёт «Accepted» по этой машине уже есть (такое задание
+ * Курьеры: на смене — с утра писал в рабочую группу или открыт портал. Задания — из группы («To pick up», «To change»),
+ * доставки броней (deliveries.js) и возвраты, которые забираем сами (returnPlan.js), на сегодня и завтра. Кто ответил «ок» на
+ * задание бота (apCouriers.js), тот и едет, даже если в отчёте отмечен другой. failed — список неполный. done — отчёт «Accepted» по этой машине уже есть (такое задание
  * courierTasks не отдаёт)
  */
 export async function couriersNow(cars, now = Date.now()) {
@@ -323,11 +326,23 @@ export async function couriersNow(cars, now = Date.now()) {
     try { name = toEvent(m, phones, false).author || ''; } catch { continue; }
     if (name && !last.has(low(name))) last.set(low(name), Date.parse(m.ts));
   }
-  const group = await courierTasks({ now, cars, withClients: true }).catch((err) => { console.error('Pult: courier tasks failed:', err.message); return []; });
+  let failed = false;
+  const group = await courierTasks({ now, cars, withClients: true }).catch((err) => { failed = true; console.error('Pult: courier tasks failed:', err.message); return []; });
   const { dayPlan, withPlaces } = await import('./gameDesk.js');
   let bring = [];
-  try { bring = deliveryTasks([0, 1].flatMap((n) => withPlaces(dayPlan(cars, now, true, n)).map((x) => ({ ...x, day: n }))), { phones }).filter((t) => !isTaskOff(t.id)); } catch (err) { console.error('Pult: deliveries failed:', err.message); }
+  try {
+    const plan = [0, 1].flatMap((n) => withPlaces(dayPlan(cars, now, true, n)).map((x) => ({ ...x, day: n })));
+    bring = [...deliveryTasks(plan, { phones }), ...pickupTasks(plan, { taken: new Set(group.map((t) => plateKey(t.plate))), now })].filter((t) => !isTaskOff(t.id));
+  } catch (err) { failed = true; console.error('Pult: deliveries failed:', err.message); }
   const tasks = [...group, ...bring].sort((a, b) => a.day - b.day || Number(b.now) - Number(a.now) || (a.at || '99').localeCompare(b.at || '99'));
+  const runs = runsByJob(now);
+  for (const t of tasks) {
+    t.job = jobOf(t, now);
+    const r = runs.get(t.job);
+    if (!r || r.state === 'hand') continue;
+    t.run = { id: r.id, state: r.state, by: r.taken_by || '', at: r.taken_at || r.at, asked: r.data.names || [] };
+    if (r.state === 'taken' && r.taken_by) { t.assignees = [r.taken_by]; t.nobody = false; }
+  }
   const from = shiftFrom(now);
   const sh = saved(SHIFTS, {});
   const marks = sh.day === bangkokDay(now) ? sh.on : {};
@@ -337,7 +352,7 @@ export async function couriersNow(cars, now = Date.now()) {
     return { id: s.id, name: /^name\W*$/i.test(String(s.name || '').trim()) ? '' : s.name || s.email, at: Math.max(at || 0, p?.inputAt || 0) || null, shift: marks[s.id] ?? Boolean((at && at >= from) || p), tasks: tasks.filter((t) => t.assignees.some((a) => low(a) === low(s.name))).map((t) => t.id) };
   });
   return { people, tasks: tasks.map((t) => ({ id: t.id, msg: t.msg || t.id, vehicleId: cars.find((c) => c.plate === t.plate)?.vehicleId || null, ts: t.ts, task: t.task, day: t.day, now: t.now, plate: t.plate, model: t.model, plateTo: t.plateTo, modelTo: t.modelTo, time: t.time, location: t.location, money: t.money, helmets: t.helmets,
-    who: t.assignees, nobody: t.nobody })) };
+    contact: t.contact || '', notes: t.notes || [], at: t.at || '', job: t.job, run: t.run || null, who: t.assignees, nobody: t.nobody })), failed };
 }
 
 /** Последние отчёты группы за сегодня: сколько выдали и приняли */

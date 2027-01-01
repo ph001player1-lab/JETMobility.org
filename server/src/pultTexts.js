@@ -46,6 +46,12 @@ const CLIENT = {
     title: 'Когда и где вернёт', ru: 'Здравствуйте! Во сколько и где вам удобно вернуть {car} {day}?', en: 'Hello! What time and where would you like to return the {car} {day}?',
     th: 'สวัสดีค่ะ คุณสะดวกคืน {car} {day} เวลาไหนและที่ไหนคะ', zh: '您好！{day}您想几点、在哪里还{car}？'
   },
+  how_return: {
+    title: 'Привезёт или забрать', ru: 'Здравствуйте! {car}, возврат {day}. Привезёте в офис или забрать у вас? Если забрать, напишите, пожалуйста, время и место.',
+    en: 'Hello! The {car} is due back {day}. Will you bring it to the office or should we pick it up? If we pick it up, please write the time and the place.',
+    th: 'สวัสดีค่ะ {car} ครบกำหนดคืน {day} คุณจะนำมาคืนที่ออฟฟิศหรือให้เราไปรับคะ ถ้าให้ไปรับ รบกวนแจ้งเวลาและสถานที่ค่ะ',
+    zh: '您好！{car}{day}到期归还。您送到办公室，还是我们去取？如果我们去取，请告诉我们时间和地点。'
+  },
   extend: {
     title: 'Продлит?', ru: 'Здравствуйте! Аренда {car} до {date}. Вернёте в срок или хотите продлить?', en: 'Hello! Your rental of the {car} is until {date}. Will you return it on time or would you like to extend?',
     th: 'สวัสดีค่ะ การเช่า {car} ถึงวันที่ {date} คุณจะคืนตามกำหนดหรือต้องการเช่าต่อคะ', zh: '您好！您租的{car}到{date}为止。您会按时归还，还是想续租？'

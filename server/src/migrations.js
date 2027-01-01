@@ -1943,7 +1943,8 @@ export const MIGRATIONS = [
   { version: 110, name: 'Курс валют по дням: платёж в валюте считаем по курсу дня оплаты', up: fxDaysTable },
   { version: 111, name: 'ИИ-диспетчер: решения с основанием, ответы владельца и что ему можно без вопроса', up: deskTables },
   { version: 112, name: 'ИИ-диспетчер: что произошло и что проверил Аналитик — рядом с решением', up: deskChecked },
-  { version: 113, name: 'Помесячная оплата продлевает аренду: что оплачено, до какого дня и кто подтвердил', up: monthPays }
+  { version: 113, name: 'Помесячная оплата продлевает аренду: что оплачено, до какого дня и кто подтвердил', up: monthPays },
+  { version: 114, name: 'Курьеры: какое задание кому ушло, кто взял, и как клиент возвращает технику', up: courierRuns }
 ];
 
 /**
@@ -3996,5 +3997,53 @@ function workHidden(db) {
       at      TEXT NOT NULL,
       by_name TEXT
     );
+  `);
+}
+
+/**
+ * Миграция 114: курьеры (apCouriers.js). courier_runs — одно дело курьера: что отправили (sig — место, время, деньги), кто взял.
+ * ap_tasks.batch — одно дело спросили у нескольких; copy_id — строка об этом в рабочей группе: ответ на неё тоже ответ.
+ * return_plans — как вернётся техника (returnPlan.js): клиент привезёт сам или забираем, где и когда
+ */
+function courierRuns(db) {
+  const have = new Set(db.prepare('PRAGMA table_info(ap_tasks)').all().map((c) => c.name));
+  if (!have.has('batch')) db.exec('ALTER TABLE ap_tasks ADD COLUMN batch TEXT');
+  if (!have.has('copy_id')) db.exec('ALTER TABLE ap_tasks ADD COLUMN copy_id TEXT');
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS courier_runs (
+      id       INTEGER PRIMARY KEY AUTOINCREMENT,
+      job      TEXT NOT NULL,
+      task     TEXT NOT NULL,
+      day      TEXT NOT NULL,
+      at       TEXT NOT NULL,
+      state    TEXT NOT NULL DEFAULT 'asked',
+      sig      TEXT NOT NULL,
+      data     TEXT NOT NULL DEFAULT '{}',
+      copy_id  TEXT,
+      taken_by TEXT,
+      taken_key TEXT,
+      taken_at TEXT,
+      pdf_at   TEXT,
+      done_at  TEXT
+    );
+    CREATE INDEX IF NOT EXISTS courier_runs_job ON courier_runs (job, at);
+    CREATE INDEX IF NOT EXISTS courier_runs_state ON courier_runs (state, at);
+
+    CREATE TABLE IF NOT EXISTS return_plans (
+      id        INTEGER PRIMARY KEY AUTOINCREMENT,
+      plate_key TEXT NOT NULL,
+      day       TEXT NOT NULL,
+      state     TEXT NOT NULL,
+      chat_key  TEXT,
+      asked_at  TEXT,
+      time      TEXT,
+      place     TEXT,
+      fee       INTEGER,
+      said      TEXT,
+      by_name   TEXT,
+      at        TEXT NOT NULL,
+      UNIQUE (plate_key, day)
+    );
+    CREATE INDEX IF NOT EXISTS return_plans_chat ON return_plans (chat_key, at);
   `);
 }

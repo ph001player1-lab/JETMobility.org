@@ -75,6 +75,7 @@ import { startTasks } from './apTasks.js';
 import { startDesk } from './desk.js';
 import { startCash } from './apCash.js';
 import { startContract } from './apContract.js';
+import { startCouriers } from './apCouriers.js';
 import { startPhone } from './workPhone.js';
 import { startVehicleValues } from './vehicleValues.js';
 import { startVehicleCare } from './vehicleCare.js';
@@ -325,6 +326,7 @@ server.listen(config.port, () => {
   startDesk();
   startCash();
   startContract();
+  startCouriers();
   startPhone();
   startVehicleValues();
   startVehicleCare();

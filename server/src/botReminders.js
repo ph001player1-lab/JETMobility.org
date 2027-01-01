@@ -218,6 +218,13 @@ async function eveningReminders(now, force) {
     // В закрытый день не зовём: офис не работает, день и время согласует менеджер
     const closed = isDayOff(r.day);
     const key = `${r.kind === 'pickup' ? 'remind_pickup' : 'remind_return'}${closed ? '_closed' : ''}`;
+    // Модуль «Курьеры»: тем же сообщением узнаём, привезёт клиент технику или забираем (apReturns.js). Второго сообщения нет
+    const returns = r.kind === 'return' && !closed ? await import('./apReturns.js') : null;
+    const ask = returns ? await returns.returnQuestion(r, now).catch((err) => { console.error('Reminder: return question failed:', err.message); return null; }) : null;
+    if (ask) {
+      if (await sendOne(r, t(lang, 'remind_return_how', { date: longDate(r.day, lang), what: r.what, ...ask }), now)) { n += 1; if (q.get.get(r.ref)?.status === 'sent') returns.returnAsked(r, now); }
+      continue;
+    }
     if (await sendOne(r, t(lang, key, { date: longDate(r.day, lang), what: r.what, ...(closed ? { open: longDate(closedRun(r.day).open, lang) } : {}) }), now)) n += 1;
   }
   return n;

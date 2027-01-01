@@ -23,6 +23,7 @@ import { compose, contactBlock, datesBlock, portalMark, vehicleTitle } from './g
 import { postFleetEvent } from './wabot.js';
 import { L } from './phrase.js';
 import { setTaskOff, setShift } from './pultFacts.js';
+import { planOf, savePlan, restorePlan } from './returnPlan.js';
 import { hideLead, showLead, notClientLead, clientAgain } from './workLeads.js';
 
 const ISO = /^\d{4}-\d{2}-\d{2}$/;
@@ -214,7 +215,7 @@ export function parkingAct(r) {
 
 export const taskOffAct = (t) => ({
   id: `taskoff:${t.id}`, label: L`Снять задание: ${t.model} ${t.plate}`,
-  does: ['Задание исчезнет с пульта и из маршрута. В группу ничего не уйдёт: если курьер уже едет, напишите ему.'],
+  does: ['Задание исчезнет с пульта и из маршрута.', t.run ? 'Курьеру, который едет, бот через 10 минут напишет, что ехать не нужно.' : 'В группу ничего не уйдёт: если курьер уже едет, напишите ему.'],
   run: async (v, staff) => { setTaskOff(t.id, true, staff); return { title: L`Задание снято: ${t.model} ${t.plate}`, undo: { t: 'task', id: t.id } }; }
 });
 export const shiftAct = (p, day) => ({
@@ -249,7 +250,31 @@ export async function runAct(card, act, values, staff) {
   return { id, title: done.title };
 }
 
+/** Возврат: забираем у клиента или привезёт сам. Забираем — у курьера появится задание, и на пульте оно тоже (returnPlan.js) */
+export const fetchAct = (r, day, { time = '', place = '', fee = 0, name = '', again = false }) => ({
+  id: 'retplan:pickup', label: again ? 'Поменять время или место' : 'Забираем у клиента',
+  does: [L`Появится задание «Забрать»: ${full(r)}, ${dmy(day)}.`, 'При включённом автопилоте «Курьеры» бот сам отправит его курьеру. Клиенту ничего не уйдёт.'],
+  fields: [{ name: 'time', type: 'time', label: 'Во сколько', value: /^\d\d:\d\d$/.test(time) ? time : '' }, { name: 'place', type: 'text', label: 'Откуда', value: place }, { name: 'fee', type: 'text', label: 'Взять за забор, ฿ (0 — ничего)', value: String(fee ?? 0) }],
+  run: async (v, staff) => {
+    const where = String(v.place || '').trim().slice(0, 200), sum = Number(String(v.fee ?? '').replace(/[^\d]/g, '')) || 0;
+    if (!where) throw new HttpError(400, 'bad_place');
+    const before = planOf(r.plate, day);
+    savePlan({ plate: r.plate, day, state: 'pickup', time: /^\d\d:\d\d$/.test(v.time || '') ? v.time : null, place: where, fee: Math.min(sum, 20000), said: null, by_name: staff.name || staff.email || null });
+    return { title: L`${full(r)}: забираем у клиента ${[v.time, where].filter(Boolean).join(', ')}`, undo: { t: 'retplan', plate: r.plate, day, before } };
+  }
+});
+export const bringAct = (r, day) => ({
+  id: 'retplan:office', label: 'Клиент привезёт сам', quick: true,
+  does: ['Курьера не отправляем, вопрос с пульта уйдёт. Клиенту ничего не уйдёт.'],
+  run: async (v, staff) => {
+    const before = planOf(r.plate, day);
+    savePlan({ plate: r.plate, day, state: 'office', time: null, place: null, fee: null, said: null, by_name: staff.name || staff.email || null });
+    return { title: L`${full(r)}: клиент привезёт сам`, undo: { t: 'retplan', plate: r.plate, day, before } };
+  }
+});
+
 const UNDO = {
+  retplan: (u) => restorePlan(u.plate, u.day, u.before),
   cancel: (u, staff) => undoCancelByAnswer(u.u, staff),
   book: (u, staff) => undoBooking(u.u, staff),
   status: (u, staff) => { undoEvent(u.event, staff); restoreRepair(u.vehicle, u.repair, u.until, { by: staff.email }); },

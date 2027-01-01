@@ -97,19 +97,31 @@ export const saysTrouble = (text) => { const s = String(text || '').trim(); retu
 /* ------------------------------------------------------------ Что сейчас не так */
 
 /** Задания курьерам — как на пульте */
+async function returnsNow(now) {
+  const [{ fleetNow }, { unknownReturns, returnsLate }] = await Promise.all([import('./gameDesk.js'), import('./apReturns.js')]);
+  returnsLate(now);
+  return unknownReturns(await fleetNow(), now);
+}
 async function tasksNow(now) {
   const { fleetNow } = await import('./gameDesk.js');
   return (await couriersNow(await fleetNow(), now)).tasks;
 }
 
 /** Все условия на сейчас: [{ kind, level, key, title, text, … }] — без записи в базу */
-export async function conditions(now = Date.now(), { rows = null, board = null, tasks = [] } = {}) {
+export async function conditions(now = Date.now(), { rows = null, board = null, tasks = [], returns = [] } = {}) {
   const cars = rows || await fleetRows(now);
   const { staffBoard, saysReady } = await import('./monitor.js');
   const b = board || await staffBoard(now);
   const out = [];
   const add = (kind, level, key, title, text, more = {}) => out.push({ kind, level, key: `${kind}:${key}`, title, text, ...more });
   const byPlate = new Map(cars.map((c) => [c.plate, c]));
+  // Возврат сегодня или завтра, а привезёт клиент технику или забирать — не знает никто (apReturns.js)
+  for (const x of returns) {
+    add('howreturn', 'yellow', `${x.plate}:${x.day}`, L`Как вернут, неизвестно: ${name(x)}`,
+      x.where ? L`Возврат ${dayText(x.o, now)}. Клиент просит забрать, но точного времени или места не назвал.`
+        : x.asked ? L`Возврат ${dayText(x.o, now)}. Бот спросил клиента, привезёт он или забирать, ответа пока нет.` : L`Возврат ${dayText(x.o, now)}. Клиент боту не писал, спросить его бот не может.`,
+      { plate: x.plate, data: { vehicleId: x.vehicleId, o: x.o, asked: Boolean(x.asked) } });
+  }
   const silent = silentClash(now);
 
   for (const r of cars) for (const { first, second } of r.clash) {
@@ -281,8 +293,9 @@ export async function alertsTick(now = Date.now()) {
   try {
     const cars = await fleetRows(now);
     const tasks = await tasksNow(now).catch((err) => { console.error('Autopilot: couriers not checked:', err.message); return []; });
-    const list = await conditions(now, { rows: cars, tasks });
-    const kinds = new Map(['clash', 'courier', 'late', 'here', 'call', 'promise', 'trouble', 'noreturn', 'noissue', 'tax', 'repair', 'service', 'ready'].map((k) => [k, []]));
+    const returns = await returnsNow(now).catch((err) => { console.error('Autopilot: returns not checked:', err.message); return []; });
+    const list = await conditions(now, { rows: cars, tasks, returns });
+    const kinds = new Map(['clash', 'courier', 'late', 'here', 'call', 'promise', 'trouble', 'noreturn', 'noissue', 'howreturn', 'tax', 'repair', 'service', 'ready'].map((k) => [k, []]));
     const fresh = [];
     for (const c of list) {
       kinds.get(c.kind).push(c.key);

@@ -16,10 +16,10 @@ import { digits, nowIso, DAY_MS, BANGKOK_MS } from './util.js';
 import { HttpError } from './http.js';
 import { activeStaff } from './access.js';
 import { candidates } from './dailyReports.js';
-import { wa, onAction } from './apRegistry.js';
+import { wa, onAction, courierHooks } from './apRegistry.js';
 import { openEvent, closeEvent, logEvent } from './apEvents.js';
 import { notify } from './apAlerts.js';
-import { recipients } from './autopilot.js';
+import { recipients, isOn } from './autopilot.js';
 import { say } from './apStaff.js';
 import { personKey, peopleNow, readReply, inLang, forGroup, night, langOf } from './apPeople.js';
 import { scriptOf, translateTo } from './chatTranslate.js';
@@ -47,6 +47,9 @@ const q = () => Q || (Q = {
   add: db.raw.prepare(`INSERT INTO ap_tasks (at, kind, card, title, target, who, name, channel, address, chat_key, lang, text, text_ru, message_id, plate, vehicle_id, request_id, by_email, by_name)
     VALUES (:at, :kind, :card, :title, :target, :who, :name, :channel, :address, :chat, :lang, :text, :ru, :message, :plate, :vehicle, :request, :email, :by)`),
   one: db.raw.prepare('SELECT * FROM ap_tasks WHERE id = ?'),
+  batch: db.raw.prepare('SELECT * FROM ap_tasks WHERE batch = ? ORDER BY id'),
+  setBatch: db.raw.prepare('UPDATE ap_tasks SET batch = ?, copy_id = ? WHERE id = ?'),
+  refuse: db.raw.prepare("UPDATE ap_tasks SET state = 'no' WHERE id = ?"),
   open: db.raw.prepare("SELECT * FROM ap_tasks WHERE state = 'wait' ORDER BY at DESC"),
   listen: db.raw.prepare("SELECT * FROM ap_tasks WHERE state = 'wait' OR (state IN ('answered', 'taken', 'no') AND answer_at >= ?) ORDER BY at DESC"),
   card: db.raw.prepare('SELECT * FROM ap_tasks WHERE card = ? AND at >= ? ORDER BY at'),
@@ -168,9 +171,9 @@ const mention = (p) => p.phones[0];
 /**
  * Отправить вопрос или задание. to: { type: 'client', chats, phone, name, lang } | { type: 'person', key } | { type: 'group', keys? }
  * kind: ask — вопрос, task — задание, note — сообщение клиенту после действия, ответа не ждём.
- * channel — каким путём; text — как написал диспетчер (по-русски — переведём); ru — он же по-русски, если готов. Возвращает строку задания
+ * channel — каким путём; text — как написал диспетчер (по-русски — переведём; ready — уже на языке адресата); ru — он же по-русски, если готов. Возвращает строку задания
  */
-export async function send({ card = null, kind = 'ask', to, channel, text, ru = null, title = '', plate = null, vehicleId = null, requestId = null }, staff, now = Date.now()) {
+export async function send({ card = null, kind = 'ask', to, channel, text, ru = null, title = '', plate = null, vehicleId = null, requestId = null, ready = false }, staff, now = Date.now()) {
   const own = String(text || '').trim().slice(0, MAX_TEXT);
   if (own.length < 2) throw new HttpError(400, 'empty');
   const row = { at: new Date(now).toISOString(), kind: ['task', 'note'].includes(kind) ? kind : 'ask', card, title: clip(title, 200), target: to.type, who: null, name: '', channel, address: null, chat: null, lang: 'en', text: own, ru: null,
@@ -197,8 +200,8 @@ export async function send({ card = null, kind = 'ask', to, channel, text, ru = 
       if (!group || !connected) throw new HttpError(409, 'no_link');
       // Вся группа или хоть один, кто читает по-тайски, — двумя языками; готовый двуязычный текст второй раз не переводим
       const lang = !list.length || list.some((x) => x.lang === 'th') ? 'th' : p?.lang || 'en';
-      const base = scriptOf(own) === 'ru' && lang !== 'ru' ? await inLang(own, 'en') : own;
-      const both = /[฀-๿]/.test(base) && /[A-Za-z]{3}/.test(base.replace(/#\S+/g, ''));
+      const base = !ready && scriptOf(own) === 'ru' && lang !== 'ru' ? await inLang(own, 'en') : own;
+      const both = ready || /[฀-๿]/.test(base) && /[A-Za-z]{3}/.test(base.replace(/#\S+/g, ''));
       const marks = list.map((x) => `@${mention(x)}`).join(' ');
       const body = [marks, both ? base : await forGroup(base, lang)].filter(Boolean).join('\n');
       let id = null;
@@ -208,7 +211,7 @@ export async function send({ card = null, kind = 'ask', to, channel, text, ru = 
       const c = p?.channels.find((x) => x.id === channel);
       if (!c?.address || c.state === 'closed' || c.state === 'wait') throw new HttpError(409, 'channel_closed');
       if (c.state !== 'open') throw new HttpError(409, 'no_link');
-      const body = await inTheirs(own, p.lang);
+      const body = ready ? own : await inTheirs(own, p.lang);
       let id = null;
       try { id = await say({ place: 'direct', to: c.address, key: p.key, text: body, lang: p.lang, kind: 'task', ask: false }, now); } catch (err) { fail(err); }
       Object.assign(row, { who: p.key, name: p.name, address: c.address, chat: c.chat, lang: p.lang, text: body, message: id });
@@ -226,7 +229,25 @@ export async function send({ card = null, kind = 'ask', to, channel, text, ru = 
 /** Лайк в WhatsApp — «ок», палец вниз и крестик — «не могу», другое — ничего */
 export const readEmoji = (e) => (/^(?:👍|👌|✅|🙏|❤|♥|💪|🫡|🆗|💯)/u.test(String(e || '')) ? 'ok' : /^(?:👎|❌|🙅|⛔)/u.test(String(e || '')) ? 'no' : null);
 
-const quotes = (t, id) => Boolean(id) && [t.message_id, t.passed_id].filter(Boolean).includes(String(id));
+const quotes = (t, id) => Boolean(id) && [t.message_id, t.passed_id, t.copy_id].filter(Boolean).includes(String(id));
+
+/* Одно дело спросили у нескольких (apCouriers.js): batch — общее имя дела, copy_id — строка о нём в рабочей группе */
+export const batchOf = (batch) => q().batch.all(String(batch));
+export const setBatch = (id, batch, copyId = null) => q().setBatch.run(String(batch), copyId ? String(copyId) : null, Number(id));
+const named = (t, text) => { const d = digits(t.plate); return d.length >= 3 && new RegExp(`(?<!\\d)${d}(?!\\d)`).test(String(text || '')); };
+/**
+ * Вечером курьеру приходит несколько дел подряд, а «ок» он пишет одно: это ответ на все, что ждут. Назвал номер («ok 4039»,
+ * «can't 744») — только на эту технику. t — на что ответ без этого правила; list — дела этого же человека
+ */
+function aboutOf(t, list, text) {
+  if (!t?.batch) return [t];
+  const hit = list.filter((x) => x.batch && named(x, text));
+  if (hit.length) return hit;
+  if (!['ok', 'no'].includes(readReply(text))) return [t];
+  return list.filter((x) => x.batch && (t.state === 'wait' ? x.state === 'wait' : x.state !== 'wait' && x.answer_at === t.answer_at));
+}
+/** Взял, а потом написал «не могу»: задание снова без человека */
+export const refuseTask = (id) => q().refuse.run(Number(id));
 
 /** Записать ответ. key — кто ответил, name — имя; id — сообщение с ответом */
 function take(t, { text, by, key = null, id = null, at = nowIso(), said = null }) {
@@ -265,11 +286,18 @@ export function heardStaff({ phone, chatKey, channel, text = '', quotedId = null
   const quoted = quotedId ? mine.find((t) => quotes(t, quotedId)) : null;
   // Ответил цитатой на другое сообщение — не нам
   if (quotedId && !quoted) return false;
-  const t = quoted || mine.find((x) => x.state === 'wait' && x.channel !== 'group') || mine.find((x) => x.state === 'wait' && x.passed_to === key) || mine.find((x) => x.state !== 'wait' && x.channel !== 'group');
+  const t = quoted || mine.find((x) => x.state === 'wait' && x.channel !== 'group') || mine.find((x) => x.state === 'wait' && x.passed_to === key) || mine.filter((x) => x.state !== 'wait' && x.channel !== 'group').sort((a, b) => String(b.answer_at).localeCompare(String(a.answer_at)))[0];
   if (t) {
     const at = new Date(now).toISOString();
-    if (t.state === 'wait') take(t, { text: body, by: name || t.name, key, id, at }); else more(t, { text: body, by: name, at });
-    return true;
+    const bare = media === 'photo' && !String(text || '').trim();
+    // Фото без слов, а ждут несколько дел: про какое — не гадаем, фото прочтёт отчёт
+    if (t.batch && bare && !quoted && mine.filter((x) => x.batch && x.state === 'wait').length > 1) return false;
+    for (const x of quoted ? [t] : aboutOf(t, mine.filter((y) => y.channel !== 'group' || y.passed_to === key), text)) {
+      // Курьер вместо «ок» прислал фото техники: дело взял
+      if (x.state === 'wait') take(x, { text: body, by: name || x.name, key, id, at, said: x.batch && bare ? 'ok' : null }); else more(x, { text: body, by: name, at });
+    }
+    // …и эти же фото нужны для отчёта о приёме или выдаче (apDraft.js): дальше их читает модуль сотрудников
+    return !(t.kind === 'task' && media && (channel === 'work' || isOn('staff') || isOn('receipts')));
   }
   return opened({ key, chatKey, channel, text: body, name });
 }
@@ -288,9 +316,10 @@ function opened({ key, chatKey, channel, text, name }) {
 export function heardReaction({ id, emoji, author = null, name = '' }, now = Date.now()) {
   const word = readEmoji(emoji);
   if (!word || !id) return false;
-  const t = q().listen.all(new Date(now - MORE_MS).toISOString()).find((x) => quotes(x, id));
-  if (!t) return false;
   const key = personKey(author);
+  const all = q().listen.all(new Date(now - MORE_MS).toISOString()).filter((x) => quotes(x, id));
+  const t = all.find((x) => x.who === key) || all[0];
+  if (!t) return false;
   // Свой же лайк с номера бота — не ответ
   if (key && key === personKey(wa.link().me)) return false;
   const p = key ? roster(now).find((x) => x.key === key) : null;
@@ -303,7 +332,7 @@ export function heardReaction({ id, emoji, author = null, name = '' }, now = Dat
 const BUSY = { en: (n) => `Thank you! ${n} has already taken it.`, th: (n) => `ขอบคุณค่ะ งานนี้ ${n} รับไปแล้ว` };
 /** Ответы в рабочей группе: цитата, слова того, кого спросили, или короткое «ок» на общее задание */
 async function groupAnswers(now) {
-  const tasks = q().listen.all(new Date(now - MORE_MS).toISOString()).filter((t) => t.channel === 'group' || t.passed_to);
+  const tasks = q().listen.all(new Date(now - MORE_MS).toISOString()).filter((t) => t.channel === 'group' || t.passed_to || t.copy_id);
   if (!tasks.length) return 0;
   const { group, me } = wa.link();
   const from = tasks.reduce((a, t) => (t.at < a ? t.at : a), tasks[0].at);
@@ -314,23 +343,23 @@ async function groupAnswers(now) {
     if (key && key === personKey(me)) continue;
     if (/\[portal #/i.test(text) || tasks.some((t) => quotes(t, m.id))) continue;
     const at = Date.parse(m.ts);
-    const byQuote = m.quoted_id ? tasks.find((t) => quotes(t, m.quoted_id)) : null;
+    const byQuote = m.quoted_id ? tasks.find((t) => quotes(t, m.quoted_id) && t.who === key) || tasks.find((t) => quotes(t, m.quoted_id)) : null;
     const free = !m.quoted_id && text.length <= 300 && ['note', 'question', 'media', 'other'].includes(m.kind || 'other');
     const near = free ? tasks.find((t) => m.ts > (t.passed_to === key && t.passed_at ? t.passed_at : t.at) && at - Date.parse(t.passed_to === key && t.passed_at ? t.passed_at : t.at) <= NEAR_MS
-      && ((t.channel === 'group' && t.target === 'person' && t.who === key) || (t.channel === 'group' && t.passed_to === key) || (t.target === 'group' && readReply(text) === 'ok'))) : null;
+      && ((t.channel === 'group' && t.target === 'person' && t.who === key) || (t.channel === 'group' && t.passed_to === key) || (t.copy_id && t.who === key && readReply(text) === 'ok') || (t.target === 'group' && readReply(text) === 'ok'))) : null;
     const t = byQuote || near;
     if (!t || m.ts <= t.at || t.answer_id === m.id || parse(t.talk, []).some((x) => x.at === m.ts)) continue;
     const by = roster(now).find((p) => p.key === key)?.name || m.author_name || 'Сотрудник';
     const body = text || '📷 Фото';
     if (t.state === 'wait') {
-      if (readReply(text) === 'no' && t.target === 'group') continue;
-      take(t, { text: body, by, key, id: m.id, at: m.ts });
-      Object.assign(t, q().one.get(t.id));
+      if (readReply(text) === 'no' && (t.target === 'group' || t.who !== key)) continue;
+      const all = near && t.copy_id && t.who === key ? aboutOf(t, tasks.filter((x) => x.copy_id && x.who === key && m.ts > x.at), text).filter((x) => x.state === 'wait') : [t];
+      for (const x of all) { take(x, { text: body, by, key, id: m.id, at: m.ts }); Object.assign(x, q().one.get(x.id)); }
     } else if (m.ts > (t.answer_at || '')) {
       more(t, { text: body, by, at: m.ts });
       Object.assign(t, q().one.get(t.id));
       // Второй желающий: ему — что задание уже взяли, одной строкой на его языке
-      if (t.target === 'group' && t.state === 'taken' && key !== t.answer_key && readReply(text) === 'ok' && group) {
+      if ((t.target === 'group' || (t.copy_id && t.who !== key)) && t.state === 'taken' && key !== t.answer_key && readReply(text) === 'ok' && group) {
         const lang = langOf(key, m.author).lang === 'th' ? 'th' : 'en';
         await say({ place: 'group', to: group, key, text: BUSY[lang](t.answer_by), kind: 'answer', ask: false, raw: true, quote: { id: m.id, participant: `${digits(m.author)}@s.whatsapp.net`, text: clip(text, 200) } }, now)
           .catch((err) => console.error('Pult: «already taken» not sent:', err.message));
@@ -370,9 +399,10 @@ const PASS_TEXT = { en: (n, s) => `${n} did not reply for 30 minutes. Can you he
 async function pass(t, p, now) {
   const c = p.channels.find((x) => x.state === 'open' && x.id !== 'group') || (t.channel === 'group' ? p.channels.find((x) => x.id === 'group' && x.state === 'open') : null);
   if (!c) return false;
-  const name = t.target === 'group' ? { en: 'The group', th: 'ในกลุ่ม', ru: 'Группа' }[p.lang] || 'The group' : t.name;
+  const name = t.target === 'group' ? { en: 'The group', th: 'ในกลุ่ม', ru: 'Группа' }[p.lang] || 'The group'
+    : t.batch ? [...new Set(batchOf(t.batch).filter((x) => x.state === 'wait').map((x) => x.name))].join(', ') : t.name;
   // Вопрос уже на языке первого — запасному переводим на его язык
-  const text = (PASS_TEXT[p.lang] || PASS_TEXT.en)(name, await inTheirs(t.text, p.lang));
+  const text = (PASS_TEXT[p.lang] || PASS_TEXT.en)(name, (t.batch && courierHooks.text(t.batch, p.lang)) || await inTheirs(t.text, p.lang));
   const id = c.id === 'group'
     ? await say({ place: 'group', to: c.address, key: p.key, text: `@${mention(p)}\n${text}`, kind: 'task', ask: false, mentions: [mention(p)], raw: true }, now)
     : await say({ place: 'direct', to: c.address, key: p.key, text, lang: p.lang, kind: 'task', ask: false }, now);
@@ -390,6 +420,8 @@ function bossesOf(t) {
 
 async function red(t, now) {
   q().red.run(new Date(now).toISOString(), t.id);
+  // Дело курьеров: одно красное на всё дело, с временем и местом, откроет apCouriers.js
+  if (t.batch) return;
   const minutes = Math.round((now - Date.parse(t.at)) / MIN);
   const e = openEvent({ module: 'base', kind: 'noanswer', level: 'red', key: `noanswer:${t.id}`, title: `${t.kind === 'task' ? 'Задание никто не взял' : 'Нет ответа'}: ${t.name || 'группа'}`,
     text: `${clip(t.text_ru || t.text, 400)}\nЖдём ${minutes} мин${t.passed_to ? ', запасной тоже не ответил' : ''}.`,
@@ -406,9 +438,11 @@ async function silent(now) {
   for (const t of waits) {
     if (now - Date.parse(t.at) > KEEP_MS) { q().state.run('off', new Date(now).toISOString(), null, t.id); closeEvent(`noanswer:${t.id}`, { answer: 'устарело' }); continue; }
     if (t.target === 'client' || t.red_at) continue;
+    // Одно дело у нескольких: запасному и на пульт — один раз, а не за каждого
+    if (t.batch && waits.some((x) => x.batch === t.batch && x.id < t.id)) continue;
     if (!t.passed_at && now - awakeFrom(t.at, now) >= PASS_MS) {
       back ??= backupPerson(roster(now));
-      const sent = back && back.key !== t.who ? await pass(t, back, now).catch((err) => { console.error('Pult: question not passed on:', err.code || err.message); return false; }) : false;
+      const sent = back && back.key !== t.who && !(t.batch && batchOf(t.batch).some((x) => x.who === back.key)) ? await pass(t, back, now).catch((err) => { console.error('Pult: question not passed on:', err.code || err.message); return false; }) : false;
       if (!sent) await red(t, now);
     } else if (t.passed_at && now - awakeFrom(t.passed_at, now) >= RED_MS) await red(t, now);
   }
@@ -448,7 +482,7 @@ export function taskView(t) {
     id: t.id, at: t.at, kind: t.kind, card: t.card, title: t.title || '', target: t.target, name: t.name || '', channel: t.channel, lang: t.lang, text: t.text, ru: t.text_ru && t.text_ru !== t.text ? t.text_ru : null, state: t.state,
     answer: t.answer_at ? { text: t.answer || '', ru: t.answer_ru || null, by: t.answer_by || '', at: t.answer_at,
       photo: String(shot?.media_ref || '').startsWith('file:') ? `/api/staff/bots/photo?id=${shot.id}` : group ? `/api/staff/journal/media?id=${group.id}` : null } : null,
-    more: parse(t.talk, []), passed: t.passed_at ? { at: t.passed_at, to: roster().find((p) => p.key === t.passed_to)?.name || '' } : null, red: t.red_at || null, plate: t.plate || null, by: t.by_name || null, open: t.state === 'wait'
+    more: parse(t.talk, []), passed: t.passed_at ? { at: t.passed_at, to: roster().find((p) => p.key === t.passed_to)?.name || '' } : null, red: t.red_at || null, plate: t.plate || null, by: t.by_name || null, batch: t.batch || null, open: t.state === 'wait'
   };
 }
 export const taskById = (id) => taskView(q().one.get(Number(id)));

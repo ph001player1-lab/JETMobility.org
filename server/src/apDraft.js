@@ -14,6 +14,7 @@ import { bangkokDay, digits } from './util.js';
 import { aiAllowed } from './itSettings.js';
 import { logEvent } from './apEvents.js';
 import { fleetRows, dayNo } from './pultFacts.js';
+import { depositOf } from './returnPlan.js';
 import { plateKey } from './fleet.js';
 import { vehicleByPlate } from './fleetStore.js';
 import { parseMessage, datesFor } from './journal/parse.js';
@@ -82,19 +83,7 @@ export function draftIntent(text, rows) {
 
 const amt = (a) => `${Number(a.amount).toLocaleString('en-US')} ${String(a.currency || 'THB').toLowerCase()}`;
 
-/** Какой залог взяли на самом деле: { amount, currency } | { options } — в отчёте два варианта | null */
-export function depositOf(fields) {
-  const money = fields?.money || [];
-  const dep = money.filter((m) => m.key === 'deposit' && m.amounts?.length);
-  if (!dep.length) return null;
-  const exact = [...dep].reverse().find((m) => m.amounts.length === 1);
-  if (exact) return exact.amounts[0];
-  const options = dep.at(-1).amounts.slice(0, 3);
-  // «Received: 7,000 thb + 300 usd»: валюта из строки полученного решает
-  const got = money.filter((m) => m.key === 'received' || (m.key === 'total' && /received/i.test(m.text || ''))).flatMap((m) => m.amounts || []);
-  const hit = options.filter((o) => o.currency !== 'THB' && got.some((g) => g.currency === o.currency && g.amount === o.amount));
-  return hit.length === 1 ? hit[0] : { options };
-}
+export { depositOf };
 
 const line = (fields, key) => (fields?.money || []).find((m) => m.key === key)?.text || null;
 

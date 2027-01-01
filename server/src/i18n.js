@@ -548,6 +548,13 @@ const TEXTS = {
     th: 'สวัสดีค่ะ ผู้ช่วยเสมือนของ JET Mobility ขอแจ้งเตือนว่า พรุ่งนี้ {date} ครบกำหนดคืน {what} ค่ะ หากต้องการต่อสัญญาหรือเวลาเปลี่ยน กรุณาแจ้งล่วงหน้าค่ะ',
     zh: '您好！我是 JET Mobility 的虚拟助手。提醒您：明天（{date}）需归还 {what}。如需续租或时间有变，请提前告诉我们。'
   },
+  // То же напоминание с вопросом, когда как вернётся техника, никто не знает (apReturns.js)
+  remind_return_how: {
+    en: 'Hi! This is the JET Mobility virtual assistant. Your {what} is due back tomorrow, {date}. Will you bring it to our office by {hour}, or should we pick it up from you ({fee} THB from 11:00 to 18:00)? If we pick it up, please write the time and the place. If you would like to extend the rental, just let us know.',
+    ru: 'Здравствуйте! Это виртуальный помощник JET Mobility. Завтра, {date}, возврат {what}. Привезёте в офис до {hour} или забрать у вас ({fee} ฿ с 11:00 до 18:00)? Если забрать, напишите, пожалуйста, время и место. Если хотите продлить аренду, тоже напишите.',
+    th: 'สวัสดีค่ะ ผู้ช่วยเสมือนของ JET Mobility พรุ่งนี้ {date} ครบกำหนดคืน {what} ค่ะ คุณจะนำมาคืนที่ออฟฟิศภายใน {hour} น. หรือให้เราไปรับคะ (11:00–18:00 น. ค่าบริการ {fee} บาท) หากให้ไปรับ รบกวนแจ้งเวลาและสถานที่ หากต้องการเช่าต่อ แจ้งได้เลยค่ะ',
+    zh: '您好！我是 JET Mobility 的虚拟助手。{what} 明天（{date}）到期归还。您 {hour} 前送到我们办公室，还是我们去取（11:00 至 18:00，{fee} 泰铢）？如需我们去取，请告诉我们时间和地点。如需续租，也请告诉我们。'
+  },
   // Срок попал на день, когда офис закрыт (daysOff.js)
   remind_pickup_closed: {
     en: 'Hi! This is the JET Mobility virtual assistant. Your {what} rental starts on {date}, but our office is closed that day and opens again on {open} at 10:00. Please do not come to the office. Write here what day and time suit you, and a manager will confirm.',

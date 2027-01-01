@@ -15,6 +15,7 @@
   // Первое сообщение сотруднику пишет человек с самого телефона: после ответа канал открывается сам
   const HELLO = 'Hi! This is Jet Mobility dispatcher. We will send you work questions here. Please reply OK.\n\nสวัสดีครับ นี่คือศูนย์งาน Jet Mobility เราจะส่งคำถามเรื่องงานทางนี้ กรุณาตอบ OK';
   const ERR = {
+    bad_place: 'Напишите, откуда забрать технику.',
     gone: 'Пока карточка была открыта, всё изменилось. Посмотрите ещё раз.', not_found: 'Этого уже нет: вопрос решён.', busy: 'Эта техника на эти дни уже занята.', bad_dates: 'Проверьте даты: конец раньше начала.',
     empty: 'Напишите текст.', fill_blank: 'Впишите вместо ____ технику или выберите её из списка.', channel_closed: 'Личной переписки с этим человеком ещё нет.', not_written: 'Клиент нам не писал: первыми не пишем.',
     no_link: 'WhatsApp сейчас не на связи. Попробуйте через минуту.', send_failed: 'Сообщение не ушло, попробуйте ещё раз.', not_done: 'Не получилось: посмотрите ответ в журнале.', ai_failed: 'ИИ сейчас не отвечает: возьмите готовый текст.'
@@ -173,7 +174,7 @@
       const field = (f) => {
         const v = c.values[f.name] ?? f.value ?? '';
         const input = f.type === 'select' ? `<select data-pc-field="${esc(f.name)}">${(f.options || []).map(([id, t]) => `<option value="${esc(String(id))}"${String(id) === String(v) ? ' selected' : ''}>${esc(tr(t))}</option>`).join('')}</select>`
-          : `<input data-pc-field="${esc(f.name)}" type="${f.type === 'date' ? 'date' : 'text'}" value="${esc(String(v))}" autocomplete="off">`;
+          : `<input data-pc-field="${esc(f.name)}" type="${f.type === 'date' || f.type === 'time' ? f.type : 'text'}" value="${esc(String(v))}" autocomplete="off">`;
         return `<label class="pc-pick">${esc(tr(f.label))}${input}</label>`;
       };
       const t = tellOf(a);

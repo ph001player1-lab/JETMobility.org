@@ -25,6 +25,9 @@ export const groupMissing = () => { const { connected, group } = wa.link(); retu
  */
 export const cashHooks = { words: () => [], evening: () => null, waiting: () => false, settle: () => false };
 
+/** Задание курьера на нужном языке (apCouriers.js): text(batch, lang) */
+export const courierHooks = { text: () => null };
+
 /**
  * 🔁 Помесячная оплата (monthPay.js). collect(now) — прочитать отчёты; due(now) → о чём спросить владельца; settle(id, ok, by) — ответ;
  * pending() → Map(отчёт → { to, at }) — ждут «ок»; of(plate, now) → { next, state } | null; holds(now) → Map(номер → { from, to }) — занята для клиентов
