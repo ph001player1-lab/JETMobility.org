@@ -131,6 +131,36 @@ test('«там же» — куда привозили; привезёт сам; 
   assert.equal((await answer(w, 'сам привезу')).plan.state, 'office');
 });
 
+test('встречный вопрос, приветствие, «узнаю и напишу» — не адрес: отвечает обычный бот, а мы ждём место дальше', async () => {
+  const x = rented('8811');
+  asked(x);
+  assert.equal((await answer(x, 'заберите пожалуйста')).plan.state, 'where');
+  for (const s of ['А шлем можно оставить?', 'Сколько это стоит', 'Добрый день', 'Сейчас узнаю и напишу', 'спасибо', 'Do you have a smaller helmet?', "I'll let you know later", 'а депозит вернёте долларами']) {
+    const r1 = await answer(x, s);
+    assert.deepEqual([r1.taken, r1.plan.state, r1.plan.place || null], [false, 'where', null], s);
+  }
+  const b = await answer(x, 'Blue Hotel, в 12');
+  assert.deepEqual([b.taken, b.plan.state, b.plan.place, b.plan.time], [true, 'pickup', 'Blue Hotel', '12:00']);
+});
+
+test('поправка сразу после «Записали…»: другое время, другой адрес, привезу сам; потом — обычный разговор', async () => {
+  const x = rented('8812');
+  asked(x);
+  await answer(x, 'Заберите в 12:30 из Blue Hotel');
+  const a = await answer(x, 'нет, лучше в 15:00');
+  assert.deepEqual([a.taken, a.plan.state, a.plan.time, a.plan.place], [true, 'pickup', '15:00', 'Blue Hotel']);
+  assert.match(a.out[0], /15:00/);
+  const b = await answer(x, 'Другой отель: Green Villa 12');
+  assert.match(b.plan.place, /Green Villa 12/);
+  assert.equal(b.plan.time, '15:00');
+  assert.equal((await answer(x, 'ок, спасибо')).taken, false);
+  const c = await answer(x, 'хотя нет, привезу сам');
+  assert.deepEqual([c.taken, c.plan.state, c.plan.place || null], [true, 'office', null]);
+  chats.logOut({ key: x.key, text: 'Что-нибудь ещё?', who: 'bot' });
+  const d = await answer(x, 'в 17:00 заберите паспорт');
+  assert.deepEqual([d.taken, d.plan.state], [false, 'office']);
+});
+
 test('ответ не на наш вопрос не трогаем: последним писал не бот с этим вопросом', async () => {
   const x = rented('8808');
   asked(x);

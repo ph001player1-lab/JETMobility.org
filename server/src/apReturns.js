@@ -34,7 +34,7 @@ const longDate = (iso, lang) => new Date(`${iso}T00:00:00Z`).toLocaleDateString(
 
 let Q = null;
 const q = () => Q || (Q = {
-  lastOut: db.raw.prepare("SELECT auto FROM bot_messages WHERE chat_key = ? AND who NOT IN ('client', 'system') ORDER BY id DESC LIMIT 1"),
+  lastOut: db.raw.prepare("SELECT auto, text FROM bot_messages WHERE chat_key = ? AND who NOT IN ('client', 'system') ORDER BY id DESC LIMIT 1"),
   after: db.raw.prepare("SELECT at, text FROM bot_messages WHERE chat_key = ? AND who = 'client' AND at > ? AND deleted_at IS NULL ORDER BY id LIMIT 6")
 });
 
@@ -69,6 +69,8 @@ export function readHow(text) {
 }
 
 const FILLER = new RegExp(W('да|нет|можно|можете|могли\\s+бы|пожалуйста|лучше|давайте|у\\s+(?:нас|меня)|от\\s+(?:нас|меня)|нас|меня|байк|мотоцикл|скутер|машин[уаы]|авто|его|е[её]|завтра|сегодня|из|с|yes|no|please|pls|can|could|you|would|like|want|better|the|it|my|our|us|me|from|for|bike|scooter|car|motorbike|tomorrow|today|and|thanks?|we|are|i|am|is'), 'giu');
+// Это не адрес: встречный вопрос, приветствие, «узнаю и напишу»
+const NOT_PLACE = new RegExp(`${W('сколько|как(?:ой|ая|ое|ие|ую)|когда|почему|зачем|что|кто|есть\\s+ли|можно\\s+ли|позже|попозже|потом|узна\\p{L}*|уточн\\p{L}*|напишу|напишем|сообщу|скажу|отпишусь|подума\\p{L}*|реш(?:у|им|аем)|не\\s+зна\\p{L}*|подожд\\p{L}*|минут\\p{L}*|здравствуйте|привет|добр\\p{L}+\\s+(?:день|утр\\p{L}*|вечер)|депозит\\p{L}*|залог\\p{L}*|оплат\\p{L}*')}|${W('how|what|when|why|who|which|is\\s+there|do\\s+you|does|did|later|let\\s+you\\s+know|let\\s+me|will\\s+(?:tell|write|check|send|know)|\'ll\\s+(?:tell|write|check|send|know)|don\'?t\\s+know|not\\s+sure|wait|minutes?|moment|hello|hi|good\\s+(?:morning|afternoon|evening|day)|deposit|pay(?:ment)?')}|เท่าไหร่|เมื่อไหร่|ทำไม|อะไร|เดี๋ยวบอก|สวัสดี|มัดจำ|多少|什么时候|什么|为什么|你好|稍后|等一下|押金`, 'iu');
 /** Время и место из ответа: { time, place, same } */
 export function readWhere(text) {
   const raw = String(text || '').trim();
@@ -79,7 +81,7 @@ export function readWhere(text) {
   // Остались одни служебные слова («можно у нас, пожалуйста») — места человек не назвал
   const left = place.replace(FILLER, ' ').replace(/[\s,.;:!?–—-]+/g, ' ').trim();
   const named = (left.match(/[\p{L}\d]/gu) || []).length >= 3 ? place.replace(/^(?:(?:да|yes|пожалуйста|please|можно|у\s+нас|у\s+меня|из|from|at|in|в)(?!\p{L})[\s,]*)+/iu, '').replace(/[\s,]*(?:please|пожалуйста)[\s.!]*$/iu, '').trim() : '';
-  return { time, place: [named, link].filter(Boolean).join(' ').slice(0, 200), same };
+  return { time, place: [NOT_PLACE.test(named) ? '' : named, link].filter(Boolean).join(' ').slice(0, 200), same };
 }
 const PICKUP_ALL = new RegExp(PICKUP.source, 'giu');
 
@@ -112,10 +114,12 @@ function apply(p, text, how) {
   const save = (x) => savePlan({ plate: p.plate_key, day: p.day, said: String(text).slice(0, 400), by_name: 'клиент', ...x });
   if (how === 'office') { const time = splitPlace(text).time; save({ state: 'office', time, place: null, fee: null }); return 'ret_office'; }
   const got = readWhere(text);
-  const time = got.time || (p.state === 'where' ? p.time : null);
+  // Поправка («нет, в 15:00», «другой отель: …») меняет только то, что клиент назвал
+  const was = ['where', 'pickup'].includes(p.state) ? p : {};
+  const time = got.time || was.time || null;
   const last = lastPlace(carBy(p).plate);
   // Место не назвал — значит, там же, куда привозили: он увидит его в ответе и поправит
-  const place = got.place || (p.state === 'where' ? p.place : null) || last || null;
+  const place = got.place || was.place || last || null;
   if (place && farPlace(place)) { save({ state: 'where', time, place }); return null; }
   if (time && place) { save({ state: 'pickup', time, place, fee: deliveryFee(time, deliveryPrices()) }); return 'ret_pickup'; }
   save({ state: 'where', time, place });
@@ -126,22 +130,37 @@ function apply(p, text, how) {
 export async function returnReply(chat, text, now = Date.now()) {
   if (!isOn(MODULE)) return false;
   const p = planOfChat(chat.key, now);
-  if (!p || !['asked', 'where'].includes(p.state)) return false;
+  if (!p || !['asked', 'where', 'pickup', 'office'].includes(p.state)) return false;
   const again = p.said === WHICH && now - Date.parse(p.at) < TALK_MS;
   if (p.state === 'asked' && !again && q().lastOut.get(chat.key)?.auto !== 'return') return false;
   if (p.state === 'where' && now - Date.parse(p.at) > TALK_MS) return false;
   const lang = normalizeLanguage(db.getChatLanguage(chat.key) || 'en');
   const how = readHow(text);
+  // Уже записали: учитываем только поправку сразу после нашего «Записали…»
+  if (p.state === 'pickup' || p.state === 'office') return fix(chat, p, text, how, lang);
   if (how === 'extend') { savePlan({ plate: p.plate_key, day: p.day, state: 'extend', said: String(text).slice(0, 400), by_name: 'клиент' }); return false; }
-  const where = p.state === 'where' ? readWhere(text) : null;
+  // «А шлем можно оставить?» — вопрос, а не адрес: на него ответит обычный бот, а мы ждём дальше
+  const where = p.state === 'where' && how !== 'bare' && !(how === null && /[?？]|ไหม|吗/.test(text)) ? readWhere(text) : null;
   let key = null;
   if (how === 'office' || how === 'pickup') key = apply(p, text, how);
   // «Ок» на вопрос из двух вариантов и «заберите, в офис не поедем» — переспрашиваем один раз
   else if (p.state === 'asked' && (how === 'both' || how === 'bare') && !again) { savePlan({ plate: p.plate_key, day: p.day, said: WHICH }); key = 'ret_which'; }
   else if (where && how !== 'both' && (where.time || where.place || where.same)) key = apply(p, text, 'pickup');
-  if (!key) return false;
+  return key ? reply(chat, p, key, lang) : false;
+}
+async function fix(chat, p, text, how, lang) {
+  if (q().lastOut.get(chat.key)?.text !== textOf(p, p.state === 'office' ? 'ret_office' : 'ret_pickup', lang) || how === 'bare' || how === 'both') return false;
+  if (how === 'extend') { savePlan({ plate: p.plate_key, day: p.day, state: 'extend', said: String(text).slice(0, 400), by_name: 'клиент' }); return false; }
+  const got = how === null && !/[?？]|ไหม|吗/.test(text) && p.state === 'pickup' ? readWhere(text) : {};
+  const to = how || (got.time || got.place ? 'pickup' : null);
+  if (!to || (to === 'office' && p.state === 'office')) return false;
+  const key = apply(p, text, to);
+  return key ? reply(chat, p, key, lang) : false;
+}
+const textOf = (cur, key, lang) => at(lang, key, { ...wordsOf(cur, lang), ...(cur.time ? { time: cur.time } : {}), ...(cur.place ? { place: cur.place } : {}), ...(cur.fee ? { fee: cur.fee } : {}) });
+async function reply(chat, p, key, lang) {
   const cur = planOf(p.plate_key, p.day);
-  await chat.ui.send(at(lang, key, { ...wordsOf(p, lang), ...(cur.time ? { time: cur.time } : {}), ...(cur.place ? { place: cur.place } : {}), ...(cur.fee ? { fee: cur.fee } : {}) }));
+  await chat.ui.send(textOf(cur, key, lang));
   if (['pickup', 'office'].includes(cur.state)) logEvent({ module: MODULE, kind: 'return', title: `${cur.state === 'office' ? 'Клиент привезёт сам' : 'Забираем у клиента'}: ${shown(p)} ${p.plate_key}`, text: [cur.time, cur.place].filter(Boolean).join(', '), chatKey: chat.key, plate: p.plate_key });
   return true;
 }
