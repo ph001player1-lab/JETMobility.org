@@ -100,7 +100,8 @@ test('обмен машинами: новая бронь на 8512, старая
 
 test('Автопрокат обмен не подтверждает — сам не переносит, остаётся вопрос', async () => {
   for (const t of ['analyst_actions', 'analyst_hypotheses', 'analyst_questions']) run(`DELETE FROM ${t}`);
-  car('8521', 'Solo 300');
+  // Такая же 8521 занята: была бы свободна, бронь переехала бы на неё сама (#873, bookingMoved.test.js)
+  addStatusEvent(car('8521', 'Solo 300'), { kind: 'rent', to: dayIso(60), clientName: 'Client Z', clientPhone: '+66 80 000 4403' }, admin, now - 2 * DAY);
   const b = car('8522', 'Solo 300');
   imported(b, dayIso(27), dayIso(35), { ...Y, clientPhone: '+66 80 000 4303' }, now - 6 * DAY);
   report('SWAP2', now - 3 * DAY, ['Booking', 'Test Solo 300 #8522', '', `From: ${dmy(dayIso(15))}`, `To: ${dmy(dayIso(36))}`, '22 days', '', 'Rent: 15,000 thb', '', 'Contact', '+66 80 000 4402']);

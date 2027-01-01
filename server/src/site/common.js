@@ -295,20 +295,20 @@ export function bookingDialog(ctx) {
       <p class="muted" id="sent-code"></p>
       <a class="btn btn--block" id="sent-again" target="_blank" rel="noopener"></a>
       <button class="btn btn--primary btn--block" type="button" data-close>${esc(t('done.button'))}</button>
-    </div>` : ''}
+    </div>` : `
     <div class="dialog__body dialog__done" id="book-done" hidden>
       <div class="done__icon">✅</div>
       <h3 id="done-title">${esc(t('done.titleNoId'))}</h3>
-      <p>${esc(t(brand.whatsappBot ? 'done.textPhone' : 'done.text'))}</p>
+      <p>${esc(t('done.text'))}</p>
       <button class="btn btn--primary btn--block" type="button" data-close>${esc(t('done.button'))}</button>
-    </div>
+    </div>`}
   </dialog>`;
 }
 
 /**
  * Окно брони на сайте с ботом в WhatsApp (jetmobility.org): бронь уходит сообщением в WhatsApp или Telegram
- * с кодом заявки (siteDrafts.js) — клиент пишет первым, мы отвечаем в обычной переписке. Телефон — только
- * если мессенджеров нет: ссылка «Нет WhatsApp и Telegram?» открывает имя, телефон и «Отправить заявку».
+ * с кодом заявки (siteDrafts.js) — клиент пишет первым, мы отвечаем в обычной переписке. Оставить один
+ * телефон нельзя (решение владельца 01.01.2027): написать такому клиенту первыми мы не можем.
  */
 function messengerFields(ctx) {
   const { t } = ctx;
@@ -321,22 +321,15 @@ function messengerFields(ctx) {
         <a class="btn btn--wa btn--block" id="book-send-wa" data-send="wa" href="#" target="_blank" rel="noopener">${icon('wa', 18)}${esc(t('dialog.sendWa'))}</a>
         <a class="btn btn--tg btn--block" id="book-send-tg" data-send="tg" href="#" target="_blank" rel="noopener">${icon('tg', 18)}${esc(t('dialog.sendTg'))}</a>
       </div>
-      <p class="form__status" role="status"></p>
-      <button class="link book__nomsg" type="button" id="book-phone-open" data-phone-open aria-expanded="false">${esc(t('dialog.noMessenger'))}</button>
-      <div class="book__phone" id="book-phone" data-phone-box hidden>
-        <p class="muted">${esc(t('dialog.phoneOnly'))}</p>
-        <label class="field"><span>${esc(t('dialog.name'))}</span><input name="name" autocomplete="name" required maxlength="80" /></label>
-        <label class="field"><span>${esc(t('dialog.phoneOnlyField'))}</span><input name="phone" type="tel" autocomplete="tel" required placeholder="+66 …" /></label>
-        <button class="btn btn--primary btn--block" type="submit">${esc(t('dialog.submit'))}</button>
-      </div>`;
+      <p class="book__note">${esc(t('dialog.chatNote'))}</p>
+      <p class="form__status" role="status"></p>`;
 }
 
 /**
  * Форма «Связаться с нами» на сайте с ботом в WhatsApp: сообщение уходит в WhatsApp или Telegram (клиент
- * пишет первым), а имя, телефон и «Отправить» — только по ссылке «Нет WhatsApp и Telegram?».
- * phoneFields — поля и кнопка темы сайта; их прячем в блок, который открывает эта ссылка.
+ * пишет первым), другого способа отправить нет.
  */
-export function contactMessenger(ctx, phoneFields) {
+export function contactMessenger(ctx) {
   const { t } = ctx;
   return `
           <p class="book__via">${esc(t('form.sendVia'))}</p>
@@ -344,10 +337,7 @@ export function contactMessenger(ctx, phoneFields) {
             <a class="btn btn--wa btn--block" data-contact-send="wa" href="#" target="_blank" rel="noopener">${icon('wa', 18)}WhatsApp</a>
             <a class="btn btn--tg btn--block" data-contact-send="tg" href="#" target="_blank" rel="noopener">${icon('tg', 18)}Telegram</a>
           </div>
-          <button class="link book__nomsg" type="button" data-phone-open aria-expanded="false">${esc(t('dialog.noMessenger'))}</button>
-          <div class="book__phone" data-phone-box hidden>
-            <p class="muted">${esc(t('form.phoneOnly'))}</p>${phoneFields}
-          </div>`;
+          <p class="book__note">${esc(t('dialog.chatNote'))}</p>`;
 }
 
 export const alternatesFor = (page) => Object.fromEntries(SITE_LANGS.map((l) => [l, pagePath(l, page)]));

@@ -694,7 +694,7 @@
     const info = state.catalog.get(model) || {};
     $('#book-type').textContent = type ? typeLabel(type) : '';
     $('#book-price').innerHTML = info.priceFrom ? t('card.from', { price: money(info.priceFrom) }) : '';
-    if (!$('#book-done').hidden && state.booking.requestId) {
+    if (state.booking.requestId && !$('#book-done').hidden) {
       $('#done-title').textContent = t('done.title', { id: state.booking.requestId });
     }
     if (state.booking.sent && !$('#book-sent').hidden) showSent(state.booking.sent);
@@ -731,10 +731,10 @@
 
     setStatus(bookForm, '');
     bookForm.hidden = false;
-    $('#book-done').hidden = true;
+    const done = $('#book-done');
+    if (done) done.hidden = true;
     const sent = $('#book-sent');
     if (sent) sent.hidden = true;
-    showPhoneBox(bookForm, false);
     refreshBookingTexts();
     dialog.showModal();
   }
@@ -869,9 +869,8 @@
     bindMessengerBooking();
     bookForm.addEventListener('submit', async (e) => {
       e.preventDefault();
-      // Окно с мессенджерами: «Отправить заявку» — только из блока «Нет WhatsApp и Telegram?»
-      const phoneBox = $('[data-phone-box]', bookForm);
-      if (phoneBox && phoneBox.hidden) return;
+      // Окно с мессенджерами: бронь уходит кнопками WhatsApp и Telegram, Enter в поле ничего не отправляет
+      if ($('[data-send]', bookForm)) return;
       const button = $('button[type="submit"]', bookForm);
       button.disabled = true;
       setStatus(bookForm, t('form.sending'));
@@ -971,28 +970,9 @@
     $('#book-sent').hidden = false;
   }
 
-  function showPhoneBox(form, open) {
-    const box = form && $('[data-phone-box]', form);
-    const button = form && $('[data-phone-open]', form);
-    if (!box || !button) return;
-    box.hidden = !open;
-    button.setAttribute('aria-expanded', String(open));
-    button.hidden = open;
-  }
-
-  function bindPhoneToggle(form) {
-    const button = form && $('[data-phone-open]', form);
-    if (!button) return;
-    button.addEventListener('click', () => {
-      showPhoneBox(form, true);
-      form.name?.focus();
-    });
-  }
-
   function bindMessengerBooking() {
     const links = [...bookForm.querySelectorAll('[data-send]')];
     if (!links.length) return;
-    bindPhoneToggle(bookForm);
     links.forEach((a) => a.addEventListener('click', (e) => {
       const via = a.dataset.send;
       const from = bookForm.from.value;
@@ -1032,7 +1012,6 @@
   function bindContactMessengers(form) {
     const links = [...form.querySelectorAll('[data-contact-send]')];
     if (!links.length) return;
-    bindPhoneToggle(form);
     links.forEach((a) => a.addEventListener('click', (e) => {
       const via = a.dataset.contactSend;
       const text = form.message.value.trim();
@@ -1059,8 +1038,7 @@
     bindContactMessengers(form);
     form.addEventListener('submit', async (e) => {
       e.preventDefault();
-      const phoneBox = $('[data-phone-box]', form);
-      if (phoneBox && phoneBox.hidden) return;
+      if ($('[data-contact-send]', form)) return;
       const button = $('button[type="submit"]', form);
       if (!form.message.value.trim()) return setStatus(form, t('err.message_required'), 'error');
       button.disabled = true;

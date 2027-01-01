@@ -128,10 +128,7 @@ window.JR_I18N = {
     'dialog.sendVia': 'Send your booking in WhatsApp or Telegram — the manager will reply there:',
     'dialog.sendWa': 'Send in WhatsApp',
     'dialog.sendTg': 'Send in Telegram',
-    'dialog.noMessenger': 'No WhatsApp or Telegram? Leave your phone number',
-    'dialog.phoneOnly': 'The manager will call you on this number.',
-    'dialog.phoneOnlyField': 'Phone *',
-    'done.textPhone': 'The manager will call you to confirm the booking.',
+    'dialog.chatNote': 'The price, terms and our replies stay in your chat.',
     'sent.title': 'One last step',
     'sent.wa': 'The booking text is ready in WhatsApp — just press “Send”. The manager will reply in that chat.',
     'sent.tg': 'In Telegram press “Start” — our bot will get your booking right away. The manager will reply there.',
@@ -145,7 +142,6 @@ window.JR_I18N = {
     'wa.bookCombo': 'Combo: {list}',
     'wa.bookCode': 'Booking code: {code}',
     'form.sendVia': 'Write to us in WhatsApp or Telegram — we usually reply within minutes:',
-    'form.phoneOnly': 'The manager will call you on this number.',
     'est.none': 'Not available for these dates — send a request anyway and we will suggest an option.',
     'est.price': '✓ Available · {perDay}/day · ≈ {total} for {days}',
     'est.ok': '✓ Available for your dates ({days})',
@@ -295,7 +291,7 @@ window.JR_I18N = {
     'form.firstNamePh': 'First name',
     'form.phonePh': 'Your phone number connected to WhatsApp',
     'form.emailPh': 'Enter your email address',
-    'form.messagePh': 'Write your preferred messenger (WhatsApp, Telegram, Line)'
+    'form.messagePh': 'Which model and dates? Or ask your question',
   },
 
   ru: {
@@ -420,10 +416,7 @@ window.JR_I18N = {
     'dialog.sendVia': 'Отправьте бронь в WhatsApp или Telegram — менеджер ответит там:',
     'dialog.sendWa': 'Отправить в WhatsApp',
     'dialog.sendTg': 'Отправить в Telegram',
-    'dialog.noMessenger': 'Нет WhatsApp и Telegram? Оставьте телефон',
-    'dialog.phoneOnly': 'Менеджер позвонит вам на этот номер.',
-    'dialog.phoneOnlyField': 'Телефон *',
-    'done.textPhone': 'Менеджер позвонит вам и подтвердит бронь.',
+    'dialog.chatNote': 'Цена, условия и наши ответы останутся у вас в чате.',
     'sent.title': 'Остался один шаг',
     'sent.wa': 'В WhatsApp уже набран текст брони — нажмите «Отправить». Менеджер ответит в этой переписке.',
     'sent.tg': 'В Telegram нажмите «Старт» — бот сразу получит вашу бронь. Менеджер ответит там.',
@@ -437,7 +430,6 @@ window.JR_I18N = {
     'wa.bookCombo': 'Комбо: {list}',
     'wa.bookCode': 'Код заявки: {code}',
     'form.sendVia': 'Напишите нам в WhatsApp или Telegram — обычно отвечаем за несколько минут:',
-    'form.phoneOnly': 'Менеджер позвонит вам на этот номер.',
     'est.none': 'На эти даты занят — отправьте заявку, и мы предложим вариант.',
     'est.price': '✓ Свободен · {perDay}/сутки · ≈ {total} за {days}',
     'est.ok': '✓ Свободен на ваши даты ({days})',
@@ -587,7 +579,7 @@ window.JR_I18N = {
     'form.firstNamePh': 'Имя',
     'form.phonePh': 'Номер телефона с WhatsApp',
     'form.emailPh': 'Ваш email',
-    'form.messagePh': 'Напишите, где удобнее общаться (WhatsApp, Telegram, Line)'
+    'form.messagePh': 'Какая модель и на какие даты? Или ваш вопрос',
   },
 
   th: {
@@ -712,10 +704,7 @@ window.JR_I18N = {
     'dialog.sendVia': 'ส่งการจองทาง WhatsApp หรือ Telegram — เจ้าหน้าที่จะตอบกลับที่นั่น:',
     'dialog.sendWa': 'ส่งทาง WhatsApp',
     'dialog.sendTg': 'ส่งทาง Telegram',
-    'dialog.noMessenger': 'ไม่มี WhatsApp หรือ Telegram? ฝากเบอร์โทรไว้',
-    'dialog.phoneOnly': 'เจ้าหน้าที่จะโทรกลับที่เบอร์นี้',
-    'dialog.phoneOnlyField': 'เบอร์โทรศัพท์ *',
-    'done.textPhone': 'เจ้าหน้าที่จะโทรหาคุณเพื่อยืนยันการจอง',
+    'dialog.chatNote': 'ราคา เงื่อนไข และคำตอบของเราจะอยู่ในแชทของคุณ',
     'sent.title': 'อีกขั้นตอนเดียว',
     'sent.wa': 'ข้อความการจองพิมพ์ไว้ใน WhatsApp แล้ว — กด “ส่ง” ได้เลย เจ้าหน้าที่จะตอบในแชทนั้น',
     'sent.tg': 'ใน Telegram กด “Start” — บอทจะได้รับการจองของคุณทันที เจ้าหน้าที่จะตอบที่นั่น',
@@ -729,7 +718,6 @@ window.JR_I18N = {
     'wa.bookCombo': 'คอมโบ: {list}',
     'wa.bookCode': 'รหัสการจอง: {code}',
     'form.sendVia': 'ทักเราทาง WhatsApp หรือ Telegram — ปกติตอบภายในไม่กี่นาที:',
-    'form.phoneOnly': 'เจ้าหน้าที่จะโทรกลับที่เบอร์นี้',
     'est.none': 'ช่วงวันที่นี้ไม่ว่าง ส่งคำขอไว้ได้ แล้วเราจะเสนอตัวเลือกอื่นให้',
     'est.price': '✓ ว่าง · {perDay}/วัน · ≈ {total} สำหรับ {days}',
     'est.ok': '✓ ว่างตามวันที่คุณเลือก ({days})',
@@ -879,7 +867,7 @@ window.JR_I18N = {
     'form.firstNamePh': 'ชื่อ',
     'form.phonePh': 'เบอร์โทรที่ใช้ WhatsApp',
     'form.emailPh': 'อีเมลของคุณ',
-    'form.messagePh': 'ช่องทางที่สะดวกให้ติดต่อ (WhatsApp, Telegram, Line)'
+    'form.messagePh': 'สนใจรุ่นไหน วันไหน? หรือถามคำถามของคุณ',
   },
 
   zh: {
@@ -1004,10 +992,7 @@ window.JR_I18N = {
     'dialog.sendVia': '通过 WhatsApp 或 Telegram 发送预订，客服会在那里回复您：',
     'dialog.sendWa': '通过 WhatsApp 发送',
     'dialog.sendTg': '通过 Telegram 发送',
-    'dialog.noMessenger': '没有 WhatsApp 和 Telegram？留下电话号码',
-    'dialog.phoneOnly': '客服会拨打这个号码联系您。',
-    'dialog.phoneOnlyField': '电话 *',
-    'done.textPhone': '客服会给您打电话确认预订。',
+    'dialog.chatNote': '价格、条款和我们的回复都会保留在您的聊天记录中。',
     'sent.title': '只差最后一步',
     'sent.wa': 'WhatsApp 里已经写好了预订内容，点“发送”即可。客服会在这个对话里回复您。',
     'sent.tg': '在 Telegram 里点“Start”，机器人会立即收到您的预订。客服会在那里回复您。',
@@ -1021,7 +1006,6 @@ window.JR_I18N = {
     'wa.bookCombo': '组合：{list}',
     'wa.bookCode': '预订编号：{code}',
     'form.sendVia': '通过 WhatsApp 或 Telegram 联系我们，通常几分钟内回复：',
-    'form.phoneOnly': '客服会拨打这个号码联系您。',
     'est.none': '该日期不可租——您仍可提交申请，我们会为您推荐其他选择。',
     'est.price': '✓ 可租 · {perDay}/天 · {days}约 {total}',
     'est.ok': '✓ 您的日期可租（{days}）',
@@ -1171,6 +1155,6 @@ window.JR_I18N = {
     'form.firstNamePh': '名字',
     'form.phonePh': '绑定 WhatsApp 的手机号',
     'form.emailPh': '您的邮箱',
-    'form.messagePh': '您常用的联系方式（WhatsApp、Telegram、Line）'
+    'form.messagePh': '想租哪款车、什么日期？或写下您的问题',
   }
 };

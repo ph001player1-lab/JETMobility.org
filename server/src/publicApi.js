@@ -8,7 +8,7 @@
  *                                                     цены на даты — по ним сайт фильтрует «💰 Ваш бюджет»
  *   GET  /api/public/quote?model=&from=&to=          — расчёт цены модели на даты
  *                                                     (карточка на странице модели)
- *   POST /api/public/request                         — заявка с сайта (только телефон)
+ *   POST /api/public/request                         — заявка с сайта без бота (kokoncar); на jetmobility.org — только WhatsApp и Telegram
  *                                                     (уходит в рабочую группу)
  *   POST /api/public/draft                           — бронь через WhatsApp / Telegram:
  *                                                     черновик под кодом (siteDrafts.js)
@@ -311,6 +311,9 @@ async function createSiteRequest(req, res) {
   const body = await readJson(req);
   // Скрытое поле-ловушка: люди его не видят, боты заполняют
   if (body.website) return sendJson(res, 200, { ok: true });
+  // Сайт с ботом: заявка — только сообщением в WhatsApp или Telegram. Один телефон не принимаем: писать
+  // такому клиенту первыми нельзя, а через форму шёл спам (решение владельца 01.01.2027)
+  if (brandForHost(req.headers.host)?.whatsappBot) throw new HttpError(400, 'messenger_only');
 
   const name = cleanText(body.name, 80);
   const phone = cleanText(body.phone, 30);

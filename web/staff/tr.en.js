@@ -5704,5 +5704,7 @@ window.STAFF_TR.en = {
   "раньше бот только спрашивал «куда переносим?», и ответ ждали часами. Сам не переносит: мощные мотоциклы, выдачу на сегодня, комбо, бронь с готовым договором. За час не ответили на вопрос – красное на пульте": "before, the bot only asked “where do we move it?” and waited for hours. It does not move by itself: powerful motorcycles, today's handovers, combos and bookings with a ready contract. No answer within an hour turns red on the console",
   "Доставка из брони – задание курьеру: место, время, кто везёт; «сейчас» без курьера 15 минут – красное": "A delivery in a booking is a courier task: place, time, who delivers; “now” without a courier for 15 minutes turns red",
   "раньше пульт видел только «To pick up» и «To change», а «Booking & delivery … Time: now» пропускал. Смена курьера теперь начинается в 06:00: сообщение после полуночи – это вчерашняя смена": "before, the console saw only “To pick up” and “To change” and missed “Booking & delivery … Time: now”. A courier's shift now starts at 06:00: a message after midnight belongs to yesterday's shift",
-  "шлемов: {n}": "helmets: {n}"
+  "шлемов: {n}": "helmets: {n}",
+  "Заявка с jetmobility.org – только через WhatsApp или Telegram: клиент пишет первым, переписка есть всегда": "Requests from jetmobility.org only through WhatsApp or Telegram: the client writes first, so there is always a chat",
+  "раньше можно было оставить один телефон: написать такому клиенту первыми мы не можем, и треть таких заявок была спамом": "before, a client could leave only a phone number: we cannot write first to such a client, and a third of these requests were spam"
 };

@@ -227,3 +227,25 @@ test('«Создать заявку» по коду: клиент назвал �
   assert.equal(rq.client_username, 'test_nick_client');
   assert.equal(rq.kind, 'question');
 });
+
+// Решение владельца 01.01.2027 (#874): оставить один телефон нельзя – написать такому клиенту первыми мы не можем
+test('jetmobility.org: заявка без WhatsApp и Telegram не принимается, в формах нет полей имени и телефона', async () => {
+  const count = () => db.raw.prepare('SELECT COUNT(*) AS n FROM requests').get().n;
+  const before = count();
+  const body = { name: 'Test Client', phone: '+66 80 000 0001', model: 'Test Car', type: 'car', from: '2027-03-10', to: '2027-03-15', ms: 60000 };
+  await assert.rejects(() => publicRoute('POST', '/api/public/request')(post(body), fakeRes()), (err) => err.status === 400 && err.code === 'messenger_only');
+  assert.equal(count(), before, 'заявки нет');
+
+  const { brandForHost } = await import('../src/site/brands.js');
+  const common = await import('../src/site/common.js');
+  const ctx = (host) => ({ t: (k) => k, brand: brandForHost(host), lang: 'en' });
+  const form = common.contactMessenger(ctx('jetmobility.org'));
+  assert.match(form, /data-contact-send="wa"/);
+  assert.match(form, /data-contact-send="tg"/);
+  assert.doesNotMatch(form, /name="(phone|name|email)"|type="submit"/);
+  const dialog = common.bookingDialog(ctx('jetmobility.org'));
+  assert.match(dialog, /data-send="wa"/);
+  assert.doesNotMatch(dialog, /name="(phone|name|email)"|type="submit"|book-done/);
+  // kokoncar не трогаем: там бота нет, форма прежняя
+  assert.match(common.bookingDialog(ctx('www.kokoncar.com')), /name="phone"[\s\S]*type="submit"[\s\S]*id="book-done"/);
+});

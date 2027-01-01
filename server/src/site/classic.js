@@ -335,11 +335,7 @@ function contact(ctx) {
           ${brand.whatsappBot ? `
           <label class="field"><span>${esc(t('form.message'))}</span><textarea name="message" rows="4" required maxlength="1000" placeholder="${esc(t('form.messagePh'))}"></textarea></label>
           <label class="hp" aria-hidden="true">Website<input name="website" tabindex="-1" autocomplete="off" /></label>
-          ${contactMessenger(ctx, `
-            <label class="field"><span>${esc(t('form.firstName'))}</span><input name="name" autocomplete="given-name" required maxlength="80" placeholder="${esc(t('form.firstNamePh'))}" /></label>
-            <label class="field"><span>${esc(t('form.phone'))}</span><input name="phone" type="tel" autocomplete="tel" required placeholder="${esc(t('form.phonePh'))}" /></label>
-            <label class="field"><span>${esc(t('form.email'))}</span><input name="email" type="email" autocomplete="email" placeholder="${esc(t('form.emailPh'))}" /></label>
-            <button class="cl-submit" type="submit">${esc(t('form.submit'))}</button>`)}
+          ${contactMessenger(ctx)}
           <p class="form__status" role="status"></p>` : `
           <label class="field"><span>${esc(t('form.firstName'))}</span><input name="name" autocomplete="given-name" required maxlength="80" placeholder="${esc(t('form.firstNamePh'))}" /></label>
           <label class="field"><span>${esc(t('form.phone'))}</span><input name="phone" type="tel" autocomplete="tel" required placeholder="${esc(t('form.phonePh'))}" /></label>
