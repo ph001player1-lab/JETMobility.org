@@ -41,6 +41,8 @@ const DOWN_MS = 10 * MIN;
 export const HUMAN_MS = 20 * MIN;
 const HOLD_MS = 2 * 3600000;
 const LATE_MS = 3 * 3600000;
+/** Ответ бота долетает не мгновенно: столько секунд после слов клиента он ещё мог быть ответом на прежние */
+const LANDING_S = 20;
 /** Прошлый разговор: сколько помним и сколько показываем ИИ */
 const KEEP_DAYS = 400;
 const PAST_DAYS = 14;
@@ -59,7 +61,7 @@ const q = () => Q || (Q = {
   // Писали руками с телефона: ответы бота и ответы из портала после привязки заново тоже приходят как «мы»
   lastWe: db.raw.prepare(`SELECT * FROM wp_messages w WHERE chat = :key AND who = 'we' AND NOT EXISTS (SELECT 1 FROM bot_messages b WHERE b.chat_key = :key AND b.ext_id = w.id AND COALESCE(b.by_email, '') != :email)
     ORDER BY at DESC, n DESC LIMIT 1`),
-  silentNow: db.raw.prepare("SELECT * FROM bot_chats WHERE chat_key LIKE 'wa:work:%' AND last_who = 'client' AND last_client_at >= ? AND blocked_at IS NULL"),
+  silentNow: db.raw.prepare("SELECT * FROM bot_chats WHERE chat_key LIKE 'wa:work:%' AND last_who IN ('client', 'bot') AND last_client_at >= ? AND blocked_at IS NULL"),
   lastBot: db.raw.prepare("SELECT at FROM bot_messages WHERE chat_key LIKE 'wa:work:%' AND who = 'bot' AND at <= ? ORDER BY id DESC LIMIT 1"),
   outside: db.raw.prepare(`SELECT * FROM wp_messages w WHERE chat = :key AND at >= :since AND NOT EXISTS (SELECT 1 FROM bot_messages b WHERE b.chat_key = :key AND b.ext_id = w.id)
     ORDER BY at DESC, n DESC LIMIT :limit`),
@@ -68,8 +70,11 @@ const q = () => Q || (Q = {
   chat: db.raw.prepare('SELECT * FROM wp_chats WHERE key = ?'),
   set: db.raw.prepare(`INSERT INTO wp_chats (key, kind, name, why, by_name, at) VALUES (:key, :kind, :name, :why, :by, :at)
     ON CONFLICT(key) DO UPDATE SET kind = excluded.kind, name = COALESCE(NULLIF(excluded.name, ''), wp_chats.name), why = excluded.why, by_name = excluded.by_name, at = excluded.at`),
-  waiting: db.raw.prepare(`SELECT at, text, media FROM bot_messages WHERE chat_key = :key AND who = 'client' AND deleted_at IS NULL
-    AND id > COALESCE((SELECT MAX(id) FROM bot_messages WHERE chat_key = :key AND who IN ('manager', 'bot')), 0) ORDER BY id`),
+  // Ответ бота, который ещё отправлялся, когда клиент написал новое, ложится в базу после его слов. Ответом на них он не считается (02.01.2027)
+  waiting: db.raw.prepare(`SELECT c.at, c.text, c.media FROM bot_messages c WHERE c.chat_key = :key AND c.who = 'client' AND c.deleted_at IS NULL
+    AND c.id > COALESCE((SELECT MAX(id) FROM bot_messages WHERE chat_key = :key AND who = 'manager'), 0)
+    AND NOT EXISTS (SELECT 1 FROM bot_messages b WHERE b.chat_key = :key AND b.who = 'bot' AND b.id > c.id
+      AND (julianday(b.at) - julianday(c.at)) * 86400 > ${LANDING_S}) ORDER BY c.id`),
   request: db.raw.prepare("SELECT 1 FROM requests WHERE substr(replace(replace(replace(client_phone, '+', ''), ' ', ''), '-', ''), -9) = ? AND COALESCE(sender, '') = '' LIMIT 1")
 });
 

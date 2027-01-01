@@ -252,6 +252,22 @@ test('человек ответил с телефона — бот молчит;
   assert.equal(waitOf(p), null);
 });
 
+test('ответ бота долетел уже после новых слов клиента: слова всё равно ждут ответа; настоящий ответ позже — не ждут', async () => {
+  fresh();
+  const p = '66800000016', key = `wa:work:${p}`;
+  phone.setKind(key, 'client');
+  await hand(p, 'Helmets are free');
+  await write(p, 'Can I get two helmets?');
+  assert.ok(await until(() => row("SELECT 1 FROM bot_messages WHERE chat_key = ? AND who = 'client'", key)));
+  chats.logOut({ key, text: 'Hello from the bot' });
+  assert.equal(row('SELECT last_who FROM bot_chats WHERE chat_key = ?', key).last_who, 'bot');
+  assert.equal(await phone.humanTick(soon()), 1);
+  assert.match(waitOf(p).text, /two helmets/);
+  db.raw.prepare("INSERT INTO bot_messages (chat_key, at, who, text) VALUES (?, ?, 'bot', 'Yes, two helmets are free')").run(key, new Date(Date.now() + 90000).toISOString());
+  assert.equal(await phone.humanTick(soon()), 0);
+  assert.equal(waitOf(p), null);
+});
+
 test('«Ok sir», «Thank you» после человека ответа не ждут; «ok» на его вопрос — ждёт', async () => {
   fresh();
   const p = '66800000013';
