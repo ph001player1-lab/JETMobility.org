@@ -36,6 +36,7 @@ const { todayIso } = await import('../src/dates.js');
 
 db.setSetting('wabot_settings', JSON.stringify({ eventsGroup: '111@g.us', financeGroup: '222@g.us' }));
 db.setSetting('analyst.dry', '0');
+db.setSetting('accountant.ask', '1');   // прежний порядок; новый — ownerAsk.test.js
 access.saveStaff({ name: 'Test Accountant', email: 'fin625@test.dev', whatsapp: '66800000077', roleId: 'finance' }, 'admin@test.dev', { isAdminEmail: () => false });
 
 const DAY = 86400e3;

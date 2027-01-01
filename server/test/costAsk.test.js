@@ -34,6 +34,7 @@ const { todayIso } = await import('../src/dates.js');
 
 db.setSetting('wabot_settings', JSON.stringify({ eventsGroup: '111@g.us', financeGroup: '222@g.us' }));
 db.setSetting('analyst.dry', '0');
+db.setSetting('accountant.ask', '1');   // прежний порядок; новый — ownerAsk.test.js
 access.saveStaff({ name: 'Test Accountant', email: 'fin731@test.dev', whatsapp: '66800000077', roleId: 'finance' }, 'admin@test.dev', { isAdminEmail: () => false });
 const run = (sql, ...a) => db.raw.prepare(sql).run(...a);
 run("INSERT INTO fleet_vehicles (type, brand, model, plate, created_at, updated_at) VALUES ('scooter', 'Test', 'Scoot', '1กก 8811', '2026-01-01', '2026-01-01')");

@@ -67,7 +67,7 @@ const book = (plate, from, to, contact) => report('booking', plate, { from, to, 
 const act = (plate) => db.raw.prepare("SELECT * FROM analyst_actions WHERE rule = 'booking_unissued' AND target = ? ORDER BY id DESC").get(`car:${plate}`);
 const dataOf = (a) => JSON.parse(a.data);
 const tick = async (now) => { refresh(); await an.scanAnalyst(now); refresh(); await aq.scanQuestions(now); refresh(); };
-const reset = () => { for (const t of ['analyst_actions', 'analyst_hypotheses', 'analyst_questions']) run(`DELETE FROM ${t}`); run("DELETE FROM settings WHERE key LIKE 'analyst%last%'"); sent.length = 0; };
+const reset = () => { for (const t of ['analyst_actions', 'analyst_hypotheses', 'analyst_questions']) run(`DELETE FROM ${t}`); run("DELETE FROM settings WHERE key LIKE 'analyst%last%' OR key = 'analyst.q_day'"); sent.length = 0; };
 const asksOf = (plate) => sent.filter((s) => String(s.text).includes(`#${plate}`) && /issued\?/.test(s.text));
 
 test('ответ есть в данных — бронь закрыта без вопроса: взял другую технику, выдали другому, отметили свободной', async () => {

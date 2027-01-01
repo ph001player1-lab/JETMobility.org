@@ -438,7 +438,7 @@ window.STAFF_I18N.th = {
   'ov.anUnc': 'ข้อมูลที่ยังไม่แน่ชัด: {sum}',
   'ov.anSame': 'สาเหตุเดียวกัน',
   'ov.anScore': 'วันนี้: ปิดแล้ว {closed}, ใหม่ {fresh}, รอคนตอบ {waiting}',
-  'ov.anNoAnswer': 'ไม่มีคำตอบหลังเตือน 3 ครั้ง: {n}',
+  'ov.anNoAnswer': 'ไม่มีคำตอบหลังเตือน: {n}',
   'ov.showAll': 'แสดงทั้งหมด {n}',
   'ov.showLess': 'แสดงน้อยลง',
   'ov.allCats': 'ทั้งหมด',

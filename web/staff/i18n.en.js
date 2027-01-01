@@ -438,7 +438,7 @@ window.STAFF_I18N.en = {
   'ov.anUnc': 'data uncertainty: {sum}',
   'ov.anSame': 'same cause',
   'ov.anScore': 'today: closed {closed}, new {fresh}, waiting for people {waiting}',
-  'ov.anNoAnswer': 'no answer after 3 reminders: {n}',
+  'ov.anNoAnswer': 'no answer after a reminder: {n}',
   'ov.showAll': 'Show all {n}',
   'ov.showLess': 'Show less',
   'ov.allCats': 'All',

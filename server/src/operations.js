@@ -64,7 +64,7 @@ import { addCashMove, moveById, cancelMove, movesOfOp } from './cashMoves.js';
 import { opScope, currentOpId } from './opContext.js';
 import { presetSwapMode } from './deals.js';
 import { recognizeOperation, OP_KINDS, SERVICE_ACTIONS } from './ai/operation.js';
-import { EXPENSE_CATEGORIES, PAY_METHODS } from './expenseCategories.js';
+import { EXPENSE_CATEGORIES, PAY_METHODS, CATEGORY_RU } from './expenseCategories.js';
 import { joinNote, noteSays, needsNote } from './expenseNote.js';
 import { carFor, NO_CAR_EN } from './expenseCar.js';
 import { changeOfExpense } from './changeGiven.js';
@@ -126,11 +126,6 @@ const q = {
   doneSince: db.raw.prepare("SELECT * FROM op_drafts WHERE status = 'done' AND done_at >= ? AND (state IS NULL OR state != 'cancelled') ORDER BY id DESC LIMIT 300")
 };
 
-const CATEGORY_RU = {
-  fuel: 'Топливо', repair: 'Ремонт и мастерская', wash: 'Мойка', delivery: 'Доставка и такси', office: 'Офис', insurance: 'Страховки',
-  tax: 'Налоги', ads: 'Реклама', it: 'IT и подписки', salary: 'Зарплата', overtime: 'Переработки сотрудников', owners: 'Выплаты владельцам машин', refunds: 'Возвраты за аренду', agents: 'Комиссия агентам', loan: 'Кредит',
-  vehicles: 'Покупка машин и взносы', personal: 'Личные', other: 'Прочее'
-};
 // Не статья расхода: её нет в форме, портал ставит сам
 const CHANGE_LABEL = 'Сдача клиентам';
 const CATEGORY_EN = {

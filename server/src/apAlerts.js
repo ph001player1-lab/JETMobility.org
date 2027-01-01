@@ -144,18 +144,18 @@ const portalUrl = (e) => {
 /** Кнопки решения из самого события (data.acts, data.own) — те же, что на пульте */
 const decisions = (e) => [
   ...(e.data?.acts || []).map((a) => [{ text: a.label, callback_data: `ap:${a.act}:${e.id}:${a.value}` }]),
-  ...(e.data?.own ? [[{ text: '✍️ Своя цифра', callback_data: `ap:own:${e.id}:` }]] : [])
+  ...(e.data?.own && !e.data.ownHint ? [[{ text: '✍️ Своя цифра', callback_data: `ap:own:${e.id}:` }]] : [])
 ];
 
 /** Отправить событие получателям. Где нужно решение, «Принял» нет: закрыть, не решив, нельзя */
-async function deliver(e, { icon = '🔴' } = {}) {
+async function deliver(e, { icon = '🔴', to = null } = {}) {
   const url = portalUrl(e);
   const asks = decisions(e);
   const last = [...(url ? [{ text: 'Открыть', url }] : []), ...(asks.length ? [] : [{ text: '✅ Принял', callback_data: `ap:ok:${e.id}` }])];
   const rows = [...asks, ...(last.length ? [last] : [])];
-  const text = `${icon} <b>${escapeHtml(e.title)}</b>${e.text ? `\n${escapeHtml(e.text)}` : ''}`;
+  const text = `${icon} <b>${escapeHtml(e.title)}</b>${e.text ? `\n${escapeHtml(e.text)}` : ''}${e.data?.reply ? '\n<i>Нажмите кнопку или ответьте на это сообщение своими словами.</i>' : ''}`;
   const sent = [];
-  for (const c of recipients()) {
+  for (const c of to || recipients()) {
     try {
       const m = await sendMessage(c.telegramId, text, { disable_web_page_preview: true, reply_markup: inlineKeyboard(rows) });
       sent.push({ chat: String(c.telegramId), id: m?.message_id || null });
@@ -257,9 +257,17 @@ onAction('own', async ({ event, query }) => {
 export async function alertsTelegram(msg, now = Date.now()) {
   const text = String(msg.text || '').trim();
   const chat = String(msg.chat?.id || '');
-  if (!text || text.startsWith('/') || text.length > 60) return false;
+  if (!text || text.startsWith('/') || text.length > 600) return false;
   const who = candidates().find((c) => c.telegramId === String(msg.from?.id || ''));
-  if (!who || !recipients().some((r) => r.id === who.id)) return false;
+  if (!who) return false;
+  const to = msg.reply_to_message?.message_id;
+  const asked = to ? liveEvents().find((e) => e.data?.reply && e.tg.some((m) => m.chat === chat && m.id === to)) : null;
+  if (asked) {
+    const said = readSaid(await runAction(asked.data.own, { event: asked, value: `own:${text}`, who }));
+    await sendMessage(chat, escapeHtml(said.keep ? said.text : `✅ ${said.text}`)).catch(() => null);
+    return true;
+  }
+  if (text.length > 60 || !recipients().some((r) => r.id === who.id)) return false;
   const wait = ownWait.get(chat);
   const replied = msg.reply_to_message?.message_id;
   const event = replied ? liveEvents().find((e) => e.data?.own && e.tg.some((m) => m.chat === chat && m.id === replied)) || (wait ? eventById(wait.id) : null)
@@ -301,12 +309,15 @@ onAction('ok', ({ event, who }) => {
 /** Кнопка под сообщением: слушаем только выбранных получателей */
 export async function alertsCallback(query, value) {
   const who = candidates().find((c) => c.telegramId === String(query.from?.id || ''));
-  if (!who || !recipients().some((r) => r.id === who.id)) return answerCallback(query);
   const [action, id, ...rest] = String(value).split(':');
-  if (!actions.has(action)) return answerCallback(query);
   const event = eventById(id);
+  // Вопрос мог прийти не всем получателям тревог, а лично: нажать может тот, кому он пришёл
+  const mine = who && (recipients().some((r) => r.id === who.id) || event?.tg.some((m) => m.chat === who.telegramId));
+  if (!mine || !actions.has(action)) return answerCallback(query);
   const { text: said, keep } = readSaid(await runAction(action, { event, value: rest.join(':'), who, query }));
   await answerCallback(query, said || 'Готово');
+  // Длинный ответ («внесите в …») в кнопку не помещается
+  if (event?.data?.reply && said.length > 56 && query.message) await sendMessage(query.message.chat.id, escapeHtml(said)).catch(() => null);
   if (query.message && event && !keep) {
     await tg('editMessageReplyMarkup', { chat_id: query.message.chat.id, message_id: query.message.message_id, reply_markup: { inline_keyboard: [[{ text: `✅ ${said || 'Готово'}`.slice(0, 60), callback_data: `ap:ok:${event.id}` }]] } }).catch(() => null);
   }

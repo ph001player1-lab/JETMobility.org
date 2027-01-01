@@ -40,6 +40,7 @@ const { todayIso } = await import('../src/dates.js');
 
 db.setSetting('wabot_settings', JSON.stringify({ eventsGroup: '111@g.us', financeGroup: '222@g.us' }));
 db.setSetting('analyst.dry', '0');
+db.setSetting('accountant.ask', '1');   // прежний порядок; новый — ownerAsk.test.js
 _setWsSnapshot(null);
 
 const HOUR = 3600e3;

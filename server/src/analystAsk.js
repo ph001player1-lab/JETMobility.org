@@ -312,10 +312,10 @@ export async function readAnswer(h, opts, question, text) {
  * Внести ответ как решение по догадке (от имени Аналитика, с пометкой, чей ответ):
  * 'applied' | 'form' (нужно окно портала — сделает человек) | 'gone' (уже не нужно) | 'bad' | 'error'
  */
-export async function applyAnswer(h, key, who, text) {
+export async function applyAnswer(h, key, who, text, where = 'ответ в группе') {
   const { decideHypothesis } = await import('./analyst.js');
   try {
-    await decideHypothesis(h.id, key, { email: 'ai:analyst', name: `🔎 Аналитик по ответу ${clip(who, 60) || 'в группе'}` }, `ответ в группе: «${clip(text, 200)}»`);
+    await decideHypothesis(h.id, key, { email: 'ai:analyst', name: `🔎 Аналитик по ответу ${clip(who, 60) || 'в группе'}` }, `${where}: «${clip(text, 200)}»`);
     return 'applied';
   } catch (err) {
     if (err.code === 'use_form') return 'form';

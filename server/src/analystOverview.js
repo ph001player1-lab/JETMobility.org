@@ -21,16 +21,17 @@ import { moneyWhat } from './analystMoney.js';
 import { docAskList, EARLY_DAYS, ASK_DAYS, TAX_PER_DAY, addDays } from './analystDocs.js';
 import { analystTasks } from './analyst.js';
 import { WORK_TO_H } from './util.js';
+import { accountantOn } from './ownerAsk.js';
 
 const FIXED_MS = 24 * 3600000;
-const NO_ANSWER_SHOW_MS = 3 * 24 * 3600000;   // «без ответа после 3 напоминаний» — в «Обзоре» 3 дня
+const NO_ANSWER_SHOW_MS = 3 * 24 * 3600000;   // «без ответа после напоминания» — в «Обзоре» 3 дня
 const BKK_MS = 7 * 3600000;
 
 const q = {
   hyps: db.raw.prepare("SELECT id, kind, rule, target, data, confidence FROM analyst_hypotheses WHERE state = 'open' ORDER BY id"),
   planned: db.raw.prepare("SELECT id, kind, rule, target, data, confidence FROM analyst_actions WHERE state = 'planned' ORDER BY id"),
   fixed: db.raw.prepare("SELECT id, kind, rule, target, data, confidence, applied_at FROM analyst_actions WHERE state = 'applied' AND applied_at > ? ORDER BY applied_at DESC"),
-  // Заданные, в очереди и «без ответа после 3 напоминаний» за последние дни (решение 22.12)
+  // Заданные, в очереди и «без ответа после напоминания» за последние дни (решение 22.12)
   asked: db.raw.prepare(`SELECT id, key, plate, state, at, asked_at, deal, data FROM analyst_questions
     WHERE state IN ('queued', 'asked') OR (state = 'expired' AND at >= ? AND instr(data, '"noAnswer":true') > 0) ORDER BY id DESC`),
   fleetNo: db.raw.prepare("SELECT id, kind, rule, target, data, confidence FROM analyst_hypotheses WHERE kind = 'fleet' AND state = 'no' ORDER BY id DESC LIMIT 200"),
@@ -46,8 +47,8 @@ const TEXTS = {
   ru: {
     waiting: '❓ ждёт вашего ответа: {what} · {pct}%', aiNo: ' · ИИ не согласен',
     asked: '💬 спросил в рабочей группе {at} — ждёт ответа', queued: '💬 спросит в рабочей группе (вопросы — с 10:00 до 19:00, с перерывом)',
-    askedAcc: '💬 спросил бухгалтера в финансовой группе {at} — ждёт ответа', queuedAcc: '💬 спросит бухгалтера в финансовой группе (с 10:00 до 19:00, с перерывом)',
-    pinged: ' · напомнил {n} из 3', noAnswer: '⏳ без ответа: вопрос и 3 напоминания — {at}',
+    askedAcc: '💬 спросил бухгалтера в финансовой группе {at} — ждёт ответа', askedBoss: '💬 спросил админа в Telegram {at} — ждёт ответа', queuedBoss: '💬 спросит админа в Telegram (с 10:00 до 19:00, по одному)', queuedAcc: '💬 спросит бухгалтера в финансовой группе (с 10:00 до 19:00, с перерывом)',
+    pinged: ' · напомнил', noAnswer: '⏳ без ответа: вопрос и напоминание — {at}',
     planned: '📝 предлагает: {what} · {pct}% — пробный режим, нужно «Применить»',
     fixed: '✅ исправил сам {at}: {what}',
     'st.free': 'свободна', 'st.service': 'в сервисе', 'st.rent': 'в аренде', 'st.reserve': 'бронь', 'st.none': 'брони нет',
@@ -121,8 +122,8 @@ const TEXTS = {
   en: {
     waiting: '❓ waits for your answer: {what} · {pct}%', aiNo: ' · AI disagrees',
     asked: '💬 asked in the work group {at} — waiting for an answer', queued: '💬 will ask in the work group (questions 10:00–19:00, with breaks)',
-    askedAcc: '💬 asked the accountant in the finance group {at} — waiting for an answer', queuedAcc: '💬 will ask the accountant in the finance group (10:00–19:00, with breaks)',
-    pinged: ' · reminded {n} of 3', noAnswer: '⏳ no answer: the question and 3 reminders — {at}',
+    askedAcc: '💬 asked the accountant in the finance group {at} — waiting for an answer', askedBoss: '💬 asked the admin in Telegram {at} — waiting for an answer', queuedBoss: '💬 will ask the admin in Telegram (10:00–19:00, one at a time)', queuedAcc: '💬 will ask the accountant in the finance group (10:00–19:00, with breaks)',
+    pinged: ' · reminded', noAnswer: '⏳ no answer: the question and a reminder — {at}',
     planned: '📝 proposes: {what} · {pct}% — trial mode, press «Apply»',
     fixed: '✅ fixed it {at}: {what}',
     'st.free': 'free', 'st.service': 'in service', 'st.rent': 'rented', 'st.reserve': 'booking', 'st.none': 'no booking',
@@ -196,8 +197,8 @@ const TEXTS = {
   th: {
     waiting: '❓ รอคำตอบของคุณ: {what} · {pct}%', aiNo: ' · AI ไม่เห็นด้วย',
     asked: '💬 ถามในกลุ่มงานแล้ว {at} — รอคำตอบ', queued: '💬 จะถามในกลุ่มงาน (10:00–19:00 มีช่วงพัก)',
-    askedAcc: '💬 ถามฝ่ายบัญชีในกลุ่มการเงินแล้ว {at} — รอคำตอบ', queuedAcc: '💬 จะถามฝ่ายบัญชีในกลุ่มการเงิน (10:00–19:00 มีช่วงพัก)',
-    pinged: ' · เตือนแล้ว {n}/3', noAnswer: '⏳ ไม่มีคำตอบ: ถามแล้วและเตือน 3 ครั้ง — {at}',
+    askedAcc: '💬 ถามฝ่ายบัญชีในกลุ่มการเงินแล้ว {at} — รอคำตอบ', askedBoss: '💬 ถามผู้ดูแลระบบใน Telegram แล้ว {at} — รอคำตอบ', queuedBoss: '💬 จะถามผู้ดูแลระบบใน Telegram (10:00–19:00 ทีละคำถาม)', queuedAcc: '💬 จะถามฝ่ายบัญชีในกลุ่มการเงิน (10:00–19:00 มีช่วงพัก)',
+    pinged: ' · เตือนแล้ว', noAnswer: '⏳ ไม่มีคำตอบ: ถามแล้วและเตือนแล้ว — {at}',
     planned: '📝 เสนอ: {what} · {pct}% — โหมดทดลอง กด «ใช้»',
     fixed: '✅ แก้เองแล้ว {at}: {what}',
     'st.free': 'ว่าง', 'st.service': 'อยู่ในศูนย์บริการ', 'st.rent': 'ให้เช่าอยู่', 'st.reserve': 'จอง', 'st.none': 'ไม่มีการจอง',
@@ -586,12 +587,12 @@ export function analystNotes(problems, lang = 'en', now = Date.now()) {
   // в «Обзоре» читалась бы «пока не сверяет»
   let hypById;
   try { hypById = new Map(q.hyps.all().map((r) => [r.id, { ...r, d: parse(r.data, {}) }])); } catch { hypById = new Map(); }
-  /** Строка про вопрос в группе: спросил (и сколько раз напомнил), спросит, без ответа после 3 напоминаний */
+  /** Строка про вопрос в группе: спросил (и сколько раз напомнил), спросит, без ответа после напоминания */
   const askNote = (qq) => {
     const d = parse(qq.data, {});
     if (qq.state === 'expired') return { state: 'needs', q: qq.id, text: tx.t('noAnswer', { at: tx.at(d.pingAt || qq.asked_at || qq.at) }) };
-    if (qq.state !== 'asked') return { state: 'asked', q: qq.id, text: tx.t(d.fin ? 'queuedAcc' : 'queued') };
-    return { state: 'asked', q: qq.id, text: tx.t(d.fin ? 'askedAcc' : 'asked', { at: tx.at(qq.asked_at || qq.at) }) + (d.pings ? tx.t('pinged', { n: d.pings }) : '') };
+    if (qq.state !== 'asked') return { state: 'asked', q: qq.id, text: tx.t(d.fin ? (accountantOn() ? 'queuedAcc' : 'queuedBoss') : 'queued') };
+    return { state: 'asked', q: qq.id, text: tx.t(d.boss ? 'askedBoss' : d.fin ? 'askedAcc' : 'asked', { at: tx.at(qq.asked_at || qq.at) }) + (d.pings ? tx.t('pinged', { n: d.pings }) : '') };
   };
   const pick = (map, keys, kinds, only = null) => {
     for (const k of keys) {

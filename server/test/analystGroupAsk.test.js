@@ -46,6 +46,8 @@ const { analystNotes, mergeSameCause } = await import('../src/analystOverview.js
 
 db.setSetting('wabot_settings', JSON.stringify({ eventsGroup: '111@g.us', financeGroup: '222@g.us' }));
 db.setSetting('analyst.dry', '0');
+// Прежний порядок: деньги — бухгалтеру. По умолчанию выключен (решение 01.01), новый порядок — ownerAsk.test.js
+db.setSetting('accountant.ask', '1');
 const admin = { email: 'admin449@test.dev', name: 'Test Admin', role: 'admin' };
 access.saveStaff({ name: 'Test Manager', email: 'mgr449@test.dev', whatsapp: '66800000031', roleId: 'manager' }, admin.email, { isAdminEmail: () => false });
 access.saveStaff({ name: 'Test Accountant', email: 'fin449@test.dev', whatsapp: '66800000077', roleId: 'finance' }, admin.email, { isAdminEmail: () => false });
@@ -69,6 +71,7 @@ const reset = () => {
   run("UPDATE analyst_hypotheses SET state = 'no' WHERE state = 'open'");
   db.setSetting('analyst.q_last', '');
   db.setSetting('analyst.q_last_fin', '');
+  db.setSetting('analyst.q_day', '');
   // «Сейчас» в тестах идёт и назад — список предупреждений считать заново
   resetProblemsCache();
   sent.length = 0;
@@ -152,7 +155,7 @@ test('непонятный ответ — «ответьте номером» (�
   assert.equal(db.raw.prepare('SELECT state FROM analyst_hypotheses WHERE id = ?').get(id).state, 'open', 'сам ничего не поменял');
 });
 
-test('нет ответа: 3 напоминания с отметкой @ (через 2 рабочих часа, ещё 2, в 12:00 завтра), потом «без ответа» в «Обзоре»', async () => {
+test('нет ответа: одно напоминание с отметкой @ в 12:00 завтра, потом «без ответа» в «Обзоре» (решение 01.01)', async () => {
   reset();
   const { id, unit } = nowsHyp('7922');
   // Последним машину менял менеджер — его и отметить
@@ -161,36 +164,26 @@ test('нет ответа: 3 напоминания с отметкой @ (че�
   await aq.scanQuestions(NOON);
   const q1 = sent[0];
   assert.ok(q1);
-  await aq.scanQuestions(NOON + 90 * MIN);
-  assert.equal(sent.length, 1, 'рано напоминать');
-
   await aq.scanQuestions(NOON + 2 * HOUR);
+  await aq.scanQuestions(NOON + 6.5 * HOUR);
+  assert.equal(sent.length, 1, 'в тот же день не напоминает');
+
+  const tomorrow = NOON + 24 * HOUR;
+  await aq.scanQuestions(tomorrow);
   const p1 = sent.at(-1);
-  assert.match(p1.text, /^🔔 @66800000031 Reminder 1\/3: please answer the question above/);
+  assert.match(p1.text, /^🔔 @66800000031 Reminder: please answer the question above/);
   assert.deepEqual(p1.mentions, ['66800000031']);
   assert.equal(p1.quoted?.id, q1.id, 'ответом на свой вопрос');
   assert.equal(dataOf(rowOf(id)).pings, 1);
-
-  // Напоминание — тоже сообщение: перерыв 2 часа
-  await aq.scanQuestions(NOON + 3 * HOUR);
-  assert.equal(sent.length, 2);
-  await aq.scanQuestions(NOON + 4 * HOUR);
-  assert.match(sent.at(-1).text, /Reminder 2\/3/);
-  // Третье — не вечером, а в 12:00 следующего дня
-  await aq.scanQuestions(NOON + 6.5 * HOUR);
-  assert.equal(sent.length, 3);
-  const tomorrow = NOON + 24 * HOUR;
-  await aq.scanQuestions(tomorrow);
-  assert.match(sent.at(-1).text, /Reminder 3\/3/);
 
   // Ответ на напоминание — тоже ответ… но его нет: через 2 рабочих часа — «без ответа»
   await aq.scanQuestions(tomorrow + 2 * HOUR + MIN);
   const row = rowOf(id);
   assert.equal(row.state, 'expired');
   assert.equal(dataOf(row).noAnswer, true);
-  assert.equal(sent.length, 5 - 1, 'больше не пишет');
+  assert.equal(sent.length, 2, 'больше не пишет');
   const note = analystNotes([{ code: 'not_in_ws', plate: '7922', title: 'Test Forza 350 #7922', level: 'warning' }], 'ru', tomorrow + 3 * HOUR);
-  assert.match(note[0].an?.text || '', /без ответа: вопрос и 3 напоминания/);
+  assert.match(note[0].an?.text || '', /без ответа: вопрос и напоминание/);
   assert.equal(dayScore(tomorrow + 3 * HOUR).noAnswer, 1);
 });
 
@@ -212,8 +205,22 @@ test('клиент скоро приедет, а машина занята — �
   assert.match(sent[1].text, /Where do we move the booking\?/);
   assert.equal(rowOf(id).state, 'asked');
   // Следующим — отложенное напоминание
-  await aq.scanQuestions(NOON + 4 * HOUR);
-  assert.match(sent.at(-1).text, /Reminder 1\/3/);
+  await aq.scanQuestions(NOON + 24 * HOUR);
+  assert.match(sent.at(-1).text, /Reminder: please/);
+});
+
+test('о прошлых делах — не больше 3 сообщений в день, в закрытый день офиса — ни одного (решение 01.01)', async () => {
+  reset();
+  for (const plate of ['8941', '8942', '8943', '8944', '8945']) nowsHyp(plate);
+  const TEN = NOON - 2 * HOUR;
+  for (let h = 0; h < 9; h += 1) await aq.scanQuestions(TEN + h * HOUR);
+  assert.equal(sent.length, 3, 'четвёртый ждёт завтра, хотя перерыв в 2 часа прошёл');
+  db.setSetting('office.days_off', JSON.stringify([todayIso(new Date(NOON + 24 * HOUR))]));
+  for (let h = 0; h < 9; h += 2) await aq.scanQuestions(TEN + (24 + h) * HOUR);
+  assert.equal(sent.length, 3, 'офис закрыт — не отвлекаем');
+  db.setSetting('office.days_off', '[]');
+  await aq.scanQuestions(TEN + 50 * HOUR);
+  assert.equal(sent.length, 4);
 });
 
 test('решили в портале — не напоминает', async () => {

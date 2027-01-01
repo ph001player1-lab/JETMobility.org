@@ -27,8 +27,9 @@
  *  По одной машине — один вопрос; о делах старше двух недель не спрашиваем; техпаспорта — одним списком в неделю;
  *  «покажите бронь» — бот показывает сам отчёт (analystQuiet.js, решение 25.12).
  *  Нет ответа — напоминание ответом на свой вопрос с отметкой @ автора отчёта (или того, кто менял машину в портале):
- *  через 2 рабочих часа, ещё через 2, потом в 12:00 следующего дня; после 3 напоминаний — «без ответа» в «Обзоре»
- *  (решение 22.12). Напоминание — тоже сообщение: не чаще одного в 2 часа вместе с новыми вопросами.
+ *  одно, в 12:00 следующего дня; потом — «без ответа» в «Обзоре». Напоминание — тоже сообщение: не чаще одного
+ *  в 2 часа вместе с новыми вопросами. О прошлых делах — не больше WORK_DAY_MAX сообщений в день, в закрытый день
+ *  офиса ни одного (решение 01.01). Без предела: свежий отчёт, машину уже ждёт клиент, инвентаризация.
  *  Аренда, которая есть только в Автопрокате (идёт или закончилась до 3 дней назад), — вопрос сразу в рабочее время,
  *  с отметкой @; по ответу «клиент, телефон, сумма» Аналитик вносит её сам (analystWsRent.js, решение 25.12).
  *  Ответ своими словами разбирают правила, потом ИИ (задача «Спрашивать в рабочей группе» роли Аналитика);
@@ -38,8 +39,8 @@
  *  один вопрос в сообщении, варианты с номерами. Ответ, понятый на 90% и больше, Аналитик вносит сам и через
  *  10 минут проверяет, ушло ли предупреждение (не ушло — на следующем обходе будет следующий вопрос). Меньше 90% —
  *  переспрашивает в группе (до 2 раз), владельца не зовёт. Очередь: сначала то, что убирает предупреждения «Обзора»,
- *  потом где больше денег, потом самое старое. Деньги — бухгалтеру в финансовую группу по-тайски с отметкой @,
- *  и только когда её отчёт за тот день уже есть (или прошло 2 дня): сначала Аналитик сверяет с ним сам.
+ *  потом где больше денег, потом самое старое. Деньги — админу в Telegram с кнопками (решение 01.01, ownerAsk.js).
+ *  Бухгалтеру в финансовую группу — только с настройкой accountant.ask = '1': по-тайски, с отметкой @.
  *
  * Никогда: не меняет суммы, не пишет клиентам.
  * Пробный режим Аналитика: вопросы только копятся в списке вкладки «🔎 Аналитик», в группу не уходят.
@@ -83,6 +84,8 @@ import { COST_OPTS, costOf, costText, readCostAnswer } from './costAsk.js';
 import { groupOptions, statusWords, fieldWords, valueWords, sourceWords, isDocField, readAnswer, aiAnswer, applyAnswer, OTHER_DATES, tagOf, accountantTag, moneyOf, accQuestionThai, accOptionsThai, ACC_KINDS, APPLY_PCT } from './analystAsk.js';
 import { hasDate } from './reportDates.js';
 import { payFinReply } from './apMoney.js';
+import { accountantOn, canAskBoss, worthAsking, askBoss, bossFree, sweepBoss, closeBoss } from './ownerAsk.js';
+import { dayOffNow } from './daysOff.js';
 import { modelSaid, pickNow, plateByColour, vehicleFor } from './analystVehicle.js';
 import { colourName } from './vehicleNames.js';
 
@@ -96,7 +99,9 @@ const NEXT_DAY_HOUR = 12;
 const UNCLEAR_SHOW_MS = 2 * DAY_MS;   // «Не понял ответ» — в ⚠ два дня
 const LAST_KEY = 'analyst.q_last';
 const FIN_LAST_KEY = 'analyst.q_last_fin';   // финансовая группа — свой перерыв 2 часа
-const PINGS = 3;                      // напоминаний без ответа (решение 22.12)
+const PINGS = 1;                      // напоминание без ответа — одно, в 12:00 следующего дня (решение 01.01: вопросов меньше)
+const WORK_DAY_MAX = 3;               // сообщений о прошлых делах в рабочую группу за день, вместе с напоминаниями (решение 01.01)
+const DAY_KEY = 'analyst.q_day';      // { day, n } — сколько уже ушло сегодня
 const PING_WORK_MIN = 120;            // между напоминаниями — 2 рабочих часа (третье — в 12:00 следующего дня)
 const REASKS = 2;                     // «не понял, ответьте номером» — не больше 2 раз
 const VERIFY_MS = 10 * 60000;         // после внесения ответа: через 10 минут — ушло ли предупреждение
@@ -583,6 +588,18 @@ async function finGroupOf() {
   return wabotSettings().financeGroup || null;
 }
 
+/** Сообщение ушло: перерыв группы и, для рабочей, дневной счёт */
+function spend(key, now) {
+  db.setSetting(key, new Date(now).toISOString());
+  if (key === LAST_KEY) db.setSetting(DAY_KEY, JSON.stringify({ day: todayIso(new Date(now)), n: WORK_DAY_MAX - workLeft(now) + 1 }));
+}
+/** Сколько сообщений о прошлых делах ещё можно прислать сегодня в рабочую группу. В закрытый день офиса — ни одного */
+function workLeft(now) {
+  const d = parse(db.getSetting(DAY_KEY), {});
+  return WORK_DAY_MAX - (d.day === todayIso(new Date(now)) ? Number(d.n) || 0 : 0);
+}
+const workQuiet = (now) => workLeft(now) <= 0 || Boolean(dayOffNow(now));
+
 /**
  * Отправить вопрос (ответом на отчёт или на прошлый вопрос бота). opts: group (по умолчанию рабочая),
  * mentions (отметки @), pauseKey (перерыв 2 часа: рабочая и финансовая группы — каждая свой)
@@ -603,7 +620,7 @@ async function send(row, text, quoted, data, now, { group = null, mentions = [],
     const id = await wabotSend(to, text, quoted, mentions.length ? { mentions } : {});
     q.asked.run(text, new Date(now).toISOString(), id ? String(id) : null, JSON.stringify(data), row.id);
     // Перерыв считается только от вопросов о прошлых сделках: уточнение свежего отчёта — не «отвлечение»
-    if (!row.fresh && !data.now) db.setSetting(pauseKey, new Date(now).toISOString());
+    if (!row.fresh && !data.now) spend(pauseKey, now);
     return true;
   } catch (err) {
     console.error(`Analyst question ${row.key}: sending failed:`, err.code || err.message);
@@ -1096,9 +1113,17 @@ function stillOpen(d, snap, now, docAskOpen = null) {
 /** Догадка — об аренде, которая есть только в Автопрокате */
 const isWsRentHyp = (id) => { const r = q.hypRow.get(Number(id) || 0); return Boolean(r) && isWsRent({ kind: r.kind, data: parse(r.data, {}) }); };
 
+/** Деньги — админу в Telegram (решение 01.01, ownerAsk.js). Спрашивать уже не о чем — вопрос закрыт */
+async function askBossRow(row, d, now) {
+  const res = await askBoss(row, d, now);
+  if (res === 'gone') q.setState.run('gone', JSON.stringify(d), row.id);
+  return res === 'sent';
+}
+
 async function askOld(row, d0, now) {
   let d = d0;
   // Вопрос по гипотезе — ответом на сообщение группы, о котором вопрос (или на последний отчёт по машине)
+  if (d.fin && !accountantOn()) return askBossRow(row, d, now);
   if (d.fin) {
     // Деньги — бухгалтеру в финансовую группу, по-тайски, с отметкой @ (решение 22.12)
     const group = await finGroupOf();
@@ -1819,8 +1844,10 @@ function repliesOf(row, d, reportId, seen) {
   return [...out.values()].sort((a, b) => String(a.ts).localeCompare(String(b.ts)));
 }
 
-/** Пора напоминать? 'ping' | 'expire' (3 напоминания без ответа) | null */
+/** Пора напоминать? 'ping' | 'expire' (напомнили, а ответа нет) | null */
 export function pingDue(row, d, now) {
+  // Вопрос админу в Telegram: не напоминаем, он ждёт на «Пульте» (решение 01.01)
+  if (d.boss) return null;
   // Список техпаспортов ждёт до следующего; «выдана?» — без напоминаний: бронь закроется сама (решение 25.12)
   if (d.kind === 'regbooks') return null;
   // Год выпуска не срочный: не напоминаем, без ответа через три дня закрываем
@@ -1830,7 +1857,7 @@ export function pingDue(row, d, now) {
   const since = Date.parse(d.pingAt || row.asked_at || '');
   if (!since) return null;
   if (n >= PINGS) return workingMinutes(since, now) >= PING_WORK_MIN ? 'expire' : null;
-  // Третье — в 12:00 следующего дня (вечером людям не до вопросов)
+  // Последнее — в 12:00 следующего дня (вечером людям не до вопросов)
   if (n === PINGS - 1) return now >= nextDayNoon(todayIso(new Date(since))) ? 'ping' : null;
   return workingMinutes(since, now) >= PING_WORK_MIN ? 'ping' : null;
 }
@@ -1864,8 +1891,8 @@ async function sendPing(row, d, now) {
   const n = (d.pings || 0) + 1;
   const tag = tagFor(row, d);
   const at = tag ? `@${tag.at} ` : '';
-  const text = d.fin ? `🔔 ${at}เตือนครั้งที่ ${n}/${PINGS}: ช่วยตอบคำถามด้านบนด้วยค่ะ (ตอบกลับข้อความนั้น)\n${MARK(row.id)}`
-    : `🔔 ${at}Reminder ${n}/${PINGS}: please answer the question above — reply to it${d.kind === 'inventory' ? ` (${pingText(d)})` : ''}.\n${MARK(row.id)}`;
+  const text = d.fin ? `🔔 ${at}เตือนอีกครั้ง: ช่วยตอบคำถามด้านบนด้วยค่ะ (ตอบกลับข้อความนั้น)\n${MARK(row.id)}`
+    : `🔔 ${at}Reminder: please answer the question above — reply to it${d.kind === 'inventory' ? ` (${pingText(d)})` : ''}.\n${MARK(row.id)}`;
   const id = await post(group, text, { id: row.sent_id, fromMe: true, text: '' }, tag ? [tag.id] : []);
   if (!id) return false;
   d.pings = n;
@@ -1873,8 +1900,8 @@ async function sendPing(row, d, now) {
   d.pingIds = [...(d.pingIds || []), id];
   d.tagged = tag?.at || null;
   q.setState.run('asked', JSON.stringify(d), row.id);
-  db.setSetting(d.fin ? FIN_LAST_KEY : LAST_KEY, new Date(now).toISOString());
-  console.log(`Analyst question ${row.key}: reminder ${n}/${PINGS}${tag ? ' with @' : ''}`);
+  spend(d.fin ? FIN_LAST_KEY : LAST_KEY, now);
+  console.log(`Analyst question ${row.key}: reminder ${n} of ${PINGS}${tag ? ' with @' : ''}`);
   return true;
 }
 
@@ -1883,7 +1910,8 @@ async function followMoney(now) {
   const group = await finGroupOf();
   if (!group) return 0;
   const last = Date.parse(db.getSetting(FIN_LAST_KEY) || '') || 0;
-  const sent = await followNeeds({ work: isWorkTime(now), free: now - last >= PAUSE_MS, post: (text, quotedId, tagged) => {
+  // Бухгалтеру не пишем: внесённое закрывается молча
+  const sent = await followNeeds({ work: accountantOn() && isWorkTime(now), free: now - last >= PAUSE_MS, post: (text, quotedId, tagged) => {
     const tag = tagged ? accountantTag() : null;
     return post(group, tag ? `@${tag.at} ${text}` : text, quotedId ? { id: quotedId, fromMe: true, text: '' } : null, tag ? [tag.id] : []);
   } }, now);
@@ -1896,11 +1924,11 @@ async function followCashHand(now) {
   const workGroup = await groupOf();
   const finGroup = await finGroupOf();
   const side = (group, key) => (group ? {
-    work: isWorkTime(now), free: now - (Date.parse(db.getSetting(key) || '') || 0) >= PAUSE_MS,
+    work: isWorkTime(now), free: now - (Date.parse(db.getSetting(key) || '') || 0) >= PAUSE_MS && !(key === LAST_KEY && workQuiet(now)),
     post: (text, quoted, tag) => post(group, text, quoted, tag ? [tag.id] : [])
   } : null);
-  const sent = await followCash({ work: side(workGroup, LAST_KEY), fin: accountantTag() ? side(finGroup, FIN_LAST_KEY) : null, accTag: accountantTag }, now);
-  if (sent.work) db.setSetting(LAST_KEY, new Date(now).toISOString());
+  const sent = await followCash({ work: side(workGroup, LAST_KEY), fin: accountantOn() && accountantTag() ? side(finGroup, FIN_LAST_KEY) : null, accTag: accountantTag }, now);
+  if (sent.work) spend(LAST_KEY, now);
   if (sent.fin) db.setSetting(FIN_LAST_KEY, new Date(now).toISOString());
   return sent.work + sent.fin;
 }
@@ -1909,9 +1937,9 @@ async function followCashHand(now) {
 async function followTransfers(now) {
   const group = await groupOf();
   if (!group) return 0;
-  const sent = await followAccounts({ work: isWorkTime(now), free: now - (Date.parse(db.getSetting(LAST_KEY) || '') || 0) >= PAUSE_MS,
+  const sent = await followAccounts({ work: isWorkTime(now), free: now - (Date.parse(db.getSetting(LAST_KEY) || '') || 0) >= PAUSE_MS && !workQuiet(now),
     post: (text, quoted, tag) => post(group, text, quoted, tag ? [tag.id] : []) }, now);
-  if (sent) db.setSetting(LAST_KEY, new Date(now).toISOString());
+  if (sent) spend(LAST_KEY, now);
   return sent;
 }
 
@@ -2029,7 +2057,8 @@ function wsRentNow(d, now) {
 /** Открытые догадки без вопроса → в очередь (владелец их не разбирает, решение 22.12) */
 async function hypCandidates(now) {
   const out = [];
-  const finOk = Boolean(await finGroupOf()) && Boolean(accountantTag());
+  const acc = accountantOn();
+  const finOk = acc ? Boolean(await finGroupOf()) && Boolean(accountantTag()) : canAskBoss();
   // Вопросы, которые уже ждут: такой же по другому отчёту второй раз не задаём
   const live = ['queued', 'asked'].flatMap((s) => q.inState.all(s)).map((row) => ({ row, d: parse(row.data, {}) })).filter((x) => x.d.kind === 'hyp' && !x.d.fin);
   const joined = new Set(live.flatMap((x) => x.d.also || []));
@@ -2044,6 +2073,8 @@ async function hypCandidates(now) {
     const money = ACC_KINDS.has(h.kind);
     // Деньги — только бухгалтеру и только после её отчёта за тот день
     if (money && (!finOk || !accReady(h, now))) continue;
+    // Мелочь и неизвестную сумму человеку не шлём: они видны во вкладке (решение 01.01)
+    if (money && !acc && !worthAsking(h.kind, h.data)) continue;
     const data = await hypData(h, { fin: money });
     // Выбирать не из чего — догадка остаётся во вкладке
     if (data.opts.length < 2) continue;
@@ -2062,6 +2093,12 @@ async function hypCandidates(now) {
     out.push({ key: `${deal}:1`, deal, data });
   }
   return out;
+}
+
+/** Вопрос в очереди стоит времени админа? */
+function worthAskingRow(d) {
+  const r = q.hypRow.get(Number(d.hypId) || 0);
+  return !r || worthAsking(r.kind, parse(r.data, {}));
 }
 
 // Вопросы, которые отправляются прямо сейчас (askHypNow), — обход их не трогает
@@ -2216,7 +2253,8 @@ export async function financeReply(body, now = Date.now()) {
   const qid = String(body.quotedId || '');
   const text = String(body.text || '').trim();
   if (!qid || !text || text.includes('[portal ')) return false;
-  for (const row of q.inState.all('asked')) {
+  // Вопрос уже передан админу, а бухгалтер всё-таки ответила — принимаем, как раньше
+  for (const row of ['asked', 'queued'].flatMap((s) => q.inState.all(s))) {
     const d = parse(row.data, {});
     if (!d.fin || (row.sent_id !== qid && !(d.pingIds || []).includes(qid))) continue;
     if ((d.seenIds || []).includes(String(body.id))) return false;
@@ -2224,6 +2262,7 @@ export async function financeReply(body, now = Date.now()) {
     const reply = { id: String(body.id || ''), ts: body.ts || new Date(now).toISOString(), author: String(body.author || '').replace(/\D/g, ''),
       author_name: body.authorName || null, text, quoted: { id: body.id, participant: body.authorJid || undefined, text: clip(text) } };
     await (d.kind === 'debt' ? debtAnswer : d.kind === 'cost' ? costAnswer : hypAnswer)(row, d, [reply], now);
+    if (q.byId.get(row.id)?.state !== 'asked') closeBoss(row.id, reply.author_name);
     return true;
   }
   const quoted = { id: body.id, participant: body.authorJid || undefined, text: clip(text) };
@@ -2367,8 +2406,11 @@ export async function scanQuestions(now = Date.now()) {
     const { docAskOpen } = await import('./analystDocs.js');
     // 1. Ответы на заданные вопросы (финансовая группа отвечает сама — financeReply)
     const pings = [];
+    const acc = accountantOn();
     for (const row of q.inState.all('asked')) {
       const d = parse(row.data, {});
+      // Вопросы, которые ждали бухгалтера, — в очередь к админу (решение 01.01)
+      if (d.fin && !d.boss && !acc) { q.setState.run('queued', JSON.stringify(d), row.id); continue; }
       if (!d.fin) {
         const seen = d.seenTs || row.asked_at;
         const asFresh = row.fresh || d.kind === 'noplate';
@@ -2396,12 +2438,12 @@ export async function scanQuestions(now = Date.now()) {
           continue;
         }
       }
-      // 2. Нет ответа: напоминание с @ (до 3, решение 22.12), потом «без ответа» — строкой в «Обзоре»
+      // 2. Нет ответа: напоминание с @, потом «без ответа» — строкой в «Обзоре»
       const due = pingDue(row, d, now);
       if (due === 'expire') {
         if (!['notissued', 'year'].includes(d.kind)) d.noAnswer = true;
         q.setState.run('expired', JSON.stringify(d), row.id);
-        console.log(`Analyst question ${row.key}: no answer${d.noAnswer ? ` after ${PINGS} reminders` : ''}`);
+        console.log(`Analyst question ${row.key}: no answer${d.noAnswer ? ' after a reminder' : ''}`);
       } else if (due === 'ping') pings.push({ row, d });
     }
     await lateAnswers(snap, now).catch((err) => console.error('Analyst: late answers failed:', err.message));
@@ -2428,6 +2470,7 @@ export async function scanQuestions(now = Date.now()) {
     const queued = q.inState.all('queued');
     for (const row of queued) {
       const d = parse(row.data, {});
+      if (d.fin && !acc && d.kind === 'hyp' && d.prio !== -1 && !worthAskingRow(d)) { q.setState.run('gone', JSON.stringify({ ...d, small: true }), row.id); continue; }
       // Свежий — только пока отчёту меньше 2 часов; уточнение (после ответа) ждёт до суток
       const stale = d.kind === 'msg' ? (() => {
         const r = q.report.get(row.msg_id);
@@ -2443,6 +2486,7 @@ export async function scanQuestions(now = Date.now()) {
         : d.kind === 'regbook' || (d.kind === 'notissued' && !d.dealId && Boolean(q.byKey.get(`${row.key}:pay`))) || !stillOpen(d, snap, now, docAskOpen);
       if (stale) q.setState.run('gone', JSON.stringify(d), row.id);
     }
+    sweepBoss();
     if (isDry()) return { asked: 0, dry: true };
     // 4. Свежий отчёт (сотрудник только что написал, чего-то не хватает) — уточнить сразу, в любое время
     //    и без перерыва: чем раньше, тем лучше (решение владельца 13.12)
@@ -2481,10 +2525,17 @@ export async function scanQuestions(now = Date.now()) {
     const stock = q.inState.all('queued').map((row) => ({ row, d: parse(row.data, {}) })).find((x) => x.d.kind === 'inventory');
     if (stock && await askOld(stock.row, stock.d, now)) asked += 1;
     // «За какую технику этот расход?» — владелец просил спросить сегодня: первым, без перерыва (решение 29.12)
-    const cost = q.inState.all('queued').map((row) => ({ row, d: parse(row.data, {}) })).find((x) => x.d.kind === 'cost');
+    const cost = acc && q.inState.all('queued').map((row) => ({ row, d: parse(row.data, {}) })).find((x) => x.d.kind === 'cost');
     if (cost && await askOld(cost.row, cost.d, now)) asked += 1;
+    // Деньги — админу: по одному, где больше сумма — раньше (ownerAsk.js)
+    if (!acc && bossFree(now)) {
+      const first = (d) => (d.prio === -1 || d.kind !== 'hyp' ? 0 : 1);
+      const next = q.inState.all('queued').map((row) => ({ row, d: parse(row.data, {}) })).filter((x) => x.d.fin)
+        .sort((a, b) => first(a.d) - first(b.d) || (b.d.money || 0) - (a.d.money || 0) || a.row.id - b.row.id)[0];
+      if (next && await askBossRow(next.row, next.d, now)) asked += 1;
+    }
     let pause = false;
-    for (const fin of [false, true]) {
+    for (const fin of acc ? [false, true] : [false]) {
       const last = Date.parse(db.getSetting(fin ? FIN_LAST_KEY : LAST_KEY) || '') || 0;
       if (now - last < PAUSE_MS) { pause = true; continue; }
       // Напоминание — раньше нового вопроса: тот вопрос старше
@@ -2501,6 +2552,8 @@ export async function scanQuestions(now = Date.now()) {
       // Год модели, о которой спросил клиент, — раз в день и раньше напоминаний: клиент ждёт ответа
       const year = list.find((x) => x.d.kind === 'year');
       if (year && await askOld(year.row, year.d, now)) { asked += 1; continue; }
+      // Остальное может подождать: не больше WORK_DAY_MAX сообщений в день, в закрытый день — ни одного (решение 01.01)
+      if (!fin && workQuiet(now)) { pause = true; continue; }
       // «Выдана?» — один раз и до срока, когда бронь закроется сама: раньше напоминаний, с предоплатой — первой
       const last1 = list.filter((x) => x.d.kind === 'notissued' && canAsk(x)).sort((a, b) => ((b.d.paid || 0) - (a.d.paid || 0)) || (a.row.id - b.row.id))[0];
       if (last1 && await askOld(last1.row, last1.d, now)) { asked += 1; continue; }
@@ -2652,7 +2705,7 @@ export async function queueHypQuestion(h, staff = null) {
   const open = q.hypOpen.get(deal);
   if (open) return { questionId: open.id, state: open.state, already: true, dry: isDry() };
   // Деньги — бухгалтеру в финансовую группу (если она выбрана и бухгалтер есть в «Доступах»)
-  const fin = ACC_KINDS.has(h.kind) && Boolean(await finGroupOf()) && Boolean(accountantTag());
+  const fin = ACC_KINDS.has(h.kind) && (accountantOn() ? Boolean(await finGroupOf()) && Boolean(accountantTag()) : canAskBoss());
   const data = await hypData(h, { fin, prio: -1, by: staff?.name || staff?.email || null });
   const n = q.hypCount.get(deal).n + 1;
   const info = q.add.run(nowIso(), `${deal}:${n}`, deal, data.msg, data.plate, 0, oldText({ id: 0 }, data), JSON.stringify(data));

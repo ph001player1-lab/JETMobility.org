@@ -438,7 +438,7 @@ window.STAFF_I18N.ru = {
   'ov.anUnc': 'неуверенность данных: {sum}',
   'ov.anSame': 'та же причина',
   'ov.anScore': 'сегодня: закрыл {closed}, новых {fresh}, ждут людей {waiting}',
-  'ov.anNoAnswer': 'без ответа после 3 напоминаний: {n}',
+  'ov.anNoAnswer': 'без ответа после напоминания: {n}',
   'ov.showAll': 'Показать все {n}',
   'ov.showLess': 'Свернуть',
   'ov.allCats': 'Все',

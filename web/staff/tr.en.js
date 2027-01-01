@@ -4876,5 +4876,21 @@ window.STAFF_TR.en = {
   "в правах нет категории A": "no category A in the licence",
   "в правах нет категории B": "no category B in the licence",
   "Договор делает бот: сразу после брони, с суммой и просьбой о паспорте и правах": "The bot makes the contract: right after the booking, with the amount and a request for the passport and licence",
-  "права и паспорт проверяет код: срок, категория, имя. Не подходят – клиент узнаёт до выдачи; бронь поменяли – договор обновляется сам": "the code checks the licence and passport: date, category, name. If they do not fit, the client knows before the handover; if the booking changes, the contract is updated by itself"
+  "права и паспорт проверяет код: срок, категория, имя. Не подходят – клиент узнаёт до выдачи; бронь поменяли – договор обновляется сам": "the code checks the licence and passport: date, category, name. If they do not fit, the client knows before the handover; if the booking changes, the contract is updated by itself",
+  "Вопросы о деньгах – админу в Telegram с кнопками, а не бухгалтеру; в рабочей группе – не больше трёх сообщений о прошлых делах в день": "Money questions go to the admin in Telegram with buttons, not to the accountant; in the work group – no more than three messages about past deals a day",
+  "без разумного ответа не спрашиваем: аренда другой модели, уже оплаченная или сумма до 1 000 ฿ остаётся во вкладке «Аналитик»; напоминание – одно": "no question without a sensible answer: a rental of another model, one already paid or a sum under 1,000 ฿ stays in the “Analyst” tab; one reminder only",
+  "Ответить своими словами": "Answer in your own words",
+  "Не знаю": "I don't know",
+  "Всё верно, ничего не менять": "All correct, change nothing",
+  "Ни за одну из них": "None of these",
+  "Это не выплата инвестору": "This is not a payout to an investor",
+  "Одни и те же, считать один раз": "The same money, count once",
+  "Разные, считать оба": "Different, count both",
+  "Расхода не было": "There was no expense",
+  "Не вносить": "Do not record",
+  "Был, нужно внести": "There was, record it",
+  "Да, нужно внести": "Yes, record it",
+  "Не заплатил": "Not paid",
+  "За нашу технику": "For our vehicle",
+  "За личную технику": "For a private vehicle"
 };
