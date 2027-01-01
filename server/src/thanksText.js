@@ -4,6 +4,8 @@
  * Сообщение целиком из таких слов и смайликов (RU, EN, TH); любой вопрос или другое слово — ждёт ответа.
  * noReplyNeeded — то же плюс «прощание до следующего раза»: «Спасибо. Как определимся с датами — напишу».
  * isPolite — вежливое слово, согласие или отказ, с опечатками и слитно: «Thankyou», «спсибо», «Да, пожалуйста».
+ * Обращение рядом с благодарностью («Ok sir», «спасибо, брат», «ขอบคุณครับพี่») ответа тоже не ждёт (01.01.2027).
+ * quietTalk — все сообщения подряд такие; agrees — среди них есть согласие («да», «ok»), на вопрос это уже ответ.
  */
 
 import { typos } from './journal/words.js';
@@ -23,7 +25,15 @@ const THANK = ['спасибо', 'благодарю', 'благодарим', '
 const NOT_THANK = new Set(['think', 'thinks', 'tank', 'tanks', 'than', 'hank', 'thick']);
 const thanksWord = (w) => WORDS.has(w) || (w.length >= 4 && !NOT_THANK.has(w) && THANK.some((x) => Math.abs(x.length - w.length) <= 1 && typos(w, x) <= 1));
 
+// Обращение: само по себе — зовут нас, а вместе с «спасибо» — просто вежливость
+const ADDRESS = new Set(['sir', 'siir', 'sirr', 'madam', 'mam', 'maam', 'ma', 'am', 'miss', 'mister', 'mr', 'ms', 'mrs', 'bro', 'brother', 'bruh', 'buddy', 'mate', 'man', 'boss', 'friend', 'my', 'dear', 'guys', 'team', 'nick', 'nic', 'nik',
+  'брат', 'братан', 'бро', 'друг', 'дружище', 'ребята', 'уважаемый', 'шеф', 'босс', 'сэр', 'мистер', 'дорогой', 'коллеги', 'ник', 'พี่', 'น้อง', 'ท่าน', 'คุณ']);
+const addressWord = (w) => ADDRESS.has(w) || (w.length >= 6 && ['brother', 'friend', 'mister'].some((x) => typos(w, x) <= 1));
+/** Слова без обращений; одни обращения («Sir», «Бро») — как есть: человек нас зовёт */
+const plainWords = (words) => { const rest = words.filter((w) => !addressWord(w)); return rest.length ? rest : words; };
+
 // Тайский пишется без пробелов: убираем известные слова, должно остаться пусто
+const THAI_ADDRESS = /(?:คุณ)?พี่|น้อง|ท่าน/g;
 const THAI = /(ขอบคุณ|ขอบใจ|โอเค|ครับ|คับ|ค่ะ|คะ|ค่า|จ้า|จ้ะ|ได้|เลย|มาก|นะ)/g;
 
 // Смайлики «спасибо / хорошо»; другие (😡, ❓) — уже не просто благодарность
@@ -45,11 +55,11 @@ export function isThanks(text) {
     return ' ';
   });
   if (!allEmojiOk) return false;
-  s = s.replace(THAI, () => { found += 1; return ' '; });
+  s = s.replace(THAI_ADDRESS, ' ').replace(THAI, () => { found += 1; return ' '; });
   // Знаки препинания и повторы букв («спасибооо», «okkk»)
   const words = s.replace(/[^\p{L}\p{N}]+/gu, ' ').trim().split(' ').filter(Boolean).map((w) => w.replace(/(\p{L})\1{2,}/gu, '$1'));
   // Одни знаки («?», «...») — не благодарность
-  return (found > 0 || words.length > 0) && words.every(thanksWord);
+  return (found > 0 || words.length > 0) && (found > 0 ? words.filter((w) => !addressWord(w)) : plainWords(words)).every(thanksWord);
 }
 
 /*
@@ -83,7 +93,8 @@ export function isPolite(text) {
   if (/\d/.test(s)) return false;
   const words = s.replace(/[^\p{L}]+/gu, ' ').trim().split(' ').filter(Boolean).map((w) => w.replace(/(\p{L})\1{2,}/gu, '$1'));
   if (!words.length) return found > 0;
-  return words.every(politeWord) || glued(words.join(''));
+  const own = plainWords(words);
+  return own.every(politeWord) || glued(own.join(''));
 }
 
 /*
@@ -122,15 +133,22 @@ export function noReplyNeeded(text) {
   const s = String(text || '').normalize('NFC').trim();
   if (!s || s.length > MAX_CLOSING || /[?？]/.test(s)) return false;
   const parts = s.split(/[.!\n;…]+/u).map((x) => x.trim()).filter(Boolean);
-  let closing = false;
   const plain = (x) => x.toLowerCase().replace(/[^\p{L}\p{N}' ]+/gu, ' ').replace(/\s+/g, ' ').trim();
   for (const part of parts) {
     if (isThanks(part)) continue;
     // «Спасибо, до свидания»: по запятым — только благодарность и прощание
     const bits = part.split(/[,—–]+/u).map((x) => x.trim()).filter(Boolean);
-    if (bits.every((x) => isThanks(x) || FAREWELL.test(plain(x)))) { closing = true; continue; }
-    if (CLOSING.test(part) && !ASKS.test(part)) { closing = true; continue; }
+    if (bits.every((x) => isThanks(x) || FAREWELL.test(plain(x)))) continue;
+    if (CLOSING.test(part) && !ASKS.test(part)) continue;
     return false;
   }
-  return closing;
+  // Каждая строка — благодарность или прощание: «Ok sir⏎Thank you» тоже ответа не ждёт
+  return parts.length > 0;
 }
+
+/** Несколько сообщений подряд: ни одно не ждёт ответа */
+export const quietTalk = (texts) => texts.length > 0 && texts.every((t) => noReplyNeeded(t));
+
+const YES = new RegExp(`${L}(да|ага|угу|ок(ей|и)?|хорошо|договорились|соглас(ен|на|ны)|давайте|yes|yep|yeah|ok(ay|ey|i)?|sure|fine|agree[d]?|deal|confirm(ed)?|perfect|great|good)${R}|ได้|โอเค|ตกลง|👍|👌|✅`, 'iu');
+/** Есть согласие: если перед этим человек спросил, это ответ, и его кто-то ждёт */
+export const agrees = (texts) => texts.some((t) => YES.test(String(t || '')));

@@ -5,7 +5,9 @@
  *   новый человек или известный клиент → обычный бот: консультация, оплата, помощь во время аренды;
  *   чат с прошлой перепиской → ИИ читает её один раз: клиент, партнёр, поставщик, личное. Поставщику и личным бот не
  *     пишет, непонятно кто — отвечает вежливо; решение видно на пульте, поправить — одной кнопкой;
- *   ответили руками с телефона → бот в этом чате молчит; клиент спросил, а человек молчит 20 минут → отвечает бот;
+ *   ответили руками с телефона → бот в этом чате до конца дня молчит; клиент спросил, а человек молчит 20 минут → бот
+ *     сначала спрашивает диспетчера: «Пусть ответит бот», «Ответ не нужен» или свой ответ (решение владельца 01.01.2027:
+ *     бот поздоровался и написал «офис закрыт» посреди разговора, который вёл человек);
  *   группы → apGroups.js: до «Так и отвечай» бот молчит.
  *
  * Автопилот выключен — ничего никому: сообщения только запоминаем (wp_messages), в диалоги портала они не попадают.
@@ -13,16 +15,16 @@
  */
 
 import * as db from './db.js';
-import { digits, nowIso, DAY_MS } from './util.js';
+import { digits, nowIso, DAY_MS, bangkokDay } from './util.js';
 import { HttpError, readJson, sendJson } from './http.js';
 import { isOwnerOrAdmin } from './opPerms.js';
 import { isOn } from './autopilot.js';
 import { registerModule, onAction } from './apRegistry.js';
-import { openEvent, closeEvent, eventByKey, logEvent } from './apEvents.js';
+import { openEvent, closeEvent, eventByKey, logEvent, keepOnly } from './apEvents.js';
 import { aiAllowed } from './itSettings.js';
 import { tagged, lineKey, onWork, workLine, PHONE_STAFF } from './waLine.js';
 import { senderOf } from './staffSender.js';
-import { noReplyNeeded } from './thanksText.js';
+import { quietTalk, agrees } from './thanksText.js';
 import { chatByKey, holdChat, releaseChat, logOut, attachImageLater } from './botChats.js';
 import { count } from './metrics.js';
 import { groupMessage, groupsTick, groupsView, groupSet, setPhoneIds } from './apGroups.js';
@@ -34,7 +36,7 @@ const MIN = 60000;
 const STALE_MS = 6 * MIN;
 /** Обрыв короче — ещё не беда: WhatsApp переподключается сам */
 const DOWN_MS = 10 * MIN;
-/** Клиент спросил, человек с телефона молчит — столько ждём и отвечаем сами */
+/** Клиент спросил, человек с телефона молчит — столько ждём и спрашиваем диспетчера, кто ответит */
 export const HUMAN_MS = 20 * MIN;
 const HOLD_MS = 2 * 3600000;
 const LATE_MS = 3 * 3600000;
@@ -53,7 +55,11 @@ let Q = null;
 const q = () => Q || (Q = {
   keep: db.raw.prepare(`INSERT OR IGNORE INTO wp_messages (id, chat, at, who, author, name, text, media) VALUES (:id, :chat, :at, :who, :author, :name, :text, :media)`),
   before: db.raw.prepare('SELECT * FROM wp_messages WHERE chat = ? AND at >= ? AND at < ? AND id != ? ORDER BY at DESC, n DESC LIMIT ?'),
-  lastWe: db.raw.prepare("SELECT * FROM wp_messages WHERE chat = ? AND who = 'we' ORDER BY at DESC, n DESC LIMIT 1"),
+  // Писали руками с телефона: ответы бота и ответы из портала после привязки заново тоже приходят как «мы»
+  lastWe: db.raw.prepare(`SELECT * FROM wp_messages w WHERE chat = :key AND who = 'we' AND NOT EXISTS (SELECT 1 FROM bot_messages b WHERE b.chat_key = :key AND b.ext_id = w.id AND COALESCE(b.by_email, '') != :email)
+    ORDER BY at DESC, n DESC LIMIT 1`),
+  silentNow: db.raw.prepare("SELECT * FROM bot_chats WHERE chat_key LIKE 'wa:work:%' AND last_who = 'client' AND last_client_at >= ? AND blocked_at IS NULL"),
+  lastBot: db.raw.prepare("SELECT at FROM bot_messages WHERE chat_key LIKE 'wa:work:%' AND who = 'bot' AND at <= ? ORDER BY id DESC LIMIT 1"),
   outside: db.raw.prepare(`SELECT * FROM wp_messages w WHERE chat = :key AND at >= :since AND NOT EXISTS (SELECT 1 FROM bot_messages b WHERE b.chat_key = :key AND b.ext_id = w.id)
     ORDER BY at DESC, n DESC LIMIT :limit`),
   old: db.raw.prepare('DELETE FROM wp_messages WHERE at < ?'),
@@ -61,7 +67,6 @@ const q = () => Q || (Q = {
   chat: db.raw.prepare('SELECT * FROM wp_chats WHERE key = ?'),
   set: db.raw.prepare(`INSERT INTO wp_chats (key, kind, name, why, by_name, at) VALUES (:key, :kind, :name, :why, :by, :at)
     ON CONFLICT(key) DO UPDATE SET kind = excluded.kind, name = COALESCE(NULLIF(excluded.name, ''), wp_chats.name), why = excluded.why, by_name = excluded.by_name, at = excluded.at`),
-  held: db.raw.prepare('SELECT * FROM bot_chats WHERE handled_email = ? AND handled_until > ?'),
   waiting: db.raw.prepare(`SELECT at, text, media FROM bot_messages WHERE chat_key = :key AND who = 'client' AND deleted_at IS NULL
     AND id > COALESCE((SELECT MAX(id) FROM bot_messages WHERE chat_key = :key AND who IN ('manager', 'bot')), 0) ORDER BY id`),
   request: db.raw.prepare("SELECT 1 FROM requests WHERE substr(replace(replace(replace(client_phone, '+', ''), ' ', ''), '-', ''), -9) = ? AND COALESCE(sender, '') = '' LIMIT 1")
@@ -107,6 +112,23 @@ export async function ownGroups() {
   return [...new Set([wabotStatus().groupId, s.eventsGroup, s.financeGroup, idOf(observerGroup()), idOf(observerFinanceGroup())].filter(Boolean).map(String))];
 }
 
+/**
+ * Почему отвязался: код и слова WhatsApp от модуля (wabot/src/index.js) — простыми словами. Раньше причина стиралась
+ * вместе с сессией, и 01.01.2027 её было не узнать. Отличить «убрали в телефоне» от «отключил WhatsApp» можно не всегда
+ */
+export function unlinkOf(u, now = Date.now()) {
+  const at = isoOf(u?.at || new Date(now).toISOString());
+  const code = Number(u?.code) || null;
+  const type = clip(u?.type, 40), reason = clip(u?.reason, 120);
+  const why = type === 'device_removed' ? 'Наше устройство убрали из списка «Связанные устройства»: на самом телефоне или это сделал WhatsApp.'
+    : type === 'replaced' ? 'Эту же привязку открыли в другом месте.'
+      : code === 403 ? 'WhatsApp закрыл вход (код 403): проверьте на телефоне, не ограничен ли номер.'
+        : code ? `WhatsApp закончил привязку, код ${code}.` : 'Причину WhatsApp не назвал.';
+  const bot = q().lastBot.get(at)?.at;
+  const sec = bot ? Math.round((Date.parse(at) - Date.parse(bot)) / 1000) : null;
+  return { at, code, type, reason, why: sec !== null && sec <= 300 ? `${why} За ${sec} с до этого бот отправил сообщение с этого номера.` : why };
+}
+
 /** Состояние от модуля: раз в 2 минуты и при каждой перемене */
 export async function workStatus(body, now = Date.now()) {
   const was = connected(now);
@@ -125,7 +147,7 @@ export async function workStatus(body, now = Date.now()) {
       return;
     }
     if (digits(s.me?.id) !== me) {
-      save({ ...s, me: { id: me, lid: digits(body.me?.lid) || null, name: clip(body.me?.name, 60) }, linkedAt: nowIso() });
+      save({ ...s, me: { id: me, lid: digits(body.me?.lid) || null, name: clip(body.me?.name, 60) }, linkedAt: nowIso(), unlink: null });
       closeEvent('phone:same');
       logEvent({ module: MODULE, kind: 'switch', title: `Рабочий телефон подключён: …${me.slice(-4)}` });
       console.log('Work phone: linked');
@@ -133,9 +155,10 @@ export async function workStatus(body, now = Date.now()) {
     closeEvent('phone:down');
   } else if (s.me && ['qr', 'logged_out', 'idle'].includes(live.status)) {
     // Отвязали на самом телефоне: автопилот сам вернулся в ожидание (missingOf)
-    save({ ...s, me: null, linkedAt: null });
-    openEvent({ module: MODULE, kind: 'phone_link', level: 'red', key: 'phone:down', title: 'Рабочий телефон отвязан', text: 'Бот его больше не читает. Подключить снова: «Пульт» → «Рабочий телефон».', again: true });
-    console.log('Work phone: unlinked');
+    const unlink = unlinkOf(body.unlinked, now);
+    save({ ...s, me: null, linkedAt: null, unlink });
+    openEvent({ module: MODULE, kind: 'phone_link', level: 'red', key: 'phone:down', title: 'Рабочий телефон отвязан', text: `${unlink.why} Бот его больше не читает. Подключить снова: «Пульт» → «Рабочий телефон».`, again: true });
+    console.log(`Work phone: unlinked (${unlink.code || 'no code'} ${unlink.type || unlink.reason || ''})`);
   }
   if (!was && connected(now)) console.log('Work phone: connected');
   // Список чужих для него групп держим в самом модуле: их сообщения до сервера не доходят
@@ -211,7 +234,8 @@ export async function workMessage(raw, res) {
     const kind = await kindOf(key, body);
     if (SILENT.has(kind)) return sendJson(res, 200, { ok: true, read: false });
   }
-  humanBefore(key, body);
+  // Коллеге бот отвечает, как раньше: молчит два часа после руки человека
+  humanBefore(key, body, known?.kind === 'staff' ? HOLD_MS : DAY_MS);
   return (await wabot()).clientMessage(body, res);
 }
 
@@ -231,36 +255,88 @@ function journalHand(key, jid, m) {
   console.log(`Work phone: ${key.slice(0, 11)}… is answered by hand — the bot is silent`);
 }
 
-/** Человек писал в этот чат за последние два часа, а переписки в портале ещё не было — разговор ведёт он */
-function humanBefore(key, body, now = Date.now()) {
-  const hand = q().lastWe.get(key);
-  if (!hand || now - Date.parse(hand.at) > HOLD_MS || Date.parse(chatByKey(key)?.last_human_at || 0) >= Date.parse(hand.at) - MIN) return;
-  if (!db.markEventProcessed(`wabot-hand:${hand.id}`)) return;
-  journalHand(key, body.jid, hand);
+/** «Пусть ответит бот»: с этой минуты разговор за ботом, пока человек снова не напишет с телефона */
+const FREE_KEEP = 200;
+function setFree(key, now = Date.now()) {
+  const s = saved();
+  const free = Object.fromEntries(Object.entries({ ...(s.free || {}), [key]: new Date(now).toISOString() }).sort((a, b) => b[1].localeCompare(a[1])).slice(0, FREE_KEEP));
+  save({ ...s, free });
+}
+/** Последнее сообщение человека с телефона, если разговор сегодня ведёт он; null — бот отвечает сам */
+export function humanLeads(key, now = Date.now(), span = DAY_MS) {
+  const hand = q().lastWe.get({ key, email: PHONE_STAFF.email });
+  if (!hand || (saved().free?.[key] || '') >= hand.at) return null;
+  const at = Date.parse(hand.at);
+  return now - at <= HOLD_MS || (span > HOLD_MS && bangkokDay(at) === bangkokDay(now)) ? hand : null;
 }
 
-/** Раз в минуту: клиент спросил, а человек, который вёл разговор с телефона, молчит — отвечает бот */
+/** Клиент написал туда, где сегодня отвечал человек: бот молчит. Переписки в портале ещё не было — заводим */
+function humanBefore(key, body, span, now = Date.now()) {
+  const hand = humanLeads(key, now, span);
+  if (!hand) return;
+  const known = Date.parse(chatByKey(key)?.last_human_at || 0) >= Date.parse(hand.at) - MIN;
+  if (!known && db.markEventProcessed(`wabot-hand:${hand.id}`)) journalHand(key, body.jid, hand);
+  else if (chatByKey(key)) holdChat(key, PHONE_STAFF);
+}
+
+const hm = (iso) => new Date(Date.parse(iso) + 7 * 3600000).toISOString().slice(11, 16);
+const quiet = (now) => { const h = new Date(now + 7 * 3600000).getUTCHours(); return h >= 22 || h < 8; };
+const WAIT_ACTS = [{ act: 'phonebot', value: '1', label: 'Пусть ответит бот' }, { act: 'noreply', value: '1', label: 'Ответ не нужен' }];
+
+/**
+ * Раз в минуту: клиент написал, а человек, который сегодня ведёт разговор с телефона, 20 минут молчит. Бот сам не влезает:
+ * спрашивает диспетчера. «Спасибо» и «ок» ответа не ждут; согласие на вопрос человека («так подойдёт?» – «ok») – ждёт.
+ * Возвращает, сколько новых вопросов
+ */
 export async function humanTick(now = Date.now()) {
   if (!isOn(MODULE)) return 0;
   let n = 0;
-  for (const chat of q().held.all(PHONE_STAFF.email, new Date(now).toISOString())) {
-    const missed = q().waiting.all({ key: chat.chat_key });
+  const keep = [];
+  for (const chat of q().silentNow.all(new Date(now - DAY_MS).toISOString())) {
+    const key = chat.chat_key;
+    const hand = humanLeads(key, now);
+    const missed = q().waiting.all({ key });
     const last = missed.at(-1);
-    if (!last || now - Date.parse(last.at) < HUMAN_MS || now - Date.parse(last.at) > LATE_MS) continue;
-    const text = missed.map((m) => String(m.text || '').trim()).filter(Boolean).join('\n');
-    if (!text) {
-      openEvent({ module: MODULE, kind: 'phone_wait', key: `phone:wait:${chat.chat_key}:${last.at}`, title: `Клиент ждёт ответа: ${chat.name || 'рабочий телефон'}`, text: 'Прислал фото или файл, с телефона ему пока не ответили.', chatKey: chat.chat_key, again: false });
-      continue;
-    }
-    if (noReplyNeeded(text)) continue;
-    releaseChat(chat.chat_key);
-    if ((await wabot()).answerMissedWa(chat, text)) {
-      n += 1;
-      logEvent({ module: MODULE, kind: 'phone_back', title: `Человек молчал 20 минут, ответил бот: ${chat.name || 'клиент'}`, text: clip(text, 200), chatKey: chat.chat_key });
-    }
+    if (!hand || !last || (chat.no_reply_at || '') >= last.at) continue;
+    if (senderOf({ channel: 'whatsapp', phone: chat.phone, chatId: chat.address })?.kind === 'staff') continue;
+    const texts = missed.map((m) => String(m.text || '').trim()).filter(Boolean);
+    const asked = /[?？]/.test(String(hand.text || ''));
+    if (texts.length === missed.length && quietTalk(texts) && !(asked && agrees(texts))) continue;
+    const id = `phone:wait:${key}:${last.at}`;
+    keep.push(id);
+    const age = now - Date.parse(last.at);
+    if (age < HUMAN_MS || (age > LATE_MS && !eventByKey(id))) continue;
+    const said = clip(texts.join(' / '), 500);
+    const e = openEvent({
+      module: MODULE, kind: 'phone_wait', level: 'red', key: id, chatKey: key, title: `Клиент ждёт ответа на рабочем телефоне: ${chat.name || 'без имени'}`,
+      text: `С телефона ему писали в ${hm(hand.at)}${hand.text ? `: «${clip(hand.text, 300)}»` : ''}. Клиент в ${hm(last.at)}: ${said ? `«${said}»` : 'прислал фото или файл'}. Бот сам в разговор не вмешивается.`,
+      data: { reply: true, own: 'answer', ownHint: 'Ответ клиенту', ownGo: 'Отправить', acts: said ? WAIT_ACTS : WAIT_ACTS.slice(1) }
+    });
+    if (e.closed) continue;
+    if (e.fresh) n += 1;
+    if (!e.tg?.length && !quiet(now)) await (await import('./apAlerts.js')).notify(e, { icon: '🙋' });
   }
+  // Ответили с телефона или из портала — вопрос закрылся сам
+  keepOnly(MODULE, 'phone_wait', keep);
   return n;
 }
+
+/** Бот отвечает на то, что клиент написал, пока молчал человек. false — отвечать нечего или бот выключен */
+export async function botTakes(key, now = Date.now()) {
+  const chat = chatByKey(key);
+  const text = chat ? q().waiting.all({ key }).map((m) => String(m.text || '').trim()).filter(Boolean).join('\n') : '';
+  if (!text) return false;
+  setFree(key, now);
+  releaseChat(key);
+  return (await wabot()).answerMissedWa(chat, text);
+}
+onAction('phonebot', async ({ event, who }) => {
+  if (!event || event.doneAt) return 'Уже решено';
+  if (!connected()) return { text: 'Сейчас не отправить: рабочий телефон не на связи', keep: true };
+  if (!await botTakes(event.chatKey)) return { text: 'Бот ответить не может. Ответьте сами', keep: true };
+  closeEvent(event.id, { by: who.name || who.email || 'пульт', answer: 'пусть ответит бот' });
+  return 'Отвечает бот. Дальше разговор ведёт он';
+});
 
 /* ------------------------------------------------------------ Кто пишет */
 
@@ -385,7 +461,7 @@ export async function workPhoneRoute(staff, req, res) {
 export async function phoneView() {
   const skip = new Set(await ownGroups());
   const me = saved().me;
-  const base = { linked: linked(), connected: connected(), me: me ? { tail: String(me.id).slice(-4), name: me.name || '' } : null, linkedAt: saved().linkedAt || null };
+  const base = { linked: linked(), connected: connected(), me: me ? { tail: String(me.id).slice(-4), name: me.name || '' } : null, linkedAt: saved().linkedAt || null, unlink: linked() ? null : saved().unlink || null };
   let now = null;
   // Не привязан — модуль ждёт, пока код понадобится: открыли форму, и он его просит
   try { if (!base.linked) await call('POST', '/wake', {}); now = await call('GET', '/status'); } catch (err) { console.log(`Work phone: module not reachable (${err.code || err.message})`); }

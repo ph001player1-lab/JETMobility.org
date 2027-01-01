@@ -13,6 +13,7 @@ import { dayFlaws } from './daySpeak.js';
 import { dayName } from './daysOff.js';
 import * as db from './db.js';
 import { LANGUAGE_PROMPT, LANGUAGES } from './i18n.js';
+import { isWorkKey, workLine } from './waLine.js';
 
 /** Тот же текст подряд бот не повторяет столько */
 export const REPEAT_MS = 90 * 1000;
@@ -77,9 +78,9 @@ export function alike(a, b) {
 /* ------------------------------------------------ Приветствие посреди разговора */
 
 // «Здравствуйте, Анна! 👋», «Hello there!», «สวัสดีค่ะ», «您好！» — в самом начале ответа
-const GREETING = /^\s*(?:(?:здравствуй(?:те)?|здраствуй(?:те)?|привет(?:ствую|ик)?|добр(?:ый|ое|ой|ого)\s+(?:день|дня|вечер|вечера|утро|утра|ночи|времени суток)|hello|hi|hey|good\s+(?:morning|afternoon|evening|day)|greetings)(?=$|[^\p{L}])(?:[ \t]+(?:there|again|снова|ещ[её] раз))?(?:[ \t]*,[ \t]*\p{L}[\p{L}'’-]{1,20}|[ \t]+\p{Lu}\p{Ll}{1,20}(?=[!.]))?|สวัสดี(?:ค่ะ|ครับ|คะ|จ้า)?(?:\s*คุณ\S{1,20})?|您好|你好|早上好|晚上好|下午好)[\s!.,，。！:)\p{Extended_Pictographic}\uFE0F\u200D]*/iu;
+const GREETING = /^\s*(?:(?:здравствуй(?:те)?|здраствуй(?:те)?|привет(?:ствую|ик)?|добр(?:ый|ое|ой|ого)\s+(?:день|дня|вечер|вечера|утро|утра|ночи|времени суток)|hello|hi|hey|good\s+(?:morning|afternoon|evening|day)|greetings)(?=$|[^\p{L}])(?:[ \t]+(?:there|again|снова|ещ[её] раз))?(?:[ \t]*,[ \t]*(?!(?:i|i['’]?m|it['’]?s|this|my|we|это|я|меня|мы)(?!\p{L}))\p{L}[\p{L}'’-]{1,20}|[ \t]+\p{Lu}\p{Ll}{1,20}(?=[!.]))?|สวัสดี(?:ค่ะ|ครับ|คะ|จ้า)?(?:\s*คุณ\S{1,20})?|您好|你好|早上好|晚上好|下午好)[\s!.,，。！:)\p{Extended_Pictographic}\uFE0F\u200D]*/iu;
 // «Я виртуальный менеджер JET Mobility.» — представился ещё раз
-const INTRO = /^\s*(?:это\s+|я\s*[—–-]?\s*|меня зовут\s+[^.!\n]{1,30}[,.]\s*я\s+|i['’]?m\s+|i am\s+|this is\s+|my name is\s+|ฉันคือ|ดิฉันคือ|นี่คือ|我是)[^.!?\n。！？]{0,60}(?:jet\s?mobility)[^.!?\n。！？]{0,30}[.!。！]?[\s\p{Extended_Pictographic}\uFE0F\u200D]*/iu;
+const INTRO = /^\s*(?:это\s+|я\s*[—–-]?\s*|меня зовут\s+[^.!\n]{1,30}[,.]\s*я\s+|i['’]?m\s+|i am\s+|this is\s+|my name is\s+|ฉันคือ|ดิฉันคือ|นี่คือ|我是)[^.!?\n。！？]{0,60}(?:jet\s?mobility)(?:[^.!?\n。！？]{0,60}?(?:[.!。！]+|(?=\s*\p{Extended_Pictographic})|(?=\s*(?:\n|$))|\s*[,–—-]\s*(?=(?:how|what|which|when|чем|как|какой|какую|что|когда)(?!\p{L}))))[\s\p{Extended_Pictographic}\uFE0F\u200D]*/iu;
 
 const capital = (s) => s.replace(/^\p{Ll}/u, (c) => c.toUpperCase());
 
@@ -90,6 +91,13 @@ export function withoutGreeting(text) {
   for (const re of [GREETING, INTRO]) {
     const cut = rest.replace(re, '');
     if (cut !== rest && bare(cut).length >= 2) rest = cut;
+  }
+  // Представился вторым предложением: «You're very welcome, sir! I'm JET Mobility's virtual manager…»
+  const first = rest.match(/^[^.!?\n。！？]{1,90}[.!。！]+[\s\p{Extended_Pictographic}\uFE0F\u200D]*/u)?.[0];
+  if (first) {
+    const tail = rest.slice(first.length);
+    const cut = tail.replace(INTRO, '');
+    if (cut !== tail) rest = `${first}${capital(cut)}`;
   }
   return rest === said ? said : capital(rest.trim());
 }
@@ -162,9 +170,18 @@ export const recentMessages = (key, limit = 30) => q.recent.all(String(key || ''
 const LANGUAGE_TALK = [LANGUAGE_PROMPT.split('\n')[0], ...Object.values(LANGUAGES).map((l) => l.title)].map(bare);
 export const languageTalk = (text) => { const v = bare(text); return LANGUAGE_TALK.some((l) => v === l || (l === LANGUAGE_TALK[0] && v.startsWith(l))); };
 
+/**
+ * На рабочем телефоне разговор вёл человек: бот продолжает его слова — без приветствия, представления и «офис закрыт»
+ * (01.01.2027 бот написал это посреди чужого разговора). Смотрим и то, что писали до портала (workPhone.js, past)
+ */
+export function humanTalk(key, now = Date.now()) {
+  if (!isWorkKey(key)) return false;
+  return [...recentMessages(key), ...workLine.past(key, 20)].some((m) => m.who === 'manager' && now - Date.parse(m.at) < TALK_MS);
+}
+
 /** Бот (или менеджер) уже писал клиенту в этом разговоре — здороваться заново не нужно */
 export function talking(key, now = Date.now()) {
-  return recentMessages(key).some((m) => m.who !== 'client' && now - Date.parse(m.at) < TALK_MS && !languageTalk(m.text));
+  return humanTalk(key, now) || recentMessages(key).some((m) => m.who !== 'client' && now - Date.parse(m.at) < TALK_MS && !languageTalk(m.text));
 }
 
 /** Ответ, который клиент уже получил от бота за разговор: этот текст или почти такой же; null — такого не было */

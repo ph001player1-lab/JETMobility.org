@@ -49,7 +49,7 @@ import { markStage } from './dialogs.js';
 import { markRequestSender, isTestStart, isTestStop, isBareNumber, startClientTest, stopClientTest, TEST_HOURS } from './staffSender.js';
 import { followupChoice, followupText } from './requestFollowup.js';
 import { holdBurst, freeBurst } from './burst.js';
-import { talking, draftFlaws, fixNote, withoutNumbers, withoutGreeting, withoutQuestion, latinWords, recentMessages, alike, REPEAT_MS, scriptOf } from './botOutgoing.js';
+import { talking, humanTalk, draftFlaws, fixNote, withoutNumbers, withoutGreeting, withoutQuestion, latinWords, recentMessages, alike, REPEAT_MS, scriptOf } from './botOutgoing.js';
 import { namedModels, pickedModel, chooseModel as decideModel } from './botPick.js';
 import { cleanWhen, hasTime, joinWhen, whenForClient } from './botWhen.js';
 import { stumbleIn, noteStumble, noteCalled } from './botStumbles.js';
@@ -295,7 +295,7 @@ export function tWork(chatKey, lang, key, vars = {}, now = Date.now()) {
  * once — не чаще раза за ночь (клиент пишет в открытую заявку несколько сообщений подряд).
  */
 export function hoursNote(chatKey, lang, said = '', { once = false, now = Date.now() } = {}) {
-  if (offSince(now) === null) return '';
+  if (offSince(now) === null || humanTalk(chatKey, now)) return '';
   if (dayOffNow(now) ? saysDayOff(said) : /10[:.]00/.test(said)) { told(chatKey, now); return ''; }
   // Закрытый день: об этом клиенту уже сказали сегодня — к каждому ответу не добавляем
   if ((once || dayOffNow(now)) && toldTonight(chatKey, now)) return '';
@@ -306,7 +306,7 @@ export function hoursNote(chatKey, lang, said = '', { once = false, now = Date.n
 /** Офис сегодня закрыт: первому сообщению клиента за день — строка об этом, дальше обычный ответ */
 async function dayOffNotice(chat, lang, now = Date.now()) {
   const day = dayOffNow(now);
-  if (!day || toldTonight(chat.key, now)) return;
+  if (!day || toldTonight(chat.key, now) || humanTalk(chat.key, now)) return;
   told(chat.key, now);
   await chat.ui.send(t(lang, 'day_off_hello', dayOffVars(day, lang)));
 }

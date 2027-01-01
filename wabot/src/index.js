@@ -41,6 +41,7 @@ import { createSpool, postTo } from './spool.js';
 import { deliveredIds } from './acks.js';
 import { packHistory, historyRow } from './history.js';
 import { CODE_MS, CODE_QR_MS, unfinished, isLinked, codeAlive, refusal } from './pairing.js';
+import { unlinkReason } from './unlinked.js';
 
 const DATA_DIR = process.env.DATA_DIR || '/data';
 const AUTH_DIR = path.join(DATA_DIR, 'auth');
@@ -198,6 +199,7 @@ const statusNow = () => ({
   undecrypted: state.undecrypted,
   limitedAt: state.limitedAt || null,
   error: state.error,
+  unlinked: config.unlinked || null,
   lastCode: state.lastCode,
   attempts: state.attempts,
   version: state.version,
@@ -898,6 +900,7 @@ async function start() {
         connectedAt: new Date().toISOString(),
         me: { id: digits(current.user?.id), name: current.user?.name || null, ...(LINE ? { lid: digits(current.user?.lid) || null } : {}) }
       });
+      if (config.unlinked) { const { unlinked, ...rest } = config; config = rest; saveConfig(); }
       log(`connected as ${state.me.id}${version ? ` (WhatsApp Web ${versionText(version)})` : ''}`);
       try { await current.sendPresenceUpdate('unavailable'); } catch { /* не важно */ }
       reportStatus();
@@ -907,7 +910,10 @@ async function start() {
     if (update.connection === 'close') {
       const code = update.lastDisconnect?.error?.output?.statusCode;
       if (code === DisconnectReason.loggedOut) {
-        log('logged out — waiting for a new link');
+        // Причину помним на диске, пока номер не привяжут снова: вместе с сессией она раньше пропадала
+        config = { ...config, unlinked: unlinkReason(update.lastDisconnect?.error) };
+        saveConfig();
+        log(`logged out (${code} ${config.unlinked.type || config.unlinked.reason || 'no reason'}) — waiting for a new link`);
         codeFor = null;
         clearSession();
         reportStatus();

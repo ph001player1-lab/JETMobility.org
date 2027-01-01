@@ -143,10 +143,11 @@ The system will appear in the list as Google Chrome (Mac OS). For now it only re
           <p>${btn('data-pl-copy', st.copied ? tr('Скопировано') : tr('Скопировать текст'))}</p>`
     : `<form class="pl-own" data-pl-pair data-nodraft><input name="phone" inputmode="tel" autocomplete="off" placeholder="${esc(tr('Без камеры: номер телефона с кодом страны'))}" aria-label="${esc(tr('Номер рабочего телефона'))}"><button type="submit"${p.qr ? '' : ' disabled'}>${esc(tr('Получить код'))}</button></form>`}</div></div>`;
       const on = st.d.autopilot.modules.find((m) => m.key === 'phone')?.working;
+      const why = !p.linked && p.unlink ? `<p class="is-bad">${esc(tr('Отвязался {d}', { d: `${String(p.unlink.at).slice(0, 10).split('-').reverse().slice(0, 2).join('.')} ${hm(Date.parse(p.unlink.at))}` }))}. ${esc(tr(p.unlink.why))}</p>` : '';
       const line = p.linked ? `<div class="pl-link is-on"><div><b>${esc(p.me?.name || tr('Рабочий телефон'))} …${esc(p.me?.tail || '')}</b> <span class="${p.connected ? 'is-ok' : 'is-bad'}">${esc(tr(p.connected ? 'на связи' : 'нет связи'))}</span>
-          <p>${esc(tr(on ? 'Бот отвечает. Если ответить с телефона самому, в этом разговоре бот молчит 20 минут.' : 'Бот читает и запоминает, никому не пишет. Отвечать начнёт, когда вы включите «Автопилот».'))}</p>
+          <p>${esc(tr(on ? 'Бот отвечает. Если сегодня в разговоре писал человек, бот сам не вмешивается: через 20 минут спросит, ответить ли ему.' : 'Бот читает и запоминает, никому не пишет. Отвечать начнёт, когда вы включите «Автопилот».'))}</p>
           ${p.saved?.messages ? `<p>${esc(tr('Прочитано сообщений: {n}, чатов: {c}, самое раннее {d}', { n: p.saved.messages, c: p.saved.chats, d: String(p.saved.since).slice(0, 10).split('-').reverse().join('.') }))}</p>` : ''}</div>
-          ${btn('data-pl-unlink', tr('Отвязать'))}</div>` : link;
+          ${btn('data-pl-unlink', tr('Отвязать'))}</div>` : `${why}${link}`;
       const group = (g) => `<form class="pl-group is-${g.state}" data-pl-group="${esc(g.id)}" data-nodraft><div><b>${esc(g.subject || tr('Без названия'))}</b><span class="pl-dim">${esc([g.size ? tr('людей: {n}', { n: g.size }) : '', tr(GSTATE[g.state])].filter(Boolean).join(', '))}</span></div>
           ${g.about ? `<p>${esc(g.about)}</p>` : ''}
           <label>${esc(tr('Как отвечать'))}<textarea name="rule" maxlength="600" rows="2">${esc(g.rule)}</textarea></label>

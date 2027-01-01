@@ -57,3 +57,23 @@ test('дубль операции: та же сумма и техника — о
   // Без суммы деньги не сравниваем
   assert.equal(opFingerprint('income', { kind: 'income', vehicleId: 'v2', income: {} }), null);
 });
+
+test('обращение рядом с «спасибо» не делает его вопросом, одно обращение — зовут нас', async () => {
+  const { isThanks, noReplyNeeded, quietTalk, agrees } = await import('../src/thanksText.js');
+  for (const s of ['Ok sir', 'Thank you, sir!', 'ok bro 👍', 'Спасибо, друг', 'хорошо, Ник', 'ขอบคุณครับพี่', 'Thanks boss']) assert.ok(isThanks(s), s);
+  for (const s of ['Sir', 'Бро', 'Nick?', 'Ok sir, what time?', 'Спасибо, а шлем есть?', 'ok 2 helmets']) assert.ok(!isThanks(s), s);
+  assert.ok(noReplyNeeded('Ok sir\nThank you'), 'каждая строка — благодарность');
+  assert.ok(!noReplyNeeded('Ok sir\nWhere is the office?'));
+  assert.ok(quietTalk(['Ok sir', 'Thank you']));
+  assert.ok(!quietTalk(['Ok sir', 'And tomorrow?']));
+  for (const s of ['yes', 'Ok', 'Да, давайте', 'โอเคครับ']) assert.ok(agrees([s]), s);
+  assert.ok(!agrees(['no thanks']) && !agrees(['нет']));
+});
+
+test('посреди разговора бот не здоровается и не представляется, где бы это ни стояло', async () => {
+  const { withoutGreeting } = await import('../src/botOutgoing.js');
+  assert.equal(withoutGreeting("You're very welcome, sir! I'm JET Mobility's virtual manager. The XMAX is free from 5 January."), "You're very welcome, sir! The XMAX is free from 5 January.");
+  assert.equal(withoutGreeting('Здравствуйте! Я виртуальный менеджер JET Mobility. Скутер свободен.'), 'Скутер свободен.');
+  assert.equal(withoutGreeting('Hello, Anna! The bike is ready.'), 'The bike is ready.');
+  for (const s of ['Our office JET Mobility is in Chalong.', 'The scooter is free. This is a good choice.']) assert.equal(withoutGreeting(s), s);
+});

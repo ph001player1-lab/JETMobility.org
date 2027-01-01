@@ -8,6 +8,7 @@ import http from 'node:http';
 import { Readable } from 'node:stream';
 import { tempDataDir } from './helpers.js';
 import { packHistory, historyRow } from '../../wabot/src/history.js';
+import { unlinkReason } from '../../wabot/src/unlinked.js';
 import { unfinished, isLinked, codeAlive, refusal, CODE_MS, CODE_QR_MS } from '../../wabot/src/pairing.js';
 
 tempDataDir();
@@ -211,7 +212,10 @@ test('поставщик и личное: один раз читает ИИ, б�
   assert.match(asked.join('\n'), /Brake pads/, 'бот видит разговор до него');
 });
 
-test('человек ответил с телефона — бот молчит; промолчал 20 минут на вопрос — отвечает бот', async () => {
+const waitOf = (p) => ev.liveEvents().find((e) => e.kind === 'phone_wait' && e.chatKey === `wa:work:${p}`) || null;
+const soon = () => Date.now() + phone.HUMAN_MS + 1000;
+
+test('человек ответил с телефона — бот молчит; промолчал 20 минут — вопрос диспетчеру, а не ответ бота', async () => {
   fresh();
   const p = '66800000012';
   await hand(p, 'I am Jack, I will check for you');
@@ -220,13 +224,77 @@ test('человек ответил с телефона — бот молчит;
   await pause(80);
   assert.equal(work.sent().length, 0);
   assert.equal(await phone.humanTick(Date.now() + 5 * 60000), 0, 'рано');
-  assert.equal(await phone.humanTick(Date.now() + phone.HUMAN_MS + 1000), 1);
+  assert.equal(await phone.humanTick(soon()), 1);
+  await pause(80);
+  assert.equal(work.sent().length, 0, 'сам бот не влезает');
+  const e = waitOf(p);
+  assert.match(e.text, /I am Jack[\s\S]*and the deposit/);
+  assert.deepEqual(e.data.acts.map((x) => x.act), ['phonebot', 'noreply']);
+  assert.equal(await phone.humanTick(soon()), 0, 'второй раз не спрашиваем');
+  // «Пусть ответит бот»: ответил, дальше разговор за ним
+  asked.length = 0;
+  assert.match(await actions.get('phonebot')({ event: e, value: '1', who: { name: 'Owner Test' } }), /Отвечает бот/);
   assert.ok(await until(() => work.sent().length === 1));
+  assert.match(asked.join('\n'), /deposit/);
   assert.equal(chats.heldBy(`wa:work:${p}`), null);
-  // «Спасибо» ответа не ждёт
-  await hand(p, 'You are welcome');
-  await write(p, 'Thanks!');
-  assert.equal(await phone.humanTick(Date.now() + phone.HUMAN_MS + 1000), 0);
+  assert.equal(waitOf(p), null);
+  await write(p, 'And is a helmet included?');
+  assert.ok(await until(() => work.sent().length === 2), 'бот продолжает сам');
+  // Человек снова взял телефон — снова ведёт он
+  await hand(p, 'Helmets are free');
+  await write(p, 'Can I get two helmets?');
+  await pause(80);
+  assert.equal(work.sent().length, 2);
+  assert.equal(await phone.humanTick(soon()), 1);
+  // Человек ответил сам — вопрос снялся
+  await hand(p, 'Sure, two');
+  assert.equal(await phone.humanTick(soon()), 0);
+  assert.equal(waitOf(p), null);
+});
+
+test('«Ok sir», «Thank you» после человека ответа не ждут; «ok» на его вопрос — ждёт', async () => {
+  fresh();
+  const p = '66800000013';
+  await write(p, 'Hello, is the bike ready?');
+  await until(() => work.sent().length === 1);
+  await hand(p, 'We will bring it at 5 pm');
+  await write(p, 'Ok sir');
+  await write(p, 'Thank you');
+  await pause(80);
+  assert.equal(await phone.humanTick(soon()), 0);
+  assert.equal(waitOf(p), null);
+  await hand(p, 'Is 6 pm fine for you?');
+  await write(p, 'ok sir');
+  assert.equal(await phone.humanTick(soon()), 1);
+  assert.ok(waitOf(p));
+  await actions.get('noreply')({ event: waitOf(p), value: '1', who: { name: 'Owner Test' } });
+  assert.equal(await phone.humanTick(soon()), 0, 'ответ не нужен — больше не спрашиваем');
+  assert.equal(work.sent().length, 1);
+});
+
+test('человек писал днём, клиент ответил через три часа: бот всё равно сначала спрашивает; вчера — отвечает сам', async () => {
+  fresh();
+  const p = '66800000014', key = `wa:work:${p}`;
+  const noon = Date.parse(`${new Date(Date.now() + 7 * 3600000).toISOString().slice(0, 10)}T12:00:00+07:00`);
+  const put = (at) => db.raw.prepare("INSERT INTO wp_messages (id, chat, at, who, text) VALUES (?, ?, ?, 'we', 'See you later')").run(`x${at}`, key, new Date(at).toISOString());
+  put(noon);
+  assert.ok(phone.humanLeads(key, noon + 5 * 3600000), 'тот же день');
+  assert.ok(phone.humanLeads(key, noon + 90 * 60000));
+  assert.equal(phone.humanLeads(key, noon + 13 * 3600000), null, 'уже следующий день');
+  assert.equal(phone.humanLeads(key, noon + 5 * 3600000, 0), null, 'коллеге — два часа');
+});
+
+test('после человека бот не здоровается, не представляется и не пишет «офис закрыт»', async () => {
+  const { talking, humanTalk } = await import('../src/botOutgoing.js');
+  const { hoursNote } = await import('../src/client.js');
+  const p = '66800000015', key = `wa:work:${p}`;
+  const night = Date.parse('2027-03-10T22:30:00+07:00');
+  assert.ok(hoursNote(key, 'en', '', { now: night }));
+  db.raw.prepare("INSERT INTO wp_messages (id, chat, at, who, text) VALUES ('hb1', ?, ?, 'we', 'I will check')").run(key, new Date().toISOString());
+  assert.equal(humanTalk(key), true);
+  assert.equal(talking(key), true);
+  assert.equal(humanTalk(`wa:${p}`), false, 'номер компании — как раньше');
+  assert.equal(hoursNote(key, 'en', '', { now: Date.parse(`${new Date(Date.now() + 7 * 3600000).toISOString().slice(0, 10)}T22:30:00+07:00`) }), '');
 });
 
 test('человек начал разговор раньше, чем клиент написал боту: в свежий разговор бот не влезает', async () => {
@@ -338,6 +406,26 @@ test('номер отвязали на самом телефоне: автопи
   await write('66800000012', 'Hello?');
   await pause(80);
   assert.equal(work.sent().length, 0);
+});
+
+test('почему отвязался: код и слова WhatsApp доходят до пульта, номеров в них нет', async () => {
+  fresh();
+  await status();
+  const off = (type) => unlinkReason({ message: 'Stream Errored (conflict)', output: { statusCode: 401 }, data: { tag: 'stream:error', content: [{ tag: 'conflict', attrs: { type } }] } });
+  assert.deepEqual([off('device_removed').code, off('device_removed').type], [401, 'device_removed']);
+  const login = unlinkReason({ message: 'Connection Failure', output: { statusCode: 401 }, data: { reason: '401', location: 'atn', phone: '66800000200' } });
+  assert.match(login.reason, /Connection Failure.*reason 401.*location atn/);
+  assert.ok(!JSON.stringify(login).includes('66800000200'), 'номера в причине нет');
+  assert.equal(unlinkReason(undefined).code, null, 'причины нет — не падаем');
+  await status({ connected: false, status: 'idle', me: null, unlinked: off('device_removed') });
+  assert.equal(phone.linked(), false);
+  const view = await phone.phoneView();
+  assert.equal(view.unlink.type, 'device_removed');
+  assert.ok(view.unlink.why.length > 20 && !/device_removed|conflict/.test(view.unlink.why), view.unlink.why);
+  assert.ok(ev.eventByKey('phone:down').text.startsWith(view.unlink.why), 'та же причина в тревоге');
+  await status();
+  assert.equal((await phone.phoneView()).unlink, null, 'подключили — причина больше не нужна');
+  await status({ connected: false, status: 'idle', me: null });
 });
 
 test('портал: код и группы — только владельцу и админу; номер компании без второй линии работает как раньше', async () => {

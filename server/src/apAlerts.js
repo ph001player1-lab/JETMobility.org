@@ -348,7 +348,7 @@ onAction('answer', async ({ event, value, who }) => {
   if (!line || line.state !== 'open') return { text: 'Сейчас не отправить: нет связи с WhatsApp', keep: true };
   await send({ kind: 'note', to, channel: line.id, text, title: event.title, requestId: event.requestId || null }, { name: who.name || 'Диспетчер', email: who.email || null });
   closeEvent(event.id, { by: who.name || who.email || 'пульт', answer: text.slice(0, 200) });
-  return 'Отправил клиенту. Дальше разговор ведёт бот';
+  return event.kind === 'phone_wait' ? 'Отправил клиенту. Если он напишет ещё, спрошу снова' : 'Отправил клиенту. Дальше разговор ведёт бот';
 });
 
 // «Возьму сам»: заявка за диспетчером, бот в этом разговоре молчит два часа
