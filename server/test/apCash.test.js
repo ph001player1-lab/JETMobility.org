@@ -170,19 +170,25 @@ test('расход с номером машины записан сам, от и
   assert.equal(sent.length, 1);
 });
 
-test('ремонт без машины — один вопрос; ответ номером, даже без цитаты, — записано; чужое слово ответом не считаем', async () => {
+test('ремонт без слов: записан сразу, один вопрос про машину и работы; ответы, даже без цитаты, дописываются', async () => {
   const id = write(JAY, 'paid 1200 for repair');
   read(id, { moves: [mv('staff', 'expense', 1200, { category: 'repair', note: 'ремонт' })] });
   await tick();
+  assert.deepEqual([spent().length, spent().at(-1).thb, spent().at(-1).plate], [2, 1200, null], 'ответа запись не ждёт');
+  await tick();
   assert.equal(sent.length, 2);
-  assert.match(sent.at(-1).text, /which vehicle/);
-  assert.equal(spent().length, 1);
+  assert.match(sent.at(-1).text, /which vehicle and what was done/);
   write(JAY, '5145');
   await tick();
-  assert.deepEqual([spent().at(-1).thb, spent().at(-1).category, spent().at(-1).plate], [1200, 'repair', '5145']);
-  await tick();
+  assert.deepEqual([spent().at(-1).category, spent().at(-1).plate], ['repair', '5145']);
+  assert.equal(sent.length, 3);
+  assert.match(sent.at(-1).text, /CBR500R #5145: what was done/);
+  write(JAY, 'new chain and oil');
+  await tick(); await tick();
+  assert.match(spent().at(-1).note, /new chain and oil/);
+  assert.equal(rowsOf(id)[0].state, 'ok');
   assert.equal(spent().length, 2);
-  assert.equal(sent.length, 2);
+  assert.equal(sent.length, 3);
 });
 
 test('из кассы офиса и из денег владельца — с рук сотрудника не снимаем', async () => {
@@ -229,8 +235,9 @@ test('фото чека без слов: читаем фото; не хвата�
   const id = photo();
   await tick(7 * 60000);
   assert.equal(looks, 1);
+  assert.equal(spent().length, had + 1, 'записан до ответа');
   assert.equal(sent.length, before + 1);
-  assert.match(sent.at(-1).text, /What was 350 ฿ for/);
+  assert.match(sent.at(-1).text, /What was 350 ฿ for, and which vehicle/);
   write(JAY, 'parking at the pier', { quotedId: `BOT${sent.length}` });
   await tick();
   assert.equal(spent().length, had + 1);

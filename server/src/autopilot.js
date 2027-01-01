@@ -129,6 +129,19 @@ export function setRecipients(ids, staff) {
   return recipients();
 }
 
+/* ------------------------------------------------------------ Расходы: с какой суммы писать владельцу */
+
+/** Порог, ฿: о расходе меньше него владельцу не пишем. Сначала 0 — о каждом (решение владельца 01.01.2027) */
+export const expenseFrom = () => Math.max(0, Number(state().expenseFrom) || 0);
+export function setExpenseFrom(value, staff) {
+  const n = Number(String(value ?? '').replace(/[\s,]/g, ''));
+  if (!Number.isInteger(n) || n < 0 || n > 1000000) throw new HttpError(400, 'bad_sum');
+  if (n === expenseFrom()) return n;
+  save({ ...state(), expenseFrom: n });
+  note(staff, n ? `О расходах пишем владельцу от ${n} ฿` : 'О расходах пишем владельцу о каждом', 'receipts');
+  return n;
+}
+
 /* ------------------------------------------------------------ Реквизиты */
 
 /** Карта: 16–19 цифр и контрольная цифра (опечатка в одной цифре не пройдёт) */
@@ -238,13 +251,13 @@ export function autopilotView(staff) {
     modules, stopped: s.stopped || null, working: modules.filter((m) => m.working).length,
     recipients: recipients().map((c) => c.id),
     people: candidates().map((c) => ({ id: c.id, name: c.name, telegram: Boolean(c.telegramId) })),
-    requisites: requisites(), saleStops: saleStops(), networks: Object.keys(NETWORKS), staff: peopleNow(), dayLimit: DAY_LIMIT
+    requisites: requisites(), saleStops: saleStops(), networks: Object.keys(NETWORKS), staff: peopleNow(), dayLimit: DAY_LIMIT, expenseFrom: expenseFrom()
   };
 }
 
 const boss = (staff) => { if (!isOwnerOrAdmin(staff)) throw new HttpError(403, 'forbidden'); };
 
-/** GET — состояние; POST { module, on } | { stop } | { recipients } | { person, lang } | { way, requisites } | { stopSale: { model, until } } | { allowSale: model } */
+/** GET — состояние; POST { module, on } | { stop } | { recipients } | { person, lang } | { way, requisites } | { expenseFrom } | { stopSale: { model, until } } | { allowSale: model } */
 export async function autopilotRoute(staff, req, res) {
   boss(staff);
   if (req.method === 'POST') {
@@ -252,6 +265,7 @@ export async function autopilotRoute(staff, req, res) {
     if (typeof body.stop === 'boolean') setStopped(body.stop, staff);
     else if (body.module) setModule(String(body.module), body.on === true, staff);
     else if (body.recipients) setRecipients(body.recipients, staff);
+    else if (body.expenseFrom !== undefined) setExpenseFrom(body.expenseFrom, staff);
     else if (body.stopSale) { const x = stopSale(body.stopSale, staff); note(staff, `Не продаём до ${x.until}: ${x.model}`); } else if (body.allowSale) { if (allowSale(String(body.allowSale))) note(staff, `Снова продаём: ${String(body.allowSale).slice(0, 80)}`); } else if (body.person) setLang(String(body.person), body.lang ? String(body.lang) : null, { by: staff.name || staff.email });
     else if (body.way) {
       const change = saveRequisites(String(body.way), body.requisites, staff);

@@ -97,7 +97,8 @@ const q = {
   moveAlive: db.raw.prepare('SELECT id FROM cash_moves WHERE id = ? AND deleted_at IS NULL'),
   msgText: db.raw.prepare('SELECT text, author_name, data FROM wa_messages WHERE id = ?'),
   looseExpenses: db.raw.prepare(`SELECT id, date, thb, amount, currency, category, vendor, note, method, by_name, created_at FROM expenses
-    WHERE deleted_at IS NULL AND (plate IS NULL OR plate = '') AND vehicle_id IS NULL AND no_car IS NULL AND COALESCE(account, '') NOT LIKE 'alexey%' AND date >= ? ORDER BY date, id`),
+    WHERE deleted_at IS NULL AND (plate IS NULL OR plate = '') AND vehicle_id IS NULL AND no_car IS NULL AND COALESCE(account, '') NOT LIKE 'alexey%' AND date >= ?
+    AND NOT EXISTS (SELECT 1 FROM ap_cash c WHERE c.ref = 'expense:' || expenses.id AND c.state = 'ask') ORDER BY date, id`),
   expense: db.raw.prepare('SELECT * FROM expenses WHERE id = ?'),
   setExpenseCar: db.raw.prepare(`UPDATE expenses SET plate = ?, vehicle_id = ? WHERE id = ? AND deleted_at IS NULL
     AND (plate IS NULL OR plate = '') AND vehicle_id IS NULL`),

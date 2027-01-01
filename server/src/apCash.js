@@ -9,25 +9,22 @@
  * Отчёты о выдаче и возврате не трогаем: их деньги считает cashOnHand.js.
  */
 
-import fs from 'node:fs';
 import * as db from './db.js';
 import { nowIso, digits, workingMinutes, bangkokDay, DAY_MS } from './util.js';
 import { formatThb } from './format.js';
 import { isOn } from './autopilot.js';
 import { registerModule, onAction, groupMissing, wa, cashHooks } from './apRegistry.js';
-import { openEvent, closeEvent, logEvent } from './apEvents.js';
+import { openEvent, closeEvent } from './apEvents.js';
 import { aiAllowed, aiBotModel } from './itSettings.js';
-import { activeStaff, allStaff, getRole } from './access.js';
-import { currentRates, categoryOfText } from './finance.js';
+import { activeStaff, getRole } from './access.js';
+import { currentRates } from './finance.js';
 import { cashOnHand, resolver, invalidateCash } from './cashOnHand.js';
 import { looksLikeMoney, loadPhotos } from './groupFinance.js';
-import { personIn } from './cashAsk.js';
 import { vehicleByPlate } from './fleetStore.js';
-import { plateKey } from './fleet.js';
-import { mediaFile } from './journal/journal.js';
-import { needsCar, carInNote } from './expenseCar.js';
-import { personKey, langOf, mayWrite, readReply, inLang } from './apPeople.js';
+import { carInNote } from './expenseCar.js';
+import { personKey, langOf, mayWrite, readReply } from './apPeople.js';
 import { say } from './apStaff.js';
+import { expense, question, fillExpense, applyFill, readAnswers, waitingFor, dropExpense, notices, seen, askWhy, asksHere, inOwn, thbOf, sumOf } from './apExpense.js';
 
 const MODULE = 'receipts';
 const CURSOR = 'autopilot_cash_cursor';
@@ -59,15 +56,11 @@ const q = () => Q || (Q = {
   drop: db.raw.prepare('DELETE FROM ap_cash WHERE message_id = ?'),
   put: db.raw.prepare('UPDATE ap_cash SET state = ?, done_at = ?, done_by = ?, note = COALESCE(?, note) WHERE id = ?'),
   asked: db.raw.prepare('UPDATE ap_cash SET asked_id = ?, asked_at = ?, data = ? WHERE id = ?'),
-  ref: db.raw.prepare('UPDATE ap_cash SET ref = ? WHERE id = ?'),
   open: db.raw.prepare("SELECT * FROM ap_cash WHERE kind = 'handover' AND state = 'said' ORDER BY ts"),
   pairs: db.raw.prepare("SELECT * FROM ap_cash WHERE kind = 'handover' AND state IN ('said', 'ok') AND message_id != ? AND ts >= ? ORDER BY ts DESC"),
-  asks: db.raw.prepare("SELECT * FROM ap_cash WHERE kind = 'expense' AND state = 'ask' ORDER BY ts"),
   words: db.raw.prepare("SELECT * FROM ap_cash WHERE kind IN ('handover', 'got', 'fix') AND ts >= ? ORDER BY ts, id"),
   message: db.raw.prepare('SELECT id, ts, author, text, kind, media_count FROM wa_messages WHERE id = ?'),
   replies: db.raw.prepare("SELECT id, ts, author, text FROM wa_messages WHERE quoted_id = ? AND TRIM(COALESCE(text, '')) != '' ORDER BY ts"),
-  after: db.raw.prepare("SELECT id, ts, author, text FROM wa_messages WHERE author = ? AND ts > ? AND ts <= ? AND TRIM(COALESCE(text, '')) != '' ORDER BY ts LIMIT 1"),
-  same: db.raw.prepare("SELECT id, plate, category FROM expenses WHERE deleted_at IS NULL AND date BETWEEN ? AND ? AND ABS(thb - ?) <= MAX(1, ? * 0.01)"),
   // Фото чека, которое не досталось ни одному сообщению с суммой (их читает Счетовод)
   receiptPhotos: db.raw.prepare(`SELECT w.id, w.ts, w.author, m.id AS media, m.mime FROM analyst_photo_reads a JOIN wa_media m ON m.id = a.media_id JOIN wa_messages w ON w.id = m.message_id
     WHERE a.kind = 'receipt' AND w.kind = 'media' AND m.report_id IS NULL AND m.sensitive = 0 AND w.ts BETWEEN ? AND ? AND NOT EXISTS (SELECT 1 FROM ap_cash c WHERE c.message_id = w.id)
@@ -75,11 +68,6 @@ const q = () => Q || (Q = {
   beside: db.raw.prepare("SELECT text FROM wa_messages WHERE author = ? AND kind = 'note' AND ts BETWEEN ? AND ? AND TRIM(COALESCE(text, '')) != '' ORDER BY ts LIMIT 3")
 });
 
-const thbOf = (amount, currency) => {
-  const cur = String(currency || 'THB').toUpperCase().replace('USDT', 'USD');
-  return Math.round(amount * (cur === 'THB' ? 1 : Number(currentRates().rates[cur]) || 0));
-};
-const sumOf = (r) => (r.currency && r.currency !== 'THB' ? `${Number(r.amount).toLocaleString('en-US')} ${r.currency}` : formatThb(r.thb));
 const near = (a, b) => Math.abs(a - b) <= Math.max(1, b * 0.01);
 /** Расчёт и слова: до 5 % (не меньше 300 ฿) — это курс и мелочь, а не расхождение */
 const close = (a, b) => Math.abs(a - b) <= Math.max(300, Math.max(a, b) * 0.05);
@@ -161,8 +149,13 @@ export async function takeCash(row, result, { photos = [], receipt = null, now =
   }
   const rows = [];
   for (const r of list) {
-    if (r.kind === 'expense') r.data.by = nameOf(author);
-    if (r.kind === 'expense' && !vehicleByPlate(r.data.plate)) r.data.plate = carInNote(row.text)?.plate || '';
+    if (r.kind === 'expense') {
+      r.data.by = nameOf(author);
+      if (String(row.message_id).startsWith('d:')) { r.data.phone = digits(row.author); r.data.key = personKey(row.author); }
+      // Слова сообщения — к этому расходу, только если он в сообщении один
+      if (row.text && list.filter((x) => x.kind === 'expense').length === 1) r.data.text = String(row.text).slice(0, 300);
+      if (!vehicleByPlate(r.data.plate)) r.data.plate = carInNote(row.text)?.plate || '';
+    }
     let { state } = r;
     let doneBy = null, ref = null;
     if (r.kind === 'handover' && r.to) {
@@ -261,128 +254,7 @@ async function askConfirms(now) {
   }
 }
 
-/* ------------------------------------------------------------ Расход */
-
-const CAT = { fuel: 'топливо', repair: 'ремонт', wash: 'мойка', delivery: 'доставка', office: 'офис', insurance: 'страховка', tax: 'налог', ads: 'реклама', it: 'связь и программы', salary: 'зарплата', overtime: 'переработка',
-  owners: 'владельцам', refunds: 'возврат клиенту', agents: 'агентам', loan: 'кредит', vehicles: 'покупка техники', personal: 'личное', other: 'прочее' };
-const PAY_STAFF = new Set(['salary', 'overtime']);
-
-/** Чего не хватает расходу: amount | what | plate | payee */
-function lacks(r, d) {
-  if (!(r.thb > 0)) return 'amount';
-  if (PAY_STAFF.has(d.category) && !d.staffId) return 'payee';
-  if (d.category === 'personal' || ((d.category === 'other' || !d.category) && !String(r.note || '').trim())) return d.told ? null : 'what';
-  // Ремонт, налог и страховка — всегда за конкретную машину; топливо и мойку записываем и без номера
-  if ((d.category === 'repair' || needsCar(d.category, r.note)) && !vehicleByPlate(d.plate) && !d.noCar) return 'plate';
-  return null;
-}
-const QUESTION = {
-  amount: 'I see the expense, but not the sum. How much was it?', what: 'What was {s} for? If it is for a vehicle, write its number too.',
-  plate: '{s}, {c}: which vehicle? Write the number.', payee: '{s}: who got this money? Write the name.'
-};
-const CAT_EN = { tax: 'road tax', insurance: 'insurance', repair: 'repair', fuel: 'fuel' };
-
-/** Записать расход от имени того, кто платил, или спросить недостающее — один раз */
-async function expense(r, { author, photos = [], receipt = null, now = Date.now() }) {
-  const d = parse(r.data, {});
-  if (PAY_STAFF.has(d.category) && !d.staffId) { const s = r.to_name ? allStaff().find((x) => low(x.name) === low(r.to_name) && x.active !== false) : null; if (s) d.staffId = s.id; }
-  const need = lacks(r, d);
-  if (need) { d.need = need; if (photos.length) d.photos = photos; return ask(r, d, author, now); }
-  const car = vehicleByPlate(d.plate);
-  const day = bangkokDay(Date.parse(r.ts));
-  const span = (n) => new Date(Date.parse(`${day}T00:00:00Z`) + n * DAY_MS).toISOString().slice(0, 10);
-  const twin = q().same.all(span(-3), span(3), r.thb, r.thb).find((x) => (!x.plate && !car) || (x.plate && car && plateKey(x.plate) === plateKey(car.plate)) || (x.category === d.category && (!x.plate || !car)));
-  if (twin) { q().ref.run(`twin:${twin.id}`, r.id); q().put.run('ok', nowIso(), null, null, r.id); return q().one.get(r.id); }
-  // Из кассы офиса — не из денег того, кто написал: в «Финансах» платит «Office», автор — в пояснении
-  const office = d.paid === 'op', payer = r.from_name || nameOf(author);
-  const by = office ? null : allStaff().find((x) => low(x.name) === low(payer));
-  const { addExpense } = await import('./operations.js');
-  try {
-    const e = await addExpense({ amount: String(r.amount), currency: r.currency === 'USDT' ? 'USD' : r.currency, category: d.category || 'other', method: d.method || 'cash', date: day, note: [r.note, office && nameOf(author)].filter(Boolean).join(' · '), vehicleId: car?.id || null,
-      staffId: d.staffId || null, noCar: needsCar(d.category, r.note) ? d.noCar || null : null, ownerMoney: d.paid === 'owner' && d.category !== 'owners', quiet: true },
-    { email: by?.email || 'autopilot', name: office ? 'Office' : payer || 'Autopilot' }, receipt || firstPhoto(photos.length ? photos : d.photos || []));
-    q().ref.run(`expense:${e.id}`, r.id);
-    q().put.run('ok', nowIso(), null, null, r.id);
-    invalidateCash();
-    logEvent({ module: MODULE, kind: 'expense', title: `Записал расход: ${formatThb(r.thb)}, ${CAT[d.category] || 'прочее'}${car ? `, ${car.clientModel || car.model} ${car.plate}` : ''}`, text: `${r.from_name || nameOf(author) || ''}: ${r.note || ''}`, plate: car?.plate });
-  } catch (err) {
-    if (err.code === 'car_required') { d.need = 'plate'; return ask(r, d, author, now); }
-    if (err.code === 'note_required') { d.need = 'what'; return ask(r, d, author, now); }
-    throw err;
-  }
-  return q().one.get(r.id);
-}
-
-function firstPhoto(ids) {
-  for (const id of ids) { try { const f = mediaFile(id); if (f) return fs.readFileSync(f.path); } catch (err) { console.error('Autopilot cash: receipt photo not read:', err.message); } }
-  return null;
-}
-
-/** Вопрос автору: цитатой его сообщения, на его языке. Не ответил до завтра — на пульт */
-async function ask(r, d, author, now) {
-  db.raw.prepare("UPDATE ap_cash SET state = 'ask', data = ? WHERE id = ?").run(JSON.stringify(d), r.id);
-  if (r.asked_at || String(r.message_id).startsWith('d:')) return q().one.get(r.id);
-  const src = q().message.get(r.message_id);
-  const { group } = wa.link();
-  const text = question(r, d);
-  const key = personKey(src?.author);
-  if (!src || !group || !mayWrite(key, now)) return q().one.get(r.id);
-  const id = await say({ place: 'group', to: group, key, kind: 'cash', lang: langOf(key, src.author).lang, text, quote: { id: src.id, participant: `${digits(src.author)}@s.whatsapp.net`, text: String(src.text || '').slice(0, 200) } }, now);
-  q().asked.run(id, new Date(now).toISOString(), JSON.stringify(d), r.id);
-  return q().one.get(r.id);
-}
-export const question = (r, d) => QUESTION[d.need].replace('{s}', r.thb > 0 ? sumOf(r) : 'It').replace('{c}', CAT_EN[d.category] || 'expense');
-
-/** Ответ на вопрос о расходе → дописать; null — это не ответ */
-export function fillExpense(r, text) {
-  const d = parse(r.data, {});
-  const t = String(text || '').trim();
-  const patch = {};
-  const car = (t.match(/(?<!\d)\d{2,4}(?!\d)/g) || []).map((x) => vehicleByPlate(x)).find(Boolean);
-  if (d.need === 'amount') {
-    const v = /(\d[\d\s,]*(?:\.\d+)?)\s*(k|к)?/iu.exec(t); if (!v) return null;
-    patch.amount = num(v[1].replace(/[\s,]/g, '')) * (v[2] ? 1000 : 1);
-    if (!(patch.amount > 0)) return null;
-  } else if (d.need === 'plate') {
-    if (car) d.plate = car.plate; else if (/личн|own|personal|my (?:bike|car|scooter)|ส่วนตัว/iu.test(t)) d.noCar = 'private'; else if (/не за машин|not (?:for )?(?:a )?(?:vehicle|car|bike)|company|компани|ไม่ใช่รถ/iu.test(t)) d.noCar = 'company'; else return null;
-  } else if (d.need === 'payee') {
-    const s = personIn(t, activeStaff()); if (!s) return null;
-    d.staffId = s.id;
-  } else {
-    if (!/\p{L}{2,}/u.test(t) || readReply(t)) return null;
-    patch.note = t.slice(0, 300); d.told = 1;
-    if (d.category === 'other' || !d.category) d.category = categoryOfText(t) || 'other';
-    if (car) d.plate = car.plate;
-  }
-  return { ...patch, data: d };
-}
-
-async function applyFill(r, fill, author, now) {
-  const amount = fill.amount || r.amount;
-  db.raw.prepare('UPDATE ap_cash SET amount = ?, thb = ?, note = COALESCE(?, note), data = ? WHERE id = ?').run(amount, thbOf(amount, r.currency), fill.note || null, JSON.stringify(fill.data), r.id);
-  return expense(q().one.get(r.id), { author, now });
-}
-
-async function readExpenseAnswers(now) {
-  const who = resolver();
-  for (const r of q().asks.all()) {
-    if (String(r.message_id).startsWith('d:')) continue;
-    const src = q().message.get(r.message_id);
-    if (!r.asked_id || !src) { if (src && !r.asked_at) await ask(r, parse(r.data, {}), who.fromPhone(src.author), now); continue; }
-    // Цитатой — кто угодно; без цитаты — следующее же сообщение автора в течение часа
-    const next = q().after.get(src.author, r.asked_at, new Date(Date.parse(r.asked_at) + 3600000).toISOString());
-    const said = [...q().replies.all(r.asked_id), ...(next ? [next] : [])];
-    for (const x of said) {
-      const fill = fillExpense(r, x.text);
-      if (fill) { await applyFill(r, fill, who.fromPhone(src.author), now); await react(x.id, x.author); break; }
-    }
-    const cur = q().one.get(r.id);
-    if (cur.state === 'ask' && bangkokDay(Date.parse(r.asked_at)) !== bangkokDay(now)) {
-      openEvent({ module: MODULE, kind: 'cash', level: 'yellow', key: `cash:exp:${r.id}`, title: `Расход без ответа: ${r.thb > 0 ? sumOf(r) : 'сумма не видна'}`, text: `${who.fromPhone(src.author).name || ''}: «${String(src.text || 'фото чека').slice(0, 200)}». Спросил: ${{ amount: 'сколько', what: 'за что', plate: 'какая машина', payee: 'кому' }[parse(cur.data, {}).need]}.`,
-        data: { own: 'cash', ownHint: 'Ответ за сотрудника', ownGo: 'Записать', row: r.id, acts: [{ act: 'cash', value: `skip:${r.id}`, label: 'Не записывать' }] } });
-    } else if (cur.state !== 'ask') closeEvent(`cash:exp:${r.id}`, { answer: 'записано' });
-  }
-}
+/* ------------------------------------------------------------ Фото чека без слов */
 
 const staffNames = () => activeStaff().filter((s) => /\p{L}/u.test(s.name || '') && !['investor', 'agent'].includes(s.roleId)).map((s) => ({ name: s.name, role: s.roleId }));
 const phuket = (ms) => new Date(ms + 7 * 3600000).toISOString().slice(0, 16).replace('T', ' ');
@@ -428,13 +300,14 @@ export async function cashTick(now = Date.now()) {
       try {
         const { rows } = await takeCash(row, parse(row.result, {}), { photos: parse(row.photo_ids, []), now });
         // Записали — знак 👌 на сообщении вместо ответа словами
-        if (rows.some((r) => ['ok', 'said'].includes(r.state))) { n += 1; const src = q().message.get(row.message_id); if (src) await react(src.id, src.author); }
+        if (rows.some((r) => ['ok', 'said'].includes(r.state) || /^expense:/.test(r.ref || ''))) { n += 1; const src = q().message.get(row.message_id); if (src) await react(src.id, src.author); }
       } catch (err) { console.error(`Autopilot cash: message ${row.message_id} not recorded:`, err.code || err.message); }
     }
     readConfirms();
     await askConfirms(now);
-    await readExpenseAnswers(now);
+    await readAnswers(now, react);
     await lostReceipts(now);
+    await notices(now);
   } finally { busy = false; }
   return n;
 }
@@ -442,17 +315,21 @@ export async function cashTick(now = Date.now()) {
 onAction('cash', async ({ event, value, who }) => {
   const [what, id] = String(value).startsWith('own:') ? ['own', event?.data?.row] : String(value).split(':');
   const r = q().one.get(Number(id) || 0);
-  if (!r) { closeEvent(event.id, { by: who?.name || null, answer: 'уже решено' }); return 'Уже решено'; }
   const by = who?.name || null;
+  // Кнопки под сообщением о расходе: события на пульте у него нет
+  if (what === 'seen') return r ? seen(r, by) : 'Уже решено';
+  if (what === 'why') return r ? askWhy(r, by) : 'Уже решено';
+  if (!event) return 'Уже решено';
+  if (!r) { closeEvent(event.id, { by, answer: 'уже решено' }); return 'Уже решено'; }
   if (what === 'own') {
     const fill = fillExpense(r, String(value).slice(4));
     if (!fill) return { text: 'Не понял. Напишите сумму, номер машины или за что.', keep: true };
-    const cur = await applyFill(r, fill, resolver().fromPhone(q().message.get(r.message_id)?.author), Date.now());
-    if (cur.state === 'ask') return { text: `Ещё нужно: ${{ amount: 'сумма', what: 'за что', plate: 'номер машины', payee: 'кому' }[parse(cur.data, {}).need]}.`, keep: true };
+    const cur = await applyFill(r, fill, { author: resolver().fromPhone(q().message.get(r.message_id)?.author || parse(r.data, {}).phone || ''), by });
+    if (cur.state === 'ask') return { text: `Ещё нужно: ${[].concat(parse(cur.data, {}).need).map((k) => ({ amount: 'сумма', what: 'за что', plate: 'номер машины', payee: 'кому' })[k]).join(', ')}.`, keep: true };
     closeEvent(event.id, { by, answer: 'записано' });
     return 'Записал расход.';
   }
-  if (what === 'skip') { q().put.run('off', nowIso(), by, null, r.id); closeEvent(event.id, { by, answer: 'не записывать' }); return 'Хорошо, не записываю.'; }
+  if (what === 'skip') { const had = await dropExpense(r, by); closeEvent(event.id, { by, answer: had ? 'расход убрали' : 'не записывать' }); return had ? 'Убрал расход из «Финансов».' : 'Хорошо, не записываю.'; }
   if (what === 'ok' || what === 'no') { settle(r, what === 'ok', by); closeEvent(event.id, { by, answer: what === 'ok' ? 'передали' : 'не передавали' }); return what === 'ok' ? 'Записал: деньги передали.' : 'Записал: денег не передавали.'; }
   if (what === 'trust') {
     // Верим сотруднику: разница записана поправкой, дальше считаем от его суммы
@@ -508,29 +385,32 @@ let read = async (args) => (await import('./ai/groupFinance.js')).readGroupFinan
 export function setCashAi(fn) { read = fn; }
 
 /** Слова сотрудника — о деньгах (или ответ на наш вопрос о расходе) */
-export function wantsCash(author, text, now = Date.now()) {
-  return Boolean(waitingFor(resolver().fromPhone(author).name, now)) || looksLikeMoney({ text, kind: 'note' });
+export function wantsCash(author, text, now = Date.now(), quotedId = null) {
+  return Boolean(waitingFor(resolver().fromPhone(author).name, now, quotedId)) || looksLikeMoney({ text, kind: 'note' });
 }
-const waitingFor = (name, now) => q().asks.all().filter((r) => String(r.message_id).startsWith('d:') && low(parse(r.data, {}).by) === low(name) && now - Date.parse(r.ts) < 3600000).at(-1) || null;
-
 /**
  * Сотрудник написал о деньгах боту лично. true — записали и ответили. images — фото чека [{ type, data }].
  * Недостающее спрашиваем тут же; ответ читает следующее сообщение
  */
-export async function cashDirect({ who, author, text, id, images = [], out, now = Date.now() }) {
+export async function cashDirect({ who, author, text, id, images = [], out, quotedId = null, now = Date.now() }) {
   if (!isOn(MODULE) || !text) return false;
   const lang = langOf(who.key, author).lang;
   const tell = async (rows) => {
-    const open = rows.find((r) => r.state === 'ask');
-    const parts = [...rows.filter((r) => r.state !== 'ask' && r.state !== 'off').map((r) => saidText(r, lang)), ...(open ? [await inOwn(question(open, parse(open.data, {})), lang)] : [])];
-    if (parts.length) await out(parts.join('\n'), { kind: 'cash', ask: false });
+    // О расходе из группы apExpense.js спрашивает сам; здесь — вопрос о том, что написали в этот чат
+    const open = rows.find(asksHere);
+    const parts = [...rows.filter((r) => r !== open && r.state !== 'off' && (r.state !== 'ask' || /^expense:/.test(r.ref || ''))).map((r) => saidText(r, lang)), ...(open ? [await inOwn(question(open, parse(open.data, {})), lang)] : [])];
+    const said = parts.length ? await out(parts.join('\n'), { kind: 'cash', ask: false }) : null;
+    if (open && said) q().asked.run(said, open.asked_at, open.data, open.id);
     return parts.length > 0;
   };
   const person = resolver().fromPhone(author);
-  const wait = waitingFor(person.name, now);
-  if (wait) {
-    const fill = fillExpense(wait, text);
-    if (fill) return tell([await applyFill(wait, fill, person, now)]);
+  const wait = waitingFor(person.name, now, quotedId);
+  const fill = wait && fillExpense(wait, text);
+  if (fill) {
+    const row = await applyFill(wait, fill, { author: person, now, answer: id, by: person.name });
+    // Тот же расход уже внёс бухгалтер — для сотрудника он тоже записан
+    if (row.state !== 'ask' || asksHere(row)) await tell([row]);
+    return true;
   }
   if (!looksLikeMoney({ text, kind: 'note' })) return false;
   const { result } = await read({ text, author: person.name, authorRole: person.role || '', at: phuket(now), kind: 'note', quoted: null, staffList: staffNames(), model: aiBotModel('ledger'), images });
@@ -538,7 +418,6 @@ export async function cashDirect({ who, author, text, id, images = [], out, now 
   const { rows } = await takeCash({ message_id: `d:${id}`, ts: new Date(now).toISOString(), author, kind: 'note', text }, result, { receipt, now });
   return rows.length ? tell(rows) : false;
 }
-const inOwn = async (text, lang) => (lang === 'en' ? text : inLang(text, lang));
 
 /* ------------------------------------------------------------ Пульт и запуск */
 

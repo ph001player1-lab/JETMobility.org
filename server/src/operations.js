@@ -66,7 +66,7 @@ import { presetSwapMode } from './deals.js';
 import { recognizeOperation, OP_KINDS, SERVICE_ACTIONS } from './ai/operation.js';
 import { EXPENSE_CATEGORIES, PAY_METHODS, CATEGORY_RU } from './expenseCategories.js';
 import { joinNote, noteSays, needsNote } from './expenseNote.js';
-import { carFor, NO_CAR_EN } from './expenseCar.js';
+import { carFor, noCarOf, NO_CAR_EN } from './expenseCar.js';
 import { changeOfExpense } from './changeGiven.js';
 import { payCategories, payCategoryKeys, payCategoryName } from './payCategories.js';
 import { AiError } from './ai/claude.js';
@@ -107,6 +107,7 @@ const q = {
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`),
   markDone: db.raw.prepare('UPDATE op_drafts SET done_at = ?, staff_name = ? WHERE id = ?'),
   setReceipt: db.raw.prepare('UPDATE expenses SET receipt = ? WHERE id = ?'),
+  complete: db.raw.prepare('UPDATE expenses SET category = ?, plate = ?, vehicle_id = ?, no_car = ?, staff_id = ?, vendor = ?, note = ? WHERE id = ?'),
   byId: db.raw.prepare('SELECT * FROM expenses WHERE id = ?'),
   between: db.raw.prepare('SELECT * FROM expenses WHERE deleted_at IS NULL AND date >= ? AND date <= ? ORDER BY date DESC, id DESC'),
   remove: db.raw.prepare('UPDATE expenses SET deleted_at = ?, deleted_by = ? WHERE id = ? AND deleted_at IS NULL'),
@@ -906,8 +907,12 @@ const careCall = (fn) => {
 /** Дата денег из формы: YYYY-MM-DD не позже сегодня, иначе сегодня */
 const moneyDate = (v) => (/^\d{4}-\d{2}-\d{2}$/.test(String(v || '')) && v <= todayIso() ? v : todayIso());
 
-/** Расход: в базу (бат по курсу), чек — файлом; в группу бухгалтера (или рабочую) — строкой «Expense:» с меткой портала */
-export async function addExpense(e, staff, receipt = null) {
+/**
+ * Расход: в базу (бат по курсу), чек — файлом; в группу бухгалтера (или рабочую) — строкой «Expense:» с меткой портала
+ * pending — расход по словам сотрудника (apExpense.js): записан сразу, а за что и какая машина, бот спросит и допишет.
+ * Из формы портала этот признак не приходит.
+ */
+export async function addExpense(e, staff, receipt = null, { pending = false } = {}) {
   const amount = num(e.amount);
   if (!(amount > 0)) throw new HttpError(400, 'bad_amount');
   const currency = /^[A-Z]{3}$/.test(String(e.currency || '')) ? e.currency : 'THB';
@@ -918,14 +923,14 @@ export async function addExpense(e, staff, receipt = null) {
   const method = PAY_METHODS.includes(e.method) ? e.method : null;
   if (!method) throw new HttpError(400, 'method_required');
   const payee = STAFF_PAY.has(category) ? payeeOf(e.staffId) : null;
-  if (STAFF_PAY.has(category) && !payee) throw new HttpError(400, 'payee_required');
+  if (STAFF_PAY.has(category) && !payee && !pending) throw new HttpError(400, 'payee_required');
   // Личный расход — только с пояснением, за что: иначе через неделю никто не вспомнит (решение владельца 29.12)
-  if (needsNote(category) && !noteSays(e.note)) throw new HttpError(400, 'note_required');
+  if (needsNote(category) && !noteSays(e.note) && !pending) throw new HttpError(400, 'note_required');
   const date = /^\d{4}-\d{2}-\d{2}$/.test(String(e.date || '')) && e.date <= todayIso() ? e.date : todayIso();
   // Налог и страховка — за конкретную машину: без номера или отметки «личная техника» не сохраняем (решение владельца 29.12)
   const picked = !payee && e.vehicleId ? getVehicle(e.vehicleId) : null;
   const car = payee || category === 'agents' ? { ok: true, vehicle: picked, noCar: null } : carFor({ category, note: [e.vendor, e.note].filter(Boolean).join(' '), vehicle: picked, noCar: e.noCar });
-  if (!car.ok) throw new HttpError(400, 'car_required');
+  if (!car.ok && !pending) throw new HttpError(400, 'car_required');
   const vehicle = car.vehicle && !picked ? getVehicle(car.vehicle.id) : car.vehicle;
   const thb = Math.round(amount * rate);
   // Оплатил владелец из своих денег (только наличными): ни касса, ни наличные того, кто записал, не уменьшаются
@@ -1882,6 +1887,22 @@ export async function expensePhoto(staff, req, res, url) {
   if (!can(staff, 'finance.view') && r.by_email !== staff.email) throw new HttpError(403, 'no_section_access');
   res.writeHead(200, { 'Content-Type': 'image/jpeg', 'Cache-Control': 'private, max-age=3600' });
   fs.createReadStream(path.join(EXPENSES_DIR, r.receipt)).on('error', () => res.end()).pipe(res);
+}
+
+/** Дополнить расход ответом сотрудника: только пустое — то, что человек уже внёс в портале, не трогаем */
+export function completeExpense(id, { category = null, vehicleId = null, noCar = null, staffId = null, note = null }) {
+  const e = q.byId.get(Number(id) || 0);
+  if (!e || e.deleted_at) return null;
+  const vehicle = !e.plate && vehicleId ? getVehicle(vehicleId) : null;
+  const payee = !e.staff_id && staffId ? payeeOf(staffId) : null;
+  const plate = vehicle?.plate || e.plate || null;
+  q.complete.run(e.category === 'other' && EXPENSE_CATEGORIES.includes(category) ? category : e.category, plate, vehicle?.id || e.vehicle_id || null,
+    plate ? null : e.no_car || noCarOf(noCar), payee?.id || e.staff_id || null, payee?.name || e.vendor || null, joinNote(e.note, note) || null, e.id);
+  if (vehicle && e.receipt) {
+    try { archivePhotos(vehicle, [{ buffer: fs.readFileSync(path.join(EXPENSES_DIR, e.receipt)), caption: 'receipt' }], { kind: 'expense', ref: moneyText(e.amount, e.currency), staff: { email: e.by_email, name: e.by_name } }); } catch (err) { console.error(`Expense #${e.id}: receipt not added to the vehicle:`, err.message); }
+  }
+  console.log(`Expense #${e.id} completed by the answer of a staff member${vehicle ? `: #${vehicle.plate}` : ''}`);
+  return q.byId.get(e.id);
 }
 
 /** Удалить расход по id (удалили выплату агенту из «Маркетинга» — её расход тоже) */

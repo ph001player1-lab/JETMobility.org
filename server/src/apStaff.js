@@ -301,9 +301,9 @@ export async function staffDirect(chat, body, sender, { reply, load = null, past
   const money = async () => {
     if (!cash || !text) return false;
     const { cashDirect, wantsCash } = await import('./apCash.js');
-    if (!wantsCash(digits(chat.phone), text, now)) return false;
+    if (!wantsCash(digits(chat.phone), text, now, body.quotedId || null)) return false;
     const images = await directPhotos(key, [{ id: body.id, media_count: body.media === 'photo' ? 1 : 0 }], now);
-    return cashDirect({ who, author: digits(chat.phone), text, id: body.id || nowIso(), images, out, now });
+    return cashDirect({ who, author: digits(chat.phone), text, id: body.id || nowIso(), images, out, quotedId: body.quotedId || null, now });
   };
   if (!talks) return money();
   const heard = text ? heardLang(key, text, now) : null;

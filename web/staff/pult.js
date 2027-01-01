@@ -15,7 +15,7 @@
     discount: ['Скидки', 'Бот узнаёт, какую скидку хотят, решаете вы одной кнопкой'],
     staff: ['Ответы сотрудникам и агентам', 'Что свободно, кому выдача, сколько взять'],
     alerts: ['Тревоги в Telegram', 'Красное сразу приходит вам в Telegram, с кнопками'],
-    receipts: ['Расходы и деньги на руках', 'Чек становится расходом, видно, кто кому передал деньги'],
+    receipts: ['Расходы и деньги на руках', 'Бот записывает расход, спрашивает машину и работы, видно, кто кому передал деньги'],
     contract: ['Договор PDF', 'После брони бот присылает договор, просит паспорт и права и проверяет их. Работает вместе с «Оплатой и бронью»'],
     couriers: ['Курьеры', 'Бот ставит задания в группе и ждёт подтверждения'],
     phone: ['Рабочий телефон', 'Бот отвечает на втором номере и в группах'],
@@ -98,6 +98,7 @@
     }
 
     function modules() {
+      const from = st.d.autopilot.expenseFrom || 0;
       return `<div class="pl-mods">${st.d.autopilot.modules.map((m) => {
         const [name, what] = MODULES[m.key] || [m.key, ''];
         const lack = m.missing.map((k) => tr(MISSING[k] || k)).join(', ');
@@ -105,7 +106,7 @@
         const cls = m.working ? 'on' : m.missing.length ? 'wait' : 'man';
         return `<article class="pl-mod is-${cls}"><b>${esc(tr(name))}</b><p>${esc(tr(what))}</p><span class="pl-lamp">${esc(state)}</span>
           <div class="pl-modb"><button type="button" role="switch" aria-checked="${m.on}" data-pl-mod="${m.key}"${(!m.on && m.missing.length) || st.busy ? ' disabled' : ''} aria-label="${esc(`${tr('Автопилот')}: ${tr(name)}`)}"><i></i>${esc(tr('Автопилот'))}</button>
-          ${m.key === 'pay' ? btn('data-pl-form="pay"', tr('Реквизиты')) : ''}${m.key === 'alerts' ? btn('data-pl-form="who"', tr('Кому')) : ''}${m.key === 'staff' ? btn('data-pl-form="people"', tr('Языки')) : ''}${m.key === 'phone' ? btn('data-pl-form="phone"', tr(m.missing.includes('phone') ? 'Подключить' : 'Телефон и группы'), m.missing.includes('phone') ? 'pl-go' : '') : ''}</div></article>`;
+          ${m.key === 'pay' ? btn('data-pl-form="pay"', tr('Реквизиты')) : ''}${m.key === 'alerts' ? btn('data-pl-form="who"', tr('Кому')) : ''}${m.key === 'staff' ? btn('data-pl-form="people"', tr('Языки')) : ''}${m.key === 'receipts' ? btn('data-pl-form="from"', from ? tr('Пишу вам от {n} ฿', { n: from.toLocaleString('ru-RU') }) : tr('Пишу вам о каждом')) : ''}${m.key === 'phone' ? btn('data-pl-form="phone"', tr(m.missing.includes('phone') ? 'Подключить' : 'Телефон и группы'), m.missing.includes('phone') ? 'pl-go' : '') : ''}</div></article>`;
       }).join('')}</div>${form()}`;
     }
 
@@ -175,6 +176,9 @@ The system will appear in the list as Google Chrome (Mac OS). For now it only re
       }
       if (st.form === 'people') return people();
       if (st.form === 'phone') return phone();
+      if (st.form === 'from') return `<form class="pl-form pl-from" data-pl-from data-nodraft autocomplete="off"><h4>${esc(tr('О каких расходах писать вам в Telegram'))}</h4>
+        <label>${esc(tr('От суммы, ฿'))}<input name="from" type="number" min="0" max="1000000" step="1" inputmode="numeric" required value="${st.d.autopilot.expenseFrom || 0}"></label><button type="submit" class="pl-go">${esc(tr('Сохранить'))}</button>
+        <p class="pl-dim">${esc(tr('0 – о каждом. Расход записывается в любом случае, машину и работы бот спрашивает у сотрудника всегда.'))}</p></form>`;
       if (st.form !== 'pay') return '';
       const r = st.d.autopilot.requisites;
       const val = (way, k) => esc(st.draft[way]?.[k] ?? r[way]?.[k] ?? '');
@@ -560,6 +564,7 @@ The system will appear in the list as Google Chrome (Mac OS). For now it only re
     const ERR = {
       not_ready: 'Не хватает данных: модуль не включён', not_written: 'Клиент ещё не писал: первыми не пишем', ai_failed: 'ИИ сейчас не отвечает, попробуйте готовую фразу', send_failed: 'Сообщение не ушло, попробуйте ещё раз',
       bad_account: 'Проверьте номер счёта: 10–12 цифр', bank_required: 'Укажите банк', bad_qr: 'Это не QR магазина: вставьте текст из кода целиком', bad_swift: 'SWIFT: 8 или 11 букв и цифр', bad_until: 'Дата – от сегодня и не дальше двух месяцев', bad_promptpay: 'PromptPay: 10 цифр телефона или 13 цифр номера', name_required: 'Укажите имя получателя', bad_card: 'В номере карты опечатка',
+      bad_sum: 'Сумма: целое число от 0 до 1 000 000',
       bad_phone: 'Телефон для СБП: 11 цифр, начиная с 7', bad_network: 'Выберите сеть', bad_address: 'В адресе кошелька опечатка', bad_rate: 'Курс похож на опечатку: проверьте число', gone: 'Уже решено',
       bad_phone_number: 'Проверьте номер: с кодом страны, например 66…', not_waiting_for_link: 'Код ещё готовится, попробуйте через несколько секунд', code_is_coming: 'Код уже запрошен, подождите несколько секунд', code_limit: 'WhatsApp просит подождать: слишком много попыток подряд. Повторите через час', code_refused: 'WhatsApp не принял этот номер. Проверьте его и попробуйте ещё раз', not_connected: 'WhatsApp не ответил, попробуйте ещё раз через минуту', already_linked: 'Телефон уже привязан', wabot_unreachable: 'Телефонный модуль ещё запускается, попробуйте через минуту'
     };
@@ -664,6 +669,10 @@ The system will appear in the list as Google Chrome (Mac OS). For now it only re
         const stopSale = Object.fromEntries(new FormData(f));
         document.activeElement?.blur();
         run(async () => { st.d.autopilot = await api('/autopilot', { body: { stopSale } }); st.drawn.park = ''; }, tr('Больше не предлагаем до этой даты'));
+      } else if ('plFrom' in f.dataset) {
+        const expenseFrom = Number(f.elements.from.value);
+        document.activeElement?.blur();
+        run(async () => { st.d.autopilot = await api('/autopilot', { body: { expenseFrom } }); st.form = null; st.drawn.modules = ''; }, tr('Сохранено'));
       } else if ('plPair' in f.dataset) {
         const number = f.elements.phone.value;
         document.activeElement?.blur();
