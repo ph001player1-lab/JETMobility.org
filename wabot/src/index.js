@@ -40,7 +40,7 @@ import { pickVersion, shouldResetRoute, parseGoodVersion, sameVersion, versionTe
 import { createSpool, postTo } from './spool.js';
 import { deliveredIds } from './acks.js';
 import { packHistory, historyRow } from './history.js';
-import { CODE_MS, CODE_QR_MS, unfinished, isLinked, codeAlive } from './pairing.js';
+import { CODE_MS, CODE_QR_MS, unfinished, isLinked, codeAlive, refusal } from './pairing.js';
 
 const DATA_DIR = process.env.DATA_DIR || '/data';
 const AUTH_DIR = path.join(DATA_DIR, 'auth');
@@ -794,8 +794,19 @@ async function linkCode(number) {
   scheduleStart(0);
   for (let i = 0; i < 120 && state.status !== 'qr'; i++) await new Promise((r) => setTimeout(r, 250));
   if (state.status !== 'qr' || !sock) { codeFor = null; throw Object.assign(new Error('WhatsApp did not answer'), { code: 'not_connected' }); }
-  const code = await sock.requestPairingCode(number);
-  Object.assign(state, { pairingCode: code, pairingUntil: new Date(Date.now() + CODE_MS).toISOString() });
+  const asked = sock;
+  let code;
+  try { code = await asked.requestPairingCode(number); } catch (err) {
+    codeFor = null;
+    log('WhatsApp refused the link code:', err?.output?.statusCode || '', err.message);
+    throw Object.assign(new Error(err.message), { code: refusal(err) });
+  }
+  // Что ответил телефон: без этого в журнале не видно, дошёл ли введённый код
+  asked.ws?.on?.('CB:notification,type:link_code_companion_reg', (node) => {
+    const stage = (Array.isArray(node?.content) ? node.content : []).find((n) => n?.tag === 'link_code_companion_reg')?.attrs?.stage;
+    log(stage === 'primary_hello' ? 'link code entered on the phone' : `phone opened the link screen (${stage || 'no stage'})`);
+  });
+  Object.assign(state, { pairingCode: code, pairingTail: number.slice(-4), pairingUntil: new Date(Date.now() + CODE_MS).toISOString() });
   log('link code is ready');
   return { code, until: state.pairingUntil };
 }
@@ -897,7 +908,7 @@ async function start() {
       }
       // Ждали ввода кода и не дождались: это не поломка, через пару секунд снова QR
       if (codeFor && code !== DisconnectReason.restartRequired && !isLinked(auth.creds)) {
-        log('link code was not entered in time');
+        log('link code was not entered in time', code || '', update.lastDisconnect?.error?.message || '');
         codeFor = null;
         clearSession();
         reportStatus();
@@ -1127,7 +1138,7 @@ http.createServer(async (req, res) => {
     }
     return send(res, 404, { error: 'not_found' });
   } catch (err) {
-    if (err.code === 'not_connected' || err.code === 'empty') return send(res, 409, { error: err.code });
+    if (['not_connected', 'empty', 'code_limit', 'code_refused'].includes(err.code)) return send(res, 409, { error: err.code });
     if (err.code === 'not_found') return send(res, 404, { error: 'not_found' });
     if (err.code === 'bad_file') return send(res, 400, { error: 'bad_file' });
     log(`${url.pathname} failed:`, err.message);

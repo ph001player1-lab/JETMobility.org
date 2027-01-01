@@ -5,7 +5,10 @@ FROM node:24-alpine
 WORKDIR /app
 ENV NODE_ENV=production
 
-COPY package.json package-lock.json ./
+# Библиотека WhatsApp у номеров своя: номер компании — эта папка, рабочий телефон — work/ (новее: старая не привязывает
+# телефон по коду). Обновлять номер компании без нужды нельзя: на нём переписка с клиентами.
+ARG LIB=.
+COPY ${LIB}/package.json ${LIB}/package-lock.json ./
 # --ignore-scripts: при установке не запускаем чужие скрипты
 RUN npm ci --omit=dev --ignore-scripts
 

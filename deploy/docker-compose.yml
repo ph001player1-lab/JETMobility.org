@@ -129,7 +129,10 @@ services:
   # Рабочий телефон (автопилот): тот же модуль wabot на втором номере. Пока номер не привязан кодом
   # в портале («Пульт» → «Рабочий телефон»), к WhatsApp не подключается.
   workphone:
-    build: ../wabot
+    build:
+      context: ../wabot
+      args:
+        LIB: work
     restart: unless-stopped
     logging: *logging
     environment:

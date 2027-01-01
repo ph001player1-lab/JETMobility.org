@@ -326,6 +326,20 @@ onAction('phonewho', ({ event, value, who }) => {
 
 const boss = (staff) => { if (!isOwnerOrAdmin(staff)) throw new HttpError(403, 'forbidden'); };
 
+/**
+ * Номер для привязки — с кодом страны, как его знает WhatsApp. Люди пишут местный «063…», лишний ноль «66 063…» или «8 9…»:
+ * на такой номер WhatsApp выдаёт код, а телефон отвечает «Couldn't link device». null — номер не распознан.
+ */
+export function fullPhone(raw) {
+  const text = String(raw || '').trim();
+  let d = digits(text);
+  if (d.startsWith('00')) d = d.slice(2);
+  if (/^660\d{9}$/.test(d)) d = `66${d.slice(3)}`;
+  else if (!text.startsWith('+') && /^0\d{9}$/.test(d)) d = `66${d.slice(1)}`;
+  else if (!text.startsWith('+') && /^89\d{9}$/.test(d)) d = `7${d.slice(1)}`;
+  return /^[1-9]\d{9,14}$/.test(d) ? d : null;
+}
+
 /** GET — связь, код для привязки, группы. POST — { pair }, { relink }, { logout }, { group: { id, state, rule } } */
 export async function workPhoneRoute(staff, req, res) {
   boss(staff);
@@ -333,11 +347,11 @@ export async function workPhoneRoute(staff, req, res) {
     const body = await readJson(req);
     if (body.pair !== undefined) {
       if (linked()) throw new HttpError(409, 'already_linked');
-      const phone = digits(body.pair);
-      if (phone.length < 10) throw new HttpError(400, 'bad_phone_number');
+      const phone = fullPhone(body.pair);
+      if (!phone) throw new HttpError(400, 'bad_phone_number');
       const { code } = await call('POST', '/pair', { phone });
       const view = await phoneView();
-      return sendJson(res, 200, { ...view, code: view.code || code });
+      return sendJson(res, 200, { ...view, code: view.code || code, codeTail: phone.slice(-4) });
     }
     if (body.relink || body.logout) {
       // Сначала забываем номер: «отвязан» от модуля — уже не тревога
@@ -360,7 +374,7 @@ export async function phoneView() {
   try { if (!base.linked) await call('POST', '/wake', {}); now = await call('GET', '/status'); } catch (err) { console.log(`Work phone: module not reachable (${err.code || err.message})`); }
   const groups = (now?.groups?.length ? now.groups : live.groups).filter((g) => !skip.has(g.id)).map((g) => ({ ...g, id: onWork(g.id) }));
   return {
-    ...base, connected: base.linked && (now ? now.status === 'connected' : base.connected), reachable: Boolean(now), status: now?.status || null, code: now?.pairingCode || null,
+    ...base, connected: base.linked && (now ? now.status === 'connected' : base.connected), reachable: Boolean(now), status: now?.status || null, code: now?.pairingCode || null, codeTail: now?.pairingTail || null,
     // Сколько код ещё живёт (секунд): его пересылают тому, у кого телефон. saved — сколько переписок уже прочитано
     codeLeft: now?.pairingCode && now.pairingUntil ? Math.max(0, Math.round((Date.parse(now.pairingUntil) - Date.now()) / 1000)) : null, saved: q().saved.get(),
     qr: now?.qrSvg ? `data:image/svg+xml;base64,${Buffer.from(now.qrSvg).toString('base64')}` : null,

@@ -16,5 +16,16 @@ export const unfinished = (creds) => Boolean(creds?.me && creds.me.name === '~' 
 /** Номер привязан: ключи входа на месте */
 export const isLinked = (creds) => Boolean(creds?.me) && !unfinished(creds);
 
+/**
+ * Чем ответил WhatsApp на просьбу дать код: limit — слишком частые попытки, refused — номер не подходит. Раньше отказ
+ * не замечали: человек вводил код, который WhatsApp уже отклонил, и видел «Couldn't link device».
+ */
+export function refusal(err) {
+  const code = err?.output?.statusCode || err?.data || 0;
+  const text = String(err?.message || '');
+  if (Number(code) === 429 || /rate|limit/i.test(text)) return 'code_limit';
+  return /closed|timed out|timeout|lost|terminated/i.test(text) ? 'not_connected' : 'code_refused';
+}
+
 /** Код ещё действует */
 export const codeAlive = (until, now = Date.now()) => Boolean(until) && now < Date.parse(until);

@@ -4894,5 +4894,10 @@ window.STAFF_TR.en = {
   "За нашу технику": "For our vehicle",
   "За личную технику": "For a private vehicle",
   "Вопрос Аналитика о деньгах не мешает проверке оплат: каждая сверка смотрит только на свои вопросы": "An Analyst money question no longer interferes with the payment check: each check looks only at its own questions",
-  "пока вопрос ждал ответа, проверка оплат раз в минуту падала с ошибкой": "while a question was waiting for an answer, the payment check failed every minute"
+  "пока вопрос ждал ответа, проверка оплат раз в минуту падала с ошибкой": "while a question was waiting for an answer, the payment check failed every minute",
+  "Код подходит только к номеру, который кончается на {t}": "This code works only for the number ending in {t}",
+  "WhatsApp просит подождать: слишком много попыток подряд. Повторите через час": "WhatsApp asks to wait: too many attempts in a row. Try again in an hour",
+  "WhatsApp не принял этот номер. Проверьте его и попробуйте ещё раз": "WhatsApp did not accept this number. Check it and try again",
+  "Рабочий телефон: код привязки подходит с первого раза, номер можно вписать в любом виде": "Work phone: the link code works the first time, and the number can be typed in any form",
+  "старая библиотека WhatsApp выдавала код, который телефон не принимал, и не замечала отказ; теперь у рабочего телефона своя новая версия, а номер без кода страны или с лишним нулём исправляет сервер": "the old WhatsApp library gave a code the phone rejected and did not notice the refusal; the work phone now has its own newer version, and the server fixes a number without the country code or with an extra zero"
 };

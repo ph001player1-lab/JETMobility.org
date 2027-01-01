@@ -1,13 +1,14 @@
 // 📱 Рабочий телефон на автопилоте (решение владельца 01.01.2027): вторая линия WhatsApp. Ответ уходит с того же номера;
 // выключен — ни слова, только память; человек взял телефон — бот молчит; поставщику и личным не пишет; в группе — только
 // после «Так и отвечай». Имена, номера и модели выдуманные.
+import fs from 'node:fs';
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import { Readable } from 'node:stream';
 import { tempDataDir } from './helpers.js';
 import { packHistory, historyRow } from '../../wabot/src/history.js';
-import { unfinished, isLinked, codeAlive, CODE_MS, CODE_QR_MS } from '../../wabot/src/pairing.js';
+import { unfinished, isLinked, codeAlive, refusal, CODE_MS, CODE_QR_MS } from '../../wabot/src/pairing.js';
 
 tempDataDir();
 const json = (rq) => new Promise((ok) => { let raw = ''; rq.on('data', (c) => { raw += c; }); rq.on('end', () => { try { ok(JSON.parse(raw || '{}')); } catch { ok({}); } }); });
@@ -350,4 +351,34 @@ test('портал: код и группы — только владельцу �
   await from('/message', { kind: 'client', id: 'M1', ts: new Date().toISOString(), jid: jid('66800000060'), phone: '66800000060', name: 'Test Main', text: 'Hello' });
   assert.ok(await until(() => main.sent().length === 1));
   assert.equal(work.sent().length, 0);
+});
+
+test('номер для привязки: местный, с лишним нулём, с плюсом и пробелами — один и тот же; обрывок не проходит', () => {
+  for (const raw of ['66800000200', '+66 80 000 0200', '0800000200', '080-000-0200', '660800000200', '+66 (0)80 000 0200', '0066800000200']) {
+    assert.equal(phone.fullPhone(raw), '66800000200', raw);
+  }
+  assert.equal(phone.fullPhone('8 900 000-00-01'), '79000000001');
+  assert.equal(phone.fullPhone('+7 900 000-00-01'), '79000000001');
+  for (const raw of ['', null, '12345', '800000200', '+0800000200', '1234567890123456']) assert.equal(phone.fullPhone(raw), null, String(raw));
+});
+
+test('WhatsApp отказал в коде: причина видна, а не «код готов»', () => {
+  assert.equal(refusal({ message: 'rate-overlimit', output: { statusCode: 429 } }), 'code_limit');
+  assert.equal(refusal({ message: 'bad-request', output: { statusCode: 400 } }), 'code_refused');
+  assert.equal(refusal({ message: 'Connection Closed', output: { statusCode: 428 } }), 'not_connected');
+});
+
+test('рабочий телефон собирается на своей версии библиотеки: старая не привязывает по коду; номер компании не затронут', () => {
+  const read = (f) => fs.readFileSync(new URL(`../../${f}`, import.meta.url), 'utf8');
+  const pkg = JSON.parse(read('wabot/work/package.json')), lock = JSON.parse(read('wabot/work/package-lock.json'));
+  const version = pkg.dependencies.baileys;
+  assert.match(version, /^\d+\.\d+\.\d+$/, 'точная готовая версия, не черновая');
+  const [major, minor, patch] = version.split('.').map(Number);
+  assert.ok(major > 7 || (major === 7 && (minor > 2 || (minor === 2 && patch >= 4))), 'с исправленной привязкой по коду');
+  assert.equal(lock.packages['node_modules/baileys'].version, version);
+  for (const [name, p] of Object.entries(lock.packages)) if (p.resolved) assert.match(p.resolved, /^https:\/\/registry\.npmjs\.org\//, name);
+  assert.match(read('wabot/Dockerfile'), /ARG LIB=\.\n(.*\n)*COPY \$\{LIB\}\/package\.json \$\{LIB\}\/package-lock\.json/);
+  const compose = read('deploy/docker-compose.yml');
+  assert.match(compose, /\n {2}workphone:\n {4}build:\n {6}context: \.\.\/wabot\n {6}args:\n {8}LIB: work\n/);
+  assert.match(compose, /\n {2}wabot:\n {4}build: \.\.\/wabot\n/);
 });

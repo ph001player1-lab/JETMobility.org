@@ -1,0 +1,18 @@
+{
+  "name": "kokon-wa-bot",
+  "version": "0.1.0",
+  "private": true,
+  "description": "WhatsApp client bot: replies to clients who write first and posts requests to the work group",
+  "type": "module",
+  "main": "src/index.js",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "start": "node src/index.js"
+  },
+  "dependencies": {
+    "baileys": "7.3.1",
+    "qrcode": "1.5.4"
+  }
+}

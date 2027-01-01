@@ -133,7 +133,7 @@ The system will appear in the list as Google Chrome (Mac OS). For now it only re
       const link = `<div class="pl-link"><div class="pl-qr">${p.qr ? `<img src="${esc(p.qr)}" alt="${esc(tr('Код для привязки телефона'))}">` : `<p>${esc(tr(wait))}</p>`}</div>
         <div><ol>${steps.map((s) => `<li>${esc(tr(s))}</li>`).join('')}</ol>
           <p>${esc(tr('Нужен рабочий телефон, на который пишут клиенты и сотрудники, а не номер бота. Сначала бот только читает и запоминает. Отвечать начнёт, когда вы включите «Автопилот».'))}</p>
-          ${p.code ? `<p>${esc(tr('Введите этот код на телефоне: «Связать по номеру телефона»'))}</p><b class="pl-code">${esc(codeText(p.code))}</b>
+          ${p.code ? `<p>${esc(tr('Введите этот код на телефоне: «Связать по номеру телефона»'))}</p>${p.codeTail ? `<p>${esc(tr('Код подходит только к номеру, который кончается на {t}', { t: p.codeTail }))}</p>` : ''}<b class="pl-code">${esc(codeText(p.code))}</b>
           <p>${esc(left ? tr('Код действует ещё {t}', { t: `${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}` }) : tr('Код закончился, сейчас появится поле для нового'))}</p>
           <p>${esc(tr('Телефон у сотрудника? Отправьте ему этот текст:'))}</p><textarea class="pl-letter" readonly rows="8" aria-label="${esc(tr('Текст для сотрудника'))}">${esc(codeLetter(p.code))}</textarea>
           <p>${btn('data-pl-copy', st.copied ? tr('Скопировано') : tr('Скопировать текст'))}</p>`
@@ -503,7 +503,7 @@ The system will appear in the list as Google Chrome (Mac OS). For now it only re
       not_ready: 'Не хватает данных: модуль не включён', not_written: 'Клиент ещё не писал: первыми не пишем', ai_failed: 'ИИ сейчас не отвечает, попробуйте готовую фразу', send_failed: 'Сообщение не ушло, попробуйте ещё раз',
       bad_account: 'Проверьте номер счёта: 10–12 цифр', bank_required: 'Укажите банк', bad_promptpay: 'PromptPay: 10 цифр телефона или 13 цифр номера', name_required: 'Укажите имя получателя', bad_card: 'В номере карты опечатка',
       bad_phone: 'Телефон для СБП: 11 цифр, начиная с 7', bad_network: 'Выберите сеть', bad_address: 'В адресе кошелька опечатка', bad_rate: 'Курс похож на опечатку: проверьте число', gone: 'Уже решено',
-      bad_phone_number: 'Проверьте номер: с кодом страны, например 66…', not_waiting_for_link: 'Код ещё готовится, попробуйте через несколько секунд', code_is_coming: 'Код уже запрошен, подождите несколько секунд', not_connected: 'WhatsApp не ответил, попробуйте ещё раз через минуту', already_linked: 'Телефон уже привязан', wabot_unreachable: 'Телефонный модуль ещё запускается, попробуйте через минуту'
+      bad_phone_number: 'Проверьте номер: с кодом страны, например 66…', not_waiting_for_link: 'Код ещё готовится, попробуйте через несколько секунд', code_is_coming: 'Код уже запрошен, подождите несколько секунд', code_limit: 'WhatsApp просит подождать: слишком много попыток подряд. Повторите через час', code_refused: 'WhatsApp не принял этот номер. Проверьте его и попробуйте ещё раз', not_connected: 'WhatsApp не ответил, попробуйте ещё раз через минуту', already_linked: 'Телефон уже привязан', wabot_unreachable: 'Телефонный модуль ещё запускается, попробуйте через минуту'
     };
     function say(text) {
       st.msg = text;
