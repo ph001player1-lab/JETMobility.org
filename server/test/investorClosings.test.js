@@ -179,3 +179,37 @@ test('обратная пересадка до начала правила ос�
   const r = pairedMoves(swapMoves('8201', old, events), inLedger, () => false, '2027-01-01');
   assert.deepEqual([r.rows.map((x) => x.day), r.extra.map((x) => x.day)], [['2026-12-30'], ['2026-12-30']]);
 });
+
+test('разовое закрытие: остаток сдвинулся на курс валюты — закрываем вторым заходом, разошёлся заметно — не трогаем', async () => {
+  const push = await import('../src/push.js');
+  const { investorClosings868, investorClosings886 } = await import('../src/oneOffFixes.js');
+  const seal = (text) => {
+    const e = crypto.createECDH('prime256v1');
+    e.generateKeys();
+    const eph = e.getPublicKey();
+    const pub = Buffer.from(push.vapidKeys().pub, 'base64url');
+    const key = Buffer.from(crypto.hkdfSync('sha256', e.computeSecret(pub), Buffer.concat([eph, pub]), 'kokon one-off sealed', 32));
+    const iv = crypto.randomBytes(12);
+    const c = crypto.createCipheriv('aes-256-gcm', key, iv);
+    const ct = Buffer.concat([c.update(text), c.final()]);
+    return Buffer.concat([eph, iv, c.getAuthTag(), ct]).toString('base64url');
+  };
+  const made = (name, plate, opening) => {
+    const p = saveStaff({ name, roleId: 'investor', investorPercent: '60' }, 'test', { isAdminEmail: () => false });
+    run('UPDATE access_staff SET investor_since = ?, investor_opening = ? WHERE id = ?', '2026-11', opening, p.id);
+    saveVehicle({ plate, type: 'car', brand: 'Test', model: 'Cross', year: '2022', color: 'белый' }, 'admin@test');
+    run('UPDATE fleet_vehicles SET investor_id = ? WHERE id = ?', p.id, listVehicles().find((v) => v.plate === plate).id);
+    return p.id;
+  };
+  const near = made('Test Near', '8111', -1013);
+  const far = made('Test Far', '8112', -5000);
+  const file = new URL(`file://${path.join(process.env.DATA_DIR, 'closings.txt')}`);
+  fs.writeFileSync(file, seal(JSON.stringify([{ plate: '8111', day: '2026-11-30', balance: -1000 }, { plate: '8112', day: '2026-11-30', balance: -1000 }])));
+  const days = (id) => closings.closingsOf(id).map((c) => [c.day, c.balance]);
+  await investorClosings868(file);
+  assert.deepEqual([days(near), days(far)], [[], []], 'первый заход: только точное совпадение');
+  await investorClosings886(file);
+  assert.deepEqual([days(near), days(far)], [[['2026-11-30', -1013]], []]);
+  await investorClosings886(file);
+  assert.equal(days(near).length, 1, 'второй раз не закрывает');
+});

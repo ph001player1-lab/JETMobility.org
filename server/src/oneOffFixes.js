@@ -2276,8 +2276,7 @@ export async function investorBuyout806(file = new URL('./sealed/buyout806.txt',
  * [{ plate, day, balance, force }], инвестора находим по машине. balance — остаток, который видел владелец: вышло другое —
  * не закрываем и пишем в журнал. Сверка этим днём уже закрыта — второй раз не трогаем
  */
-export async function investorClosings868(file = new URL('./sealed/closings868.txt', import.meta.url)) {
-  const FLAG = 'fix:investor-closings-868';
+export async function investorClosings868(file = new URL('./sealed/closings868.txt', import.meta.url), { FLAG = 'fix:investor-closings-868', slack = 1 } = {}) {
   if (db.getSetting(FLAG)) return;
   let data;
   try { data = JSON.parse(openSealed(fs.readFileSync(file, 'utf8').trim())); } catch (err) {
@@ -2293,7 +2292,7 @@ export async function investorClosings868(file = new URL('./sealed/closings868.t
     if (!id) throw new Error('investor not found');
     if (closingsOf(id).some((c) => c.day >= x.day)) continue;
     const { balance } = await previewClosing(id, x.day);
-    if (Math.abs(balance - x.balance) > 1) { late.push(id); continue; }
+    if (Math.abs(balance - x.balance) > slack) { late.push(id); continue; }
     await closeReconciliation({ id, day: x.day, settle: 'carry', force: x.force === true }, FIXER);
     done.push(id);
   }
@@ -2302,6 +2301,12 @@ export async function investorClosings868(file = new URL('./sealed/closings868.t
   await resetAll();
   for (const who of done) await refreshInvestorSheet(Date.now(), who).catch((err) => console.error('Investor sheet failed:', err.message));
 }
+
+/**
+ * Вторая попытка (01.01.2027): одна сверка не закрылась из-за 13 ฿ — часть аренды оплачена в долларах, а портал пересчитывает её
+ * по сегодняшнему курсу. Такую разницу пропускаем, большую — по-прежнему нет
+ */
+export const investorClosings886 = (file) => investorClosings868(file, { FLAG: 'fix:investor-closings-886', slack: 100 });
 
 /**
  * «We will change with Xmax300 #4596 on 01 Jan» (решение владельца 29.12, вопрос №609): бронь 7032 → 4596 — двумя частями, вопрос
@@ -2460,7 +2465,7 @@ export async function autopilotOn884(file = new URL('./sealed/pay884.txt', impor
 
 const FIXES = [fixRequest47, mergeRequests48to50, presetAvatars, markRequest83Staff, glueRepeats, fixAnalystIssued, closeTestRequest82, fixPlate9534,
   fixBooking4039Parts, fixJolionPeak, rereadMultiBlockReports, adsAgentSource, agentCommission10, markRent198Agent, mergeAgentDuplicates75,
-  fixAgentAdvance5257, markPartners434, linkAgentMarks437, reapplyBookingAnswers440, fixBooking3961Moved, restoreContacts475, fixTwoOrders479, fixOldTwoOrders483, archiveMoneyRequests484, fixSwap486, rereadReports488, forgetBotQuestions489, provenReports494, delivery1367Euro499, rental3961ToRequest107, reportQuestions514, aiLimit100, booking1788Note519, rent744November525, splitRent276On527, returnFiveRents528, inventoryQuestion550, stockCheck554, swapBookings558, portalTagPlates568, linkMoney575, rent4198Zero581, dupExpense3954, fixMileageScore616, fixMileage3652, askDebt3782, askCost188, returnExpenseNotes735, withdrawCostAsk188, cancelBooking9546On636, rent4198Reread643, wsStatusesToPortal643, correctionQuestions647, swap3954To284On654, twoCarsOrder660, requestSources663, catalogSpecs670, deposit9321Reread715, twin1455712, investorLedger716, olderRents828, investorSheets747, swapPlan752, taxDates753, splitRequest756, cashHistory778, closeIdea799, investorBuyout806, batteryVehicle817, investorClosings868, autopilotOn884];
+  fixAgentAdvance5257, markPartners434, linkAgentMarks437, reapplyBookingAnswers440, fixBooking3961Moved, restoreContacts475, fixTwoOrders479, fixOldTwoOrders483, archiveMoneyRequests484, fixSwap486, rereadReports488, forgetBotQuestions489, provenReports494, delivery1367Euro499, rental3961ToRequest107, reportQuestions514, aiLimit100, booking1788Note519, rent744November525, splitRent276On527, returnFiveRents528, inventoryQuestion550, stockCheck554, swapBookings558, portalTagPlates568, linkMoney575, rent4198Zero581, dupExpense3954, fixMileageScore616, fixMileage3652, askDebt3782, askCost188, returnExpenseNotes735, withdrawCostAsk188, cancelBooking9546On636, rent4198Reread643, wsStatusesToPortal643, correctionQuestions647, swap3954To284On654, twoCarsOrder660, requestSources663, catalogSpecs670, deposit9321Reread715, twin1455712, investorLedger716, olderRents828, investorSheets747, swapPlan752, taxDates753, splitRequest756, cashHistory778, closeIdea799, investorBuyout806, batteryVehicle817, investorClosings868, investorClosings886, autopilotOn884];
 export const _oneOffFixes = FIXES;
 
 /** after — что сделать, когда все правки внесены (таблицы инвесторов берут уже исправленные данные) */
