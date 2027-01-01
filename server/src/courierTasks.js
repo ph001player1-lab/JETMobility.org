@@ -13,6 +13,10 @@ import { listMessages, toEvent } from './journal/journal.js';
 import { staffPhones } from './staffUsers.js';
 import { plateKey } from './fleet.js';
 
+let offNow = () => [];
+/** Снятые на пульте задания (pultFacts.js) */
+export const setTasksOff = (fn) => { offNow = fn; };
+
 const TASK_KINDS = ['pickup_task', 'change_task'];
 const DONE_KINDS = ['return', 'changed'];
 const KEEP_MS = 2 * 86400000;
@@ -81,8 +85,11 @@ export async function courierTasks({ who = null, now = Date.now(), cars = [], wi
     ts: r.ts, keys: (JSON.parse(r.data || '{}').plates || []).map((p) => plateKey(p.plate))
   }));
   const carBy = new Map(cars.map((c) => [plateKey(c.plate), c]));
+  // Диспетчер снял задание на пульте — его нет ни там, ни в маршруте
+  const off = new Set(offNow());
   const out = [];
   for (const row of rows) {
+    if (off.has(String(row.id))) continue;
     const t = taskOf(row, phones, withClients);
     const key = plateKey(t.plate);
     if (!key) continue;

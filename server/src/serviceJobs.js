@@ -449,6 +449,8 @@ async function tellNew(row) {
 // Портал ставит технике статус («в ремонте» / «свободна») — функцию даёт staffPortal (событие + отчёт в группу)
 let applyStatus = null;
 export const setStatusApplier = (fn) => { applyStatus = fn; };
+/** Та же смена статуса для пульта диспетчера: событие, ремонт в карточке и отчёт в группу. Ответ — { event, wa } */
+export const applyVehicleStatus = (staff, body) => applyStatus(staff, body);
 
 function rowFor(staff, id) {
   if (!canSeeJobs(staff)) throw new JobError('no_section_access', 403);

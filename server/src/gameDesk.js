@@ -104,6 +104,8 @@ async function cached(key, ms, fn) {
   memo.set(key, { at: now, value });
   return value;
 }
+/** Статус только что сменили с пульта: список техники собрать заново, не через 15 секунд */
+export const forgetFleetNow = () => memo.delete('fleet');
 /** Для тестов: забыть собранное. */
 export const _forget = () => memo.clear();
 async function safe(label, fn, fallback = null) {

@@ -16,7 +16,7 @@ import { lightDeals } from './requestDeals.js';
 import { senderOf } from './staffSender.js';
 import { isWorkKey, workLine } from './waLine.js';
 import { dealAt, bookingCards, bookingPaidThb } from './deals.js';
-import { courierTasks } from './courierTasks.js';
+import { courierTasks, setTasksOff } from './courierTasks.js';
 import { activeStaff } from './access.js';
 import { staffPhones } from './staffUsers.js';
 import { listMessages, toEvent } from './journal/journal.js';
@@ -251,6 +251,21 @@ export function movement(rows, ctx, now = Date.now()) {
 const COURIER_ROLES = new Set(['courier', 'delivery']);
 const low = (s) => String(s || '').trim().toLowerCase();
 
+// Отметил диспетчер: смена на сегодня и снятые задания группы
+const SHIFTS = 'pult_shifts', TASKS_OFF = 'pult_tasks_off';
+const saved = (key, empty) => { try { return JSON.parse(db.getSetting(key)) ?? empty; } catch { return empty; } };
+/** «Сегодня на смене» / «не работает»: сильнее, чем сообщения в группе; завтра забывается */
+export function setShift(staffId, day, on, staff) {
+  const old = saved(SHIFTS, {});
+  db.setSetting(SHIFTS, JSON.stringify({ day, by: staff?.name || null, on: { ...(old.day === day ? old.on : {}), [staffId]: Boolean(on) } }));
+}
+/** Снять задание группы с пульта и маршрута (или вернуть) */
+export function setTaskOff(id, off) {
+  const list = saved(TASKS_OFF, []).filter((x) => x !== String(id));
+  db.setSetting(TASKS_OFF, JSON.stringify([...list, ...(off ? [String(id)] : [])].slice(-200)));
+}
+setTasksOff(() => saved(TASKS_OFF, []));
+
 /**
  * Курьеры: на смене — сегодня писал в рабочую группу или открыт портал; задания — из группы («To pick up», «To change»).
  * done — отчёт «Accepted» по этой машине уже есть (такое задание courierTasks не отдаёт)
@@ -265,10 +280,12 @@ export async function couriersNow(cars, now = Date.now()) {
     if (name && !last.has(low(name))) last.set(low(name), Date.parse(m.ts));
   }
   const tasks = await courierTasks({ now, cars, withClients: true }).catch((err) => { console.error('Pult: courier tasks failed:', err.message); return []; });
+  const sh = saved(SHIFTS, {});
+  const marks = sh.day === bangkokDay(now) ? sh.on : {};
   const people = activeStaff().filter((s) => COURIER_ROLES.has(s.roleId)).map((s) => {
     const at = last.get(low(s.name)) || null;
     const p = s.email ? presenceOf(s.email, now) : null;
-    return { id: s.id, name: /^name\W*$/i.test(String(s.name || '').trim()) ? '' : s.name || s.email, at: Math.max(at || 0, p?.inputAt || 0) || null, shift: Boolean((at && at >= today) || p), tasks: tasks.filter((t) => t.assignees.some((a) => low(a) === low(s.name))).map((t) => t.id) };
+    return { id: s.id, name: /^name\W*$/i.test(String(s.name || '').trim()) ? '' : s.name || s.email, at: Math.max(at || 0, p?.inputAt || 0) || null, shift: marks[s.id] ?? Boolean((at && at >= today) || p), tasks: tasks.filter((t) => t.assignees.some((a) => low(a) === low(s.name))).map((t) => t.id) };
   });
   return { people, tasks: tasks.map((t) => ({ id: t.id, ts: t.ts, task: t.task, plate: t.plate, model: t.model, plateTo: t.plateTo, modelTo: t.modelTo, time: t.time, location: t.location, money: t.money, helmets: t.helmets,
     who: t.assignees, nobody: t.nobody })) };

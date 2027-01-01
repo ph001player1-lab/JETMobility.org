@@ -93,6 +93,12 @@ export function daysAhead(rows, now) {
 }
 
 let cache = { at: 0, view: null };
+const RAW = new WeakMap(); // экран → из чего он собран
+/** То, из чего собран экран: строки парка, переписки с заявками, движение, табло — для карточки (pultCard.js) */
+export async function pultFactsNow(now = Date.now()) {
+  const view = await facts(now);
+  return { ...RAW.get(view), view };
+}
 async function facts(now) {
   if (cache.view && now - cache.at < 8000) return cache.view;
   const [rows, board, photoOf, cars, { cashNow }, { contractDays }] = await Promise.all([fleetRows(now), staffBoard(now), photosNow(), fleetNow(), import('./apCash.js'), import('./apContract.js')]);
@@ -112,6 +118,7 @@ async function facts(now) {
       talks: q().talked.get(dayStart).n, handed: handed.now + handed.accepted, cash: cashNow() },
     decided: q().decided.get(new Date(now - 7 * DAY_MS).toISOString()).n
   };
+  RAW.set(view, { rows, talk, moves, board, photoOf });
   cache = { at: now, view };
   return view;
 }
