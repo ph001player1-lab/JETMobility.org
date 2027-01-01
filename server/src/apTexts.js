@@ -332,6 +332,27 @@ const TEXTS = {
     en: '{why} Do you have another document? Please send a photo of it. If you do not, write to me and we will suggest what can be done.',
     th: '{why} มีเอกสารอื่นไหมคะ รบกวนส่งรูปมา ถ้าไม่มี แจ้งได้เลย เราจะแนะนำทางเลือกให้ค่ะ', zh: '{why} 您有其他证件吗？请发照片。如果没有，请告诉我，我们会建议解决办法。'
   },
+  /* ------------------------------------------------------------ Наличные: сверка с клиентом (apClientCash.js) */
+  cash_ask: {
+    ru: 'Сверяем оплату за {model}. У нас записано, что вы отдали наличными {sum}{dep}. Всё верно? Если сумма другая, напишите, пожалуйста, какая.',
+    en: 'We are checking the payment for the {model}. Our records say you paid {sum} in cash{dep}. Is that right? If the amount was different, please tell us.',
+    th: 'ขอตรวจสอบการชำระเงินของ {model} นะคะ ในระบบบันทึกว่าคุณจ่ายเงินสด {sum}{dep} ถูกต้องไหมคะ ถ้ายอดไม่ตรง รบกวนแจ้งยอดที่จ่ายจริงค่ะ',
+    zh: '我们在核对 {model} 的付款。记录显示您支付了现金 {sum}{dep}，对吗？如果金额不同，请告诉我们实际金额。'
+  },
+  cash_ask_any: {
+    ru: 'Сверяем оплату аренды. У нас записано, что вы отдали наличными {sum}{dep}. Всё верно? Если сумма другая, напишите, пожалуйста, какая.',
+    en: 'We are checking your rental payment. Our records say you paid {sum} in cash{dep}. Is that right? If the amount was different, please tell us.',
+    th: 'ขอตรวจสอบการชำระค่าเช่านะคะ ในระบบบันทึกว่าคุณจ่ายเงินสด {sum}{dep} ถูกต้องไหมคะ ถ้ายอดไม่ตรง รบกวนแจ้งยอดที่จ่ายจริงค่ะ',
+    zh: '我们在核对您的租金付款。记录显示您支付了现金 {sum}{dep}，对吗？如果金额不同，请告诉我们实际金额。'
+  },
+  cash_dep: { ru: ' вместе с залогом', en: ', including the deposit', th: ' รวมเงินมัดจำ', zh: '（含押金）' },
+  cash_dep_only: { ru: ' (это залог)', en: ' (the deposit)', th: ' (เงินมัดจำ)', zh: '（押金）' },
+  cash_ok: { ru: 'Спасибо, всё сошлось.', en: 'Thank you, everything matches.', th: 'ขอบคุณค่ะ ยอดตรงกันแล้ว', zh: '谢谢，金额一致。' },
+  cash_how: {
+    ru: 'Подскажите, пожалуйста, сколько наличных вы отдали и в какой валюте?', en: 'Could you please tell us how much cash you paid and in which currency?',
+    th: 'รบกวนแจ้งว่าจ่ายเงินสดไปเท่าไหร่ และเป็นสกุลเงินอะไรคะ?', zh: '请问您支付了多少现金，是什么货币？'
+  },
+  cash_noted: { ru: 'Спасибо, что написали. Проверим у себя.', en: 'Thank you for telling us. We will check our records.', th: 'ขอบคุณที่แจ้งนะคะ เราจะตรวจสอบค่ะ', zh: '谢谢告知，我们会核对记录。' },
   doc_remind: {
     ru: 'Завтра выдача: {model}. Чтобы всё прошло быстро, пришлите сюда, пожалуйста, фото {list}.', en: 'Your {model} is tomorrow. To make the handover quick, please send here a photo of {list}.',
     th: 'พรุ่งนี้รับรถ {model} นะคะ เพื่อให้รวดเร็ว รบกวนส่งรูป{list}มาที่นี่ค่ะ', zh: '明天取车：{model}。为了更快办理，请把{list}的照片发到这里。'

@@ -24,6 +24,7 @@ import { vehicleByPlate } from './fleetStore.js';
 import { carInNote } from './expenseCar.js';
 import { personKey, langOf, mayWrite, readReply } from './apPeople.js';
 import { say } from './apStaff.js';
+import { clientCashTick, decideClient, confirmedToday } from './apClientCash.js';
 import { expense, question, fillExpense, applyFill, readAnswers, waitingFor, dropExpense, notices, seen, askWhy, asksHere, inOwn, thbOf, sumOf } from './apExpense.js';
 
 const MODULE = 'receipts';
@@ -308,6 +309,7 @@ export async function cashTick(now = Date.now()) {
     await readAnswers(now, react);
     await lostReceipts(now);
     await notices(now);
+    await clientCashTick(now);
   } finally { busy = false; }
   return n;
 }
@@ -331,6 +333,8 @@ onAction('cash', async ({ event, value, who }) => {
   }
   if (what === 'skip') { const had = await dropExpense(r, by); closeEvent(event.id, { by, answer: had ? 'расход убрали' : 'не записывать' }); return had ? 'Убрал расход из «Финансов».' : 'Хорошо, не записываю.'; }
   if (what === 'ok' || what === 'no') { settle(r, what === 'ok', by); closeEvent(event.id, { by, answer: what === 'ok' ? 'передали' : 'не передавали' }); return what === 'ok' ? 'Записал: деньги передали.' : 'Записал: денег не передавали.'; }
+  // Сверка с клиентом (apClientCash.js)
+  if (what === 'cstaff' || what === 'cclient') return decideClient(r, what.slice(1), by);
   if (what === 'trust') {
     // Верим сотруднику: разница записана поправкой, дальше считаем от его суммы
     const diff = r.thb - (calcFor(r.from_name, null) ?? r.thb);
@@ -354,7 +358,7 @@ Object.assign(cashHooks, {
     const hands = (book?.staff || []).filter((p) => p.thb >= 300).map((p) => `${p.name} ${formatThb(p.thb)}`);
     const day = bangkokDay(now);
     const spent = db.raw.prepare("SELECT COUNT(*) n, COALESCE(SUM(thb), 0) thb FROM ap_cash WHERE kind = 'expense' AND ref LIKE 'expense:%' AND ts >= ?").get(new Date(Date.parse(`${day}T00:00:00+07:00`)).toISOString());
-    return { items, foot: [hands.length ? `На руках: ${hands.join(', ')}.` : '', spent.n ? `Расходы по чекам за день: ${spent.n} на ${formatThb(spent.thb)}.` : ''].filter(Boolean).join('\n') };
+    return { items, foot: [hands.length ? `На руках: ${hands.join(', ')}.` : '', spent.n ? `Расходы по чекам за день: ${spent.n} на ${formatThb(spent.thb)}.` : '', confirmedToday(new Date(Date.parse(`${day}T00:00:00+07:00`)).toISOString())].filter(Boolean).join('\n') };
   },
   waiting: (id) => own(id)?.state === 'said',
   settle(id, ok, by) { const r = own(id); if (!r || r.state !== 'said') return false; if (ok) settle(r, true, by); else differs(r, 'Владелец: не получал'); return true; }

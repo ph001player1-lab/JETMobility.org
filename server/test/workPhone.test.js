@@ -310,7 +310,9 @@ test('после человека бот не здоровается, не пр�
   assert.equal(humanTalk(key), true);
   assert.equal(talking(key), true);
   assert.equal(humanTalk(`wa:${p}`), false, 'номер компании — как раньше');
-  assert.equal(hoursNote(key, 'en', '', { now: Date.parse(`${new Date(Date.now() + 7 * 3600000).toISOString().slice(0, 10)}T22:30:00+07:00`) }), '');
+  // Человек писал за полчаса до этого вечера (не «сегодня в 22:30»: после полуночи это был бы завтрашний разговор)
+  db.raw.prepare("INSERT INTO wp_messages (id, chat, at, who, text) VALUES ('hb2', ?, ?, 'we', 'See you tomorrow')").run(key, new Date(night - 30 * 60000).toISOString());
+  assert.equal(hoursNote(key, 'en', '', { now: night }), '');
 });
 
 test('человек начал разговор раньше, чем клиент написал боту: в свежий разговор бот не влезает', async () => {

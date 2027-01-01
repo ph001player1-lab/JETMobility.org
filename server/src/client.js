@@ -24,6 +24,7 @@
 
 import { kbText } from './kb.js';
 import { dealStart, dealChoice, dealReply } from './apDeal.js';
+import { clientCashReply } from './apClientCash.js';
 import * as db from './db.js';
 import { asksDiscount, discountStart, discountReply, discountPending, discountNote, agreedPrice } from './apDiscount.js';
 import { VEHICLE_TYPES, formatShortDate, formatThb, rentalDays } from './format.js';
@@ -1120,7 +1121,7 @@ async function askModelDates(chat, lang, session, model, type = null) {
 export async function handleClientText(chat, text, contact = null) {
   noteBotChat(chat);
   // Бот спросил про скидку: какую хотите, забронируете ли сегодня (WhatsApp разбирает это раньше, в wabot.js)
-  if (chat.channel === 'telegram' && (await discountReply(chat, text) || await dealReply(chat, text))) return undefined;
+  if (chat.channel === 'telegram' && (await discountReply(chat, text) || await clientCashReply(chat, text) || await dealReply(chat, text))) return undefined;
   // Код источника из ссылки на бота («/start ref_КОД», «[ref:КОД]») — для вкладки «Маркетинг»
   try { rememberChatRef(chat.key, text); } catch (err) { console.error('Chat ref failed:', err.message); }
   // Бот спросил «Передать менеджеру?»: «да» — заявка; другое — разговор идёт дальше (botHandoff.js)
