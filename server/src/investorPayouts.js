@@ -23,6 +23,7 @@ import * as db from './db.js';
 import { DAY_MS, bangkokDay, digits } from './util.js';
 import { investors, staffById } from './access.js';
 import { currentRates, valueOf, expenseNotes } from './finance.js';
+import { ratesOn } from './fxDays.js';
 import { portalExpensesBetween } from './operations.js';
 import { canonKey } from './plateAlias.js';
 import { investorCars, wsOwnerRows, payoutBySrc, payoutById, payoutsOf, sourcesOf, linkSource, recordFoundPayout, undoFoundPayout, withdrawFoundPayout, sameSum, SAME_DAYS } from './investor.js';
@@ -121,7 +122,7 @@ function payRows(fromIso) {
     try { data = JSON.parse(r.data) || {}; } catch { continue; }
     (data.expenses || []).forEach((x) => {
       const amount = Number(String(x.amount ?? '').replace(/[^\d.]/g, '')) || 0;
-      const thb = round(!x.currency || x.currency === 'THB' ? amount : amount * (rates[x.currency] || 0));
+      const thb = round(!x.currency || x.currency === 'THB' ? amount : amount * (ratesOn(r.day, rates)[x.currency] || 0));
       const text = [x.category, x.vehicle, x.text].filter(Boolean).join(' · ');
       // Ключ — по содержанию строки: у исправленной таблицы другой номер
       const base = `fin:${r.day}:${amount}${x.currency || ''}:${digits(x.plate || '')}`;
@@ -136,8 +137,8 @@ function payRows(fromIso) {
     const id = `${type}:${r.id}`;
     if (seen.has(String(r.id)) || seen.has(id) || !PAYOUT.test(r.text) || !PAID.test(r.text) || /\?\s*$/.test(r.text)) return;
     seen.add(id);
-    const line = String(r.text).split('\n').find((l) => valueOf(l, rates).thb >= 100);
-    if (line) out.push({ src: id, day: bangkokDay(Date.parse(r.ts)), thb: valueOf(line, rates).thb, plate: '', text: r.text, sure: false });
+    const line = String(r.text).split('\n').find((l) => valueOf(l, ratesOn(r.ts, rates)).thb >= 100);
+    if (line) out.push({ src: id, day: bangkokDay(Date.parse(r.ts)), thb: valueOf(line, ratesOn(r.ts, rates)).thb, plate: '', text: r.text, sure: false });
   };
   for (const w of FREE_WORDS) {
     for (const r of q().finTexts.all(since, w)) free('fintext', r);

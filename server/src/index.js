@@ -89,6 +89,8 @@ import { startProblemPush } from './problemPush.js';
 import { startLeadRoute } from './leadRoute.js';
 import { startGuardAfter } from './guardAfter.js';
 import { startOneOffFixes } from './oneOffFixes.js';
+import { seedFxDays } from './fxDays.js';
+import { keepRates } from './finance.js';
 import { firstDaysOff } from './daysOff.js';
 import { count, noteSlow, stopwatch, startMetrics, watchRequest } from './metrics.js';
 import { startHiddenRentFix } from './statusRepair.js';
@@ -339,6 +341,10 @@ server.listen(config.port, () => {
   // Охранник остановил бота, решения нет 15 минут — вопрос клиента уходит менеджеру
   startGuardAfter();
   try { const set = firstDaysOff(); if (set.length) console.log(`Days off: ${set.join(', ')} set, the bot tells clients the office is closed`); } catch (err) { console.error('Days off failed:', err.message); }
+  // Курс валют по дням: прошлые — из файла, сегодняшний — раз в час (до разовых правок: они считают деньги)
+  try { const n = seedFxDays(); if (n) console.log(`FX history: ${n} days saved`); } catch (err) { console.error('FX history failed:', err.message); }
+  keepRates();
+  setInterval(keepRates, 3600000).unref();
   // Таблицы инвесторов — сразу после разовых правок: ждать запасного таймера не нужно
   startOneOffFixes(updateInvestorSheets);
 

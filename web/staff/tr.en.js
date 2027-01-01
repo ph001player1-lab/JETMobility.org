@@ -5332,5 +5332,8 @@ window.STAFF_TR.en = {
   "Больше не предлагаем до этой даты": "Not offered until this date",
   "менеджер: на неделю нет": "manager: none for a week",
   "Возьму сам": "I will take it",
-  "Номер телефона, +7…": "Phone number, +7…"
+  "Номер телефона, +7…": "Phone number, +7…",
+  "дн.) · всё в батах: оплаты в валюте – по курсу дня оплаты, деньги у нас сейчас –": "d.) · all in baht: currency payments at the rate of the payment day, money we hold now –",
+  "Оплата в валюте считается по курсу того дня, когда её заплатили: прошлые суммы больше не меняются": "A currency payment is counted at the rate of the day it was paid: past sums no longer change",
+  "раньше доллары и рубли за прошлые дни пересчитывались по сегодняшнему курсу, и выручка с остатком инвестора каждый день сдвигались. Курс каждого дня портал теперь хранит, с августа они уже внесены": "before, dollars and roubles of past days were recalculated at today's rate, so revenue and the investor balance moved every day. The portal now keeps the rate of every day, filled in since August"
 };

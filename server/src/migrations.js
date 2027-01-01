@@ -1939,7 +1939,8 @@ export const MIGRATIONS = [
   { version: 106, name: 'Автопилот: рабочий телефон — переписки до бота, кто пишет, группы с указаниями', up: workPhoneTables },
   { version: 107, name: 'Инвесторы: закрытые сверки — отчёт и остаток, которые больше не меняются', up: investorClosings },
   { version: 108, name: 'Пульт: вопросы и задания людям, действия диспетчера с возвратом', up: pultTasks },
-  { version: 109, name: 'Рабочий телефон: кому ответ не нужен — строки нет, пока клиент не напишет снова', up: workHidden }
+  { version: 109, name: 'Рабочий телефон: кому ответ не нужен — строки нет, пока клиент не напишет снова', up: workHidden },
+  { version: 110, name: 'Курс валют по дням: платёж в валюте считаем по курсу дня оплаты', up: fxDaysTable }
 ];
 
 /**
@@ -3792,6 +3793,11 @@ function workPhoneTables(db) {
       decided_at TEXT
     );
   `);
+}
+
+/** Миграция 110: курс каждого дня (fxDays.js) — записан один раз и не меняется. source: history — из файла, live — записал портал */
+function fxDaysTable(db) {
+  db.exec(`CREATE TABLE IF NOT EXISTS fx_days (day TEXT PRIMARY KEY, rates TEXT NOT NULL, source TEXT NOT NULL DEFAULT 'live');`);
 }
 
 /**

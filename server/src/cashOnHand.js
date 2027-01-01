@@ -273,7 +273,9 @@ export function invalidateCash() { cache = null; }
  *   desk — записи кассы бухгалтера: [{ id, dir, at, thb, plate, category, receiptThb }]
  *   skipped — Map(id сообщения → 'plan' | 'repeat')
  */
-export function cashBook(rates, fromIso) {
+export function cashBook(anyRates, fromIso) {
+  // На руках — деньги, которые лежат сейчас: получил и сдал 500 $ считаем одной меркой, сегодняшним курсом
+  const rates = { ...anyRates };
   const key = `${fromIso}|${JSON.stringify(rates)}`;
   if (cache && cache.key === key && Date.now() - cache.at < CACHE_MS) return cache.data;
   const data = build(rates, fromIso);

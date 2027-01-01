@@ -28,6 +28,7 @@
  */
 
 import * as db from './db.js';
+import { ratesOn } from './fxDays.js';
 import { currentRates, moneyOf, withPaidEarlier, newPrepaid, moneyPlates, shareOf, moneyRowsBetween, cashNotesAt, isOwnerName } from './finance.js';
 import { refundParts, sameDeposit, twinMap } from './moneyTwins.js';
 import { reportOfDay, reportsBetween } from './finbot.js';
@@ -83,9 +84,12 @@ const recordOf = (r) => {
 /** Закрытый день или месяц или null */
 export const getClose = (key) => recordOf(q().one.get(String(key || '')));
 
-/** Курс дня: баты за единицу валюты (THB = 1) */
-function liveRates() {
-  const { rates } = currentRates();
+/** Сегодняшний курс: баты за единицу валюты (THB = 1) */
+const liveRates = () => ratesOfDay(null);
+/** Курс дня, за который считаем (fxDays.js) */
+function ratesOfDay(day) {
+  const live = currentRates().rates;
+  const rates = day ? ratesOn(day, live) : live;
   return Object.fromEntries(Object.entries(rates).filter(([, v]) => Number(v) > 0).map(([k, v]) => [k, Number(v)]));
 }
 
@@ -235,6 +239,8 @@ function figures(day, rates, rows = null) {
 function depositState(rows, day, rates) {
   const a = dayStart(day);
   const end = a + DAY_MS;
+  // Взятый и возвращённый залог — одной меркой: разница курса между днями не «удержано»
+  rates = { ...rates };
   const thb = (x) => (x.currency === 'THB' ? Number(x.amount) || 0 : (Number(x.amount) || 0) * (rates[x.currency] || 0));
   const reportRows = [];
   for (const r of reportsBetween(addDays(day, -HISTORY_DAYS), day)) {
@@ -398,7 +404,7 @@ function historyOf(key) {
 export function dayClose(day, staff, now = Date.now()) {
   if (!isDayKey(day) || day > todayIso(new Date(now))) throw new CloseError('bad_key');
   const rec = getClose(day);
-  const rates = rec?.data?.rates || liveRates();
+  const rates = rec?.data?.rates || ratesOfDay(day);
   const data = dayData(day, rates);
   const month = getClose(day.slice(0, 7));
   return {
@@ -447,7 +453,7 @@ export function closeDay(body, staff, now = Date.now()) {
   if (!isDayKey(day) || day > todayIso(new Date(now))) throw new CloseError('bad_key');
   if (getClose(day.slice(0, 7))) throw new CloseError('month_closed');
   const rec = getClose(day);
-  const rates = rec?.data?.rates || liveRates();
+  const rates = rec?.data?.rates || ratesOfDay(day);
   const d = dayData(day, rates);
   const picks = body.picks || {};
   const own = body.values || {};
@@ -533,7 +539,7 @@ export function monthClose(month, now = Date.now()) {
     totals.ownerIn += rec.data.owner?.in || 0;
     totals.diff += t.diff || 0;
     lastRec = rec;
-    const ch = changesOf(rec, figures(d, rec.data.rates || liveRates()).snap);
+    const ch = changesOf(rec, figures(d, rec.data.rates || ratesOfDay(d)).snap);
     if (ch.length) changed.push(d);
     days.push({ day: d, state: ch.length ? 'changed' : t.diff ? 'diff' : 'closed', diff: t.diff ?? null });
   }
@@ -597,7 +603,7 @@ export function closesBetween(from, to, now = Date.now()) {
   for (const r of q().range.all(from, to)) {
     if (!isDayKey(r.key)) continue;
     const rec = recordOf(r);
-    const ch = changesOf(rec, figures(r.key, rec.data.rates || liveRates()).snap);
+    const ch = changesOf(rec, figures(r.key, rec.data.rates || ratesOfDay(r.key)).snap);
     const diff = rec.data.totals?.diff ?? null;
     days[r.key] = { state: ch.length ? 'changed' : diff ? 'diff' : 'closed', diff, by: rec.by, at: rec.at };
   }

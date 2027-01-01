@@ -51,6 +51,7 @@ import { roleOf } from './roles.js';
 import { rentRecon, payExists, rentalExists, payLinkOf, linkPay, unlinkPay } from './rentRecon.js';
 import { reportsBetween, accountantFigures } from './finbot.js';
 import { currentRates, PURPOSE_CATEGORY } from './finance.js';
+import { ratesOn } from './fxDays.js';
 import { cashHistoryDays, sameSum } from './cashHistory.js';
 import { canonKey } from './plateAlias.js';
 import { listVehicles, getVehicle, vehicleByPlate } from './fleetStore.js';
@@ -145,9 +146,10 @@ function withPct(list, topConf) {
 
 /** Отчёт бухгалтера по дням: Map(day → { plates: Map(цифры → { revenue, prepaid, lines, vehicle }), expenses: [...] }) */
 export function accountantDays(from, to) {
-  const { rates } = currentRates();
+  const live = currentRates().rates;
   const out = new Map();
   for (const r of reportsBetween(from, to)) {
+    const rates = ratesOn(r.day, live);
     const data = r.data || {};
     let figures;
     try { figures = accountantFigures(data, rates); } catch { continue; }
@@ -308,7 +310,7 @@ function ledgerExpenses(from, to) {
       if (m.purpose !== 'expense' || !digits(m.plate)) continue;
       const amount = parseNum(m.amount);
       const cur = String(m.currency || 'THB').toUpperCase();
-      out.push({ day: bangkokDay(Date.parse(row.ts)), plate: digits(m.plate), thb: cur === 'THB' ? amount : amount * (rates[cur] || 0),
+      out.push({ day: bangkokDay(Date.parse(row.ts)), plate: digits(m.plate), thb: cur === 'THB' ? amount : amount * (ratesOn(row.ts, rates)[cur] || 0),
         category: m.category || '', msgId: row.message_id, text: String(m.note || '').slice(0, 120) });
     }
   }

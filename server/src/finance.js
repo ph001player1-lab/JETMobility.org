@@ -42,6 +42,7 @@ import { replacedRows } from './moneyReplaced.js';
 import { findDebts, debtAnswers, DEBT_DAYS } from './debts.js';
 import { joinNote } from './expenseNote.js';
 import { changeKind } from './changeGiven.js';
+import { markLive, ratesOn, saveFxDay } from './fxDays.js';
 
 const DAY_MS = 86400000;
 const BANGKOK_MS = 7 * 3600000;
@@ -80,13 +81,25 @@ function refreshRates() {
       db.setSetting('fx_rates', JSON.stringify({ fetchedAt: new Date().toISOString(), rates }));
     })
     .catch((err) => console.error('FX rates update failed:', err.message))
-    .finally(() => { ratesLoading = null; });
+    .finally(() => { noteToday(); ratesLoading = null; });
 }
 
+/** Курс сегодняшнего дня — тот, что портал знает утром: записываем один раз, дальше за этот день он не меняется */
+function noteToday() {
+  const saved = storedRates();
+  if (saved && Date.now() - Date.parse(saved.fetchedAt) < DAY_MS) saveFxDay(bangkokIso(Date.now()), saved.rates);
+}
+/** Раз в час: обновить курс и записать его за сегодня (fxDays.js), даже если «Финансы» никто не открывал */
+export function keepRates() {
+  refreshRates();
+  if (!ratesLoading) noteToday();
+}
+
+/** Сегодняшний курс. В расчётах по отчётам и записям его сам заменяет курс дня оплаты (ratesOn) */
 export function currentRates() {
   const saved = storedRates();
-  return saved ? { rates: { ...FALLBACK_RATES, ...saved.rates }, at: saved.fetchedAt, approximate: false }
-    : { rates: FALLBACK_RATES, at: null, approximate: true };
+  return saved ? { rates: markLive({ ...FALLBACK_RATES, ...saved.rates }), at: saved.fetchedAt, approximate: false }
+    : { rates: markLive({ ...FALLBACK_RATES }), at: null, approximate: true };
 }
 
 /* ------------------------------------------------- Деньги из строки отчёта */
@@ -529,8 +542,12 @@ export function shareOf(m, plate) {
 /** Машины, которым идут деньги отчёта (с той, на которую клиент пересядет позже) */
 export const moneyPlates = (m) => (m.shares ? m.shares.map((x) => x.plate) : m.plates.map((p) => p.plate));
 
-/** Деньги одного сообщения: по каждой статье — наибольшая сумма (итог), в батах; второй заказ под чертой — отдельно */
-export function moneyOf(row, rates) {
+/**
+ * Деньги одного сообщения: по каждой статье — наибольшая сумма (итог), в батах; второй заказ под чертой — отдельно.
+ * Валюта — по курсу дня отчёта (fxDays.js); курс, который назвали сами (не currentRates), — как есть
+ */
+export function moneyOf(row, anyRates) {
+  const rates = ratesOn(row.ts || row.at, anyRates);
   const data = JSON.parse(row.data || '{}');
   const fields = data.fields || {};
   const items = (fields.money || []).map((item, idx) => ({ ...item, key: plainKey(item), idx, value: valueOf(item.text || '', rates) }));
@@ -675,6 +692,8 @@ function orderSpans(row) {
   return out;
 }
 const nearPrepaid = (a, b) => Math.abs(a - b) <= Math.max(1, b * 0.05);
+// Платили валютой: в двух отчётах об одной оплате баты чуть разные — курс дня брони и дня выдачи, а не доплата
+const foreign = (list) => (list || []).some((c) => c.currency !== 'THB');
 let paidCache = { at: 0, stamp: null, map: new Map(), got: [], named: [] };
 
 /**
@@ -748,7 +767,7 @@ function paidState() {
           && (sameCar(y) || (phone && y.phone === phone && row.at - y.at >= MOVE_GAP_MS))
           && (nearPrepaid(m.prepaid, y.thb) || (sameCar(y) && y.phone && y.phone === phone && m.prepaid > y.thb))).at(-1);
         if (x) {
-          thb = Math.min(m.prepaid, x.thb);
+          thb = foreign(m.inCash) && nearPrepaid(m.prepaid, x.thb) ? m.prepaid : Math.min(m.prepaid, x.thb);
           map.set(String(row.id), { thb, moneyIn: thb });
           x.plates = [...new Set([...x.plates, ...plates])];
           x.ids.push(String(row.id));
@@ -786,7 +805,8 @@ function paidState() {
     // названы только новые деньги («Received: 400 euro in cash (deposit)») — приход остаётся как есть
     const again = m.moneyIn >= used * 0.95 && (m.moneyIn > (due - used) * 1.05
       || [m.keys.received, m.keys.total].some((v) => v > 0 && nearPrepaid(v, used)));
-    put(row.id, { thb: used, moneyIn: again ? used : 0 });
+    const sameMoney = again && foreign(m.inCash) && nearPrepaid(m.moneyIn, used);
+    put(row.id, { thb: used, moneyIn: sameMoney ? m.moneyIn : again ? used : 0 });
   }
   paidCache = { at: Date.now(), stamp, map, got, named };
   return paidCache;
@@ -877,7 +897,7 @@ const q = {
  * from/to (мс) — только за эти даты (по индексу, не вся история); повторы ищутся на 6 ч
  * в обе стороны — поэтому берём с запасом, лишнее отсекает вызывающий по датам.
  */
-function groupCashNotes(rates, from = null, to = null) {
+function groupCashNotes(anyRates, from = null, to = null) {
   const rows = from === null ? q.cashNotesAll.all() : q.cashNotesBetween.all(isoOf(from - REPEAT_MS), isoOf(to + REPEAT_MS));
   const notes = [];
   for (const row of withoutRepeats(rows)) {
@@ -887,6 +907,7 @@ function groupCashNotes(rates, from = null, to = null) {
     if (body.includes('[portal ')) continue;
     const type = EXPENSE_RE.test(first) ? 'expense' : HANDOVER_RE.test(first) ? 'handover' : null;
     if (!type) continue;
+    const rates = ratesOn(row.at, anyRates);
     let value = valueOf(first, rates);
     if (!value.thb) {
       const lines = body.split('\n').slice(1).map((l) => valueOf(`x: ${l}`, rates));
@@ -1247,7 +1268,7 @@ export function moneyByDay({ from, to }, now = Date.now(), { ways = false } = {}
     d.ops.push({ id: row.id, at: isoOf(row.at), kind: row.kind, plates: m.plates.map((x) => x.plate), revenue: round(m.revenue), prepaid: round(prepaid),
       deposit: round(m.deposit), out: round(m.moneyOut), moneyIn: round(m.moneyIn), cash: Boolean(m.cashLike), transfer: Boolean(m.transferLike),
       portal: Boolean(row.portal), author: row.author_name || row.author || null, email: row.email || null, text: String(row.text || '').slice(0, 600),
-      ...(ways ? { ways: waysOf(row, m, { prepaid, twins: byGroup.get(String(row.id)) || [], rates, people }) } : {}),
+      ...(ways ? { ways: waysOf(row, m, { prepaid, twins: byGroup.get(String(row.id)) || [], rates: ratesOn(row.at, rates), people }) } : {}),
       ...(m.sale || m.own ? { nature: m.sale ? 'sale' : 'own', text: row.note || '' } : {}), ...(row.early ? { early: row.early, text: row.note } : {}) });
   }
   const cashMeta = cashbookMeta();
@@ -1458,6 +1479,11 @@ export async function financeReport({ from, to }, now = Date.now(), { clientsVis
   const parsed = [];
   // Залоги: последний взятый по машине (для возврата без суммы залога в отчёте) и удержанное
   const lastDeposit = new Map();
+  // Залог в валюте — по курсу дня возврата: взяли 500 $ и вернули 500 $ — разница курса не «удержано»
+  const depositAt = (plate, at) => {
+    const x = lastDeposit.get(plate);
+    return x?.row ? shareOf(moneyOf(x.row, { ...ratesOn(at, rates) }), plate).deposit || x.thb : x?.thb || 0;
+  };
   const withheld = { sum: 0, count: 0, noAmount: 0, list: [] };
   // Наличные у сотрудников: за период и за всё время (для «на руках»)
   const holders = new Map();
@@ -1546,9 +1572,9 @@ export async function financeReport({ from, to }, now = Date.now(), { clientsVis
     const paidRefund = row.portal ? twins.outByPortal.get(Number(String(row.id).slice(2))) : null;
     if (paidRefund) {
       // Залог записан за машину до пересадки: он вернулся с другой — за этой его больше нет
-      for (const p of m.plates) if (sameDeposit(lastDeposit.get(p.plate), m.moneyOut) && !paidRefund.samePlate) lastDeposit.delete(p.plate);
+      for (const p of m.plates) if (sameDeposit(lastDeposit.get(p.plate)?.thb, m.moneyOut) && !paidRefund.samePlate) lastDeposit.delete(p.plate);
     } else if (row.kind === 'return' && m.plates.length) {
-      const dep = m.returnDeposit || m.plates.reduce((s, p) => s + (lastDeposit.get(p.plate) || 0), 0);
+      const dep = m.returnDeposit || m.plates.reduce((s, p) => s + depositAt(p.plate, at), 0);
       const back = m.moneyOutAll ?? m.moneyOut;
       if (inPeriod && dep) {
         if (!back) withheld.noAmount++;
@@ -1560,7 +1586,7 @@ export async function financeReport({ from, to }, now = Date.now(), { clientsVis
       }
       for (const p of m.plates) lastDeposit.delete(p.plate);
     }
-    if (m.deposit) for (const p of moneyPlates(m)) { const dep = shareOf(m, p).deposit; if (dep) lastDeposit.set(p, dep); }
+    if (m.deposit) for (const p of moneyPlates(m)) { const dep = shareOf(m, p).deposit; if (dep) lastDeposit.set(p, { thb: dep, row: !row.portal && foreign(m.depCur) ? row : null }); }
 
     if (!inPeriod) continue;
     const prepaid = newPrepaid(row, m);
@@ -1605,7 +1631,7 @@ export async function financeReport({ from, to }, now = Date.now(), { clientsVis
     // Куда поступили деньги — как счета в кассе: наличные в офисе, счета Алексея по валютам
     if (m.moneyIn) {
       const receiver = receiverName(m.receiver) || '';
-      const parts = m.inCash.map((c) => ({ ...c, thb: c.currency === 'THB' ? c.amount : c.amount * (rates[c.currency] || 0) }));
+      const parts = m.inCash.map((c) => ({ ...c, thb: c.currency === 'THB' ? c.amount : c.amount * (ratesOn(at, rates)[c.currency] || 0) }));
       const partsTotal = parts.reduce((s, p) => s + p.thb, 0) || 1;
       for (const p of parts.length ? parts : [{ currency: 'THB', thb: m.moneyIn }]) {
         const share = parts.length ? (p.thb / partsTotal) * m.moneyIn : m.moneyIn;

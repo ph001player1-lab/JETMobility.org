@@ -20,6 +20,7 @@ import * as db from './db.js';
 import { config } from './config.js';
 import { HttpError, sendJson } from './http.js';
 import { isOwnerOrAdmin } from './opPerms.js';
+import { ratesOn } from './fxDays.js';
 import { currentRates, financeReport, moneyByDay, cashNotesAt, isOwnerName, loanDetails } from './finance.js';
 import { cashAsOf } from './finDaily.js';
 import { depositsHeldOn, closedRates, addDays } from './finClose.js';
@@ -179,7 +180,7 @@ export function cashFlow(from, to, now = Date.now(), rates = currentRates().rate
     for (const x of r.data?.income || []) {
       if (x.item !== 'handover' || !isOwnerName(x.text) || x.currency === 'other') continue;
       if (since && r.day >= since) continue;
-      const v = x.currency === 'THB' ? x.amount : x.amount * (Number(rates[x.currency]) || 0);
+      const v = x.currency === 'THB' ? x.amount : x.amount * (Number(ratesOn(r.day, rates)[x.currency]) || 0);
       inByDay.set(r.day, (inByDay.get(r.day) || 0) + (Number(v) || 0));
     }
   }

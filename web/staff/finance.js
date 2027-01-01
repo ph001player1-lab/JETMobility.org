@@ -1768,7 +1768,7 @@
       return `
         <div class="fin${st.loading ? ' fin--loading' : ''}">
           ${top}
-          <p class="muted jr-small">${esc(day(d.period.from))} — ${esc(day(d.period.to))} (${d.period.days} ${trRu('дн.) · всё в батах, валюты')} ${d.rates.approximate ? trRu('по примерному курсу') : `${trRu('по курсу на')} ${esc(when(d.rates.at))}`}: ${esc(rates)}</p>
+          <p class="muted jr-small">${esc(day(d.period.from))} — ${esc(day(d.period.to))} (${d.period.days} ${trRu('дн.) · всё в батах: оплаты в валюте – по курсу дня оплаты, деньги у нас сейчас –')} ${d.rates.approximate ? trRu('по примерному курсу') : `${trRu('по курсу на')} ${esc(when(d.rates.at))}`}: ${esc(rates)}</p>
           <nav class="fin-nav" aria-label="${trRu('Разделы')}">${nav}</nav>
           ${rent ? rent.render() : ''}
           ${renderSummary(d)}

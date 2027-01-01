@@ -28,6 +28,7 @@ import { isOwnerOrAdmin } from './opPerms.js';
 import { allStaff } from './access.js';
 import { amountsIn } from './journal/parse.js';
 import { currentRates, moneyByDay, categoryOfText } from './finance.js';
+import { ratesOn } from './fxDays.js';
 import { EXPENSE_CATEGORIES } from './expenseCategories.js';
 import { addExpense, dropExpenseById } from './operations.js';
 import { listVehicles, vehicleByPlate } from './fleetStore.js';
@@ -160,8 +161,8 @@ export function accountRows(from, to, now = Date.now()) {
   const rows = [];
   const manual = q().moves.all();
   const manualCash = manual.filter((m) => m.type === 'to_cash').map((m) => ({ account: m.account, at: Date.parse(m.at), thb: m.to_amount || m.thb }));
-  for (const d of moneyByDay({ from, to }, now, { ways: true })) for (const op of d.ops) rows.push(...incomesOf(op, rates), ...outsOf(op, rates, manualCash));
-  for (const m of manual) if (m.day >= from && m.day <= to) rows.push(...moveView(m, rates));
+  for (const d of moneyByDay({ from, to }, now, { ways: true })) for (const op of d.ops) { const r = ratesOn(op.at, rates); rows.push(...incomesOf(op, r), ...outsOf(op, r, manualCash)); }
+  for (const m of manual) if (m.day >= from && m.day <= to) rows.push(...moveView(m, ratesOn(m.day, rates)));
   const owners = new Set(allStaff().filter((x) => x.roleId === 'owner' && x.email).map((x) => x.email.toLowerCase()));
   for (const e of q().expenses.all(from, to)) {
     const account = expenseAccount(e, owners);
@@ -169,7 +170,7 @@ export function accountRows(from, to, now = Date.now()) {
     const { cur } = accountBy(account);
     // Записали в тот же день — время записи: так понятно, до сверки или после
     const at = dayIso(Date.parse(e.created_at)) === e.date ? Date.parse(e.created_at) : dayStart(e.date) + 12 * 3600000;
-    rows.push({ id: `e${e.id}`, kind: 'expense', account, cur, amount: -round2(e.currency === cur ? e.amount : toCur(e.thb, cur, rates)), thb: e.thb, at, day: e.date,
+    rows.push({ id: `e${e.id}`, kind: 'expense', account, cur, amount: -round2(e.currency === cur ? e.amount : toCur(e.thb, cur, ratesOn(e.date, rates))), thb: e.thb, at, day: e.date,
       plates: e.plate ? [digits(e.plate)] : [], category: e.category, note: [e.vendor, e.note].filter(Boolean).join(' — '), by: e.by_name, manual: Boolean(e.account), method: e.method });
   }
   rows.sort((x, y) => x.at - y.at);
