@@ -4892,5 +4892,7 @@ window.STAFF_TR.en = {
   "Да, нужно внести": "Yes, record it",
   "Не заплатил": "Not paid",
   "За нашу технику": "For our vehicle",
-  "За личную технику": "For a private vehicle"
+  "За личную технику": "For a private vehicle",
+  "Вопрос Аналитика о деньгах не мешает проверке оплат: каждая сверка смотрит только на свои вопросы": "An Analyst money question no longer interferes with the payment check: each check looks only at its own questions",
+  "пока вопрос ждал ответа, проверка оплат раз в минуту падала с ошибкой": "while a question was waiting for an answer, the payment check failed every minute"
 };

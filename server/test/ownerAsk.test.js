@@ -227,3 +227,19 @@ test('вопрос без разумного ответа не задаём: а�
   assert.deepEqual(fit([rent('a', 'Test Ranger', '2026-12-05')]), [], 'спрашивать не о чем');
   assert.deepEqual(fit([rent('a', 'Test Ranger', '2026-11-01'), rent('d', 'Test Jolion', '2026-12-05', 100, 100)], 'portal'), ['a'], 'не из отчёта — только неоплаченные');
 });
+
+test('вопрос Аналитика и вечерний список оплат — разные вопросы, хотя оба «money»: проверка оплат чужой не трогает', async () => {
+  const am = await import('../src/apMoney.js');
+  const e = ev.openEvent({ module: 'analyst', kind: 'money', level: 'yellow', key: 'money:863', title: 'Test', text: '', data: { question: 863, reply: true, sentIds: ['q863'] }, again: true });
+  run("INSERT INTO fin_reports (message_id, source, ts, author, text, kind, status) VALUES ('f863', 'live', ?, '66800000001', 'ок', 'note', 'ok')", iso(NOON));
+  const errors = [];
+  const old = console.error;
+  console.error = (...a) => errors.push(a.join(' '));
+  try { await am.moneyTick(NOON); } finally { console.error = old; }
+  assert.deepEqual(errors, []);
+  assert.equal(am.moneyQuestion(Date.parse(ev.eventById(e.id).at)), null, 'на пульте это не вечерний список');
+  assert.equal(await am.payFinReply('q863', 'ок', async () => 'x', NOON), false, 'ответ в группе — не про чеки');
+  const now = ev.eventById(e.id);
+  assert.ok(!now.doneAt && now.level === 'yellow' && !now.data.free, 'вопрос не тронут');
+  ev.closeEvent(e.id, { answer: 'тест' });
+});

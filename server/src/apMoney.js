@@ -57,6 +57,9 @@ async function toFinance(text, quoted = null, mentions = []) {
 
 const actsOf = (deals, items) => [{ act: 'money', value: 'all', label: 'Всё пришло', main: true }, ...items.map((i) => ({ act: 'money', value: `no:${i.id}`, label: items.length === 1 ? 'Не дошло' : `Не дошло: ${i.n}` }))];
 
+/** Наши открытые вопросы о чеках. «money» называются и вопросы Аналитика (ownerAsk.js): у них другие данные и другие ответы */
+const moneyAsks = () => liveEvents().filter((e) => e.module === MODULE && e.kind === 'money');
+
 /** Спросить владельца о чеках: одно сообщение. urgent — выдача сегодня, до вечера не ждём */
 async function ask(deals, now, { urgent = false, cash = null } = {}) {
   const handed = cash?.items || [];
@@ -148,7 +151,7 @@ const summary = ({ missing, left }) => {
 
 /** Ответ-цитата в финансовой группе. true — это было про деньги по чекам */
 export async function payFinReply(quotedId, text, post, now = Date.now(), who = null) {
-  const e = liveEvents().find((x) => x.kind === 'money' && (x.data?.sentIds || []).includes(String(quotedId)));
+  const e = moneyAsks().find((x) => (x.data?.sentIds || []).includes(String(quotedId)));
   if (!e) return false;
   const answer = readMoneyAnswer(text, e.data.items);
   if (!answer) {
@@ -206,7 +209,7 @@ export async function moneyTick(now = Date.now()) {
   const out = { asked: 0, alarms: 0 };
   try {
     // Общая остановка: новых вопросов нет, но ответы на заданные принимаем
-    const open = liveEvents().filter((e) => e.kind === 'money');
+    const open = moneyAsks();
     for (const e of open) await freeAnswer(e, now).catch((err) => console.error('Autopilot: money answer not read:', err.message));
     if (stopped()) return out;
     const day = bangkokDay(now);
@@ -226,7 +229,7 @@ export async function moneyTick(now = Date.now()) {
     if (h >= DAY_FROM && h < 22) for (const d of moneyDeals()) if (d.money === 'missing' && d.data.tell) await tellMissing(d, now);
     // Молчание: по срочным — через два часа, по вечерним — утром
     if (h >= DAY_FROM && h < 22) {
-      for (const e of liveEvents().filter((x) => x.kind === 'money' && x.level !== 'red')) {
+      for (const e of moneyAsks().filter((x) => x.level !== 'red')) {
         const age = now - Date.parse(e.data.askedAt);
         if (age < URGENT_WAIT || (!e.data.urgent && bangkokDay(Date.parse(e.data.askedAt)) === day)) continue;
         const red = save(e, {}, { level: 'red', title: `Деньги не подтверждены, ключи не отдаём: ${e.data.items.length}` });
@@ -244,7 +247,7 @@ export function moneyWaiting() {
   return { n: list.length, thb: list.reduce((s, d) => s + d.prepay_thb, 0), text: list.length ? `${list.length} · ${formatThb(list.reduce((s, d) => s + d.prepay_thb, 0))}` : '' };
 }
 
-export const moneyQuestion = (now = Date.now()) => liveEvents().find((e) => e.kind === 'money' && bangkokDay(Date.parse(e.at)) === bangkokDay(now)) || null;
+export const moneyQuestion = (now = Date.now()) => moneyAsks().find((e) => bangkokDay(Date.parse(e.at)) === bangkokDay(now)) || null;
 
 export function startMoney() {
   setInterval(() => moneyTick().catch((err) => console.error('Autopilot: money check failed:', err.message)), 60000).unref?.();
