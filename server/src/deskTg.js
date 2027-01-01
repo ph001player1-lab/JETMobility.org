@@ -16,10 +16,13 @@ import { tg, sendMessage, inlineKeyboard, answerCallback, parseCommand, telegram
 import { lineRequest } from './wabot.js';
 import { phoneIds } from './workPhone.js';
 import { settings, setGroup, caseById, caseByMessage, saveTg, markSaid, answerCase, answerWords, TRUST } from './desk.js';
+import { checkedOf } from './deskCheck.js';
 
 const h = escapeHtml;
 const clip = (s, n) => { const t = String(s ?? '').replace(/\s+/g, ' ').trim(); return t.length > n ? `${t.slice(0, n - 1)}…` : t; };
 const parse = (s, fallback) => { try { return JSON.parse(s) ?? fallback; } catch { return fallback; } };
+/** Предел Telegram: режем по строке, чтобы не разорвать тег */
+const fit = (s, n = 4000) => (s.length <= n ? s : s.slice(0, s.lastIndexOf('\n', n)));
 const big = (s) => { const t = String(s || '').trim(); return t ? t[0].toUpperCase() + t.slice(1) : t; };
 const sent = (row) => parse(row?.tg, []) || [];
 
@@ -36,7 +39,7 @@ async function post(text, { rows = [], silent = false, to = null, reply = null }
   const extra = { disable_web_page_preview: true, disable_notification: silent, ...(rows.length ? { reply_markup: inlineKeyboard(rows) } : {}) };
   const go = async (p) => {
     const quote = reply?.find((m) => m.chat === p.chat);
-    const m = await sendMessage(p.chat, text.slice(0, 4000), { ...extra, ...(quote ? { reply_to_message_id: quote.id, allow_sending_without_reply: true } : {}) });
+    const m = await sendMessage(p.chat, fit(text), { ...extra, ...(quote ? { reply_to_message_id: quote.id, allow_sending_without_reply: true } : {}) });
     out.push({ chat: p.chat, id: m?.message_id || null });
   };
   for (const p of places(to)) {
@@ -56,14 +59,19 @@ const openRow = (row) => {
 };
 const toClient = (row) => { const o = parse(row.option, {}); return row.trust === 'ask_staff' || o.staff ? 'Сотруднику уйдёт' : 'Клиенту уйдёт'; };
 
-/** Текст решения: одинаковый в вопросе и в итоге */
+/** Другие варианты с последствиями: видны сразу, выбираются цифрой */
+const altLines = (row) => (parse(row.option, {}).alts || []).map((a, i) => `${i + 1}. ${h(big(clip(a.label, 200)))}${a.effect ? ` – <i>${h(clip(a.effect, 120))}</i>` : ''}`);
+/** Текст решения: что произошло, что проверил Аналитик, что предлагает и почему. Одинаковый в вопросе и в итоге */
 function body(row, title) {
-  return [`${title} <b>${h(big(row.decision))}</b>`, `\n${h(clip(row.title, 200))}`, row.because ? `\n<b>На основании:</b> ${h(String(row.because).slice(0, 1400))}` : '', row.words ? `\n<b>${toClient(row)}:</b> «${h(clip(row.words, 700))}»` : ''].filter(Boolean).join('\n');
+  const src = checkedOf(row).src;
+  const ask = row.state === 'ask' ? altLines(row) : [];
+  return [`${title} <b>${h(big(row.decision))}</b>`, `\n${h(clip(row.title, 200))}`, row.story ? `\n<b>Что произошло:</b> ${h(row.story)}` : '', src.length ? `\n<b>Аналитик проверил:</b> ${h(src.join(', '))}` : '', row.because ? `\n<b>На основании:</b> ${h(String(row.because).slice(0, 1400))}` : '', row.words ? `\n<b>${toClient(row)}:</b> «${h(clip(row.words, 700))}»` : '', ask.length ? `\n<b>Другие варианты:</b>\n${ask.join('\n')}` : ''].filter(Boolean).join('\n');
 }
 function askRows(row) {
   const always = TRUST[row.trust]?.risk === 'always';
   const b = (text, act) => ({ text, callback_data: `dp:${act}:${row.id}` });
-  return [[b('✅ Согласен', 'yes'), b('❌ Не согласен', 'no')], [b('🔎 Мало данных', 'more'), ...(always ? [] : [b('🤖 Дальше решай сам', 'self')])], ...(openRow(row).length ? [openRow(row)] : [])];
+  const alts = (parse(row.option, {}).alts || []).map((a, i) => ({ text: `Вариант ${i + 1}`, callback_data: `dp:alt:${row.id}:${i}` }));
+  return [[b('✅ Согласен', 'yes'), b('❌ Не согласен', 'no')], ...(alts.length ? [alts] : []), [b('🔎 Мало данных', 'more'), ...(always ? [] : [b('🤖 Дальше решай сам', 'self')])], ...(openRow(row).length ? [openRow(row)] : [])];
 }
 
 /** Вопрос владельцу: решение, основание, «Согласны?». Возвращает, скольким ушло */
@@ -94,7 +102,7 @@ export async function closeAsk(row, next = null) {
   const rows = pick ? [...(o.alts || []).map((a, i) => [{ text: clip(big(a.label), 60), callback_data: `dp:alt:${row.id}:${i}` }]), [{ text: 'Ничего не делать', callback_data: `dp:none:${row.id}` }]]
     : last.state === 'done' && last.act_id ? [[{ text: '↩ Вернуть как было', callback_data: `dp:undo:${last.id}` }]] : row.state === 'ask' ? askRows(row) : [];
   const tail = pick ? '❌ Не согласны. Выберите, что сделать, или ответьте на это сообщение своими словами.' : [last.answered_by && row.state !== 'gone' ? `${h(last.answered_by)}: ${h(clip(row.answer || last.answer || '', 160))}` : '', next && next.id !== row.id ? `Вместо этого: <b>${h(next.decision)}</b>` : '', STATE[last.state]?.(last) || ''].filter(Boolean).join('\n');
-  const text = `${body(row, '🤖 Решение:')}${tail ? `\n\n${tail}` : ''}`.slice(0, 4000);
+  const text = fit(`${body(row, '🤖 Решение:')}${tail ? `\n\n${tail}` : ''}`);
   for (const m of sent(row)) {
     await tg('editMessageText', { chat_id: m.chat, message_id: m.id, text, parse_mode: 'HTML', disable_web_page_preview: true, reply_markup: { inline_keyboard: rows } }).catch((err) => { if (!/not modified/i.test(err.message)) console.error('AI dispatcher: message not updated:', err.message); });
   }
@@ -153,7 +161,8 @@ const factsText = (r) => {
   const facts = (r.card?.facts || []).slice(0, 12).map(([k, v]) => `• ${h(k)}: ${h(clip(v, 200))}`);
   const WHO = { client: 'Клиент', assistant: 'Бот', colleague: 'Менеджер' };
   const talk = (r.talk || []).map((m) => `<b>${WHO[m.who] || h(m.who)}</b>, ${h(m.at)}: ${h(clip(m.text, 300))}`);
-  return [facts.length ? `<b>Что известно</b>\n${facts.join('\n')}` : '', talk.length ? `<b>Переписка</b>\n${talk.join('\n')}` : '', h(r.said)].filter(Boolean).join('\n\n');
+  const found = (r.checked || []).map(([k, list]) => `<b>${h(k)}</b>\n${list.map((t) => `• ${h(clip(t, 320))}`).join('\n')}`);
+  return [facts.length ? `<b>Что известно</b>\n${facts.join('\n')}` : '', talk.length ? `<b>Переписка</b>\n${talk.join('\n')}` : '', ...found, h(r.said)].filter(Boolean).join('\n\n');
 };
 
 /** Кнопка dp:<что>:<решение>[:<вариант>] */

@@ -1941,7 +1941,8 @@ export const MIGRATIONS = [
   { version: 108, name: 'Пульт: вопросы и задания людям, действия диспетчера с возвратом', up: pultTasks },
   { version: 109, name: 'Рабочий телефон: кому ответ не нужен — строки нет, пока клиент не напишет снова', up: workHidden },
   { version: 110, name: 'Курс валют по дням: платёж в валюте считаем по курсу дня оплаты', up: fxDaysTable },
-  { version: 111, name: 'ИИ-диспетчер: решения с основанием, ответы владельца и что ему можно без вопроса', up: deskTables }
+  { version: 111, name: 'ИИ-диспетчер: решения с основанием, ответы владельца и что ему можно без вопроса', up: deskTables },
+  { version: 112, name: 'ИИ-диспетчер: что произошло и что проверил Аналитик — рядом с решением', up: deskChecked }
 ];
 
 /**
@@ -3799,6 +3800,13 @@ function workPhoneTables(db) {
 /** Миграция 110: курс каждого дня (fxDays.js) — записан один раз и не меняется. source: history — из файла, live — записал портал */
 function fxDaysTable(db) {
   db.exec(`CREATE TABLE IF NOT EXISTS fx_days (day TEXT PRIMARY KEY, rates TEXT NOT NULL, source TEXT NOT NULL DEFAULT 'live');`);
+}
+
+/** Миграция 112: story — что произошло, checked — что проверил Аналитик ({ src, lines }), deskCheck.js */
+function deskChecked(db) {
+  const have = new Set(db.prepare('PRAGMA table_info(disp_cases)').all().map((c) => c.name));
+  if (!have.has('story')) db.exec('ALTER TABLE disp_cases ADD COLUMN story TEXT');
+  if (!have.has('checked')) db.exec('ALTER TABLE disp_cases ADD COLUMN checked TEXT');
 }
 
 /**

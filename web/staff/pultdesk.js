@@ -48,9 +48,11 @@
     function box(c) {
       if (c.state === 'call' && c.call) return `<div class="pl-dask is-call"><p>${esc(tr('Напишите с рабочего телефона: {w}', { w: c.call.name || '' }))}</p>${quote(c.call.text)}
         <div class="pl-acts"><a class="pl-btn" href="${esc(c.call.link)}" target="_blank" rel="noopener">${esc(tr('Открыть в WhatsApp'))}</a>${btn(`data-dk="sent:${c.id}"`, tr('Отправлено'), 'pl-go')}</div></div>`;
-      if (c.state === 'ask') return `<div class="pl-dask"><p><b>${esc(tr('Решение'))}:</b> ${esc(tr(c.decision))}</p>${c.because ? `<p><b>${esc(tr('На основании'))}:</b> ${esc(tr(c.because))}</p>` : ''}${quote(c.words)}
-        <div class="pl-four">${btn(`data-dk="yes:${c.id}"`, tr('Согласен'), 'pl-go')}${btn(`data-dk="no:${c.id}"`, tr('Не согласен'))}${btn(`data-dk="more:${c.id}"`, tr('Мало данных'))}${c.self ? btn(`data-dk="self:${c.id}"`, tr('Дальше решай сам')) : ''}</div></div>`;
-      if (c.state === 'no' && c.alts.length) return `<div class="pl-dask"><p><b>${esc(tr('Как надо?'))}</b></p><div class="pl-acts">${c.alts.map((a, i) => btn(`data-dk="alt:${c.id}:${i}"`, tr(a))).join('')}${btn(`data-dk="none:${c.id}"`, tr('Ничего не делать'))}</div>${words(c)}</div>`;
+      // Вопрос приходит разобранным: что произошло, что проверено, решение с основанием и другие варианты с последствиями
+      const alts = (c.alts || []).map((a, i) => `<button type="button" class="pl-alt" data-dk="alt:${c.id}:${i}"><b>${esc(tr(a.label))}</b>${a.effect ? `<small>${esc(tr(a.effect))}</small>` : ''}</button>`).join('');
+      if (c.state === 'ask') return `<div class="pl-dask">${c.story ? `<p>${esc(tr(c.story))}</p>` : ''}${c.checked?.length ? `<p class="pl-dim"><b>${esc(tr('Аналитик проверил'))}:</b> ${esc(c.checked.map((x) => tr(x)).join(', '))}</p>` : ''}<p><b>${esc(tr('Решение'))}:</b> ${esc(tr(c.decision))}</p>${c.because ? `<p><b>${esc(tr('На основании'))}:</b> ${esc(tr(c.because))}</p>` : ''}${quote(c.words)}
+        <div class="pl-four">${btn(`data-dk="yes:${c.id}"`, tr('Согласен'), 'pl-go')}${btn(`data-dk="no:${c.id}"`, tr('Не согласен'))}${btn(`data-dk="more:${c.id}"`, tr('Мало данных'))}${c.self ? btn(`data-dk="self:${c.id}"`, tr('Дальше решай сам')) : ''}</div>${alts ? `<p><b>${esc(tr('Другие варианты'))}</b></p><div class="pl-alts">${alts}</div>` : ''}${words(c)}</div>`;
+      if (c.state === 'no' && c.alts.length) return `<div class="pl-dask"><p><b>${esc(tr('Как надо?'))}</b></p><div class="pl-alts">${alts}</div><div class="pl-acts">${btn(`data-dk="none:${c.id}"`, tr('Ничего не делать'))}</div>${words(c)}</div>`;
       return '';
     }
     const title = (c) => (c.card ? `<button type="button" class="pl-link" data-pl-card="${ref({ card: c.card })}">${esc(tr(c.title))}</button>` : esc(tr(c.title)));

@@ -192,7 +192,10 @@ test('обещание, скидка или число не из портала 
   assert.equal(sent.length, 0);
   const m = tg.at(-1);
   assert.match(plain(m), /Решение: Назвать цену[\s\S]*На основании: Клиент спросил цену\. Почему спрашиваю: в тексте число, которого нет в портале: 4321\.[\s\S]*Клиенту уйдёт: «Неделя стоит 4321 бат\.»[\s\S]*Согласны\?/);
-  assert.deepEqual(keys(m).map((b) => b.text), ['✅ Согласен', '❌ Не согласен', '🔎 Мало данных', '🤖 Дальше решай сам']);
+  // Другие варианты видны сразу, с последствиями, и нажимаются цифрой
+  assert.deepEqual(keys(m).map((b) => b.text).filter((t) => !/^Вариант \d$/.test(t)), ['✅ Согласен', '❌ Не согласен', '🔎 Мало данных', '🤖 Дальше решай сам']);
+  assert.ok(keys(m).some((b) => b.text === 'Вариант 1'));
+  assert.match(plain(m), /Аналитик проверил: [\s\S]*Другие варианты:\n1\. /);
   for (const b of keys(m)) assert.ok(Buffer.byteLength(b.callback_data) <= 64);
   assert.equal(m.disable_notification, false, 'вопрос со звуком');
   await press(keys(m)[0], 555);
@@ -210,7 +213,7 @@ test('обещание, скидка или число не из портала 
   event({ key: 'promise:dan2', title: 'Бот обещал менеджера: Dan Test', text: 'How much?', chatKey: 'wa:66800000034', data: { own: 'answer' } });
   say({ option: 'reply', decision: 'назвать цену', because: 'Клиент спросил цену.', text: 'Неделя стоит 4321 бат.', source: 'portal' });
   await tick();
-  await press(keys(tg.at(-1))[3]);
+  await press(keys(tg.at(-1)).find((b) => /решай сам/.test(b.text)));
   assert.equal(last().state, 'done');
   assert.match(sent.at(-1).text, /4321/);
   assert.equal(desk.trustOf('reply_risky').free, true);
@@ -277,7 +280,8 @@ test('вопрос модуля (оплата): не кнопки, а решен
   const e = ev.openEvent({ module: 'pay', kind: 'receipt', level: 'red', key: 'r:1', title: 'Чек от Dan Test', text: 'Пришло 5 000 ฿, сумма сходится.', data: { acts: [{ act: 'desk-test', value: 'take', label: 'Принять чек', main: true }, { act: 'desk-test', value: 'wrong', label: 'Чек не тот' }] } });
   assert.equal(await alerts.notify(e), 1);
   assert.match(plain(tg.at(-1)), /^🤖 Решение: Принять чек[\s\S]*На основании: Пришло 5 000 ฿, сумма сходится\.[\s\S]*Согласны\?/);
-  assert.deepEqual(keys(tg.at(-1)).map((b) => b.text), ['✅ Согласен', '❌ Не согласен', '🔎 Мало данных']);
+  assert.deepEqual(keys(tg.at(-1)).map((b) => b.text), ['✅ Согласен', '❌ Не согласен', 'Вариант 1', '🔎 Мало данных']);
+  assert.match(plain(tg.at(-1)), /Другие варианты:\n1\. Чек не/);
   await alerts.notify(e);
   assert.match(plain(tg.at(-1)), /^Напоминаю/, 'второй раз тот же вопрос не присылаем');
   await press(keys(tg[0])[0]);
@@ -306,9 +310,9 @@ test('сотруднику писать некуда: зовёт человек�
   assert.equal(db.raw.prepare('SELECT state FROM disp_cases WHERE id = ?').get(row.id).state, 'done');
 });
 
-test('предел 3 $ в день: дальше правила и один раз — сообщение; ИИ не ответил — безопасный вариант', async () => {
+test('предел 1 $ в день: дальше правила и один раз — сообщение; ИИ не ответил — безопасный вариант', async () => {
   reset();
-  db.raw.prepare("INSERT INTO ai_usage (at, model, usd, purpose) VALUES (?, 'test', 3.1, 'desk_decide')").run(new Date().toISOString());
+  db.raw.prepare("INSERT INTO ai_usage (at, model, usd, purpose) VALUES (?, 'test', 1.1, 'desk_decide')").run(new Date().toISOString());
   event({ key: 'promise:lim', title: 'Бот обещал менеджера: Dan Test', text: 'hello?', chatKey: 'wa:66800000034', data: { own: 'answer' } });
   await tick();
   assert.equal(asked.length, 0);
@@ -440,4 +444,123 @@ test('решение без повторов: текст сообщения от
   const done = desk.deskView().feed.find((x) => x.id === c.id);
   assert.equal(done.steps.some((s) => s.st === 'wait'), false);
   assert.equal(done.steps.some((s) => s.st === 'you' && /^Owner Test: /.test(s.text)), true);
+});
+
+/* ------------------------------------------------------------ «Аналитик проверил» и жёсткие правила (01.01.2027) */
+const check = await import('../src/deskCheck.js');
+let gid = 0;
+const groupSaid = (kind, plate, text, minutesAgo = 0) => {
+  const id = `desk-g${gid += 1}`;
+  db.raw.prepare("INSERT INTO wa_messages (id, source, ts, author, author_name, text, kind, status, data) VALUES (?, 'test', ?, 'x@c.us', 'Test Driver', ?, ?, 'ok', '{}')").run(id, new Date(Date.now() - minutesAgo * MIN).toISOString(), text, kind);
+  db.raw.prepare("INSERT INTO wa_message_plates (message_id, plate, role) VALUES (?, ?, 'main')").run(id, plate);
+};
+
+test('другая модель в тексте: номер, название с опечаткой, RU/EN/TH; вопрос о состоянии и та же модель — не предложение', () => {
+  const rows = [{ plate: '7941', model: 'Yamaha Tracer 9 GT', type: 'motorcycle' }, { plate: '7942', model: 'Ducati Hypermotard 950', type: 'motorcycle' }, { plate: '7943', model: 'Honda ADV 350', type: 'scooter' }, { plate: '7944', model: 'Honda ADV 350', type: 'scooter' }, { plate: '7945', model: 'Lambretta V200', type: 'scooter' }];
+  const card = { plate: '7941' };
+  const ask = (t, c = card, said = '') => check.otherModel(t, { card: c, rows, said });
+  assert.equal(ask('Предложи клиенту Ducati Hypermotard 950 7942 вместо Tracer'), 'power');
+  assert.equal(ask('Can you offer him the Ducati Hypermotar 950 instead?'), 'power');
+  assert.equal(ask('Предложите Lambretta V200'), 'offer_other');
+  assert.equal(ask('Замени на 7945, пожалуйста'), 'offer_other');
+  assert.equal(ask('เปลี่ยนเป็น Lambretta V200 ได้ไหม'), 'offer_other');
+  assert.equal(ask('Какая резина на Ducati Hypermotard 950?'), null, 'вопрос о состоянии');
+  assert.equal(ask('Заменить масло на Yamaha Tracer 9 GT 7941'), null, 'своя техника');
+  assert.equal(ask('Поменяем на такой же, 7944', { plate: '7943' }), null, 'та же модель');
+  assert.equal(ask('Можем предложить Lambretta V200', {}, 'Is Lambretta V200 free?'), null, 'клиент сам её назвал');
+  assert.equal(ask('Можем предложить Lambretta V200', {}, 'Is ADV 350 free?'), 'offer_other');
+});
+
+test('ИИ просит механика предложить клиенту другую модель — без владельца не уходит', async () => {
+  reset();
+  const A = unit('7951', 'ADV 350'); unit('7952', 'V200', 'scooter', 'Lambretta');
+  wrote('66800000003', 'ok', 'Test Mechanic');
+  wrote('66800000045', 'My scooter has a problem', 'Eve Test');
+  addStatusEvent(A, { kind: 'rent', from: day(-2), to: day(5), clientName: 'Eve Test', clientPhone: '+66 80 000 0045' }, BOSS);
+  skip(5);
+  event({ key: 'promise:eve', title: 'Бот обещал менеджера: Eve Test', text: 'My scooter has a problem', plate: '7951', chatKey: 'wa:66800000045', data: { own: 'answer' } });
+  say((t) => ({ option: pick(t, /^say:person/), story: 'У Eve Test проблема со скутером, она ждёт ответа.', decision: 'Попросить механика предложить Lambretta', because: 'Скутер сломан.', text: 'Предложи клиенту Lambretta V200 7952 вместо ADV.' }));
+  await tick();
+  assert.equal(last().state, 'ask');
+  assert.equal(last().trust, 'offer_other');
+  assert.equal(sent.length, 0, 'механику ничего не ушло');
+  assert.match(plain(tg.at(-1)), /Что произошло: У Eve Test проблема[\s\S]*Аналитик проверил: календарь[\s\S]*это другая модель/);
+  assert.match(asked[0].content[0].text, /ANALYST CHECKED:[\s\S]*Календарь:[\s\S]*7951: аренда/);
+});
+
+test('технику уже забрали: клиента не спрашиваем, когда вернёт; новая выдача это отменяет', async () => {
+  reset();
+  const A = unit('7953', 'XMAX 300', 'scooter', 'Yamaha');
+  wrote('66800000003', 'ok', 'Test Mechanic');
+  wrote('66800000046', 'Thank you', 'Fay Test');
+  addStatusEvent(A, { kind: 'rent', from: day(-5), to: day(0), clientName: 'Fay Test', clientPhone: '+66 80 000 0046' }, BOSS);
+  assert.equal(check.pickedUp('7953', Date.now()), null);
+  groupSaid('pickup_task', '7953', 'To pick up\nYamaha XMAX #7953\nTime: 11am', 60);
+  assert.equal(check.pickedUp('7953', Date.now()), null, 'час назад отправили — ещё едут');
+  skip(70);
+  assert.ok(check.pickedUp('7953', Date.now()).task);
+  event({ key: 'late:7953', kind: 'late', title: 'Yamaha XMAX 300 7953: возврат не записан', text: 'Аренда закончилась.', plate: '7953', card: `v:${A.id}` });
+  await tick();
+  const c = rows().find((r) => r.event_key === 'late:7953');
+  assert.ok(c, JSON.stringify([...desk._quiet.values()]));
+  assert.equal(JSON.parse(c.option).key, 'returned', 'спрашиваем своих, вернулся ли');
+  assert.match(c.because, /уже отправляли|уже у нас/);
+  assert.equal(sent.some((m) => /66800000046/.test(m.to)), false);
+  for (const t of ['Когда вы вернёте скутер?', 'Во сколько сможете вернуть?', 'When will you return the bike?', 'What time can you bring the scooter back?']) {
+    assert.equal(check.asksReturn(t), true, t);
+    assert.ok(desk.inspect({ id: 'say:c1', type: 'ask', trust: 'ask_client', text: t }, {}, '', { back: { text: 'x' } }).bad, t);
+  }
+  assert.equal(check.asksReturn('Вернём вам залог сегодня'), false);
+  groupSaid('issue', '7953', 'Rented Yamaha XMAX #7953', 1);
+  assert.equal(check.pickedUp('7953', Date.now()), null);
+});
+
+test('другой вариант сразу из вопроса: выбран цифрой — сделан, прошлый ответ стал уроком', async () => {
+  reset();
+  wrote('66800000034', 'How much for a month?', 'Dan Test');
+  skip(5);
+  event({ key: 'promise:dan5', title: 'Бот обещал менеджера: Dan Test', text: 'How much for a month?', chatKey: 'wa:66800000034', data: { own: 'answer' } });
+  say({ option: 'reply', decision: 'дать скидку', because: 'Просит.', text: 'Дадим скидку.', source: 'portal', others: [{ option: 'bot', effect: 'бот сам назовёт цену из прайса' }, { option: 'нет такого', effect: 'x' }] });
+  await tick();
+  const view = desk.deskView().waiting[0];
+  assert.match(view.alts[0].label, /боту/i);
+  assert.equal(view.alts[0].effect, 'бот сам назовёт цену из прайса');
+  assert.ok(view.checked.length);
+  await press(keys(tg.at(-1)).find((b) => b.text === 'Вариант 1'));
+  assert.equal(last().state, 'done');
+  assert.equal(replays.length, 1);
+  assert.match(replays[0].text, /How much for a month\?$/);
+  const first = rows().at(-2);
+  assert.match(first.answer, /^выбрал другое: /);
+  assert.equal(desk.trustOf('reply_risky').free, false);
+  event({ key: 'promise:dan6', title: 'Бот обещал менеджера: Dan Test', text: 'And a year?', chatKey: 'wa:66800000034', data: { own: 'answer' } });
+  wrote('66800000034', 'And a year?', 'Dan Test'); skip(5);
+  await tick();
+  assert.match(asked.at(-1).content[0].text, /OWNER'S PAST ANSWERS:[\s\S]*предложил «дать скидку», владелец: «выбрал другое: /);
+});
+
+test('одно дело — один вопрос: вторая тревога о той же технике ждёт ответа на первую', async () => {
+  reset();
+  event({ key: 'promise:tw1', title: 'Бот обещал менеджера: Dan Test', text: 'x?', chatKey: 'wa:66800000034', data: { own: 'answer' } });
+  say({ option: 'reply', decision: 'дать скидку', because: 'Просит.', text: 'Дадим скидку.', source: 'portal' });
+  await tick();
+  event({ key: 'promise:tw2', title: 'Dan Test ждёт ответа', text: 'y?', chatKey: 'wa:66800000034', data: { own: 'answer' } });
+  await tick(); await tick();
+  assert.equal(rows().filter((r) => r.state === 'ask').length, 1);
+  assert.equal(tg.filter((m) => /Решение:/.test(m.text)).length, 1);
+  await desk.answerCase(last().id, 'yes', BOSS);
+  skip(1);
+  await tick();
+  assert.equal(rows().length, 2, 'ответили — второе дело пошло дальше');
+});
+
+test('разовая правка: предел диспетчера 90 → 30, общий меньше на столько же; своё число владельца не трогаем', async () => {
+  const { deskBudget896 } = await import('../src/oneOffFixes.js');
+  db.setSetting('ai.bot.dispatcher.budget_usd', '90'); db.setSetting('ai_limit_usd', '189');
+  await deskBudget896();
+  assert.deepEqual([db.getSetting('ai.bot.dispatcher.budget_usd'), db.getSetting('ai_limit_usd')], ['30', '129']);
+  db.raw.prepare("DELETE FROM settings WHERE key = 'fix:desk-budget-896'").run();
+  db.setSetting('ai.bot.dispatcher.budget_usd', '50');
+  await deskBudget896();
+  assert.deepEqual([db.getSetting('ai.bot.dispatcher.budget_usd'), db.getSetting('ai_limit_usd')], ['50', '129']);
 });

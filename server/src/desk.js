@@ -37,6 +37,7 @@ import { dayName, dayOffNow, officeForAi } from './daysOff.js';
 import { isWorkTime } from './officeNet.js';
 import { checkText, decide, readWords, review } from './deskAi.js';
 import * as tgm from './deskTg.js';
+import { checkCase, checkedOf, otherModel, asksReturn, pickedUp } from './deskCheck.js';
 
 const MIN = 60000;
 const HOUR = 60 * MIN;
@@ -44,7 +45,7 @@ export const TICK_MS = MIN;
 /** Столько без проверки — тревоги снова идут прямо человеку */
 export const ALIVE_MS = 5 * MIN;
 /** Решения ИИ за день, $: дальше только правила, о чём владелец узнаёт один раз */
-export const DAY_USD = 3;
+export const DAY_USD = 1;
 const YES_IN_ROW = 5;
 const AT_ONCE = 2;
 /** По одному делу за день: дальше решает владелец */
@@ -76,8 +77,8 @@ export const TRUST = {
 
 let Q = null;
 const q = () => Q || (Q = {
-  add: db.raw.prepare(`INSERT INTO disp_cases (at, event_id, event_key, kind, card, title, plate, chat_key, state, risk, trust, option, decision, because, words, by, steps, usd, next_at, sig)
-    VALUES (:at, :event, :key, :kind, :card, :title, :plate, :chat, :state, :risk, :trust, :option, :decision, :because, :words, :by, :steps, :usd, :next, :sig)`),
+  add: db.raw.prepare(`INSERT INTO disp_cases (at, event_id, event_key, kind, card, title, plate, chat_key, state, risk, trust, option, decision, because, words, by, steps, usd, next_at, sig, story, checked)
+    VALUES (:at, :event, :key, :kind, :card, :title, :plate, :chat, :state, :risk, :trust, :option, :decision, :because, :words, :by, :steps, :usd, :next, :sig, :story, :checked)`),
   one: db.raw.prepare('SELECT * FROM disp_cases WHERE id = ?'),
   last: db.raw.prepare('SELECT * FROM disp_cases WHERE event_key = ? ORDER BY id DESC LIMIT 12'),
   open: db.raw.prepare("SELECT * FROM disp_cases WHERE state IN ('ask', 'call') ORDER BY id"),
@@ -149,7 +150,7 @@ const aiReady = (now) => spent(now) < DAY_USD;
 /* ------------------------------------------------------------ Что можно сделать с этим делом */
 
 const ALERTS = new Set(['clash', 'promise', 'call', 'here', 'late', 'noreturn', 'ready', 'repair', 'tax', 'trouble', 'noanswer']);
-const ours = (e) => ALERTS.has(e.kind) && ['alerts', 'base'].includes(e.module);
+const ours = (e) => (ALERTS.has(e.kind) && ['alerts', 'base'].includes(e.module)) || (e.kind === 'phone_wait' && e.module === 'phone');
 /** События модулей, где рекомендация уже есть (main): владельцу — решение с основанием, а не голые кнопки */
 const ASKS = new Set(['approve', 'receipt', 'nocar', 'unpaid', 'discount', 'phone_group']);
 const leanOf = (e) => (e.data?.acts || []).find((a) => a.main) || null;
@@ -168,11 +169,14 @@ export async function optionsOf(card, event, now = Date.now()) {
   const waits = (type, name) => asked.some((t) => t.open && t.target === type && t.name === name);
   const done = (key) => asked.some((t) => t.ru && t.ru === key || t.text === key);
   const { rows } = await pultFactsNow(now);
+  // Технику уже забрали — клиента не спрашиваем, когда он её вернёт
+  const back = card.plate ? pickedUp(card.plate, now) : null;
+  const gone = (t) => back && (['late', 'when_return', 'extend'].includes(t.key) || asksReturn(t.ru));
   // Другая модель — другая цена и другой риск: решает владелец, мощный мотоцикл — всегда он
   const offerOf = (text) => { const r = rows.filter((x) => x.plate !== card.plate && text.includes(`${x.model} ${x.plate}`))[0]; return r && isPowerful(r.model, r.type) ? 'power' : 'offer_other'; };
   for (const a of card.ask.filter((x) => x.type === 'client' && x.best && x.best !== 'group')) {
     if (waits('client', a.name)) continue;
-    for (const t of a.texts) if (!EMPTY_TEXTS.has(t.key) && !done(t.ru)) out.push({ id: `ask:${a.id}:${t.key}`, type: 'ask', trust: t.key === 'other_model' ? offerOf(t.ru) : 'ask_client', to: a.id, channel: a.best, key: t.key, text: t.ru, who: a.name, label: `${t.key === 'other_model' ? 'предложить замену клиенту' : 'спросить клиента'} ${nm(a.name)}: «${clip(t.ru, 160)}»` });
+    for (const t of a.texts) if (!EMPTY_TEXTS.has(t.key) && !done(t.ru) && !gone(t)) out.push({ id: `ask:${a.id}:${t.key}`, type: 'ask', trust: t.key === 'other_model' ? offerOf(t.ru) : 'ask_client', to: a.id, channel: a.best, key: t.key, text: t.ru, who: a.name, label: `${t.key === 'other_model' ? 'предложить замену клиенту' : 'спросить клиента'} ${nm(a.name)}: «${clip(t.ru, 160)}»` });
     if (!event.data?.own) out.push({ id: `say:${a.id}`, type: 'say', trust: 'reply', to: a.id, channel: a.best, who: a.name, label: `написать клиенту ${nm(a.name)}`, about: `write your own message to the client ${a.name}` });
   }
   const night = isNight(now), closed = Boolean(dayOffNow(now)) || !isWorkTime(now);
@@ -184,7 +188,7 @@ export async function optionsOf(card, event, now = Date.now()) {
     // Свой предел на человека. По жёлтому ждём его же следующего часа, а не дёргаем остальных
     if (q().hour.get(DESK.email, p.key, new Date(now - HOUR).toISOString()).n >= PER_PERSON_HOUR) { if (event.level !== 'red') break; continue; }
     staff += 1;
-    for (const t of a.texts) if (!done(t.ru) && !/…|\.\.\.\s*$/.test(t.ru.slice(-2))) out.push({ id: `ask:${a.id}:${t.key}`, type: 'ask', trust: 'ask_staff', to: a.id, channel: a.best, key: t.key, text: t.ru, who: a.name, role: p.role, label: `${t.task ? 'поручить' : 'спросить'}: ${a.name} (${p.role || 'сотрудник'}), «${clip(t.ru, 160)}»` });
+    for (const t of a.texts) if (!done(t.ru) && !/…|\.\.\.\s*$/.test(t.ru.slice(-2))) out.push({ id: `ask:${a.id}:${t.key}`, type: 'ask', trust: otherModel(t.ru, { card, rows }) || 'ask_staff', to: a.id, channel: a.best, key: t.key, text: t.ru, who: a.name, role: p.role, staff: true, label: `${t.task ? 'поручить' : 'спросить'}: ${a.name} (${p.role || 'сотрудник'}), «${clip(t.ru, 160)}»` });
     out.push({ id: `say:${a.id}`, type: 'say', trust: 'ask_staff', to: a.id, channel: a.best, who: a.name, role: p.role, staff: true, label: `спросить: ${a.name}`, about: `ask the colleague ${a.name} (${p.role || 'staff'}) your own question` });
   }
   // Писать некому: личной переписки с нужными людьми ещё нет. Первое сообщение отправляет человек с рабочего телефона
@@ -228,7 +232,7 @@ export async function optionsOf(card, event, now = Date.now()) {
   }
   const chat = event.chatKey ? chatByKey(event.chatKey) : null;
   if (event.data?.own === 'answer') out.push({ id: 'reply', type: 'reply', trust: 'reply', who: chat?.name || 'клиент', label: 'ответить клиенту', about: 'reply to the client yourself (only facts from the case); after that the assistant continues the conversation' });
-  if (chat && !chat.no_auto_at && !chat.blocked_at && ['promise', 'call', 'here'].includes(event.kind) && saidLately(chat, now) && !tries(event).some((c) => parse(c.option, {}).type === 'bot'))
+  if (chat && !chat.no_auto_at && !chat.blocked_at && ['promise', 'call', 'here', 'phone_wait'].includes(event.kind) && saidLately(chat, now) && !tries(event).some((c) => parse(c.option, {}).type === 'bot'))
     out.push({ id: 'bot', type: 'bot', trust: 'bot', who: chat.name || 'клиент', label: `вернуть разговор боту, ${chat.name || 'клиент'}: он ответит на последние сообщения`, about: 'give the conversation back to our client assistant, it answers the last messages right now' });
   return out;
 }
@@ -243,10 +247,11 @@ const tries = (e) => q().last.all(e.key || `e:${e.id}`).filter((c) => c.at >= ne
 /* ------------------------------------------------------------ Решить */
 
 const person = (opts, key) => opts.find((o) => o.trust === 'ask_staff' && o.key === key) || null;
+const BACK_WORDS = (b) => `${b.task ? 'Забрать технику уже отправляли' : 'По группе техника уже у нас'}: «${clip(b.text, 160)}». Возврат в портале не записан.`;
 const client = (opts, key) => opts.find((o) => o.type === 'ask' && o.to.startsWith('client') && o.key === key) || null;
 
 /** Где думать не о чем: правило. { option, because } | { wait } | null — решает ИИ */
-function rule(e, card, opts, now) {
+function rule(e, card, opts, now, back = null) {
   const waiting = (card.asked || []).filter((t) => t.open);
   const because = card.advice && !/^Спросите/.test(card.advice) ? card.advice : clip(e.text, 300);
   if (e.kind === 'clash') {
@@ -254,7 +259,7 @@ function rule(e, card, opts, now) {
     if (same) return { option: same, because: `${because}` };
   }
   if (['late', 'noreturn', 'ready', 'repair', 'tax'].includes(e.kind)) {
-    const o = e.kind === 'late' ? client(opts, 'late') || person(opts, 'returned') : e.kind === 'noreturn' ? person(opts, 'returned') || client(opts, 'late')
+    const o = e.kind === 'late' ? (back ? null : client(opts, 'late')) || person(opts, 'returned') : e.kind === 'noreturn' ? person(opts, 'returned') || client(opts, 'late')
       : e.kind === 'ready' ? opts.find((x) => x.trust === 'ready') || person(opts, 'ready') : e.kind === 'repair' ? person(opts, 'repair') : (e.data?.days ?? 99) <= 7 ? person(opts, 'tax_paid') : null;
     // Просрочку ТО, налог и ремонт напоминаем не каждый день
     const pause = { repair: 2, tax: 7, noreturn: 1, ready: 1, late: 0 }[e.kind] * DAY_MS;
@@ -262,7 +267,7 @@ function rule(e, card, opts, now) {
     // Возврат не записан: сначала спрашиваем своих. Офис закрыт – ждём утра, клиента в выходной вечер не тревожим
     if (e.kind === 'noreturn' && o?.to?.startsWith('client') && (dayOffNow(now) || !isWorkTime(now))) return { wait: 60 };
     if (!o || waiting.length || (before && now - Date.parse(before.at) < pause)) return { wait: 180 };
-    return { option: o, because: clip(`${e.text}`, 300) || because };
+    return { option: o, because: back && ['late', 'noreturn'].includes(e.kind) ? BACK_WORDS(back) : clip(`${e.text}`, 300) || because };
   }
   if (e.kind === 'here') { const o = person(opts, 'here'); return o ? { option: o, because: clip(e.text, 300) } : null; }
   if (e.kind === 'trouble') { const o = client(opts, 'trouble'); return o ? { option: o, because: `Клиент написал: ${clip(e.text, 240)}` } : { wait: 30 }; }
@@ -281,7 +286,7 @@ const factsOf = (e, card, now) => ({
   asked: (card.asked || []).slice(-8).map((t) => `${t.name || 'group'}: «${clip(t.ru || t.text, 200)}» → ${t.answer ? `answered: «${clip(t.answer.ru || t.answer.text, 300)}»${(t.more || []).map((m) => `, «${clip(m.ru || m.text, 200)}»`).join('')}` : `no answer yet, asked ${Math.round((now - Date.parse(t.at)) / MIN)} min ago`}`),
   tried: tries(e).map((c) => `${c.decision} → ${c.state === 'no' ? `the owner said no${c.answer ? `: ${c.answer}` : ''}` : c.result || c.state}`)
 });
-const knownOf = (f) => JSON.stringify([f.card.facts, f.card.advice, f.event.title, f.event.text, f.talk.map((m) => m.text), f.asked]);
+const knownOf = (f) => JSON.stringify([f.card.facts, f.card.advice, f.event.title, f.event.text, f.talk.map((m) => m.text), f.asked, f.check?.text || '']);
 
 /** Отпечаток дела: пока он тот же, второй раз не решаем */
 function sigOf(e, card) {
@@ -291,33 +296,40 @@ function sigOf(e, card) {
 }
 
 /** Проверка кода перед делом: риск, который видит он, а не ИИ. { option, text, risk, note } | { bad } */
-export function inspect(option, { text = '', source = 'portal', from = '', to = '' }, known) {
+export function inspect(option, { text = '', source = 'portal', from = '', to = '' }, known, { card = {}, rows = [], said = '', back = null } = {}) {
   const o = { ...option };
+  const words = ['say', 'reply'].includes(o.type) ? text : o.type === 'ask' ? o.text : '';
+  // Технику уже забрали: вопрос «когда вернёте» клиенту не уходит, чей бы он ни был
+  if (words && !o.staff && back && asksReturn(words)) return { bad: 'технику уже забрали' };
+  // Другую модель предлагают только с согласия владельца — и через сотрудника тоже
+  const other = words ? otherModel(words, { card, rows, said }) : null;
   if (['say', 'reply'].includes(o.type)) {
     const c = checkText(text, known);
     if (c.bad) return { bad: c.bad };
     o.text = text;
+    if (other) return { option: { ...o, trust: other }, note: other === 'power' ? 'речь о мощном мотоцикле' : 'это другая модель' };
     if (!o.staff && (c.risky || source === 'none')) return { option: { ...o, trust: 'reply_risky' }, note: c.risky || 'этого факта нет в портале' };
   }
   if (o.dates) {
     if (!/^\d{4}-\d{2}-\d{2}$/.test(from) || !/^\d{4}-\d{2}-\d{2}$/.test(to) || to < from) return { bad: 'новые даты не названы' };
     o.values = { from, to };
   }
+  if (other && TRUST[o.trust]?.risk === 'small') o.trust = other;
   return { option: o };
 }
 
 const WAITING = 'Жду вашего ответа';
 const stepNow = (text, st = 'ok') => ({ at: nowIso(), text: clip(text, 240), st });
 
-function newCase(e, card, { option, decision, because, by, usd = 0, state, sig, next = null, alts = [], note = '' }) {
+function newCase(e, card, { option, decision, because, by, usd = 0, state, sig, next = null, alts = [], note = '', story = '', check = null }) {
   const t = trustOf(option.trust);
   const grounds = [because, note ? `Почему спрашиваю: ${note}.` : ''].filter(Boolean).join(' ');
   const words = ['say', 'reply', 'ask'].includes(option.type) ? option.text || '' : option.tell ? option.words || '' : '';
   // Текст сообщения показываем отдельно: в самом решении он был бы вторым разом
   const short = words ? decision.replace(/: «[^]*$/, '') : decision;
-  const steps = [stepNow(`Заметил: ${e.title}`), stepNow(`Проверил: ${clip(card?.sub || card?.title || '', 120) || 'карточку, календарь и переписку'}`), state === 'ask' ? stepNow(WAITING, 'wait') : stepNow(`Решил: ${short}`)];
+  const steps = [stepNow(`Заметил: ${e.title}`), stepNow(`Аналитик проверил: ${check?.src?.length ? check.src.join(', ') : 'карточку и переписку'}`), state === 'ask' ? stepNow(WAITING, 'wait') : stepNow(`Решил: ${short}`)];
   const id = Number(q().add.run({ at: nowIso(), event: e.id, key: e.key || `e:${e.id}`, kind: e.kind, card: card?.key || null, title: clip(card && e.kind !== 'promise' ? [card.title, e.title.split(': ')[0].toLowerCase()].join(', ') : e.title, 200), plate: e.plate || card?.plate || null,
-    chat: e.chatKey || null, state, risk: t.risk, trust: option.trust, option: JSON.stringify({ ...option, alts }), decision: short, because: grounds, words, by, steps: JSON.stringify(steps), usd, next, sig }).lastInsertRowid);
+    chat: e.chatKey || null, state, risk: t.risk, trust: option.trust, option: JSON.stringify({ ...option, alts }), decision: short, because: grounds, words, by, steps: JSON.stringify(steps), usd, next, sig, story: clip(story, 400) || null, checked: check?.src?.length ? JSON.stringify({ src: check.src, lines: check.lines }) : null }).lastInsertRowid);
   return q().one.get(id);
 }
 function setCase(row, patch, step = null) {
@@ -359,6 +371,12 @@ async function perform(row, option, now) {
     if (!said || said.keep) throw Object.assign(new HttpError(409, 'not_done'), { said: said?.text || 'уже решено' });
     return { result: said.text };
   }
+  // Рабочий телефон: разговор отдаём боту тем же действием, что и кнопка «Пусть ответит бот»
+  if (option.type === 'bot' && e.kind === 'phone_wait') {
+    const said = await decideOnPult(e.id, { act: 'phonebot', value: '1' }, DESK);
+    if (!said || said.keep) throw Object.assign(new HttpError(409, 'not_done'), { said: said?.text || 'бот не смог ответить' });
+    return { result: said.text, next: 10 };
+  }
   if (option.type === 'bot') {
     const chat = chatByKey(e.chatKey);
     const text = chat ? saidLately(chat, now) : '';
@@ -377,7 +395,7 @@ async function perform(row, option, now) {
   const card = await cardOf({ e: e.id }, DESK, now);
   if (['ask', 'say'].includes(option.type)) {
     const t = await askFrom(card, { to: option.to, channel: option.channel, text: option.text }, DESK);
-    return { result: `${option.trust === 'ask_staff' ? 'спросил' : 'написал клиенту'}: ${option.who}`, task: t?.id || null, next: option.trust === 'ask_staff' ? 50 : 120 };
+    return { result: `${option.staff ? 'спросил' : 'написал клиенту'}: ${option.who}`, task: t?.id || null, next: option.staff ? 50 : 120 };
   }
   const act = option.id === 'close' ? card.acts.find((a) => a.run && (a.id === 'noreply' || /^ev:\d+:noreply:/.test(a.id)))?.id : option.act;
   const done = await doFrom(card, { act, values: option.values, tell: option.tell }, DESK);
@@ -405,8 +423,20 @@ async function carry(row, option, { by = null, answer = null } = {}, now = Date.
 
 /* ------------------------------------------------------------ Раз в минуту */
 
-/** Другие варианты для кнопок после «Не согласен» */
-const altsOf = (opts, chosen) => opts.filter((o) => o.id !== chosen.id && !['say', 'reply'].includes(o.type) && !(o.dates)).sort((a, b) => Number(b.type === 'act') - Number(a.type === 'act')).slice(0, 5);
+/** Что будет, если выбрать этот вариант: словами кода, когда ИИ не написал своими */
+const EFFECT = { ask_client: 'ждём ответа клиента', ask_staff: 'ждём ответа сотрудника до 30 минут', bot: 'бот ответит клиенту сразу', close: 'клиенту ничего не уйдёт', move_same: 'даты и цена прежние', ready: 'техника станет готовой к выдаче',
+  move_other: 'другая модель: нужно согласие клиента', offer_other: 'ждём согласия клиента на другую модель', dates: 'даты брони изменятся', cancel_free: 'бронь снимем, предоплаты нет', cancel_paid: 'бронь снимем, предоплату решать вам', power: 'мощный мотоцикл, решаете вы' };
+/** Другие варианты: видны сразу вместе с решением, с последствиями. Сначала те, что назвал ИИ */
+const altsOf = (opts, chosen, others = []) => {
+  // То, что решает дело само, раньше вопросов людям
+  const order = (o) => (o.type === 'bot' ? 0 : o.type === 'act' ? 1 : 2);
+  const fits = (o) => o && o.id !== chosen.id && !['say', 'reply', 'call'].includes(o.type) && !o.dates;
+  const named = others.map((x) => { const o = opts.find((y) => y.id === x.option); return fits(o) ? { ...o, effect: x.effect || EFFECT[o.trust] || '' } : null; }).filter(Boolean);
+  const rest = opts.filter((o) => fits(o) && !named.some((n) => n.id === o.id)).sort((a, b) => order(a) - order(b)).map((o) => ({ ...o, effect: EFFECT[o.trust] || '' }));
+  // Один и тот же вопрос разным людям — это один вариант
+  const seen = new Set([chosen.key && chosen.trust === 'ask_staff' ? `s:${chosen.key}` : '']);
+  return [...named, ...rest].filter((o) => { const k = o.trust === 'ask_staff' && o.key ? `s:${o.key}` : o.id; return !seen.has(k) && seen.add(k); }).slice(0, 3);
+};
 
 /** Одно дело: решить и сделать или спросить. Возвращает строку решения или null — пока ждём */
 export async function work(e, now = Date.now(), { more = false } = {}) {
@@ -428,8 +458,13 @@ export async function work(e, now = Date.now(), { more = false } = {}) {
   const all = await optionsOf(card, e, now);
   const refused = new Set(before.filter((c) => c.state === 'no').map((c) => parse(c.option, {}).id));
   const opts = all.filter((o) => !refused.has(o.id) && (!more || o.trust === 'ask_staff' || o.trust === 'ask_client'));
-  const facts = factsOf(e, card, now);
-  let pick = more ? null : rule(e, card, opts, now), by = 'rule', usd = 0, alts = [];
+  const { rows } = await pultFactsNow(now);
+  const check = checkCase(e, card, rows, now);
+  // По этой технике или клиенту решение уже ждёт владельца: второй вопрос о том же деле не задаём
+  const twin = more ? null : q().open.all().find((c) => c.state === 'ask' && c.event_id !== e.id && c.trust !== 'event' && ((c.plate && check.plates.includes(digits(c.plate))) || (c.chat_key && check.keys.includes(c.chat_key))));
+  if (twin) { hush(e, card, sig, now, 60, 'это же дело уже ждёт решения', 0, twin.id); return null; }
+  const facts = { ...factsOf(e, card, now), check };
+  let pick = more ? null : rule(e, card, opts, now, check.back), by = 'rule', usd = 0, alts = [];
   if (pick?.wait) { hush(e, card, sig, now, pick.wait); return null; }
   if (!pick && opts.length && aiReady(now)) {
     try {
@@ -444,20 +479,23 @@ export async function work(e, now = Date.now(), { more = false } = {}) {
   // Красное, а сделать нечего — человек узнаёт обычной тревогой, один раз
   if (!pick && !more && e.level === 'red' && !e.tg?.length && !last) await deliver(e).catch((err) => console.error(`AI dispatcher: event ${e.id} not passed to the owner:`, err.message));
   if (!pick) { if (!more) hush(e, card, sig, now, e.level === 'red' ? 30 : 180, 'спросить сейчас некого', usd); return null; }
-  let checked = inspect(pick.option, pick, knownOf(facts));
+  const said = facts.talk.filter((m) => m.who === 'client').map((m) => m.text).join('\n');
+  const ground = { card, rows, said, back: check.back };
+  let checked = inspect(pick.option, pick, knownOf(facts), ground);
   if (checked.bad) {
     console.log(`AI dispatcher: event ${e.id}, the option ${pick.option.id} rejected: ${checked.bad}`);
     const safe = fallback(e, opts.filter((o) => o.id !== pick.option.id), card.advice);
     if (!safe) { hush(e, card, sig, now, 60, checked.bad, usd); return null; }
-    pick = safe; by = 'rule'; checked = { option: safe.option };
+    pick = safe; by = 'rule'; checked = inspect(safe.option, {}, knownOf(facts), ground);
+    if (checked.bad) { hush(e, card, sig, now, 60, checked.bad, usd); return null; }
   }
   const option = checked.option;
-  alts = altsOf(opts, option);
+  alts = altsOf(opts, option, pick.others);
   const unsure = by === 'ai' && pick.sure < 50;
   const free = trustOf(option.trust).free && !unsure && !tired;
   if (e.level === 'yellow' && option.trust === 'ask_staff' && q().yellow.get(dayStart(now)).n >= YELLOW_DAY) { hush(e, card, sig, now, 240, '', usd); return null; }
   const note = tired ? 'уже пять решений за день, а вопрос не закрыт' : unsure ? 'не уверен, что вы решили бы так же' : checked.note || '';
-  const row = newCase(e, card, { option, decision: by === 'ai' && pick.decision ? small(pick.decision) : option.label, because: pick.because, by: tired ? 'limit' : by, usd, state: free ? 'doing' : 'ask', sig, alts, note });
+  const row = newCase(e, card, { option, decision: by === 'ai' && pick.decision ? small(pick.decision) : option.label, because: pick.because, by: tired ? 'limit' : by, usd, state: free ? 'doing' : 'ask', sig, alts, note, story: pick.story || '', check });
   if (option.type === 'call') { setCase(row, { state: 'call' }, `Позвал человека: ${option.who}`); await tgm.sendCall(q().one.get(row.id)); return q().one.get(row.id); }
   if (free) return carry(row, option, {}, now);
   await tgm.sendAsk(row);
@@ -465,8 +503,8 @@ export async function work(e, now = Date.now(), { more = false } = {}) {
 }
 /** Ничего не делаем: запомнить, чтобы не думать об этом каждую минуту. Ожидание в ленту не идёт */
 const quiet = new Map();
-function hush(e, card, sig, now, minutes, why = '', usd = 0) { quiet.set(e.key || e.id, { sig, card: card?.key || null, until: now + minutes * MIN, why, usd }); }
-const hushed = (e, now) => { const h = quiet.get(e.key || e.id); return Boolean(h) && h.until > now && (!h.card || h.sig === sigOf(e, { asked: tasksOfCard(h.card, now) })); };
+function hush(e, card, sig, now, minutes, why = '', usd = 0, twin = 0) { quiet.set(e.key || e.id, { sig, card: card?.key || null, until: now + minutes * MIN, why, usd, twin }); }
+const hushed = (e, now) => { const h = quiet.get(e.key || e.id); return Boolean(h) && h.until > now && (!h.twin || byId(h.twin)?.state === 'ask') && (!h.card || h.sig === sigOf(e, { asked: tasksOfCard(h.card, now) })); };
 
 const human = (e, now) => {
   const h = e.chatKey && ['promise', 'call'].includes(e.kind) ? heldBy(e.chatKey) : null;
@@ -552,13 +590,16 @@ export async function answerCase(id, act, who, { index = 0, now = Date.now() } =
     return { row: setCase(row, { state: 'undone', who: by, at: nowIso(), answer: 'вернуть', next: new Date(now + 2 * HOUR).toISOString() }, `${by}: вернуть как было`), said: 'Вернул как было. Такие решения снова буду согласовывать' };
   }
   if (act === 'sent' && row.state === 'call') return { row: setCase(row, { state: 'done', who: by, at: nowIso(), answer: 'отправлено', result: 'человек написал с телефона', next: new Date(now + 30 * MIN).toISOString() }, `${by}: отправлено`), said: 'Спасибо. Как только ответят, продолжу сам' };
-  if ((act === 'alt' || act === 'none') && row.state === 'no' && !settled.has(row.id)) {
-    if (act === 'none') return { row: setCase(row, { state: 'no', answer: 'ничего не делать', next: new Date(now + 12 * HOUR).toISOString() }, `${by}: ничего не делать`), said: 'Хорошо, не трогаю' };
+  if ((act === 'alt' || act === 'none') && ['ask', 'no'].includes(row.state) && !settled.has(row.id)) {
+    if (act === 'none') return { row: setCase(row, { state: 'no', who: by, at: nowIso(), answer: 'ничего не делать', next: new Date(now + 12 * HOUR).toISOString() }, `${by}: ничего не делать`), said: 'Хорошо, не трогаю' };
     const alt = o.alts?.[Number(index)];
     if (!alt) return { row, said: 'Такого варианта нет' };
     settled.add(row.id);
+    // Выбрали другое: урок диспетчеру. Мелочь он и дальше делает сам, крупное снова согласовывает
+    if (row.state === 'ask' && TRUST[row.trust]?.risk === 'big') learn(row.trust, 'no', by);
+    setCase(row, { state: 'no', who: by, at: nowIso(), answer: `выбрал другое: ${alt.label}` }, `${by}: ${alt.label}`);
     const e = eventById(row.event_id);
-    const next = newCase(e || { id: row.event_id, key: row.event_key, kind: row.kind, title: row.title, plate: row.plate, chatKey: row.chat_key }, { key: row.card, title: row.title, plate: row.plate }, { option: alt, decision: alt.label, because: `Вы выбрали этот вариант вместо «${row.decision}».`, by, state: 'doing', sig: row.sig });
+    const next = newCase(e || { id: row.event_id, key: row.event_key, kind: row.kind, title: row.title, plate: row.plate, chatKey: row.chat_key }, { key: row.card, title: row.title, plate: row.plate }, { option: alt, decision: alt.label, because: `Вы выбрали этот вариант вместо «${row.decision}».`, by, state: 'doing', sig: row.sig, story: row.story, check: checkedOf(row) });
     const done = await carry(next, alt, { by, answer: 'выбрал' }, now);
     return { row: done, said: done.state === 'done' ? `Сделал: ${done.result}` : `Не вышло: ${done.result}` };
   }
@@ -580,7 +621,7 @@ export async function answerCase(id, act, who, { index = 0, now = Date.now() } =
     const card = await cardOf({ e: e.id }, DESK, now).catch(() => null);
     const next = o.type === 'ev' ? null : await work(e, now, { more: true }).catch((err) => { console.error('AI dispatcher: no more data:', err.message); return null; });
     if (!next) setCase(byId(id), { state: 'ask' }, 'Спросить больше некого: показал всё, что есть');
-    return { row: byId(id), card, talk: talkOf(e.chatKey).slice(-6), said: next ? `Уточняю: ${next.decision}` : 'Спросить больше некого. Вот всё, что известно' };
+    return { row: byId(id), card, checked: checkedOf(row).lines, talk: talkOf(e.chatKey).slice(-6), said: next ? `Уточняю: ${next.decision}` : 'Спросить больше некого. Вот всё, что известно' };
   }
   return { row, said: 'Не понял кнопку' };
 }
@@ -612,6 +653,7 @@ export async function answerWords(id, text, who, now = Date.now()) {
   let r;
   try { r = await readWords(facts, opts, `${row.decision}. ${row.because || ''}`, s); } catch (err) { console.error('AI dispatcher: words not read:', err.code || err.message); return { row, said: 'Не понял ответ. Нажмите кнопку под вопросом' }; }
   // Слова владельца — сами по себе основание: числа из них разрешены
+  // Здесь решает сам владелец: другую модель, о которой он пишет, второй раз не согласуем
   const checked = r.option ? inspect(r.option, { ...r, source: 'chat' }, `${knownOf({ ...facts, card: { facts: [], ...facts.card }, asked: facts.asked || [] })} ${s}`) : { bad: 'нет такого действия' };
   if (checked.bad || r.sure < 70) return { row, said: `Не понял, что сделать${checked.bad && r.option ? `: ${checked.bad}` : ''}. Нажмите кнопку или напишите иначе` };
   const o = { ...checked.option, trust: checked.option.trust === 'reply_risky' ? 'reply' : checked.option.trust };
@@ -642,7 +684,7 @@ async function askEvent(e, { to = null } = {}) {
 }
 /** Сделано без вопроса в другом модуле (деньги Аналитика): строка в ленту и в сводку */
 function told({ title, decision, because, kind = 'money', plate = null }) {
-  const id = Number(q().add.run({ at: nowIso(), event: null, key: null, kind, card: null, title: clip(title, 200), plate, chat: null, state: 'done', risk: 'small', trust: 'event', option: '{}', decision, because, words: '', by: 'rule', steps: JSON.stringify([stepNow(`Решил: ${decision}`)]), usd: 0, next: null, sig: null }).lastInsertRowid);
+  const id = Number(q().add.run({ at: nowIso(), event: null, key: null, kind, card: null, title: clip(title, 200), plate, chat: null, state: 'done', risk: 'small', trust: 'event', option: '{}', decision, because, words: '', by: 'rule', steps: JSON.stringify([stepNow(`Решил: ${decision}`)]), usd: 0, next: null, sig: null, story: null, checked: null }).lastInsertRowid);
   return id;
 }
 Object.assign(desk, { covers: (e) => alive() && ours(e), takes, ask: askEvent, told, alive });
@@ -675,8 +717,8 @@ async function supervise(now) {
 
 const view = (c) => {
   const o = parse(c.option, {});
-  return { id: c.id, at: c.at, state: c.state, kind: c.kind, title: c.title, plate: c.plate, card: c.card, event: c.event_id, chat: c.chat_key, decision: c.decision, because: c.because || '', words: c.words || '', by: c.by, answer: c.answer, answeredBy: c.answered_by,
-    result: c.result || '', undo: c.state === 'done' && Boolean(c.act_id) && Date.now() - Date.parse(c.at) < DAY_MS, self: TRUST[c.trust]?.risk !== 'always', alts: c.state === 'no' && !settled.has(c.id) && !/ничего/.test(c.answer || '') ? (o.alts || []).map((a) => a.label) : [],
+  return { id: c.id, at: c.at, state: c.state, kind: c.kind, title: c.title, plate: c.plate, card: c.card, event: c.event_id, chat: c.chat_key, decision: c.decision, because: c.because || '', story: c.story || '', checked: checkedOf(c).src, words: c.words || '', by: c.by, answer: c.answer, answeredBy: c.answered_by,
+    result: c.result || '', undo: c.state === 'done' && Boolean(c.act_id) && Date.now() - Date.parse(c.at) < DAY_MS, self: TRUST[c.trust]?.risk !== 'always', alts: (c.state === 'ask' || (c.state === 'no' && !settled.has(c.id) && !/^(?:ничего|выбрал)/.test(c.answer || ''))) ? (o.alts || []).map((a) => ({ label: a.label, effect: a.effect || '' })) : [],
     steps: parse(c.steps, []), call: c.state === 'call' ? { name: o.who, text: o.text || '', link: `https://wa.me/${digits(o.phone)}?text=${encodeURIComponent(o.text || '')}` } : null };
 };
 export function deskView(now = Date.now()) {
