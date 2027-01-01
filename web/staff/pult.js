@@ -176,7 +176,7 @@ The system will appear in the list as Google Chrome (Mac OS). For now it only re
       }
       if (st.form === 'people') return people();
       if (st.form === 'phone') return phone();
-      if (st.form === 'from') return `<form class="pl-form pl-from" data-pl-from data-nodraft autocomplete="off"><h4>${esc(tr('О каких расходах писать вам в Telegram'))}</h4>
+      if (st.form === 'from') return `<form class="pl-form pl-req pl-from" data-pl-from data-nodraft autocomplete="off"><h4>${esc(tr('О каких расходах писать вам в Telegram'))}</h4>
         <label>${esc(tr('От суммы, ฿'))}<input name="from" type="number" min="0" max="1000000" step="1" inputmode="numeric" required value="${st.d.autopilot.expenseFrom || 0}"></label><button type="submit" class="pl-go">${esc(tr('Сохранить'))}</button>
         <p class="pl-dim">${esc(tr('0 – о каждом. Расход записывается в любом случае, машину и работы бот спрашивает у сотрудника всегда.'))}</p></form>`;
       if (st.form !== 'pay') return '';

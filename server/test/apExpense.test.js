@@ -308,3 +308,10 @@ test('Telegram недоступен — повторяем, но не беско
   assert.equal(data(id).notice, 'failed');
   tgDown = false;
 });
+
+test('порог меняет только владелец или админ, опечатка в сумме не проходит', async () => {
+  const save = (value, staff = owner) => { try { return ap.setExpenseFrom(value, { ...staff, roleId: staff.role }); } catch (err) { return err.code; } };
+  for (const bad of ['', 'abc', -1, 1.5, 2000000, null]) assert.equal(save(bad), 'bad_sum', String(bad));
+  save(700); assert.equal(ap.expenseFrom(), 700);
+  save('0'); assert.equal(ap.expenseFrom(), 0);
+});

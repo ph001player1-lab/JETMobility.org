@@ -134,7 +134,7 @@ export function setRecipients(ids, staff) {
 /** Порог, ฿: о расходе меньше него владельцу не пишем. Сначала 0 — о каждом (решение владельца 01.01.2027) */
 export const expenseFrom = () => Math.max(0, Number(state().expenseFrom) || 0);
 export function setExpenseFrom(value, staff) {
-  const n = Number(String(value ?? '').replace(/[\s,]/g, ''));
+  const typed = String(value ?? '').replace(/[\s,]/g, ''), n = typed ? Number(typed) : NaN;
   if (!Number.isInteger(n) || n < 0 || n > 1000000) throw new HttpError(400, 'bad_sum');
   if (n === expenseFrom()) return n;
   save({ ...state(), expenseFrom: n });
