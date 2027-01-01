@@ -1,11 +1,12 @@
 /**
  * 🕘 Прошлые переписки рабочего телефона. WhatsApp отдаёт их один раз — сразу после привязки, частями и вперемешку.
- * Серверу нужен конец каждого разговора: по нему бот понимает, кто пишет, и продолжает с последнего сообщения.
+ * По ней бот понимает, кто пишет, и продолжает с последнего сообщения, а мы видим, как работали с клиентами и курьерами.
  * Без сети и библиотеки WhatsApp: проверяет server/test/workPhone.test.js.
  */
 
 const DAY_MS = 86400000;
-export const LIMITS = { days: 60, perChat: 40, chars: 500, batch: 100 };
+/** Второй раз WhatsApp историю не отдаст, поэтому берём всё, что прислал (решение владельца 01.01.2027): bytes — потолок одной пачки */
+export const LIMITS = { days: 400, perChat: 5000, chars: 2000, batch: 200, bytes: 180 * 1024 };
 
 /** Сообщение истории → строка для сервера; null — не нужно (служебное, пустое, без адреса) */
 export function historyRow(msg, { text = '', media = null, ts = 0 } = {}) {
@@ -19,7 +20,7 @@ export function historyRow(msg, { text = '', media = null, ts = 0 } = {}) {
 }
 
 /** Последние сообщения каждого чата, старые первыми, пачками: [[…], […]] */
-export function packHistory(rows, now = Date.now(), { days, perChat, batch } = LIMITS) {
+export function packHistory(rows, now = Date.now(), { days, perChat, batch, bytes = LIMITS.bytes } = LIMITS) {
   const since = now - days * DAY_MS;
   const chats = new Map();
   const seen = new Set();
@@ -32,6 +33,13 @@ export function packHistory(rows, now = Date.now(), { days, perChat, batch } = L
   }
   const out = [...chats.values()].flatMap((list) => list.sort((a, b) => a.ts.localeCompare(b.ts)).slice(-perChat));
   const packs = [];
-  for (let i = 0; i < out.length; i += batch) packs.push(out.slice(i, i + batch));
+  let pack = [], size = 0;
+  for (const r of out) {
+    const n = Buffer.byteLength(JSON.stringify(r)) + 1;
+    if (pack.length && (pack.length >= batch || size + n > bytes)) { packs.push(pack); pack = []; size = 0; }
+    pack.push(r);
+    size += n;
+  }
+  if (pack.length) packs.push(pack);
   return packs;
 }

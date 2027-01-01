@@ -40,6 +40,7 @@ import { pickVersion, shouldResetRoute, parseGoodVersion, sameVersion, versionTe
 import { createSpool, postTo } from './spool.js';
 import { deliveredIds } from './acks.js';
 import { packHistory, historyRow } from './history.js';
+import { CODE_MS, CODE_QR_MS, unfinished, isLinked, codeAlive } from './pairing.js';
 
 const DATA_DIR = process.env.DATA_DIR || '/data';
 const AUTH_DIR = path.join(DATA_DIR, 'auth');
@@ -120,6 +121,8 @@ const state = {
   status: 'starting', // starting | idle (рабочий телефон не привязан, код не просили) | qr | connected | reconnecting | logged_out
   qrSvg: null,
   pairingCode: null,
+  // До какой минуты код действует
+  pairingUntil: null,
   me: null,
   // Последний полученный список групп — с диска: после перезапуска WhatsApp может
   // какое-то время не отдавать список («rate-overlimit»), а выбор групп в портале нужен сразу
@@ -664,19 +667,20 @@ function keepHistory({ messages = [], contacts = [] }) {
     const row = historyRow(m, { text: textOf(content), media: MEDIA_NAMES[kind] || null, ts: toMs(m.messageTimestamp) });
     if (row) historyRows.push(row);
   }
-  historyRows = historyRows.length > 20000 ? packHistory(historyRows).flat() : historyRows;
   clearTimeout(historyTimer);
-  historyTimer = setTimeout(async () => {
-    const list = historyRows;
-    historyRows = [];
-    let n = 0;
-    for (const items of packHistory(list)) {
-      for (const x of items) if (x.jid) x.phone = await phoneOf(x.jid, x.alt).catch(() => null);
-      n += items.length;
-      spool.add('/internal/wabot/history', { line: LINE, items: items.map(({ alt, ...x }) => x) });
-    }
-    if (n) log(`history: ${n} past message(s) handed over`);
-  }, 15000);
+  // Ждём паузу в 15 секунд: имена и номера часто приходят последней частью. Накопилось много — отдаём сразу
+  historyTimer = setTimeout(handHistory, historyRows.length > 40000 ? 0 : 15000);
+}
+async function handHistory() {
+  const list = historyRows;
+  historyRows = [];
+  let n = 0;
+  for (const items of packHistory(list)) {
+    for (const x of items) if (x.jid) x.phone = await phoneOf(x.jid, x.alt).catch(() => null);
+    n += items.length;
+    spool.add('/internal/wabot/history', { line: LINE, items: items.map(({ alt, ...x }) => x) });
+  }
+  if (n) log(`history: ${n} past message(s) handed over`);
 }
 
 let goodVersion = loadGoodVersion();
@@ -711,7 +715,7 @@ function clearSession() {
   fails = 0;
   routeResetDone = false;
   Object.assign(state, {
-    status: 'logged_out', me: null, qrSvg: null, pairingCode: null, error: null, lastCode: null,
+    status: 'logged_out', me: null, qrSvg: null, pairingCode: null, pairingUntil: null, error: null, lastCode: null,
     attempts: 0, fallback: false, routeReset: false, connectedAt: null
   });
 }
@@ -765,8 +769,36 @@ async function currentWaVersion() {
 }
 
 /** Номер привязан: ключи входа на диске есть */
-const hasSession = () => { try { return Boolean(JSON.parse(fs.readFileSync(path.join(AUTH_DIR, 'creds.json'), 'utf8')).me); } catch { return false; } };
+const savedCreds = () => { try { return JSON.parse(fs.readFileSync(path.join(AUTH_DIR, 'creds.json'), 'utf8')); } catch { return null; } };
+const hasSession = () => isLinked(savedCreds());
 let awakeUntil = 0;
+/** Номер, для которого ждём ввода кода; код уже запрашивают (второе нажатие не мешает первому) */
+let codeFor = null;
+let codeAsking = false;
+
+/**
+ * Код для привязки. Каждый раз — на новом соединении: оно живёт несколько минут, а остаток старого мог кончиться раньше,
+ * чем код успеют переслать и ввести.
+ */
+async function linkCode(number) {
+  startGen++;
+  clearTimeout(retryTimer);
+  retryTimer = null;
+  const old = sock;
+  sock = null;
+  try { old?.end(undefined); } catch { /* уже закрыт */ }
+  clearSession();
+  codeFor = number;
+  awakeUntil = Date.now() + AWAKE_MS;
+  state.status = 'starting';
+  scheduleStart(0);
+  for (let i = 0; i < 120 && state.status !== 'qr'; i++) await new Promise((r) => setTimeout(r, 250));
+  if (state.status !== 'qr' || !sock) { codeFor = null; throw Object.assign(new Error('WhatsApp did not answer'), { code: 'not_connected' }); }
+  const code = await sock.requestPairingCode(number);
+  Object.assign(state, { pairingCode: code, pairingUntil: new Date(Date.now() + CODE_MS).toISOString() });
+  log('link code is ready');
+  return { code, until: state.pairingUntil };
+}
 /** В портале открыли «Рабочий телефон»: пора показать код. Номер уже привязан — ничего не меняем */
 function wake() {
   awakeUntil = Date.now() + AWAKE_MS;
@@ -781,10 +813,12 @@ function wake() {
 async function start() {
   // Рабочий телефон не привязан и код никто не ждёт: WhatsApp лишний раз не тревожим
   if (LINE && !hasSession() && Date.now() > awakeUntil) {
-    if (state.status !== 'idle') { Object.assign(state, { status: 'idle', qrSvg: null, pairingCode: null }); reportStatus(); }
+    if (state.status !== 'idle') { Object.assign(state, { status: 'idle', qrSvg: null, pairingCode: null, pairingUntil: null }); reportStatus(); }
     return;
   }
   const gen = startGen;
+  // Код так и не ввели — с незаконченной записью WhatsApp не пустит: начинаем с чистого листа
+  if (unfinished(savedCreds())) clearSession();
   fs.mkdirSync(AUTH_DIR, { recursive: true });
   const { state: auth, saveCreds } = await useMultiFileAuthState(AUTH_DIR);
   const latest = await currentWaVersion();
@@ -808,9 +842,13 @@ async function start() {
     ...(version ? { version } : {}),
     auth,
     logger: quiet,
-    browser: Browsers.ubuntu(LINE ? 'Jet Mobility Work' : 'Jet Mobility Bot'),
+    // По коду WhatsApp привязывает только обычный браузер, поэтому рабочий телефон и номер по коду — «Google Chrome»
+    browser: LINE || codeFor ? Browsers.macOS('Chrome') : Browsers.ubuntu('Jet Mobility Bot'),
+    ...(codeFor ? { qrTimeout: CODE_QR_MS } : {}),
     markOnlineOnConnect: false,
-    syncFullHistory: false,
+    // Рабочий телефон: вся история, которую WhatsApp согласен отдать при привязке
+    syncFullHistory: Boolean(LINE),
+    ...(LINE ? { shouldSyncHistoryMessage: () => true } : {}),
     generateHighQualityLinkPreview: false,
     cachedGroupMetadata: async (jid) => groupCache.get(jid),
     getMessage: async () => undefined
@@ -830,12 +868,13 @@ async function start() {
     }
     if (update.connection === 'open') {
       opened = true;
+      codeFor = null;
       retryMs = 2000;
       fails = 0;
       routeResetDone = false;
       if (version) saveGoodVersion(version);
       Object.assign(state, {
-        status: 'connected', qrSvg: null, pairingCode: null, error: null, lastCode: null,
+        status: 'connected', qrSvg: null, pairingCode: null, pairingUntil: null, error: null, lastCode: null,
         attempts: 0, fallback: false, routeReset: false,
         connectedAt: new Date().toISOString(),
         me: { id: digits(current.user?.id), name: current.user?.name || null, ...(LINE ? { lid: digits(current.user?.lid) || null } : {}) }
@@ -850,9 +889,19 @@ async function start() {
       const code = update.lastDisconnect?.error?.output?.statusCode;
       if (code === DisconnectReason.loggedOut) {
         log('logged out — waiting for a new link');
+        codeFor = null;
         clearSession();
         reportStatus();
         scheduleStart(3000);
+        return;
+      }
+      // Ждали ввода кода и не дождались: это не поломка, через пару секунд снова QR
+      if (codeFor && code !== DisconnectReason.restartRequired && !isLinked(auth.creds)) {
+        log('link code was not entered in time');
+        codeFor = null;
+        clearSession();
+        reportStatus();
+        scheduleStart(1000);
         return;
       }
       // Вход не прошёл (после привязки по QR WhatsApp сам просит переподключиться — это не неудача)
@@ -942,7 +991,8 @@ http.createServer(async (req, res) => {
   const url = new URL(req.url, 'http://wabot');
   try {
     if (req.method === 'GET' && url.pathname === '/status') {
-      return send(res, 200, { ...state, waiting: spool.size(), groupId: config.groupId, groupSubject: config.groupSubject });
+      const live = codeAlive(state.pairingUntil);
+      return send(res, 200, { ...state, pairingCode: live ? state.pairingCode : null, pairingUntil: live ? state.pairingUntil : null, waiting: spool.size(), groupId: config.groupId, groupSubject: config.groupSubject });
     }
     if (req.method === 'GET' && url.pathname === '/logs') {
       res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8' });
@@ -1064,9 +1114,10 @@ http.createServer(async (req, res) => {
       // Вход по коду вместо QR: «Связанные устройства → Связать по номеру телефона»
       const { phone } = await readJson(req);
       const number = String(phone || '').replace(/\D/g, '');
-      if (state.status !== 'qr' || number.length < 8) return send(res, 400, { error: 'not_waiting_for_link' });
-      state.pairingCode = await sock.requestPairingCode(number);
-      return send(res, 200, { code: state.pairingCode });
+      if (number.length < 8 || state.status === 'connected' || hasSession()) return send(res, 400, { error: 'not_waiting_for_link' });
+      if (codeAsking) return send(res, 409, { error: 'code_is_coming' });
+      codeAsking = true;
+      try { return send(res, 200, await linkCode(number)); } finally { codeAsking = false; }
     }
     if (req.method === 'POST' && (url.pathname === '/logout' || url.pathname === '/relink')) {
       // «Отвязать номер» (на связи) и «Привязать номер заново» (не входит): одно и то же — новый QR-код

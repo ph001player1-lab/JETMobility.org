@@ -7,6 +7,7 @@ import http from 'node:http';
 import { Readable } from 'node:stream';
 import { tempDataDir } from './helpers.js';
 import { packHistory, historyRow } from '../../wabot/src/history.js';
+import { unfinished, isLinked, codeAlive, CODE_MS, CODE_QR_MS } from '../../wabot/src/pairing.js';
 
 tempDataDir();
 const json = (rq) => new Promise((ok) => { let raw = ''; rq.on('data', (c) => { raw += c; }); rq.on('end', () => { try { ok(JSON.parse(raw || '{}')); } catch { ok({}); } }); });
@@ -111,13 +112,37 @@ test('прошлые переписки: конец каждого чата, с�
   const m = (chat, i, days, more = {}) => historyRow({ key: { remoteJid: chat, id: `${chat}${i}`, fromMe: i % 2 === 0 } }, { text: `t${i}`, ts: now - days * 86400000 + i * 1000, ...more });
   const rows = [...Array.from({ length: 50 }, (_, i) => m('a@s.whatsapp.net', i, 1)).reverse(), m('b@g.us', 1, 2), m('b@g.us', 1, 2), m('old@s.whatsapp.net', 1, 90)];
   assert.equal(historyRow({ key: { remoteJid: 'a@s.whatsapp.net', id: 'x' } }, { text: ' ', ts: now }), null);
-  const packs = packHistory(rows, now);
+  const packs = packHistory(rows, now, { days: 60, perChat: 40, batch: 100 });
   assert.equal(packs.length, 1);
   const a = packs[0].filter((x) => x.jid);
   assert.equal(a.length, 40);
   assert.deepEqual([a[0].text, a.at(-1).text], ['t10', 't49']);
   assert.equal(packs[0].filter((x) => x.groupId === 'b@g.us').length, 1);
   assert.equal(packHistory(rows, now, { days: 60, perChat: 40, batch: 15 }).length, 3);
+});
+
+test('история при привязке: берём всё, что отдал WhatsApp за год, и режем на пачки, которые сервер примет', () => {
+  const now = Date.now();
+  const m = (i, days, text) => historyRow({ key: { remoteJid: 'a@s.whatsapp.net', id: `m${i}`, fromMe: false } }, { text, ts: now - days * 86400000 + i });
+  const rows = [m(1, 390, 'самое старое'), ...Array.from({ length: 1200 }, (_, i) => m(i + 2, 100, `длинный отчёт ${'ж'.repeat(1900)}`))];
+  const packs = packHistory(rows, now);
+  assert.equal(packs.flat().length, 1201);
+  assert.equal(packs[0][0].text, 'самое старое');
+  assert.ok(packs.every((p) => p.length <= 200 && Buffer.byteLength(JSON.stringify({ line: 'work', items: p })) < 256 * 1024));
+});
+
+test('код привязки: незаконченная запись стирается, готовая — нет; просроченный код не показываем', () => {
+  const now = Date.parse('2027-01-01T05:00:00Z');
+  assert.equal(unfinished({ me: { id: 'x', name: '~' } }), true);
+  assert.equal(isLinked({ me: { id: 'x', name: '~' } }), false);
+  assert.equal(isLinked({ me: { id: 'x', name: '~' }, account: {} }), true);
+  assert.equal(isLinked({ me: { id: 'x', name: 'Jet Mobility' } }), true);
+  assert.equal(isLinked(null), false);
+  assert.equal(codeAlive(new Date(now + 1000).toISOString(), now), true);
+  assert.equal(codeAlive(new Date(now - 1000).toISOString(), now), false);
+  assert.equal(codeAlive(null, now), false);
+  // Код живёт дольше, чем одно старое соединение со сменой QR раз в 20 секунд (160 с)
+  assert.ok(CODE_MS <= 180 * 1000 && CODE_QR_MS * 6 > CODE_MS * 2);
 });
 
 test('не привязан — автопилот не включается; привязали номер компании — отвязываем и зовём человека', async () => {

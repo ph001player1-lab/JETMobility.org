@@ -36,7 +36,10 @@
   const KINDS = { client: 'Клиенты', staff: 'Сотрудники', agent: 'Агенты' };
   const ICON = {
     here: '<circle cx="12" cy="7" r="4"/><path d="M4 21c0-5 4-7 8-7s8 2 8 7"/>', late: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l4 2"/>', tax: '<path d="M6 3h8l4 4v14H6zM9 12h6M9 16h6"/>',
-    repair: '<path d="M14 6a4 4 0 0 0 5 5l2 2-7 7-2-2-6-6-3-3 4-4 3 3 3-3z"/>', trouble: '<path d="M12 3l10 18H2zM12 10v5M12 18v.5"/>'
+    repair: '<path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/>',
+    // Самолёт садится — возврат, взлетает — выдача
+    in: '<path d="M2 22h20"/><path class="f" d="M3.77 10.77 2 9l2-4.5 1.1.55c.55.28.9.84.9 1.45s.35 1.17.9 1.45L8 8.5l3-6 1.05.53a2 2 0 0 1 1.09 1.52l.72 5.4a2 2 0 0 0 1.09 1.52l4.4 2.2c.42.22.78.55 1.01.96l.6 1.03c.49.88-.06 1.98-1.06 2.1l-1.18.15c-.47.06-.95-.02-1.37-.24L4.29 11.15a2 2 0 0 1-.52-.38Z"/>',
+    out: '<path d="M2 22h20"/><path class="f" d="M6.36 17.4 4 17l-2-4 1.1-.55a2 2 0 0 1 1.8 0l.17.1a2 2 0 0 0 1.8 0L8 12 5 6l.9-.45a2 2 0 0 1 2.09.2l4.02 3a2 2 0 0 0 2.1.2l4.19-2.06a2.41 2.41 0 0 1 1.73-.17L21 7a1.4 1.4 0 0 1 .87 1.99l-.38.76c-.23.46-.6.84-1.07 1.08L7.58 17.2a2 2 0 0 1-1.22.18Z"/>', trouble: '<path d="M12 3l10 18H2zM12 10v5M12 18v.5"/>'
   };
   const COLOUR = { here: 'var(--p-or)', late: 'var(--p-red)', tax: 'var(--p-red)', repair: 'var(--p-yel)', trouble: 'var(--p-red)' };
   const svg = (k) => `<svg viewBox="0 0 24 24" aria-hidden="true">${ICON[k] || ICON.late}</svg>`;
@@ -113,20 +116,32 @@
     }
 
     /** Рабочий телефон: код для привязки, связь и группы. Что решено о группе — видно сразу, указание правится тут же */
+    const codeText = (code) => String(code).replace(/^(.{4})(.{4})$/, '$1-$2');
+    /** Письмо тому, у кого рабочий телефон: по-английски, его читают все сотрудники */
+    const codeLetter = (code) => `Hi! Please link the company system to the work phone now, it takes one minute.
+1. On the work phone open WhatsApp: Settings (iPhone) or the ⋮ menu (Android), then Linked devices, then Link a device.
+2. Tap "Link with phone number instead".
+3. Enter this code: ${codeText(code)}. It works for about 3 minutes.
+The system will appear in the list as Google Chrome (Mac OS). For now it only reads the chats on this phone and sends nothing.`;
     const GSTATE = { ask: 'ждёт вашего решения', new: 'бот пока читает', on: 'бот отвечает', off: 'бот молчит' };
     function phone() {
       const p = st.phone;
       if (!p) return `<div class="pl-form"><p class="pl-dim">${esc(tr('Загружаю…'))}</p></div>`;
       const steps = ['На рабочем телефоне откройте WhatsApp, затем «Настройки» или меню ⋮ → «Связанные устройства» → «Привязка устройства».', 'Наведите камеру на этот код.', 'Подождите минуту: телефон появится здесь сам.'];
+      const left = p.code ? Math.max(0, (p.codeLeft ?? 0) - Math.round((Date.now() - st.phoneAt) / 1000)) : 0;
       const wait = !p.reachable ? 'Телефонный модуль ещё запускается. Подождите минуту.' : 'Код готовится…';
       const link = `<div class="pl-link"><div class="pl-qr">${p.qr ? `<img src="${esc(p.qr)}" alt="${esc(tr('Код для привязки телефона'))}">` : `<p>${esc(tr(wait))}</p>`}</div>
         <div><ol>${steps.map((s) => `<li>${esc(tr(s))}</li>`).join('')}</ol>
           <p>${esc(tr('Нужен рабочий телефон, на который пишут клиенты и сотрудники, а не номер бота. Сначала бот только читает и запоминает. Отвечать начнёт, когда вы включите «Автопилот».'))}</p>
-          ${p.code ? `<p>${esc(tr('Введите этот код на телефоне: «Связать по номеру телефона»'))}</p><b class="pl-code">${esc(String(p.code).replace(/^(.{4})(.{4})$/, '$1-$2'))}</b>`
+          ${p.code ? `<p>${esc(tr('Введите этот код на телефоне: «Связать по номеру телефона»'))}</p><b class="pl-code">${esc(codeText(p.code))}</b>
+          <p>${esc(left ? tr('Код действует ещё {t}', { t: `${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}` }) : tr('Код закончился, сейчас появится поле для нового'))}</p>
+          <p>${esc(tr('Телефон у сотрудника? Отправьте ему этот текст:'))}</p><textarea class="pl-letter" readonly rows="8" aria-label="${esc(tr('Текст для сотрудника'))}">${esc(codeLetter(p.code))}</textarea>
+          <p>${btn('data-pl-copy', st.copied ? tr('Скопировано') : tr('Скопировать текст'))}</p>`
     : `<form class="pl-own" data-pl-pair data-nodraft><input name="phone" inputmode="tel" autocomplete="off" placeholder="${esc(tr('Без камеры: номер телефона с кодом страны'))}" aria-label="${esc(tr('Номер рабочего телефона'))}"><button type="submit"${p.qr ? '' : ' disabled'}>${esc(tr('Получить код'))}</button></form>`}</div></div>`;
       const on = st.d.autopilot.modules.find((m) => m.key === 'phone')?.working;
       const line = p.linked ? `<div class="pl-link is-on"><div><b>${esc(p.me?.name || tr('Рабочий телефон'))} …${esc(p.me?.tail || '')}</b> <span class="${p.connected ? 'is-ok' : 'is-bad'}">${esc(tr(p.connected ? 'на связи' : 'нет связи'))}</span>
-          <p>${esc(tr(on ? 'Бот отвечает. Если ответить с телефона самому, в этом разговоре бот молчит 20 минут.' : 'Бот читает и запоминает, никому не пишет. Отвечать начнёт, когда вы включите «Автопилот».'))}</p></div>
+          <p>${esc(tr(on ? 'Бот отвечает. Если ответить с телефона самому, в этом разговоре бот молчит 20 минут.' : 'Бот читает и запоминает, никому не пишет. Отвечать начнёт, когда вы включите «Автопилот».'))}</p>
+          ${p.saved?.messages ? `<p>${esc(tr('Прочитано сообщений: {n}, чатов: {c}, самое раннее {d}', { n: p.saved.messages, c: p.saved.chats, d: String(p.saved.since).slice(0, 10).split('-').reverse().join('.') }))}</p>` : ''}</div>
           ${btn('data-pl-unlink', tr('Отвязать'))}</div>` : link;
       const group = (g) => `<form class="pl-group is-${g.state}" data-pl-group="${esc(g.id)}" data-nodraft><div><b>${esc(g.subject || tr('Без названия'))}</b><span class="pl-dim">${esc([g.size ? tr('людей: {n}', { n: g.size }) : '', tr(GSTATE[g.state])].filter(Boolean).join(', '))}</span></div>
           ${g.about ? `<p>${esc(g.about)}</p>` : ''}
@@ -201,6 +216,9 @@
       ring(tail, 226, 314, 46);
       return out;
     }
+    const BLIP = { in: 'in', out: 'out', doc: 'tax', svc: 'repair' };
+    /** Слово под значком в середине: пока их один-два, место есть */
+    const CORE = { here: 'приехал', late: 'опоздал', tax: 'ОСАГО', repair: 'ремонт', trouble: 'тревога' };
     const DIR = { in: 'возврат', out: 'выдача', doc: 'налог и ОСАГО до', svc: 'сервис до' };
     function scope() {
       const list = layout();
@@ -208,18 +226,18 @@
       st.fly = shown ? shown.i : null;
       const marks = list.map((b) => {
         const t = `${full(b.car)}: ${tr(DIR[b.d])} ${day(b.o)}`;
-        return `<button type="button" class="pl-blip is-${b.d}${b.label ? '' : ' is-dot'}${b.bad ? ' is-bad' : b.o === 0 && !['doc', 'svc'].includes(b.d) ? ' is-soon' : ''}" style="left:${(50 + b.x).toFixed(1)}%;top:${(50 - b.y).toFixed(1)}%" data-pl-fly="${b.i}" title="${esc(t)}" aria-label="${esc(t)}" aria-pressed="${b.i === st.fly}"><i></i>${b.label ? `<span>${esc(b.label)}</span>` : ''}</button>`;
+        return `<button type="button" class="pl-blip is-${b.d}${b.label ? '' : ' is-dot'}${b.bad ? ' is-bad' : b.o === 0 && !['doc', 'svc'].includes(b.d) ? ' is-soon' : ''}" style="left:${(50 + b.x).toFixed(1)}%;top:${(50 - b.y).toFixed(1)}%" data-pl-fly="${b.i}" title="${esc(t)}" aria-label="${esc(t)}" aria-pressed="${b.i === st.fly}">${svg(BLIP[b.d])}${b.label ? `<span>${esc(b.label)}</span>` : ''}</button>`;
       }).join('');
       const c = st.d.centre;
       const toks = c.slice(0, 7).map((x, i) => {
         const a = (-90 + i * 360 / Math.min(7, c.length)) * Math.PI / 180;
-        return `<button type="button" class="pl-tok${['here', 'late', 'trouble'].includes(x.kind) ? ' is-hot' : ''}" style="--c:${COLOUR[x.kind]};left:${(50 + Math.cos(a) * 32).toFixed(1)}%;top:${(50 + Math.sin(a) * 32).toFixed(1)}%" data-pl-item="c:${i}" title="${esc(x.title)}" aria-label="${esc(x.title)}">${svg(x.kind)}</button>`;
+        return `<button type="button" class="pl-tok${['here', 'late', 'trouble'].includes(x.kind) ? ' is-hot' : ''}" style="--c:${COLOUR[x.kind]};left:${(50 + Math.cos(a) * 32).toFixed(1)}%;top:${(50 + Math.sin(a) * 32).toFixed(1)}%" data-pl-item="c:${i}" title="${esc(x.title)}" aria-label="${esc(x.title)}">${svg(x.kind)}${c.length < 3 ? `<span>${esc(tr(CORE[x.kind] || ''))}</span>` : ''}</button>`;
       }).join('');
       return `<div class="pl-scope"><div class="pl-glass"><div class="pl-sweep"></div></div>
         <svg class="pl-rings" viewBox="0 0 200 200" aria-hidden="true"><g fill="none" stroke="#ff8a1f" stroke-opacity=".34" stroke-width=".5"><circle cx="100" cy="100" r="58"/><circle cx="100" cy="100" r="78"/><circle cx="100" cy="100" r="90"/><circle cx="100" cy="100" r="99.6"/><path d="M100 0V74M78 116L18 160M122 116L182 160" stroke-dasharray="2 2"/></g>
         <g fill="#d5a578" font-size="5" text-anchor="middle"><text x="100" y="48">${esc(tr('сегодня'))}</text><text x="100" y="28">${esc(tr('завтра'))}</text><text x="100" y="15.500">${esc(tr('неделя'))}</text><text x="100" y="6">${esc(tr('месяц'))}</text></g></svg>
-        <span class="pl-side" style="left:0">${esc(tr('Садятся: возвраты'))}</span><span class="pl-side" style="right:0">${esc(tr('Взлетают: выдачи'))}</span><span class="pl-side is-low">${esc(tr('Документы и сервис'))}</span>
-        <div class="pl-core"><b>${c.length || '✓'}</b>${toks}</div>${marks}</div>${near(list)}${flyCard(shown)}`;
+        <span class="pl-side" style="left:0">${svg('in')}${esc(tr('Садятся: возвраты'))}</span><span class="pl-side" style="right:0">${svg('out')}${esc(tr('Взлетают: выдачи'))}</span><span class="pl-side is-low">${esc(tr('Документы и сервис'))}</span>
+        <div class="pl-core"><b>${c.length || '✓'}</b>${toks}</div>${marks}</div><p class="pl-legend pl-keys"><span class="is-soon">${svg('in')}${esc(tr('сегодня'))}</span><span>${svg('in')}${esc(tr('завтра и позже'))}</span><span class="is-bad">${svg('out')}${esc(tr('два клиента на одни дни'))}</span><span class="is-doc">${svg('tax')}${esc(tr('налог и ОСАГО'))}</span><span class="is-svc">${svg('repair')}${esc(tr('сервис'))}</span></p>${near(list)}${flyCard(shown)}`;
     }
     /** На телефоне подписи не помещаются — тот же список словами */
     function near() {
@@ -246,7 +264,20 @@
 
     /* ------------------------------------------------------------ Кто пишет */
 
-    const waitText = (c) => (c.wait === 'client' ? tr('ждёт ответа {t}', { t: ago(c.since) }) : ago(c.at || c.since));
+    const LIVE_MS = 10 * 60000;
+    /**
+     * Что с разговором и нужно ли что-то делать. now — говорят прямо сейчас (последнее слово не старше 10 минут), wait — клиент
+     * написал и ждёт нас, done — чек или бронь есть, quiet — мы ответили, молчит клиент
+     */
+    function talkState(c) {
+      if (c.wait === 'client') {
+        if (now() - c.since < LIVE_MS) return ['now', tr('идёт переписка'), c.held ? tr('Клиент только что написал, разговор ведёт человек: ответ за вами.') : tr('Клиент только что написал, бот отвечает. Делать ничего не нужно.')];
+        return ['wait', tr('ждёт ответа {t}', { t: ago(c.since) }), c.held ? tr('Разговор ведёт человек, клиент ждёт ответа. Нажмите «Отвечу сам».') : tr('Клиент ждёт дольше 10 минут. Нажмите «Отвечу сам» или попросите бота написать.')];
+      }
+      if (now() - (c.at || c.since) < LIVE_MS) return ['now', tr('идёт переписка'), tr('Разговор идёт прямо сейчас, вмешиваться не нужно.')];
+      if (c.step === 5) return ['done', tr('готово'), tr('Чек или бронь есть, делать ничего не нужно.')];
+      return ['quiet', c.kind === 'client' ? tr('клиент молчит {t}', { t: ago(c.at || c.since) }) : ago(c.at || c.since), c.kind === 'client' ? tr('Мы ответили, слово за клиентом. Хотите подтолкнуть: попросите бота написать.') : ''];
+    }
     function flow() {
       const all = st.d.talks;
       const L = all.filter((c) => !st.off.has(c.kind));
@@ -254,16 +285,19 @@
       const row = (c) => {
         const what = [c.today ? '' : c.tomorrow ? '' : c.from !== null && c.kind === 'client' && !c.issued ? day(c.from) : '', c.model, c.discount ? tr('просит скидку') : ''].filter(Boolean).join(', ') || c.text;
         const flag = c.today ? `<em class="is-today">${esc(tr('на сегодня'))}</em>` : c.tomorrow ? `<em>${esc(tr('на завтра'))}</em>` : '';
-        const bar = c.step ? `<span class="pl-bar${c.step === 5 ? ' is-paid' : ''}" title="${esc(tr(STEPS[c.step]))}">${STEPS.map((_, k) => `<i class="${k <= c.step ? 'on' : ''}${k === c.step && c.step < 5 ? ' now' : ''}"></i>`).join('')}</span>` : `<span class="pl-dim">${esc(tr(KINDS[c.kind]))}</span>`;
-        return `<button type="button" class="pl-row${c.today ? ' is-today' : ''}${c.wait === 'client' ? ' is-wait' : ''}" data-pl-talk="${esc(c.key)}" aria-pressed="${c.key === st.sel}"><b>${esc(c.name || tr('Без имени'))}</b><span>${flag}${esc(what)}</span>${bar}<small>${esc(waitText(c))}</small></button>`;
+        const [state, word, todo] = talkState(c);
+        const bar = c.step ? `<span class="pl-stage"><span class="pl-bar${c.step === 5 ? ' is-paid' : ''}">${STEPS.map((_, k) => `<i class="${k <= c.step ? 'on' : ''}"></i>`).join('')}</span>${esc(tr(STEPS[c.step]))}</span>` : `<span class="pl-stage">${esc(c.role ? tr(c.role) : tr(KINDS[c.kind]))}</span>`;
+        return `<button type="button" class="pl-row is-${state}${c.today ? ' is-today' : ''}" data-pl-talk="${esc(c.key)}" aria-pressed="${c.key === st.sel}" title="${esc(todo)}"><b>${esc(c.name || tr('Без имени'))}</b><span>${flag}${esc(what)}</span>${bar}<small><i></i>${esc(word)}</small></button>`;
       };
-      return `<div class="pl-seg">${seg}</div><div class="pl-rows">${L.map(row).join('') || `<p class="pl-dim">${esc(tr('За сутки никто не писал.'))}</p>`}</div>`;
+      const many = (k) => L.filter((c) => talkState(c)[0] === k).length;
+      const key = [['now', 'идёт переписка'], ['wait', 'клиент ждёт ответа'], ['quiet', 'клиент молчит'], ['done', 'чек или бронь есть']].map(([k, t]) => `<span class="is-${k}"><i></i>${esc(tr(t))} <b>${many(k)}</b></span>`).join('');
+      return `<div class="pl-seg">${seg}</div><p class="pl-legend pl-states">${key}</p><div class="pl-rows">${L.map(row).join('') || `<p class="pl-dim">${esc(tr('За сутки никто не писал.'))}</p>`}</div>`;
     }
 
     function talkHead() {
       const c = st.d.talks.find((x) => x.key === st.sel);
       if (!c) return '';
-      return `<h4>${esc(c.name || tr('Без имени'))}<span>${esc([c.line === 'work' ? tr('рабочий телефон') : c.channel === 'whatsapp' ? 'WhatsApp' : 'Telegram', c.step ? tr(STEPS[c.step]) : c.role, c.held ? tr('ведёт человек') : ''].filter(Boolean).join(', '))}</span></h4>`;
+      return `<h4>${esc(c.name || tr('Без имени'))}<span>${esc([c.line === 'work' ? tr('рабочий телефон') : c.channel === 'whatsapp' ? 'WhatsApp' : 'Telegram', c.step ? tr(STEPS[c.step]) : c.role, c.held ? tr('ведёт человек') : ''].filter(Boolean).join(', '))}</span></h4><p class="pl-todo is-${talkState(c)[0]}"><i></i>${esc(talkState(c)[2] || talkState(c)[1])}</p>`;
     }
     function talkBody() {
       const t = st.talk;
@@ -273,7 +307,7 @@
       const said = list ? list.map((m) => `<div class="pl-msg${m.who === 'client' ? '' : m.who === 'system' ? ' is-sys' : ' is-me'}">${esc(String(m.text || (m.media ? tr('вложение') : '')).slice(0, 600))}<small>${esc(hm(Date.parse(m.at)))}</small></div>`).join('') : `<p class="pl-dim">${esc(tr('Загружаю…'))}</p>`;
       const o = st.order;
       const pend = o && o.key === st.sel ? `<div class="pl-msg is-me is-order">${esc(o.title)}<small>${esc(o.left > 0 ? tr('бот напишет через {n} с', { n: o.left }) : tr('отправляю…'))}</small></div>${o.left > 0 ? btn('data-pl-undo', tr('Отменить')) : ''}` : '';
-      const cmds = `<div class="pl-cmds">${c.kind === 'client' ? ORDERS.map(([k, t2]) => btn(`data-pl-order="${k}"${o ? ' disabled' : ''}`, tr(t2))).join('') : ''}${btn('data-pl-self', tr('Отвечу сам'))}${c.requestId ? btn(`data-pl-req-open="${c.requestId}"`, tr('Заявка {n}', { n: c.requestId })) : ''}</div>`;
+      const cmds = `${c.kind === 'client' ? `<p class="pl-ask"><b>${esc(tr('Попросить бота написать клиенту'))}</b>${esc(tr('Не обязательно: бот ведёт разговор сам. Нажмите, если хотите что-то уточнить или сдвинуть разговор. Бот напишет через 5 секунд, можно отменить.'))}</p>` : ''}<div class="pl-cmds">${c.kind === 'client' ? ORDERS.map(([k, t2]) => btn(`data-pl-order="${k}"${o ? ' disabled' : ''}`, tr(t2))).join('') : ''}${btn('data-pl-self', tr('Отвечу сам'))}${c.requestId ? btn(`data-pl-req-open="${c.requestId}"`, tr('Заявка {n}', { n: c.requestId })) : ''}</div>`;
       return said + pend + cmds;
     }
 
@@ -396,7 +430,7 @@
         <div class="pl-desk">
           <section class="pl-radar"><h3>${esc(tr('Радар'))}<span>${esc(tr('возвраты и выдачи на неделю, документы на месяц'))}</span></h3><div data-pl-part="radar"></div><h3>${esc(tr('Сейчас в центре'))}<span>${esc(tr('не уйдёт, пока не закрыто'))}</span></h3><div class="pl-now" data-pl-part="centre"></div></section>
           <section class="pl-flow"><h3>${esc(tr('Кто пишет прямо сейчас'))}<span>${esc(tr('за сутки'))}</span></h3><div data-pl-part="flow"></div>
-            <div class="pl-talk"><div data-pl-part="thead"></div><div data-pl-part="talk"></div><form class="pl-say" data-pl-say data-nodraft><input name="text" maxlength="600" autocomplete="off" aria-label="${esc(tr('Указание боту своими словами'))}" placeholder="${esc(tr('Своими словами: спроси, сколько их человек'))}"><button type="submit" class="pl-go">${esc(tr('Поручить боту'))}</button></form></div></section>
+            <div class="pl-talk"><div data-pl-part="thead"></div><div data-pl-part="talk"></div><form class="pl-say" data-pl-say data-nodraft><input name="text" maxlength="600" autocomplete="off" aria-label="${esc(tr('Указание боту своими словами'))}" placeholder="${esc(tr('Своими словами: спроси, сколько их человек'))}"><button type="submit" class="pl-go">${esc(tr('Пусть бот напишет'))}</button></form></div></section>
           <section class="pl-help" data-pl-part="help"></section>
           ${sec('men-box', 'Курьеры', 'couriers')}
           ${sec('today', 'Сегодня', 'today')}
@@ -469,7 +503,7 @@
       not_ready: 'Не хватает данных: модуль не включён', not_written: 'Клиент ещё не писал: первыми не пишем', ai_failed: 'ИИ сейчас не отвечает, попробуйте готовую фразу', send_failed: 'Сообщение не ушло, попробуйте ещё раз',
       bad_account: 'Проверьте номер счёта: 10–12 цифр', bank_required: 'Укажите банк', bad_promptpay: 'PromptPay: 10 цифр телефона или 13 цифр номера', name_required: 'Укажите имя получателя', bad_card: 'В номере карты опечатка',
       bad_phone: 'Телефон для СБП: 11 цифр, начиная с 7', bad_network: 'Выберите сеть', bad_address: 'В адресе кошелька опечатка', bad_rate: 'Курс похож на опечатку: проверьте число', gone: 'Уже решено',
-      bad_phone_number: 'Проверьте номер: с кодом страны, например 66…', not_waiting_for_link: 'Код ещё готовится, попробуйте через несколько секунд', already_linked: 'Телефон уже привязан', wabot_unreachable: 'Телефонный модуль ещё запускается, попробуйте через минуту'
+      bad_phone_number: 'Проверьте номер: с кодом страны, например 66…', not_waiting_for_link: 'Код ещё готовится, попробуйте через несколько секунд', code_is_coming: 'Код уже запрошен, подождите несколько секунд', not_connected: 'WhatsApp не ответил, попробуйте ещё раз через минуту', already_linked: 'Телефон уже привязан', wabot_unreachable: 'Телефонный модуль ещё запускается, попробуйте через минуту'
     };
     function say(text) {
       st.msg = text;
@@ -532,6 +566,7 @@
       else if (x.plOrder) order(st.sel, { order: x.plOrder }, tr(ORDERS.find(([k]) => k === x.plOrder)[1]));
       else if ('plUndo' in x) { st.order = null; paint(); }
       else if ('plSelf' in x) ctx.openChat({ key: st.sel });
+      else if ('plCopy' in x) copyLetter(b);
       else if (x.plChat) ctx.openChat({ key: x.plChat });
       else if (x.plReqOpen) ctx.openRequest(Number(x.plReqOpen));
       else if (x.plDealOpen) ctx.openDeal(Number(x.plDealOpen));
@@ -543,6 +578,13 @@
       return true;
     }
     /** Группа и указание, которое сейчас стоит в поле */
+    async function copyLetter(b) {
+      const area = b.closest('.pl-form').querySelector('.pl-letter');
+      try { await navigator.clipboard.writeText(area.value); } catch { area.select(); document.execCommand?.('copy'); }
+      st.copied = true;
+      paint();
+      setTimeout(() => { st.copied = false; paint(); }, 2500);
+    }
     const groupOf = (f) => { const g = st.phone.groups.find((i) => i.id === f.dataset.plGroup) || {}; return { id: g.id, subject: g.subject, size: g.size, rule: f.elements.rule.value.trim() }; };
 
     function onSubmit(event) {

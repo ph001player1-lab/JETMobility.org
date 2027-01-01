@@ -39,7 +39,7 @@ export const HUMAN_MS = 20 * MIN;
 const HOLD_MS = 2 * 3600000;
 const LATE_MS = 3 * 3600000;
 /** Прошлый разговор: сколько помним и сколько показываем ИИ */
-const KEEP_DAYS = 60;
+const KEEP_DAYS = 400;
 const PAST_DAYS = 14;
 const WHO_DAYS = 60;
 const PAST_LINES = 30;
@@ -57,6 +57,7 @@ const q = () => Q || (Q = {
   outside: db.raw.prepare(`SELECT * FROM wp_messages w WHERE chat = :key AND at >= :since AND NOT EXISTS (SELECT 1 FROM bot_messages b WHERE b.chat_key = :key AND b.ext_id = w.id)
     ORDER BY at DESC, n DESC LIMIT :limit`),
   old: db.raw.prepare('DELETE FROM wp_messages WHERE at < ?'),
+  saved: db.raw.prepare('SELECT COUNT(*) AS messages, COUNT(DISTINCT chat) AS chats, MIN(at) AS since FROM wp_messages'),
   chat: db.raw.prepare('SELECT * FROM wp_chats WHERE key = ?'),
   set: db.raw.prepare(`INSERT INTO wp_chats (key, kind, name, why, by_name, at) VALUES (:key, :kind, :name, :why, :by, :at)
     ON CONFLICT(key) DO UPDATE SET kind = excluded.kind, name = COALESCE(NULLIF(excluded.name, ''), wp_chats.name), why = excluded.why, by_name = excluded.by_name, at = excluded.at`),
@@ -335,7 +336,8 @@ export async function workPhoneRoute(staff, req, res) {
       const phone = digits(body.pair);
       if (phone.length < 10) throw new HttpError(400, 'bad_phone_number');
       const { code } = await call('POST', '/pair', { phone });
-      return sendJson(res, 200, { ...(await phoneView()), code });
+      const view = await phoneView();
+      return sendJson(res, 200, { ...view, code: view.code || code });
     }
     if (body.relink || body.logout) {
       // Сначала забываем номер: «отвязан» от модуля — уже не тревога
@@ -359,6 +361,8 @@ export async function phoneView() {
   const groups = (now?.groups?.length ? now.groups : live.groups).filter((g) => !skip.has(g.id)).map((g) => ({ ...g, id: onWork(g.id) }));
   return {
     ...base, connected: base.linked && (now ? now.status === 'connected' : base.connected), reachable: Boolean(now), status: now?.status || null, code: now?.pairingCode || null,
+    // Сколько код ещё живёт (секунд): его пересылают тому, у кого телефон. saved — сколько переписок уже прочитано
+    codeLeft: now?.pairingCode && now.pairingUntil ? Math.max(0, Math.round((Date.parse(now.pairingUntil) - Date.now()) / 1000)) : null, saved: q().saved.get(),
     qr: now?.qrSvg ? `data:image/svg+xml;base64,${Buffer.from(now.qrSvg).toString('base64')}` : null,
     groups: groupsView(groups), own: skip.size
   };
