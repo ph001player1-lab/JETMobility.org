@@ -136,18 +136,21 @@ const varsIn = (v, lang, today) => ({
   ...(v.o === undefined ? {} : { day: dayIn(today, v.o, lang), date: dateIn(today, v.o, lang) })
 });
 
-/** Вопрос или сообщение клиенту: { title, ru, out } */
+/** Вопрос или сообщение клиенту: { title, out } и он же по-русски, по-английски, по-тайски: портал показывает на своём языке */
 export function forClient(key, vars, lang, today) {
   const t = CLIENT[key];
   const l = t[lang] ? lang : 'en';
-  return { key, title: t.title || '', task: false, ru: fill(t.ru, varsIn(vars, 'ru', today)), out: fill(t[l], varsIn(vars, l, today)) };
+  const one = (x) => fill(t[x], varsIn(vars, x, today));
+  return { key, title: t.title || '', task: false, ru: one('ru'), en: one('en'), th: one('th'), out: one(l) };
 }
 /** Вопрос или задание сотруднику. lang 'group' — тайский и английский сразу, как пишут в группе */
 export function forStaff(key, vars, lang, today) {
   const t = STAFF[key];
   const one = (l) => fill(t[l], varsIn(vars, l, today));
   const l = t[lang] ? lang : 'en';
-  return { key, title: t.title, task: Boolean(t.task), ru: one('ru'), out: lang === 'group' ? `${one('th')}\n\n${one('en')}` : one(l) };
+  return { key, title: t.title, task: Boolean(t.task), ru: one('ru'), en: one('en'), th: one('th'), out: lang === 'group' ? `${one('th')}\n\n${one('en')}` : one(l) };
 }
 /** Новые даты в тексте: {from} и {till} — на языке получателя */
 export const withDates = (text, { from, to }, lang) => String(text).replaceAll('{from}', dayName(from, lang)).replaceAll('{till}', dayName(to, lang));
+/** Готовый ли это текст: диспетчер видит его на языке портала */
+export const sameText = (t, text) => Boolean(text) && [t.ru, t.en, t.th].includes(text);

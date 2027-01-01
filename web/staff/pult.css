@@ -339,3 +339,5 @@ dialog.pc::backdrop { background: #000000b3; }
 @media (max-width: 900px) { .pl-dbar { margin-top: 0; padding: 12px; } .pl-dfeed { max-height: none; } }
 @media (max-width: 600px) { .pl-dcount { gap: 6px 18px; } .pult .pl-bot { width: 40px; height: 40px; } .pl-bring { width: 44px; height: 44px; } .pl-dbar > div:last-child, .pl-dbar > div:last-child button { width: 100%; } }
 @media (prefers-reduced-motion: reduce) { .pult .pl-bot, .pl-bring { transition: none; } }
+/* Перевод чужих слов: строкой ниже самих слов */
+.pl-tr { display: block; margin-top: 4px; color: var(--p-dim, #b9bec6); font-style: normal; }

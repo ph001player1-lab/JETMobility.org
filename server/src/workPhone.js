@@ -27,6 +27,7 @@ import { senderOf } from './staffSender.js';
 import { quietTalk, agrees } from './thanksText.js';
 import { chatByKey, holdChat, releaseChat, logOut, attachImageLater } from './botChats.js';
 import { count } from './metrics.js';
+import { J, L } from './phrase.js';
 import { groupMessage, groupsTick, groupsView, groupSet, setPhoneIds } from './apGroups.js';
 
 const MODULE = 'phone';
@@ -123,10 +124,10 @@ export function unlinkOf(u, now = Date.now()) {
   const why = type === 'device_removed' ? 'Наше устройство убрали из списка «Связанные устройства»: на самом телефоне или это сделал WhatsApp.'
     : type === 'replaced' ? 'Эту же привязку открыли в другом месте.'
       : code === 403 ? 'WhatsApp закрыл вход (код 403): проверьте на телефоне, не ограничен ли номер.'
-        : code ? `WhatsApp закончил привязку, код ${code}.` : 'Причину WhatsApp не назвал.';
+        : code ? L`WhatsApp закончил привязку, код ${code}.` : 'Причину WhatsApp не назвал.';
   const bot = q().lastBot.get(at)?.at;
   const sec = bot ? Math.round((Date.parse(at) - Date.parse(bot)) / 1000) : null;
-  return { at, code, type, reason, why: sec !== null && sec <= 300 ? `${why} За ${sec} с до этого бот отправил сообщение с этого номера.` : why };
+  return { at, code, type, reason, why: sec !== null && sec <= 300 ? J([why, L`За ${sec} с до этого бот отправил сообщение с этого номера.`]) : why };
 }
 
 /** Состояние от модуля: раз в 2 минуты и при каждой перемене */
@@ -157,7 +158,7 @@ export async function workStatus(body, now = Date.now()) {
     // Отвязали на самом телефоне: автопилот сам вернулся в ожидание (missingOf)
     const unlink = unlinkOf(body.unlinked, now);
     save({ ...s, me: null, linkedAt: null, unlink });
-    openEvent({ module: MODULE, kind: 'phone_link', level: 'red', key: 'phone:down', title: 'Рабочий телефон отвязан', text: `${unlink.why} Бот его больше не читает. Подключить снова: «Пульт» → «Рабочий телефон».`, again: true });
+    openEvent({ module: MODULE, kind: 'phone_link', level: 'red', key: 'phone:down', title: 'Рабочий телефон отвязан', text: J([unlink.why, 'Бот его больше не читает. Подключить снова: «Пульт» → «Рабочий телефон».']), again: true });
     console.log(`Work phone: unlinked (${unlink.code || 'no code'} ${unlink.type || unlink.reason || ''})`);
   }
   if (!was && connected(now)) console.log('Work phone: connected');
@@ -308,8 +309,8 @@ export async function humanTick(now = Date.now()) {
     if (age < HUMAN_MS || (age > LATE_MS && !eventByKey(id))) continue;
     const said = clip(texts.join(' / '), 500);
     const e = openEvent({
-      module: MODULE, kind: 'phone_wait', level: 'red', key: id, chatKey: key, title: `Клиент ждёт ответа на рабочем телефоне: ${chat.name || 'без имени'}`,
-      text: `С телефона ему писали в ${hm(hand.at)}${hand.text ? `: «${clip(hand.text, 300)}»` : ''}. Клиент в ${hm(last.at)}: ${said ? `«${said}»` : 'прислал фото или файл'}. Бот сам в разговор не вмешивается.`,
+      module: MODULE, kind: 'phone_wait', level: 'red', key: id, chatKey: key, title: L`Клиент ждёт ответа на рабочем телефоне: ${chat.name || 'без имени'}`,
+      text: J([L`С телефона ему писали в ${hm(hand.at)}${hand.text ? L`: «${clip(hand.text, 300)}»` : ''}.`, L`Клиент в ${hm(last.at)}: ${said ? L`«${said}»` : 'прислал фото или файл'}.`, 'Бот сам в разговор не вмешивается.']),
       data: { reply: true, own: 'answer', ownHint: 'Ответ клиенту', ownGo: 'Отправить', acts: said ? WAIT_ACTS : WAIT_ACTS.slice(1) }
     });
     if (e.closed) continue;

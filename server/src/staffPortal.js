@@ -161,6 +161,7 @@ import { autopilotRoute } from './autopilot.js';
 import { workPhoneRoute } from './workPhone.js';
 import { pultRoute, pultSayRoute, pultDoneRoute, pultActRoute, pultContractsRoute } from './pult.js';
 import { pultCardRoute, pultCardDoRoute } from './pultCard.js';
+import { screenWordsRoute } from './screenWords.js';
 import { deskRoute } from './desk.js';
 import { factoryRoute } from './factory.js';
 import { noPlateRoute } from './analystQuestions.js';
@@ -2198,6 +2199,7 @@ const ROUTES = {
   'POST /api/staff/pult/act': signedIn(pultActRoute),
   'GET /api/staff/pult/card': signedIn(pultCardRoute),
   'POST /api/staff/pult/card': signedIn(pultCardDoRoute),
+  'POST /api/staff/pult/words': signedIn(screenWordsRoute),
   'POST /api/staff/pult/desk': signedIn(deskRoute),
   'GET /api/staff/autopilot': signedIn(autopilotRoute),
   'POST /api/staff/autopilot': signedIn(autopilotRoute),

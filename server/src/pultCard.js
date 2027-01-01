@@ -24,7 +24,7 @@ import { roster, clientChannels, send, tasksOfCard, closeTask, setBackup } from 
 import { readReply } from './apPeople.js';
 import { scriptOf } from './chatTranslate.js';
 import { noReplyNeeded } from './thanksText.js';
-import { forClient, forStaff, withDates } from './pultTexts.js';
+import { forClient, forStaff, sameText, withDates } from './pultTexts.js';
 import { MEDIA } from './workLeads.js';
 import { refsOf } from './analystBookingAnswer.js';
 import { dayOffNow } from './daysOff.js';
@@ -184,7 +184,7 @@ const saidNo = (t) => Boolean(t) && (t.state === 'no' || readReply(t.answer.text
 const toClientOf = (env) => (p, key, vars, more = null) => {
   const open = best(p.channels);
   if (!open) return null;
-  const one = (v) => { const t = forClient(key, { ...vars, ...v }, p.lang, env.today); return { ru: t.ru, out: t.out }; };
+  const one = (v) => { const t = forClient(key, { ...vars, ...v }, p.lang, env.today); return { ru: t.ru, en: t.en, th: t.th, out: t.out }; };
   return { name: p.name, way: WAY[open], channel: open, lang: p.lang, party: p, ...one({}), ...(more ? { by: more.by, map: Object.fromEntries(more.map.map(([k, v]) => [k, one(v)])) } : {}) };
 };
 
@@ -553,7 +553,7 @@ export function cardView(card, now = Date.now()) {
     ...Object.fromEntries(['key', 'kind', 'title', 'sub', 'photo', 'plate', 'vehicleId', 'quote', 'said', 'facts', 'advice', 'asked', 'open'].map((k) => [k, card[k] ?? null])),
     clients: card.clients.map((p) => partyView(p, now)),
     ask: card.ask.map(({ to, request, ...t }) => t),
-    acts: card.acts.map(({ run, text, ...a }) => ({ ...a, text: text ? { name: text.name, way: text.way, lang: text.lang, ru: text.ru, out: text.out, by: text.by || null, map: text.map || null } : null })),
+    acts: card.acts.map(({ run, text, ...a }) => ({ ...a, text: text ? { name: text.name, way: text.way, lang: text.lang, ru: text.ru, en: text.en, th: text.th, out: text.out, by: text.by || null, map: text.map || null } : null })),
     done: actsDone(card.key, now), off: dayOffNow(now) ? 'day' : isWorkTime(now) ? null : 'evening'
   };
   return { ...view, phrases: phrasesOf(view) };
@@ -585,7 +585,7 @@ export async function askFrom(card, body, staff) {
   if (!t.channels.some((c) => c.id === channel)) throw new HttpError(409, 'channel_closed');
   const text = String(body.text || '').trim();
   if (text.includes(BLANK)) throw new HttpError(400, 'fill_blank');
-  const ready = t.texts.find((x) => x.ru === text) || null;
+  const ready = t.texts.find((x) => sameText(x, text)) || null;
   // В группе — двумя языками, даже если вопрос одному человеку
   const out = ready && channel === 'group' && t.type === 'person' ? null : ready?.out;
   return send({ card: card.key, kind: body.task || ready?.task ? 'task' : 'ask', to: t.to, channel, text: out || text, ru: ready ? ready.ru : null, title: `${card.title}${card.sub ? `, ${card.sub}` : ''}`, plate: card.plate || null, vehicleId: card.vehicleId || null, requestId: t.request || null }, staff);
@@ -600,11 +600,13 @@ export async function doFrom(card, body, staff) {
   let told = null;
   if (body.tell && a.text) {
     const t = a.text.by ? a.text.map[values[a.text.by]] || a.text : a.text;
-    const own = typeof body.text === 'string' && body.text.trim() && body.text.trim() !== t.ru ? body.text.trim() : null;
+    const own = typeof body.text === 'string' && body.text.trim() && !sameText(t, body.text.trim()) ? body.text.trim() : null;
+    // Свой текст диспетчер пишет на языке портала
+    const ownIn = /[\u0e00-\u0e7f]/.test(own || '') ? 'th' : /[а-яё]/i.test(own || '') ? 'ru' : 'en';
     const dates = values.from && values.to ? values : null;
     const put = (s, lang) => (dates ? withDates(s, dates, lang) : s);
     try {
-      await send({ card: card.key, kind: 'note', to: { type: 'client', chats: a.text.party.keys, phone: a.text.party.phone, name: a.text.name, lang: a.text.lang }, channel: a.text.channel, text: put(own || t.out, own ? 'ru' : a.text.lang), ru: put(own || t.ru, 'ru'), title: card.title, plate: card.plate || null, vehicleId: card.vehicleId || null, requestId: a.text.party.request?.id || null }, staff);
+      await send({ card: card.key, kind: 'note', to: { type: 'client', chats: a.text.party.keys, phone: a.text.party.phone, name: a.text.name, lang: a.text.lang }, channel: a.text.channel, text: put(own || t.out, own ? ownIn : a.text.lang), ru: own && ownIn !== 'ru' ? null : put(own || t.ru, 'ru'), title: card.title, plate: card.plate || null, vehicleId: card.vehicleId || null, requestId: a.text.party.request?.id || null }, staff);
       told = true;
     } catch (err) { console.error('Pult: client not told after the action:', err.code || err.message); told = false; }
   }

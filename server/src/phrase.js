@@ -16,6 +16,9 @@ export function L(parts, ...vars) {
   return text;
 }
 
+/** Несколько фраз подряд: экран переводит каждую отдельно */
+export const J = (list, sep = ' ') => { const all = list.filter(Boolean); return all.length ? all.reduce((a, b) => L`${a}${sep}${b}`) : ''; };
+
 /** { 'предоплата 5 000 ฿': ['предоплата {0}', ['5 000 ฿']] } — для всех строк ответа, вместе с вложенными */
 export function phrasesOf(view) {
   const out = {};

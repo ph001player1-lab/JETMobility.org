@@ -17,6 +17,7 @@ import { openEvent, keepOnly, closeEvent, eventById, saveSent, logEvent, liveEve
 import { fleetRows, freeOn, insteadOf, dayNo, AHEAD } from './pultFacts.js';
 import { openPromises, RED_AFTER_MS } from './promises.js';
 import { checkChange, changeNote } from './rentChange.js';
+import { J, L } from './phrase.js';
 import { chatByKey, chatForRequest, markNoReply, holdChat } from './botChats.js';
 import { senderOf } from './staffSender.js';
 import { urgentWords } from './botHandoff.js';
@@ -79,17 +80,17 @@ export async function conditions(now = Date.now(), { rows = null, board = null }
   for (const r of cars) for (const { first, second } of r.clash) {
     if (second.a > AHEAD) continue;
     const alt = second.b === null ? [] : insteadOf(cars, r, Math.max(0, second.a), second.b);
-    const till = first.k === 'r' ? `в аренде до ${dayText(first.b, now)}` : `забронирована ${dayText(first.a, now)} – ${dayText(first.b, now)}`;
-    add('clash', second.a <= 3 ? 'red' : 'yellow', `${r.plate}:${isoOf(second.a, now)}`, `Два клиента на одну технику: ${name(r)}`,
-      `Она ${till}, а ${dayText(second.a, now)} её ждёт другой клиент${second.client?.name ? ` (${second.client.name})` : ''}.${alt.length ? ` Свободны на эти дни: ${alt.map(name).join(', ')}.` : ' Свободной замены такого типа нет.'}`,
+    const till = first.k === 'r' ? L`в аренде до ${dayText(first.b, now)}` : L`забронирована ${dayText(first.a, now)} – ${dayText(first.b, now)}`;
+    add('clash', second.a <= 3 ? 'red' : 'yellow', `${r.plate}:${isoOf(second.a, now)}`, L`Два клиента на одну технику: ${name(r)}`,
+      J([L`Она ${till}, а ${dayText(second.a, now)} её ждёт другой клиент${second.client?.name ? L` (${second.client.name})` : ''}.`, alt.length ? L`Свободны на эти дни: ${alt.map(name).join(', ')}.` : 'Свободной замены такого типа нет.']),
       { plate: r.plate, data: { vehicleId: r.id, from: isoOf(second.a, now), instead: alt } });
   }
 
   for (const c of b.returns) {
     const r = byPlate.get(c.plate);
     const waits = r && r.next !== null && r.next <= 1;
-    if (c.level >= 2) add('late', waits ? 'red' : 'yellow', `${c.plate}:${bangkokDay(c.at)}`, `Не вернули вовремя: ${c.model} ${c.plate}`,
-      `Срок был ${dayText(Math.round((Date.parse(`${bangkokDay(c.at)}T00:00:00Z`) - Date.parse(`${bangkokDay(now)}T00:00:00Z`)) / DAY_MS), now)}${waits ? `, а ${dayText(r.next, now)} её ждёт следующий клиент` : ', следующей брони рядом нет'}.`,
+    if (c.level >= 2) add('late', waits ? 'red' : 'yellow', `${c.plate}:${bangkokDay(c.at)}`, L`Не вернули вовремя: ${`${c.model} ${c.plate}`}`,
+      L`Срок был ${dayText(Math.round((Date.parse(`${bangkokDay(c.at)}T00:00:00Z`) - Date.parse(`${bangkokDay(now)}T00:00:00Z`)) / DAY_MS), now)}, ${waits ? L`а ${dayText(r.next, now)} её ждёт следующий клиент` : 'следующей брони рядом нет'}.`,
       { plate: c.plate, data: { dealId: c.link?.deal || null, vehicleId: r?.id || null } });
   }
 
@@ -99,13 +100,13 @@ export async function conditions(now = Date.now(), { rows = null, board = null }
   for (const c of [...b.requests, ...b.pickups]) {
     const link = c.link || {};
     const what = [c.model === 'Question' ? '' : c.model, c.plate].filter(Boolean).join(' ');
-    if (c.say === 'here') add('here', c.level >= 2 ? 'red' : 'yellow', `${link.chat || link.request || c.plate}:${bangkokDay(now)}`, `Клиент ждёт в офисе: ${what || 'без заявки'}`,
-      `Пришёл ${Math.max(1, Math.floor((now - c.since) / MIN))} мин назад.`, { plate: c.plate || null, chatKey: link.chat || null, requestId: link.request || null, data: { dealId: link.deal || null } });
+    if (c.say === 'here') add('here', c.level >= 2 ? 'red' : 'yellow', `${link.chat || link.request || c.plate}:${bangkokDay(now)}`, L`Клиент ждёт в офисе: ${what || 'без заявки'}`,
+      L`Пришёл ${Math.max(1, Math.floor((now - c.since) / MIN))} мин назад.`, { plate: c.plate || null, chatKey: link.chat || null, requestId: link.request || null, data: { dealId: link.deal || null } });
     const callKey = link.chat || (link.request ? chatForRequest(db.getRequest(link.request) || {})?.chat_key : null) || null;
     if (owed.has(callKey) ? owed.get(callKey).kind !== 'lead' : c.say === 'bot' && db.getRequest(link.request)?.kind === 'question') continue;
     if (c.say === 'bot' || c.say === 'wait') called.add(callKey);
     if (c.say === 'bot' || c.say === 'wait') add('call', c.level >= 2 ? 'red' : 'yellow', `${link.request || link.chat}:${bangkokDay(c.since)}`,
-      `${c.say === 'bot' ? 'Бот зовёт человека' : 'Клиент ждёт ответа'}: ${what || 'вопрос'}`, `${link.request ? `Заявка ${link.request}. ` : ''}Ждёт с ${new Date(c.since + 7 * HOUR).toISOString().slice(11, 16)}.`,
+      L`${c.say === 'bot' ? 'Бот зовёт человека' : 'Клиент ждёт ответа'}: ${what || 'вопрос'}`, J([link.request ? L`Заявка ${link.request}.` : '', L`Ждёт с ${new Date(c.since + 7 * HOUR).toISOString().slice(11, 16)}.`]),
       { chatKey: callKey, requestId: link.request || null });
   }
 
@@ -117,8 +118,8 @@ export async function conditions(now = Date.now(), { rows = null, board = null }
     const who = chat?.name || '';
     // Просит замену или перенос — тут же, что подходит по календарю
     const change = chat ? await checkChange({ key: chatKey, id: chat.address, channel: chat.channel, phone: chat.phone, username: chat.username }, '', { now, rows, talk: now - x.since + 12 * HOUR }).catch(() => null) : null;
-    add('promise', red || x.why ? 'red' : 'yellow', `${chatKey}:${x.since}`, x.why ? `Бот не оформит заявку ${x.requestId}${who ? `, ${who}` : ''}: ${x.why}` : `${x.kind === 'lead' ? 'Клиент ждёт ответа менеджера' : 'Бот обещал менеджера, никто не ответил'}${who ? `: ${who}` : ''}`,
-      `${x.requestId ? `Заявка ${x.requestId}. ` : ''}Ждёт с ${new Date(x.since + 7 * HOUR).toISOString().slice(11, 16)}, ${dayText(dayNo(new Date(x.since).toISOString(), now), now)}.${x.text ? ` Клиент: «${x.text.slice(0, 700)}»` : ''}${change ? `\n${changeNote(change, 'ru', now)}` : ''}`,
+    add('promise', red || x.why ? 'red' : 'yellow', `${chatKey}:${x.since}`, x.why ? L`Бот не оформит заявку ${x.requestId}${who ? L`, ${who}` : ''}: ${x.why}` : L`${x.kind === 'lead' ? 'Клиент ждёт ответа менеджера' : 'Бот обещал менеджера, никто не ответил'}${who ? L`: ${who}` : ''}`,
+      J([J([x.requestId ? L`Заявка ${x.requestId}.` : '', L`Ждёт с ${new Date(x.since + 7 * HOUR).toISOString().slice(11, 16)}, ${dayText(dayNo(new Date(x.since).toISOString(), now), now)}.`, x.text ? L`Клиент: «${x.text.slice(0, 700)}»` : '']), change ? changeNote(change, 'ru', now) : ''], '\n'),
       { chatKey, requestId: x.requestId, data: { urgent: x.urgent, reply: true, own: 'answer', ownHint: 'Ответ клиенту', ownGo: 'Отправить', acts: [{ act: 'takereq', value: '1', label: 'Возьму сам' }, { act: 'noreply', value: '1', label: 'Ответ не нужен' }] } });
   }
 
@@ -128,22 +129,22 @@ export async function conditions(now = Date.now(), { rows = null, board = null }
     const chat = chatByKey(m.chat_key);
     if (senderOf({ channel: chat?.channel, phone: chat?.phone, chatId: chat?.address })) continue;
     seen.add(m.chat_key);
-    add('trouble', 'red', `${m.chat_key}:${bangkokDay(Date.parse(m.at))}`, `Авария или поломка у клиента${chat?.name ? `: ${chat.name}` : ''}`, `«${String(m.text).slice(0, 300)}»`, { chatKey: m.chat_key });
+    add('trouble', 'red', `${m.chat_key}:${bangkokDay(Date.parse(m.at))}`, L`Авария или поломка у клиента${chat?.name ? L`: ${chat.name}` : ''}`, L`«${String(m.text).slice(0, 300)}»`, { chatKey: m.chat_key });
   }
 
   const ask = cars.filter((r) => r.group === 'ask');
   for (const r of ask) {
     const back = r.segs.find((s) => s.k === 'r' && s.b !== null && s.b < 0);
     const out0 = r.segs.find((s) => s.k === 'b' && s.a < 0);
-    if (back) add('noreturn', 'yellow', `${r.plate}:${isoOf(back.b, now)}`, `Возврат не записан: ${name(r)}`, `Аренда закончилась ${dayText(back.b, now)}.`, { plate: r.plate, data: { vehicleId: r.id } });
-    else if (out0) add('noissue', 'yellow', `${r.plate}:${isoOf(out0.a, now)}`, `Выдача не записана: ${name(r)}`, `Бронь началась ${dayText(out0.a, now)}.`, { plate: r.plate, data: { vehicleId: r.id } });
+    if (back) add('noreturn', 'yellow', `${r.plate}:${isoOf(back.b, now)}`, L`Возврат не записан: ${name(r)}`, L`Аренда закончилась ${dayText(back.b, now)}.`, { plate: r.plate, data: { vehicleId: r.id } });
+    else if (out0) add('noissue', 'yellow', `${r.plate}:${isoOf(out0.a, now)}`, L`Выдача не записана: ${name(r)}`, L`Бронь началась ${dayText(out0.a, now)}.`, { plate: r.plate, data: { vehicleId: r.id } });
   }
   for (const r of cars) {
-    if (r.tax && r.tax.level !== 'ok') add('tax', 'yellow', `${r.plate}:${r.tax.until}`, `${r.tax.level === 'expired' ? 'Налог и ОСАГО истекли' : 'Скоро кончаются налог и ОСАГО'}: ${name(r)}`,
-      r.tax.level === 'expired' ? `Срок был ${dayText(r.tax.days, now)}.` : `Осталось дней: ${r.tax.days}.`, { plate: r.plate, data: { vehicleId: r.id, days: r.tax.days } });
-    if (r.repairLate) add('repair', 'yellow', `${r.plate}:${isoOf(r.repairUntil, now)}`, `Срок ремонта прошёл: ${name(r)}`, `Обещали ${dayText(r.repairUntil, now)}.`, { plate: r.plate, data: { vehicleId: r.id } });
-    if (r.care && ['due', 'soon'].includes(r.care.level)) add('service', 'yellow', `${r.plate}:${r.care.nextKm || r.care.nextDate}`, `${r.care.level === 'due' ? 'Пора на ТО' : 'Скоро ТО'}: ${name(r)}`,
-      r.care.kmLeft !== null ? (r.care.kmLeft <= 0 ? `Просрочено на ${num(-r.care.kmLeft)} км.` : `По пробегу осталось ${num(r.care.kmLeft)} км.`) : (r.care.daysLeft <= 0 ? `Просрочено на дней: ${-r.care.daysLeft}.` : `Осталось дней: ${r.care.daysLeft}.`), { plate: r.plate, data: { vehicleId: r.id } });
+    if (r.tax && r.tax.level !== 'ok') add('tax', 'yellow', `${r.plate}:${r.tax.until}`, L`${r.tax.level === 'expired' ? 'Налог и ОСАГО истекли' : 'Скоро кончаются налог и ОСАГО'}: ${name(r)}`,
+      r.tax.level === 'expired' ? L`Срок был ${dayText(r.tax.days, now)}.` : L`Осталось дней: ${r.tax.days}.`, { plate: r.plate, data: { vehicleId: r.id, days: r.tax.days } });
+    if (r.repairLate) add('repair', 'yellow', `${r.plate}:${isoOf(r.repairUntil, now)}`, L`Срок ремонта прошёл: ${name(r)}`, L`Обещали ${dayText(r.repairUntil, now)}.`, { plate: r.plate, data: { vehicleId: r.id } });
+    if (r.care && ['due', 'soon'].includes(r.care.level)) add('service', 'yellow', `${r.plate}:${r.care.nextKm || r.care.nextDate}`, L`${r.care.level === 'due' ? 'Пора на ТО' : 'Скоро ТО'}: ${name(r)}`,
+      r.care.kmLeft !== null ? (r.care.kmLeft <= 0 ? L`Просрочено на ${num(-r.care.kmLeft)} км.` : L`По пробегу осталось ${num(r.care.kmLeft)} км.`) : (r.care.daysLeft <= 0 ? L`Просрочено на дней: ${-r.care.daysLeft}.` : L`Осталось дней: ${r.care.daysLeft}.`), { plate: r.plate, data: { vehicleId: r.id } });
   }
 
   // Накануне после 17:00 техника на завтра должна быть отмечена «готова» (фото или слово в группе)
@@ -152,7 +153,7 @@ export async function conditions(now = Date.now(), { rows = null, board = null }
     for (const r of cars) {
       const s = r.segs.find((x) => x.k === 'b' && x.a === 1);
       const digits = r.plate.replace(/\D/g, '');
-      if (s && r.status !== 'rent' && !said.some((t) => digits && new RegExp(`(?<!\\d)${digits.slice(-4)}(?!\\d)`).test(t))) add('ready', 'yellow', `${r.plate}:${isoOf(1, now)}`, `Нет отметки «готова» на завтра: ${name(r)}`, 'Механик или менеджер присылает фото и слово «ready» в рабочую группу.', { plate: r.plate, data: { vehicleId: r.id } });
+      if (s && r.status !== 'rent' && !said.some((t) => digits && new RegExp(`(?<!\\d)${digits.slice(-4)}(?!\\d)`).test(t))) add('ready', 'yellow', `${r.plate}:${isoOf(1, now)}`, L`Нет отметки «готова» на завтра: ${name(r)}`, 'Механик или менеджер присылает фото и слово «ready» в рабочую группу.', { plate: r.plate, data: { vehicleId: r.id } });
     }
   }
   return out;

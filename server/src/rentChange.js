@@ -16,6 +16,7 @@ import { isDayOff } from './daysOff.js';
 import { daysIn } from './daySpeak.js';
 import { quoteDetail } from './pricing.js';
 import { pricingNow } from './fleet.js';
+import { J, L } from './phrase.js';
 
 const HOUR = 3600000;
 /** Разговор о замене: сообщения клиента за 12 часов («Подойдёт», «в 17:00» — ответы на тот же вопрос) */
@@ -131,10 +132,12 @@ const dm = (iso) => `${iso.slice(8, 10)}.${iso.slice(5, 7)}`;
 const num = (n) => new Intl.NumberFormat('ru-RU').format(Math.abs(Math.round(n))).replace(/\s/g, ' ');
 const SAY = {
   ru: {
-    head: 'Проверено по календарю', now: (c) => `${c.rent ? 'у клиента' : 'бронь клиента'} ${c.model} ${c.plate}${c.until ? ` до ${dm(c.until)}` : ''}`, next: (t) => `замена на ${t.model} ${t.plate}${t.until ? ` до ${dm(t.until)}` : ''}`,
-    ok: (l) => `подходят дни: ${l.map(dm).join(', ')}`, none: 'ни один из ближайших дней пока не подходит', day: (d, why) => `${dm(d)} – ${why}`,
-    closed: 'офис закрыт', out: (p, d) => `${p} у другого клиента${d ? ` до ${d}` : ''}`, back: (p) => `${p} в этот день только возвращают`, late: (p) => `${p}: возврат прошлого клиента не записан`,
-    booked: (p, d) => `${p} с ${d} ждёт другой клиент`, fix: (p) => `${p} в ремонте`, same: 'цена за день одинаковая, доплаты за аренду нет', more: (x) => `доплата по прайсу ${num(x.total)} ฿ за ${x.days} дн.`, less: (x) => `по прайсу дешевле на ${num(x.total)} ฿ за ${x.days} дн.`
+    // L`…` — чтобы портал показал строку на своём языке (phrase.js)
+    head: 'Проверено по календарю', now: (c) => { const v = `${c.model} ${c.plate}`, till = c.until ? L` до ${dm(c.until)}` : ''; return c.rent ? L`у клиента ${v}${till}` : L`бронь клиента ${v}${till}`; },
+    next: (t) => L`замена на ${`${t.model} ${t.plate}`}${t.until ? L` до ${dm(t.until)}` : ''}`,
+    ok: (l) => L`подходят дни: ${l.map(dm).join(', ')}`, none: 'ни один из ближайших дней пока не подходит', day: (d, why) => L`${dm(d)} – ${why}`,
+    closed: 'офис закрыт', out: (p, d) => L`${p} у другого клиента${d ? L` до ${d}` : ''}`, back: (p) => L`${p} в этот день только возвращают`, late: (p) => L`${p}: возврат прошлого клиента не записан`,
+    booked: (p, d) => L`${p} с ${d} ждёт другой клиент`, fix: (p) => L`${p} в ремонте`, same: 'цена за день одинаковая, доплаты за аренду нет', more: (x) => L`доплата по прайсу ${num(x.total)} ฿ за ${x.days} дн.`, less: (x) => L`по прайсу дешевле на ${num(x.total)} ฿ за ${x.days} дн.`
   },
   en: {
     head: 'Checked with the calendar', now: (c) => `${c.rent ? 'client has' : 'client booked'} ${c.model} #${c.plate}${c.until ? ` until ${dm(c.until)}` : ''}`, next: (t) => `change to ${t.model} #${t.plate}${t.until ? ` until ${dm(t.until)}` : ''}`,
@@ -144,15 +147,16 @@ const SAY = {
   }
 };
 
-const reasons = (L, list, now) => list.map((w) => (w.kind === 'closed' ? L.closed : L[w.kind](w.plate, w.day === null || w.day === undefined ? '' : dm(isoOf(w.day, now))))).filter((x, i, a) => a.indexOf(x) === i).join(', ');
+const reasons = (S, list, now) => list.map((w) => (w.kind === 'closed' ? S.closed : S[w.kind](w.plate, w.day === null || w.day === undefined ? '' : dm(isoOf(w.day, now))))).filter((x, i, a) => a.indexOf(x) === i).join(', ');
 
 /** Строка для менеджера и пульта: с номерами и причинами */
 export function changeNote(c, lang = 'ru', now = Date.now()) {
   if (!c) return '';
-  const L = SAY[lang] || SAY.en;
+  const S = SAY[lang] || SAY.en;
   const bad = c.days.filter((d) => !d.ok && (c.asked.includes(d.day) || !c.ok.length)).slice(0, 3);
-  const pay = c.extra ? (!c.extra.total ? L.same : c.extra.total > 0 ? L.more(c.extra) : L.less(c.extra)) : '';
-  return `${L.head}: ${[L.now(c.current), c.target ? L.next(c.target) : ''].filter(Boolean).join(', ')}; ${[c.ok.length ? L.ok(c.ok) : L.none, ...bad.map((d) => L.day(d.day, reasons(L, d.why, now))), pay].filter(Boolean).join('; ')}.`;
+  const pay = c.extra ? (!c.extra.total ? S.same : c.extra.total > 0 ? S.more(c.extra) : S.less(c.extra)) : '';
+  const list = [[S.now(c.current), c.target ? S.next(c.target) : ''].filter(Boolean).join(', '), c.ok.length ? S.ok(c.ok) : S.none, ...bad.map((d) => S.day(d.day, reasons(S, d.why, now))), pay];
+  return L`${S.head}: ${L`${J(list, '; ')}.`}`;
 }
 
 /** Блок для ИИ: без номеров и других клиентов — только дни, которые можно называть */

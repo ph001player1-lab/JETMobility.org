@@ -13,6 +13,7 @@ import { isOwnerOrAdmin } from './opPerms.js';
 import { bangkokDay, DAY_MS, escapeHtml } from './util.js';
 import { autopilotView } from './autopilot.js';
 import { liveEvents, eventsSince, logEvent } from './apEvents.js';
+import { L, phrasesOf } from './phrase.js';
 import { resolveEvent, decideOnPult } from './apAlerts.js';
 import { tasksNow, roster, backupPerson } from './apTasks.js';
 import { AHEAD, fleetRows, freeOn, talkContext, talksNow, movement, couriersNow } from './pultFacts.js';
@@ -50,7 +51,7 @@ function needs(list) {
   const expired = (e) => e.kind === 'tax' && (e.data?.days ?? 0) < 0;
   const reds = list.filter((e) => e.level === 'red').map(item);
   const centre = [];
-  const push = (kind, title, items) => { if (items.length) centre.push({ kind, title: items.length > 1 ? `${title}: ${items.length}` : title, items: items.map(item) }); };
+  const push = (kind, title, items) => { if (items.length) centre.push({ kind, title: items.length > 1 ? L`${title}: ${items.length}` : title, items: items.map(item) }); };
   for (const e of list) if (['here', 'late', 'trouble'].includes(e.kind)) centre.push({ kind: e.kind, title: e.title.split(': ')[0], items: [item(e)] });
   push('promise', 'Ждут менеджера', list.filter((e) => e.kind === 'promise'));
   push('tax', 'Налог и ОСАГО истекли', list.filter(expired));
@@ -144,9 +145,12 @@ export async function pultView(staff, now = Date.now()) {
   };
 }
 
-export async function pultRoute(staff, req, res) {
+export async function pultRoute(staff, req, res, url) {
   boss(staff);
-  return sendJson(res, 200, await pultView(staff));
+  const view = await pultView(staff);
+  // Экран не на русском: вместе с данными — шаблоны фраз, по ним переводит словарь портала (pultwords.js)
+  const lang = url?.searchParams.get('lang');
+  return sendJson(res, 200, lang && lang !== 'ru' ? { ...view, phrases: phrasesOf(view) } : view);
 }
 
 /** Договоры на день одним файлом: распечатать разом. Номер дня — в id, как у других ссылок на файлы (fileLinks.js) */
@@ -181,7 +185,7 @@ export async function pultActRoute(staff, req, res) {
   const said = await decideOnPult(Number(body.id), { act: String(body.act || ''), value: String(body.value ?? '') }, staff);
   if (!said) throw new HttpError(404, 'not_found');
   dropPultCache();
-  return sendJson(res, 200, { ok: !said.keep, text: said.text });
+  return sendJson(res, 200, { ok: !said.keep, text: said.text, phrases: phrasesOf(said.text) });
 }
 
 /* ------------------------------------------------------------ Указание боту */

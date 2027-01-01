@@ -22,20 +22,12 @@
 
   function create(ctx) {
     const { api, esc, ago, hm } = ctx;
-    // Фраза сервера с подстановками («предоплата 5 000 ฿»): шаблоны приходят вместе с карточкой (server/src/phrase.js)
-    let phrases = {};
-    const DATES = /(\d{1,2}) (января|февраля|марта|апреля|мая|июня|июля|августа|сентября|октября|ноября|декабря)/g;
-    const MONTHS = ['января', 'февраля', 'марта', 'апреля', 'мая', 'июня', 'июля', 'августа', 'сентября', 'октября', 'ноября', 'декабря'];
-    const dayMonth = (m, n, name) => new Intl.DateTimeFormat(window.STAFF_LANG === 'th' ? 'th-TH-u-ca-gregory' : 'en-GB', { day: 'numeric', month: 'long', timeZone: 'UTC' }).format(Date.UTC(2028, MONTHS.indexOf(name), Number(n)));
-    function tr(text, vars) {
-      const s = String(text ?? '');
-      const plain = window.trRu(s, vars);
-      if (vars || plain !== s || window.STAFF_LANG === 'ru' || !/[а-яё]/i.test(s)) return plain;
-      const p = phrases[s];
-      if (p) return window.trRu(p[0], Object.fromEntries(p[1].map((v, i) => [i, tr(v)])));
-      if (s.includes(', ')) return s.split(', ').map((x) => tr(x)).join(', ');
-      return s.replace(DATES, dayMonth);
-    }
+    // Переводчик общий с пультом (pultwords.js): словарь, шаблоны сервера, даты, остальное переводит сервер
+    const W = window.STAFF_PULT_WORDS;
+    const tr = (text, vars) => W.tr(text, vars);
+    const under = (text) => { const t = W.own(text); return t ? `<span class="pl-tr">${esc(t)}</span>` : ''; };
+    /** Готовый текст на языке экрана: его видит и правит диспетчер, уходит он на языке адресата */
+    const mine = (t) => t?.[window.STAFF_LANG] || t?.ru || '';
     let c = null;       // открытая карточка: ref, d (ответ сервера), to, channel, key, text, act, values, tell, own
     let order = null;   // то, что уйдёт через 5 секунд
     let note = '';
@@ -86,7 +78,7 @@
     /** Новые данные: выбор человека и набранный текст остаются */
     function take(d, first = false) {
       c.d = d;
-      phrases = { ...(first ? {} : phrases), ...d.phrases };
+      W.phrases(d.phrases);
       if (!who() && d.ask.length) pickWho(d.ask.find((t) => t.best && t.texts.length) || d.ask[0]);
       else if (first) fillText();
       if (c.act && !d.acts.some((a) => a.id === c.act)) c.act = null;
@@ -101,7 +93,7 @@
       c.own = false;
       fillText();
     }
-    function fillText() { if (!c.own) c.text = textOf(who())?.ru || ''; }
+    function fillText() { if (!c.own) c.text = mine(textOf(who())); }
 
     /* ------------------------------------------------------------ Части */
 
@@ -114,7 +106,7 @@
       return `<header class="pc-top${photo ? '' : ' is-plain'}">${photo}<div><h2>${esc(tr(d.title))}</h2><p class="pl-dim">${esc(tr(d.sub || ''))}</p></div>${x}</header>`;
     }
     function client(p) {
-      const last = p.last ? `<p class="pc-last"><b>${esc(p.last.client ? tr('Клиент') : tr('Мы'))}, ${esc(tr(p.last.ago))}</b>${esc(String(p.last.text || '').slice(0, 260))}</p>` : '';
+      const last = p.last ? `<p class="pc-last"><b>${esc(p.last.client ? tr('Клиент') : tr('Мы'))}, ${esc(tr(p.last.ago))}</b>${esc(String(p.last.text || '').slice(0, 260))}${under(String(p.last.text || '').slice(0, 260))}</p>` : '';
       return `<div class="pc-cl${p.tone ? ` is-${p.tone}` : ''}"><b>${esc(tr(p.name))}</b><span>${esc([p.state, p.dates].filter(Boolean).map((t) => tr(t)).join(', '))}</span>${p.paid ? `<span class="pc-paid">${esc(tr(p.paid))}</span>` : ''}${p.how ? `<span class="pl-dim">${esc(tr(p.how))}</span>` : ''}<span class="pl-dim">${esc(tr(p.way || 'переписки нет'))}</span>${last}
         <div class="pl-acts">${p.chat ? btn(`data-pc-chat="${esc(p.chat)}"`, tr('Переписка')) : ''}${p.deal ? btn(`data-pc-deal="${p.deal}"`, tr('Бронь')) : ''}${p.request ? btn(`data-pc-req="${p.request}"`, tr('Заявка {n}', { n: p.request })) : ''}</div></div>`;
     }
@@ -124,8 +116,8 @@
       const list = d.facts.length ? `<dl class="pc-facts">${d.facts.map(([k, v, t]) => `<div${tone(t)}><dt>${esc(tr(k))}</dt><dd>${esc(tr(v))}</dd></div>`).join('')}</dl>` : '';
       const more = [d.open.vehicle ? btn(`data-pc-car="${esc(d.open.vehicle)}"`, tr('Вся карточка техники')) : '', !d.clients.length && d.open.chat ? btn(`data-pc-chat="${esc(d.open.chat)}"`, tr('Переписка')) : '', !d.clients.length && d.open.request ? btn(`data-pc-req="${d.open.request}"`, tr('Заявка {n}', { n: d.open.request })) : ''].join('');
       const pick = d.kind === 'give' ? `<label class="pc-pick">${esc(tr('Техника, если вопрос о ней'))}<select data-pc-vehicle><option value="">${esc(tr('не выбрана'))}</option>${ctx.cars().map((v) => `<option value="${v.id}"${v.id === d.vehicleId ? ' selected' : ''}>${esc(`${v.model} ${v.plate}`)}</option>`).join('')}</select></label>` : '';
-      const said = d.said?.length ? `<div class="pc-said">${d.said.map((m) => `<p class="pc-last${m.client ? ' is-cl' : ''}"><b>${esc(m.client ? tr('Клиент') : tr('Мы'))}, ${esc(tr(m.ago))}</b>${esc(m.text)}</p>`).join('')}</div>` : '';
-      return `${d.clients.length ? `<div class="pc-two${d.clients.length > 1 ? ' is-two' : ''}">${d.clients.map(client).join('')}</div>` : ''}${d.quote ? `<p class="pc-quote">${esc(d.quote)}</p>` : ''}${list}${said}${d.advice ? `<p class="pc-rec"><b>${esc(tr(d.kind === 'give' ? 'Как лучше.' : 'Предлагаю.'))}</b> ${esc(tr(d.advice))}</p>` : ''}${pick}${more ? `<div class="pl-acts">${more}</div>` : ''}`;
+      const said = d.said?.length ? `<div class="pc-said">${d.said.map((m) => `<p class="pc-last${m.client ? ' is-cl' : ''}"><b>${esc(m.client ? tr('Клиент') : tr('Мы'))}, ${esc(tr(m.ago))}</b>${esc(m.text)}${under(m.text)}</p>`).join('')}</div>` : '';
+      return `${d.clients.length ? `<div class="pc-two${d.clients.length > 1 ? ' is-two' : ''}">${d.clients.map(client).join('')}</div>` : ''}${d.quote ? `<p class="pc-quote">${esc(d.quote)}${under(d.quote)}</p>` : ''}${list}${said}${d.advice ? `<p class="pc-rec"><b>${esc(tr(d.kind === 'give' ? 'Как лучше.' : 'Предлагаю.'))}</b> ${esc(tr(d.advice))}</p>` : ''}${pick}${more ? `<div class="pl-acts">${more}</div>` : ''}`;
     }
 
     const STATE = { open: ['можно писать', 'ok'], closed: ['переписки ещё нет', 'warn'], wait: ['ждём привязку телефона', 'warn'], off: ['нет связи', 'bad'] };
@@ -148,7 +140,7 @@
       const themes = t.texts.length > 1 ? `<div class="pc-how">${t.texts.map((x) => btn(`data-pc-text="${esc(x.key)}" aria-pressed="${x.key === c.key && !c.own}"`, tr(x.title))).join('')}</div>` : '';
       const lang = c.channel === 'group' ? 'group' : t.lang;
       const late = d.off && t.type !== 'client' ? `<p class="pc-late">${esc(tr(d.off === 'day' ? 'Сегодня офис закрыт: ответ может прийти только завтра.' : 'Рабочий день закончился: ответ может прийти только утром.'))}</p>` : '';
-      const out = c.own ? tr('Переведу и отправлю {lang}.', { lang: tr(LANG[lang] || LANG.en) }) : ready && ready.out !== ready.ru && !(c.channel === 'group' && t.type === 'person') ? ready.out : lang === 'ru' ? '' : tr('Уйдёт {lang}.', { lang: tr(LANG[lang] || LANG.en) });
+      const out = c.own ? tr('Переведу и отправлю {lang}.', { lang: tr(LANG[lang] || LANG.en) }) : ready && ready.out !== mine(ready) && !(c.channel === 'group' && t.type === 'person') ? ready.out : lang === window.STAFF_LANG ? '' : tr('Уйдёт {lang}.', { lang: tr(LANG[lang] || LANG.en) });
       return `${pick}${themes}<textarea rows="3" maxlength="900" data-pc-say aria-label="${esc(tr('Текст вопроса'))}">${esc(c.text)}</textarea><p class="pc-out" data-pc-out>${esc(out)}</p>${late}
         <div class="pl-acts">${order ? '' : btn('data-pc-send', tr('Отправить'), 'pl-go')}${btn('data-pc-copy="text"', c.copied === 'text' ? tr('Скопировано') : tr('Скопировать'))}</div>`;
     }
@@ -156,16 +148,16 @@
     const TASK = { wait: 'Ждём ответ', answered: 'Ответили', taken: 'Взяли', no: 'Отказ', done: 'Закрыто', off: 'Больше не ждём' };
     function feed() {
       const d = c.d;
-      const o = order && order.card === c ? `<div class="pc-msg is-order"><b>${esc(order.title)}</b><p>${esc(order.text)}</p><small>${esc(order.left > 0 ? tr('через {n} с', { n: order.left }) : tr('отправляю…'))}</small>${order.left > 0 ? btn('data-pc-undo-send', tr('Отменить')) : ''}</div>` : '';
+      const o = order && order.card === c ? `<div class="pc-msg is-order"><b>${esc(tr(order.title))}</b><p>${esc(order.text)}</p><small>${esc(order.left > 0 ? tr('через {n} с', { n: order.left }) : tr('отправляю…'))}</small>${order.left > 0 ? btn('data-pc-undo-send', tr('Отменить')) : ''}</div>` : '';
       if (!d) return o;
       const one = (t) => {
         const a = t.answer;
-        const body = `<div class="pc-msg"><b>${esc(tr('Вы'))} → ${esc(tr(t.name || 'Группа'))}</b><p>${esc(t.ru || t.text)}</p><small>${esc(`${hm(Date.parse(t.at))}, ${tr(WAY[t.channel] || '')}`)}</small></div>`;
-        const ans = a ? `<div class="pc-msg is-ans"><b>${esc(tr(a.by || t.name))}</b><p>${esc(a.ru || a.text)}</p>${a.ru ? `<p class="pl-dim">${esc(a.text)}</p>` : ''}${a.photo ? `<img src="${esc(a.photo)}" data-zoom="1" alt="${esc(tr('Фото из ответа'))}">` : ''}<small>${esc(hm(Date.parse(a.at)))}</small></div>` : '';
+        const body = `<div class="pc-msg"><b>${esc(tr('Вы'))} → ${esc(tr(t.name || 'Группа'))}</b><p>${esc(W.pick(t.lang, t.text, t.ru))}</p><small>${esc(`${hm(Date.parse(t.at))}, ${tr(WAY[t.channel] || '')}`)}</small></div>`;
+        const ans = a ? `<div class="pc-msg is-ans"><b>${esc(tr(a.by || t.name))}</b><p>${esc(W.pick(null, a.text, a.ru))}</p>${a.ru && W.pick(null, a.text, a.ru) !== a.text ? `<p class="pl-dim">${esc(a.text)}</p>` : ''}${a.photo ? `<img src="${esc(a.photo)}" data-zoom="1" alt="${esc(tr('Фото из ответа'))}">` : ''}<small>${esc(hm(Date.parse(a.at)))}</small></div>` : '';
         const wait = t.open ? `<p class="pc-wait${t.red ? ' is-red' : ''}">${esc(t.red ? tr('Ответа нет {t}. Спросите другого.', { t: ago(Date.parse(t.at)) }) : t.passed ? tr('Ответа нет, спросили ещё: {name}.', { name: t.passed.to }) : tr(t.target === 'client' ? 'Ждём ответ клиента, {t}.' : 'Ждём ответ, {t}. Через 30 минут спросим запасного.', { t: ago(Date.parse(t.at)) }))}${btn(`data-pc-off="${t.id}"`, tr('Больше не ждать'))}</p>` : '';
         return body + ans + wait;
       };
-      const done = d.done.map((x) => `<div class="pc-msg is-done"><b>${esc(tr(x.undone ? 'Вернули' : 'Сделано'))}</b><p>${esc(tr(x.title))}</p><small>${esc([hm(Date.parse(x.at)), x.by].filter(Boolean).join(', '))}</small>${x.undo && !x.undone ? btn(`data-pc-back="${x.id}"`, tr('Вернуть как было')) : ''}</div>`).join('');
+      const done = d.done.map((x) => `<div class="pc-msg is-done"><b>${esc(tr(x.undone ? 'Вернули' : 'Сделано'))}</b><p>${esc(tr(x.title))}</p><small>${esc([hm(Date.parse(x.at)), tr(x.by || '')].filter(Boolean).join(', '))}</small>${x.undo && !x.undone ? btn(`data-pc-back="${x.id}"`, tr('Вернуть как было')) : ''}</div>`).join('');
       const list = d.asked.filter((t) => t.state !== 'off');
       const shown = c.all ? list : list.slice(-4);
       return o + (shown.length || done ? `<div class="pc-feed">${shown.map(one).join('')}${done}</div>` : '') + (list.length > shown.length ? btn('data-pc-all', tr('Раньше спрашивали: {n}', { n: list.length - shown.length })) : '');
@@ -186,7 +178,7 @@
       };
       const t = tellOf(a);
       const does = (a.does || []).length ? `<b>${esc(tr('Что произойдёт'))}</b><ul>${a.does.map((x) => `<li>${esc(tr(x))}</li>`).join('')}</ul>` : '';
-      const say = t ? `<label class="pc-pick">${esc(tr('Клиенту, {way}', { way: tr(a.text.way) }))}<textarea rows="3" maxlength="900" data-pc-tell>${esc(c.tellOwn ? c.tell : t.ru)}</textarea></label><p class="pc-out" data-pc-tellout>${esc(c.tellOwn ? tr('Переведу и отправлю {lang}.', { lang: tr(LANG[a.text.lang] || LANG.en) }) : t.out === t.ru ? '' : t.out)}</p>` : '';
+      const say = t ? `<label class="pc-pick">${esc(tr('Клиенту, {way}', { way: tr(a.text.way) }))}<textarea rows="3" maxlength="900" data-pc-tell>${esc(c.tellOwn ? c.tell : mine(t))}</textarea></label><p class="pc-out" data-pc-tellout>${esc(c.tellOwn ? tr('Переведу и отправлю {lang}.', { lang: tr(LANG[a.text.lang] || LANG.en) }) : t.out === mine(t) ? '' : t.out)}</p>` : '';
       const go = t ? btn('data-pc-do="tell"', tr('Сделать и написать клиенту'), 'pl-go') + btn('data-pc-do="only"', tr('Сделать без сообщения')) : btn('data-pc-do="only"', tr(a.label), a.tone === 'bad' ? 'pl-stop' : 'pl-go');
       return `${title}<div class="pc-will"><h4>${esc(tr(a.label))}</h4>${(a.fields || []).map(field).join('')}${does}${say}<div class="pl-acts">${order ? '' : go}${btn('data-pc-noact', tr('Назад'))}</div></div>`;
     }
@@ -228,7 +220,7 @@
     }
     async function post(ref, body) {
       const r = await api('/pult/card', { body: { ref, ...body } });
-      phrases = { ...phrases, ...r.phrases };
+      W.phrases(r.phrases);
       ctx.changed();
       return r;
     }
@@ -280,7 +272,7 @@
       const a = c.d.acts.find((x) => x.id === c.act);
       if (!a) return;
       const t = tell ? tellOf(a) : null;
-      const text = t ? (c.tellOwn ? c.tell.trim() : t.ru) : '';
+      const text = t ? (c.tellOwn ? c.tell.trim() : mine(t)) : '';
       plan({ act: a.id, values: c.values, tell, ...(t ? { text } : {}) }, tr(a.label), text || (a.does || []).map((x) => tr(x)).join(' '), (r) => tr(r.title || 'Сделано'));
     }
     async function copy(what) {
@@ -345,7 +337,7 @@
       const waits = c.d?.asked.some((t) => t.open);
       if (c.d && Date.now() - c.at > (waits ? WAIT_MS : IDLE_MS)) load();
     }
-    return { open, tick, pending: () => (order && !(c && c === order.card) ? order : null), cancel: () => { order = null; } };
+    return { open, tick, again: () => { if (c?.d && !c.busy) paint(['facts', 'ask', 'feed', 'acts'].filter((k) => !node()?.querySelector(`[data-pc="${k}"]`)?.contains(document.activeElement))); }, pending: () => (order && !(c && c === order.card) ? order : null), cancel: () => { order = null; } };
   }
 
   window.STAFF_PULT_CARD = { create };
