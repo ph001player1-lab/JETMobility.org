@@ -22,6 +22,7 @@ import { staffPhones } from './staffUsers.js';
 import { listMessages, toEvent } from './journal/journal.js';
 import { presenceOf } from './presence.js';
 import { openPromises } from './promises.js';
+import { saleStops } from './saleStop.js';
 
 const HOUR = 3600000;
 /** Сколько дней показываем вперёд */
@@ -85,9 +86,10 @@ export function freeOn(row, a, b = a + 1) {
   return !row.segs.some((s) => s.k !== 's' && s.a < b && (s.b === null || s.b > a));
 }
 
-/** Чем заменить: сначала та же модель, потом тот же тип; только свободные весь срок */
+/** Чем заменить: сначала та же модель, потом тот же тип; только свободные весь срок. Другую модель, снятую с продажи, не предлагаем */
 export function insteadOf(rows, row, a, b, limit = 3) {
-  const fits = rows.filter((x) => x.id !== row.id && x.type === row.type && freeOn(x, a, b));
+  const stopped = new Set(saleStops().map((s) => s.model));
+  const fits = rows.filter((x) => x.id !== row.id && x.type === row.type && freeOn(x, a, b) && (x.model === row.model || !stopped.has(x.model)));
   return [...fits.filter((x) => x.model === row.model), ...fits.filter((x) => x.model !== row.model)].slice(0, limit)
     .map((x) => ({ id: x.id, plate: x.plate, model: x.model, same: x.model === row.model }));
 }

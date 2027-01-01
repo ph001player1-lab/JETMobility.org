@@ -473,7 +473,7 @@ export const AI_BOTS = [
   { id: 'inspector', keyName: 'ANTHROPIC_API_KEY_INSPECTOR', purposes: ['inspector_note'],
     store: { on: 'ai.bot.inspector.on', model: 'ai.bot.inspector.model', budget: 'ai.bot.inspector.budget_usd', depth: 'ai.bot.inspector.depth' }, onDefault: true, budgetDefault: 0 },
   // ⑥ Диспетчер: отчёт по курьерам — ИИ читает их сообщения, которые портал не понял (остальное — правилами)
-  { id: 'dispatcher', keyName: 'ANTHROPIC_API_KEY_DISPATCHER', purposes: ['dispatcher_note'],
+  { id: 'dispatcher', keyName: 'ANTHROPIC_API_KEY_DISPATCHER', purposes: ['dispatcher_note', 'desk_decide', 'desk_words', 'desk_review'],
     store: { on: 'ai.bot.dispatcher.on', model: 'ai.bot.dispatcher.model', budget: 'ai.bot.dispatcher.budget_usd', depth: 'ai.bot.dispatcher.depth' }, onDefault: true, budgetDefault: 0 },
   // ⑦ Аналитик: сверка портала, группы и Автопроката — правилами; ИИ читает ответы в рабочей группе
   { id: 'analyst', keyName: 'ANTHROPIC_API_KEY_ANALYST', purposes: ['analyst_answer', 'analyst_reason', 'analyst_doc', 'analyst_observer', 'analyst_photo_sort', 'analyst_photo_read', 'analyst_ws_booking', 'inventory_plate', 'inventory_clue'],

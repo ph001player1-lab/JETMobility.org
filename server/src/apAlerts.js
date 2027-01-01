@@ -12,7 +12,7 @@ import * as db from './db.js';
 import { config } from './config.js';
 import { bangkokDay, escapeHtml, DAY_MS } from './util.js';
 import { telegramMissing, recipients, isOn } from './autopilot.js';
-import { registerModule, onAction, actions } from './apRegistry.js';
+import { registerModule, onAction, actions, desk } from './apRegistry.js';
 import { openEvent, keepOnly, closeEvent, eventById, saveSent, logEvent, liveEvents } from './apEvents.js';
 import { fleetRows, freeOn, insteadOf, dayNo, AHEAD } from './pultFacts.js';
 import { openPromises, RED_AFTER_MS } from './promises.js';
@@ -173,7 +173,7 @@ const decisions = (e) => [
 ];
 
 /** Отправить событие получателям. Где нужно решение, «Принял» нет: закрыть, не решив, нельзя */
-async function deliver(e, { icon = '🔴', to = null } = {}) {
+export async function deliver(e, { icon = '🔴', to = null } = {}) {
   const url = portalUrl(e);
   const asks = decisions(e);
   const last = [...(url ? [{ text: 'Открыть', url }] : []), ...(asks.length ? [] : [{ text: '✅ Принял', callback_data: `ap:ok:${e.id}` }])];
@@ -190,8 +190,8 @@ async function deliver(e, { icon = '🔴', to = null } = {}) {
   return sent.length;
 }
 
-/** Сообщение диспетчеру от другого модуля (скидка, деньги): событие уже открыто */
-export const notify = (e, options) => (telegramEnabled ? deliver(e, options) : Promise.resolve(0));
+/** Сообщение диспетчеру от другого модуля (скидка, деньги): событие уже открыто. Работает ИИ-диспетчер — уйдёт его решением с основанием */
+export const notify = (e, options) => (!telegramEnabled || desk.covers(e) ? Promise.resolve(0) : desk.takes(e) ? desk.ask(e, options) : deliver(e, options));
 
 /* ------------------------------------------------------------ Выдача на сегодня */
 
@@ -245,7 +245,8 @@ export async function alertsTick(now = Date.now()) {
     const today = await sameDay(now, cars);
     if (!telegramEnabled || !isOn(MODULE)) return { sent: 0, fresh: fresh.length };
     for (const e of today) await deliver(e, { icon: '🛵' });
-    const send = fresh.filter((e) => e.kind === 'trouble' || !isNight(now));
+    // Аварию человек узнаёт сразу, остальное сначала разбирает ИИ-диспетчер (desk.js)
+    const send = fresh.filter((e) => e.kind === 'trouble' || (!isNight(now) && !desk.covers(e)));
     // Клиент ждёт ответа — отдельным сообщением: на него отвечают прямо в Telegram. Остальное, если много, — одним
     const asks = send.filter((e) => e.kind === 'promise').slice(0, MAX_ASKS);
     const rest = send.filter((e) => !asks.includes(e));

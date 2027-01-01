@@ -48,7 +48,7 @@ let Q = null;
 const q = () => Q || (Q = {
   picked: db.raw.prepare("SELECT data FROM ap_events WHERE kind = 'picked' AND request_id = ? ORDER BY id DESC LIMIT 10"),
   refused: db.raw.prepare("SELECT data FROM ap_events WHERE kind = 'manager' AND request_id = ? ORDER BY id DESC LIMIT 1"),
-  human: db.raw.prepare("SELECT 1 FROM bot_messages WHERE chat_key = ? AND who = 'manager' AND at > ? AND deleted_at IS NULL LIMIT 1"),
+  human: db.raw.prepare("SELECT 1 FROM bot_messages WHERE chat_key = ? AND who = 'manager' AND COALESCE(by_email, '') != 'ai-dispatcher' AND at > ? AND deleted_at IS NULL LIMIT 1"),
   said: db.raw.prepare("SELECT text FROM bot_messages WHERE chat_key = ? AND who = 'client' AND deleted_at IS NULL AND text IS NOT NULL AND text != '' AND at >= ? ORDER BY id DESC LIMIT 30")
 });
 
@@ -122,6 +122,8 @@ async function pickBooking(r, c, now) {
 }
 
 let replay = async (c, text) => (c.channel === 'telegram' ? (await import('./channels/telegram.js')).answerMissedTg(c, text) : (await import('./wabot.js')).answerMissedWa(c, text));
+/** Бот отвечает на уже написанное клиентом, как будто оно только что пришло (ИИ-диспетчер возвращает ему разговор) */
+export const replayChat = (c, text) => replay(c, text);
 /** Тестам: fn(чат, текст) → ответил ли бот */
 export function setReplay(fn) { replay = fn; }
 

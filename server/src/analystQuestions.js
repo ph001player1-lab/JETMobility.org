@@ -1117,13 +1117,13 @@ const isWsRentHyp = (id) => { const r = q.hypRow.get(Number(id) || 0); return Bo
 async function askBossRow(row, d, now) {
   const res = await askBoss(row, d, now);
   if (res === 'gone') q.setState.run('gone', JSON.stringify(d), row.id);
-  return res === 'sent';
+  return res;
 }
 
 async function askOld(row, d0, now) {
   let d = d0;
   // Вопрос по гипотезе — ответом на сообщение группы, о котором вопрос (или на последний отчёт по машине)
-  if (d.fin && !accountantOn()) return askBossRow(row, d, now);
+  if (d.fin && !accountantOn()) return await askBossRow(row, d, now) === 'sent';
   if (d.fin) {
     // Деньги — бухгалтеру в финансовую группу, по-тайски, с отметкой @ (решение 22.12)
     const group = await finGroupOf();
@@ -2530,9 +2530,14 @@ export async function scanQuestions(now = Date.now()) {
     // Деньги — админу: по одному, где больше сумма — раньше (ownerAsk.js)
     if (!acc && bossFree(now)) {
       const first = (d) => (d.prio === -1 || d.kind !== 'hyp' ? 0 : 1);
-      const next = q.inState.all('queued').map((row) => ({ row, d: parse(row.data, {}) })).filter((x) => x.d.fin)
-        .sort((a, b) => first(a.d) - first(b.d) || (b.d.money || 0) - (a.d.money || 0) || a.row.id - b.row.id)[0];
-      if (next && await askBossRow(next.row, next.d, now)) asked += 1;
+      const list = q.inState.all('queued').map((row) => ({ row, d: parse(row.data, {}) })).filter((x) => x.d.fin)
+        .sort((a, b) => first(a.d) - first(b.d) || (b.d.money || 0) - (a.d.money || 0) || a.row.id - b.row.id);
+      // Некритичное ИИ-диспетчер решает сам и сразу ('done'), человеку уходит не больше одного вопроса
+      for (const x of list.slice(0, 8)) {
+        const res = await askBossRow(x.row, x.d, now);
+        if (res === 'sent') asked += 1;
+        if (res !== 'done') break;
+      }
     }
     let pause = false;
     for (const fin of acc ? [false, true] : [false]) {

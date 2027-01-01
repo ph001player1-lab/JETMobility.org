@@ -226,7 +226,7 @@ The system will appear in the list as Google Chrome (Mac OS). For now it only re
     const CORE = { here: 'приехал', late: 'опоздал', tax: 'ОСАГО', repair: 'ремонт', trouble: 'тревога' };
     const DIR = { in: 'возврат', out: 'выдача', doc: 'налог и ОСАГО до', svc: 'сервис до' };
     function scope() {
-      const list = layout();
+      const list = st.marks = layout();
       const marks = list.map((b) => {
         const t = `${full(b.car)}: ${tr(DIR[b.d])} ${day(b.o)}`;
         return `<button type="button" class="pl-blip is-${b.d}${b.label ? '' : ' is-dot'}${b.bad ? ' is-bad' : b.o === 0 && !['doc', 'svc'].includes(b.d) ? ' is-soon' : ''}" style="left:${(50 + b.x).toFixed(1)}%;top:${(50 - b.y).toFixed(1)}%" data-pl-fly="${b.i}" title="${esc(t)}" aria-label="${esc(t)}">${svg(BLIP[b.d])}${b.label ? `<span>${esc(b.label)}</span>` : ''}</button>`;
@@ -310,7 +310,7 @@ The system will appear in the list as Google Chrome (Mac OS). For now it only re
       const card = (e, i) => {
         // вопрос клиента виден сразу, без открытия переписки
         const said = e.kind === 'clash' ? null : st.d.talks.find((c) => (e.chat && c.key === e.chat) || (e.request && c.requestId === e.request));
-        return `<article class="pl-al${e.kind === 'noanswer' ? ' is-hot' : ''}"><b>${esc(e.title)}</b><p>${esc(e.text)}</p>${said?.wait === 'client' && said.text ? `<p class="pl-quote">«${esc(said.text.slice(0, 220))}»</p>` : ''}<div class="pl-acts">${btn(`data-pl-card="e=${e.id}"`, tr('Спросить и сделать'), 'pl-go')}${e.chat ? btn(`data-pl-chat="${esc(e.chat)}"`, tr('Переписка')) : ''}${decide(e)}${e.data?.acts ? '' : btn(`data-pl-done="r:${i}"`, tr('Принял'))}</div>${e.data?.own ? ownForm(e) : ''}</article>`;
+        return `<article class="pl-al${e.kind === 'noanswer' ? ' is-hot' : ''}"><b>${esc(e.title)}</b><p>${esc(e.text)}</p>${said?.wait === 'client' && said.text ? `<p class="pl-quote">«${esc(said.text.slice(0, 220))}»</p>` : ''}${desk.note(e.id)}<div class="pl-acts">${btn(`data-pl-card="e=${e.id}"`, tr('Спросить и сделать'), 'pl-go')}${e.chat ? btn(`data-pl-chat="${esc(e.chat)}"`, tr('Переписка')) : ''}${decide(e)}${e.data?.acts ? '' : btn(`data-pl-done="r:${i}"`, tr('Принял'))}</div>${e.data?.own ? ownForm(e) : ''}</article>`;
       };
       const reds = st.d.reds.map(card).join('') || `<p class="pl-none">${esc(tr('Красного нет.'))}</p>`;
       // Вопрос, на который бот не знает ответа, деньги, которые не сошлись, новая группа: есть кнопки – решаем прямо здесь
@@ -456,12 +456,18 @@ The system will appear in the list as Google Chrome (Mac OS). For now it only re
     /* ------------------------------------------------------------ Экран */
 
     const PARTS = { state: stateBar, modules, radar: scope, centre, flow, thead: talkHead, talk: talkBody, help, leads, moves, tasks, couriers, contracts, calendar, park, today, log };
+    const desk = window.STAFF_PULT_DESK.create({ st, esc, tr, hm, ago, btn, ref, api, run: (...a) => run(...a), say: (t) => say(t), root, now });
+    Object.assign(PARTS, desk.parts);
     function render() {
       st.drawn = {};
       setTimeout(paint, 0);
       const sec = (cls, title, part, sub = '') => `<section class="pl-${cls}"><h3>${esc(tr(title))}${sub ? `<span>${esc(tr(sub))}</span>` : ''}</h3><div data-pl-part="${part}"></div></section>`;
-      return `<section class="pult"><p class="pl-note" data-pl-part="note" role="status"></p><div data-pl-part="later" aria-live="polite"></div><div data-pl-part="state" aria-live="polite"></div><div data-pl-part="modules"></div>
+      return `<section class="pult"><p class="pl-note" data-pl-part="note" role="status"></p><div data-pl-part="later" aria-live="polite"></div><div data-pl-part="state" aria-live="polite"></div>
+        <div class="pl-dbar"><div><b data-pl-part="dhead"></b><small data-pl-part="dseen"></small></div><div class="pl-dcount" data-pl-part="dcount"></div><div data-pl-part="dpower"></div></div>
         <div class="pl-desk">
+          ${sec('bnow', 'ИИ-диспетчер: что делает сейчас', 'dnow')}
+          ${sec('blog', 'Лента решений', 'dfeed', 'за сегодня')}
+          <div class="pl-modbox" data-pl-part="modules"></div>
           <section class="pl-radar"><h3>${esc(tr('Радар'))}<span>${esc(tr('возвраты и выдачи на неделю, документы на месяц'))}</span></h3><div data-pl-part="radar"></div><h3>${esc(tr('Сейчас в центре'))}<span>${esc(tr('не уйдёт, пока не закрыто'))}</span></h3><div class="pl-now" data-pl-part="centre"></div></section>
           <section class="pl-flow"><h3>${esc(tr('Кто пишет прямо сейчас'))}<span>${esc(tr('за сутки'))}</span></h3><div data-pl-part="flow"></div>
             <div class="pl-talk"><div data-pl-part="thead"></div><div data-pl-part="talk"></div><form class="pl-say" data-pl-say data-nodraft><input name="text" maxlength="600" autocomplete="off" aria-label="${esc(tr('Указание боту своими словами'))}" placeholder="${esc(tr('Своими словами: спроси, сколько их человек'))}"><button type="submit" class="pl-go">${esc(tr('Пусть бот напишет'))}</button></form></div></section>
@@ -482,7 +488,7 @@ The system will appear in the list as Google Chrome (Mac OS). For now it only re
       const node = root()?.querySelector(`[data-pl-part="${part}"]`);
       if (!node) return;
       // Диспетчер печатает свою цифру – не стираем её обновлением
-      if (part === 'help' && document.activeElement?.value && node.contains(document.activeElement)) return;
+      if (['help', 'dnow'].includes(part) && document.activeElement?.value && node.contains(document.activeElement)) return;
       st.drawn[part] = html;
       node.innerHTML = html;
     }
@@ -502,6 +508,7 @@ The system will appear in the list as Google Chrome (Mac OS). For now it only re
         if (k === 'park' && st.drawn.park && document.activeElement?.closest?.('[data-pl-nosale]')) continue;
         put(k, fn());
       }
+      desk.robot();
     }
 
     async function load() {
@@ -580,7 +587,8 @@ The system will appear in the list as Google Chrome (Mac OS). For now it only re
       const b = event.target.closest('button');
       if (!b || !b.closest('.pult') || !st.d) return false;
       const x = b.dataset;
-      if ('plStop' in x) post({ stop: !st.d.autopilot.stopped });
+      if (x.dk) desk.click(x);
+      else if ('plStop' in x) post({ stop: !st.d.autopilot.stopped });
       else if (x.plMod) post({ module: x.plMod, on: b.getAttribute('aria-checked') !== 'true' });
       else if (x.plSale) run(async () => { st.d.autopilot = await api('/autopilot', { body: { allowSale: x.plSale } }); st.drawn.park = ''; }, tr('Модель снова в продаже'));
       else if (x.plForm) { st.form = st.form === x.plForm ? null : x.plForm; st.drawn.modules = ''; paint(); if (st.form === 'phone') loadPhone(); }
@@ -636,7 +644,8 @@ The system will appear in the list as Google Chrome (Mac OS). For now it only re
       const f = event.target;
       if (!f.closest?.('.pult')) return false;
       event.preventDefault();
-      if (f.dataset.plReq) {
+      if (f.dataset.dkOwn) desk.submit(f);
+      else if (f.dataset.plReq) {
         const way = f.dataset.plReq;
         const body = Object.fromEntries(new FormData(f));
         st.draft[way] = body;

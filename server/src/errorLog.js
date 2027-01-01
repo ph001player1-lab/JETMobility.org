@@ -15,6 +15,7 @@
  *  - status   человек поправил в портале статус машины или даты аренды и брони;
  *  - release  данные исправлены разовой правкой при выкатке, или новая версия разучилась читать отчёт;
  *  - question вопрос людям не ушёл: вместо слов код, пустые или одинаковые варианты (askGuard.js);
+ *  - desk     решение ИИ-диспетчера отменил человек или забраковал супервизор (desk.js). type — вид решения;
  *  - sanity   ночная проверка здравого смысла (sanityCheck.js) — своя запись, здесь её не трогаем.
  *
  * Главная цифра — ошибок чтения на 100 рабочих отчётов за неделю (report): её и снижаем.
@@ -33,7 +34,7 @@ const BKK_MS = 7 * 3600000;
 const ANALYST = 'ai:analyst';
 const BOT = /исправление|^бот|^портал|🔎/i;
 // Разовые выкатки, которые ничего не исправляли: новые люди, настройки, оценки
-const NOT_FIX = /avatars|ads-agent|staff|investors|investor-start|shared-cabinet|ai-limit|partners|test|questions/;
+const NOT_FIX = /avatars|ads-agent|staff|investors|investor-start|shared-cabinet|ai-limit|partners|test|questions|autopilot-on|desk-on/;
 
 let Q = null;
 const q = () => Q || (Q = {
@@ -44,6 +45,7 @@ const q = () => Q || (Q = {
   checks: db.raw.prepare("SELECT id, plate_key, status, choice, by_email, by_name, at FROM vehicle_checks WHERE choice = 'ws'"),
   badText: db.raw.prepare("SELECT id, at, msg_id, plate, data FROM analyst_questions WHERE sent_id IS NULL AND instr(data, '\"badText\"') > 0"),
   oneOff: db.raw.prepare("SELECT key, value FROM settings WHERE key LIKE 'fix:%'"),
+  desk: db.raw.prepare("SELECT id, at, answered_at, answered_by, trust, title, plate, state, decision, answer, steps FROM disp_cases WHERE state IN ('no', 'undone') OR instr(steps, 'Супервизор: ') > 0"),
   row: db.raw.prepare('SELECT id, ts, text, kind, status, data, edited_by, edited_at FROM wa_messages WHERE id = ?'),
   all: db.raw.prepare('SELECT * FROM error_log'),
   put: db.raw.prepare(`INSERT INTO error_log (key, at, ts, area, type, source, message_id, plate, was, now, pattern, cured, data)
@@ -158,6 +160,15 @@ function statusErrors(put) {
   }
 }
 
+/** ИИ-диспетчер: владелец сказал «нет» или вернул как было, либо ошибку нашёл супервизор */
+function deskErrors(put) {
+  for (const c of q().desk.all()) {
+    const found = parse(c.steps, []).map((s) => s.text || '').find((t) => t.startsWith('Супервизор: '));
+    put({ key: `desk:${c.id}`, at: c.answered_at || c.at, ts: c.at, area: 'desk', type: c.trust, source: c.state === 'no' || c.state === 'undone' ? 'human' : 'check', plate: c.plate,
+      was: c.decision, now: found ? found.slice(12) : c.state === 'undone' ? 'вернули как было' : c.answer || 'не согласны', data: { case: c.id } });
+  }
+}
+
 /** Данные, которые пришлось править разово при выкатке */
 function releaseErrors(put) {
   for (const s of q().oneOff.all()) {
@@ -184,6 +195,7 @@ export function collectErrors() {
     analystErrors(put);
     questionErrors(put);
     statusErrors(put);
+    deskErrors(put);
     releaseErrors(put);
     for (const r of known.values()) if (!seen.has(r.key) && r.area !== 'sanity' && r.type !== 'library') q().gone.run(now, r.id);
   });
@@ -212,7 +224,7 @@ const per100 = (n, of) => (of >= ENOUGH ? Math.round((n / of) * 1000) / 10 : nul
 /** Недели от новой к старой: { week, reports, wrong — отчётов с ошибкой чтения, per100, author, analyst, status, release } */
 export function byWeek(weeks = 9) {
   const map = new Map();
-  const at = (ts) => { const w = weekOf(ts); if (!map.has(w)) map.set(w, { week: w, reports: 0, wrong: new Set(), author: new Set(), analyst: 0, guess: 0, status: 0, release: 0 }); return map.get(w); };
+  const at = (ts) => { const w = weekOf(ts); if (!map.has(w)) map.set(w, { week: w, reports: 0, wrong: new Set(), author: new Set(), analyst: 0, guess: 0, status: 0, release: 0, desk: 0 }); return map.get(w); };
   for (const r of q().reports.all(...REPORT_KINDS)) at(r.ts).reports += 1;
   for (const e of q().all.all()) {
     if (e.gone_at || ['sanity', 'question'].includes(e.area)) continue;
@@ -246,5 +258,5 @@ export function byType() {
 export const errorView = (e) => ({ id: e.id, at: e.at, ts: e.ts, area: e.area, type: e.type, source: e.source, messageId: e.message_id, plate: e.plate,
   was: e.was, now: e.now, cured: Boolean(e.cured), ...parse(e.data, {}) });
 /** Последние ошибки, сначала новые (без догадок и разовых правок — они в итогах по видам) */
-export const lastErrors = (n = 30) => q().all.all().filter((e) => !e.gone_at && ['report', 'author', 'analyst', 'status', 'question'].includes(e.area))
+export const lastErrors = (n = 30) => q().all.all().filter((e) => !e.gone_at && ['report', 'author', 'analyst', 'status', 'question', 'desk'].includes(e.area))
   .sort((a, b) => b.ts.localeCompare(a.ts)).slice(0, n).map(errorView);

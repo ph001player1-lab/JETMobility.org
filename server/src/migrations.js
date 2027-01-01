@@ -1940,7 +1940,8 @@ export const MIGRATIONS = [
   { version: 107, name: 'Инвесторы: закрытые сверки — отчёт и остаток, которые больше не меняются', up: investorClosings },
   { version: 108, name: 'Пульт: вопросы и задания людям, действия диспетчера с возвратом', up: pultTasks },
   { version: 109, name: 'Рабочий телефон: кому ответ не нужен — строки нет, пока клиент не напишет снова', up: workHidden },
-  { version: 110, name: 'Курс валют по дням: платёж в валюте считаем по курсу дня оплаты', up: fxDaysTable }
+  { version: 110, name: 'Курс валют по дням: платёж в валюте считаем по курсу дня оплаты', up: fxDaysTable },
+  { version: 111, name: 'ИИ-диспетчер: решения с основанием, ответы владельца и что ему можно без вопроса', up: deskTables }
 ];
 
 /**
@@ -3798,6 +3799,60 @@ function workPhoneTables(db) {
 /** Миграция 110: курс каждого дня (fxDays.js) — записан один раз и не меняется. source: history — из файла, live — записал портал */
 function fxDaysTable(db) {
   db.exec(`CREATE TABLE IF NOT EXISTS fx_days (day TEXT PRIMARY KEY, rates TEXT NOT NULL, source TEXT NOT NULL DEFAULT 'live');`);
+}
+
+/**
+ * Миграция 111: решения ИИ-диспетчера (desk.js). Одно решение — одна строка: option — что сделать (JSON), decision — словами,
+ * because — на основании чего, words — что уйдёт человеку. state: ask — ждёт владельца, call — просит написать с телефона,
+ * done, no, failed, gone (решилось без него), undone. disp_trust — виды решений, которые он делает без вопроса
+ */
+function deskTables(db) {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS disp_cases (
+      id          INTEGER PRIMARY KEY AUTOINCREMENT,
+      at          TEXT NOT NULL,
+      event_id    INTEGER,
+      event_key   TEXT,
+      kind        TEXT,
+      card        TEXT,
+      title       TEXT NOT NULL,
+      plate       TEXT,
+      chat_key    TEXT,
+      state       TEXT NOT NULL,
+      risk        TEXT,
+      trust       TEXT,
+      option      TEXT,
+      decision    TEXT NOT NULL,
+      because     TEXT,
+      words       TEXT,
+      by          TEXT,
+      answered_at TEXT,
+      answered_by TEXT,
+      answer      TEXT,
+      result      TEXT,
+      act_id      INTEGER,
+      task_id     INTEGER,
+      steps       TEXT,
+      usd         REAL NOT NULL DEFAULT 0,
+      tg          TEXT,
+      next_at     TEXT,
+      sig         TEXT,
+      reminded_at TEXT,
+      said_at     TEXT,
+      reviewed_at TEXT
+    );
+    CREATE INDEX IF NOT EXISTS disp_cases_event ON disp_cases (event_key, id);
+    CREATE INDEX IF NOT EXISTS disp_cases_state ON disp_cases (state, at);
+    CREATE INDEX IF NOT EXISTS disp_cases_at ON disp_cases (at);
+
+    CREATE TABLE IF NOT EXISTS disp_trust (
+      kind       TEXT PRIMARY KEY,
+      yes        INTEGER NOT NULL DEFAULT 0,
+      free       INTEGER,
+      changed_at TEXT,
+      by_name    TEXT
+    );
+  `);
 }
 
 /**

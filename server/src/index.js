@@ -72,6 +72,7 @@ import { startMoney } from './apMoney.js';
 import { startPickup } from './apPickup.js';
 import { startStaff } from './apStaff.js';
 import { startTasks } from './apTasks.js';
+import { startDesk } from './desk.js';
 import { startCash } from './apCash.js';
 import { startContract } from './apContract.js';
 import { startPhone } from './workPhone.js';
@@ -320,6 +321,8 @@ server.listen(config.port, () => {
   startStaff(staffLink);
   // ❓ Вопросы и задания с пульта: ответы, запасной, красное
   startTasks();
+  // 🤖 ИИ-диспетчер: раз в минуту решает тревоги пульта сам или присылает решение на согласование
+  startDesk();
   startCash();
   startContract();
   startPhone();

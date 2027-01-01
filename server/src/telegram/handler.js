@@ -8,14 +8,19 @@ import { handleGroupMessage, handleStaffCallback, handleMyChatMember } from '../
 import { answerCallback } from './api.js';
 import { accountsCallback } from '../accounts.js';
 import { alertsCallback } from '../apAlerts.js';
+import { deskCallback, deskMessage, deskMember } from '../deskTg.js';
 
 /** inId — номер обновления в inbox.js (ещё не обработанные сообщения переживают перезапуск) */
 export async function handleUpdate(update, inId = null) {
   if (update.callback_query) return handleCallbackQuery(update.callback_query, inId);
-  if (update.my_chat_member) return handleMyChatMember(update.my_chat_member);
+  // Бота добавили в группу «Диспетчер» — это группа решений ИИ-диспетчера, а не сотрудников
+  if (update.my_chat_member) return (await deskMember(update.my_chat_member)) ? undefined : handleMyChatMember(update.my_chat_member);
 
   const msg = update.message;
   if (!msg || !msg.from) return;
+
+  // Ответ на решение ИИ-диспетчера своими словами и привязка его группы
+  if (await deskMessage(msg)) return undefined;
 
   const chatType = msg.chat.type;
   if (chatType === 'private') return handleTelegramPrivateMessage(msg, inId);
@@ -34,6 +39,8 @@ async function handleCallbackQuery(query, inId) {
   if (action === 'acc') return accountsCallback(query, value);
   // Кнопки диспетчера под тревогой, скидкой и оплатой
   if (action === 'ap') return alertsCallback(query, value);
+  // Решения ИИ-диспетчера: согласен, не согласен, мало данных, решай сам
+  if (action === 'dp') return deskCallback(query, value);
 
   return answerCallback(query);
 }

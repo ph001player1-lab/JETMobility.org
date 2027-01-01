@@ -258,9 +258,10 @@ function vehicleCard(env, r, { d, o = null, event = null }) {
     else if (going) advice = L`${going.name} уже катается, ${going.swap.same ? 'всё оплачено' : 'это продолжение аренды'}: бронь не снимаем. ${gap ? L`На ${w.span(...lap)} можно дать ${full(gap)}, или договоритесь со вторым клиентом.` : 'Свободной замены на эти дни нет, договоритесь со вторым клиентом.'}`;
     else if (yes) advice = L`${yes.name}: бронь нужна. ${altB.length ? L`Переносите вторую на ${full(altB[0])}.` : 'Свободной замены нет, решайте со вторым клиентом.'}`;
     else advice = unpaid.length === 2 ? 'Предоплаты нет у обоих. Спросите каждого, кому техника ещё нужна.' : 'Предоплата есть у обоих: одному нужна замена.';
-    const other1 = (p) => { const x = (p === A ? altA : altB)[0]; return x && !x.same ? full(x) : null; };
+    // Кто уже катается — тому замена только на совпавшие дни, и бронь у него не спрашивают
+    const other1 = (p) => { const x = p.swap ? gap : (p === A ? altA : altB)[0]; return x && (p.swap || !x.same) ? full(x) : null; };
     ask = askList(env, {
-      clients: [A, B].map((p) => [p, p.k === 'r' ? ['extend', 'when_return'] : [...(other1(p) ? ['other_model'] : []), ...(p.paid ? ['will_take', 'when_take'] : ['will_take', 'prepay', 'when_take'])], { car, o: p.k === 'r' ? p.b : p.a, to: other1(p) || '' }]),
+      clients: [A, B].map((p) => [p, p.k === 'r' ? ['extend', 'when_return'] : [...(other1(p) ? ['other_model'] : []), ...(p.swap ? ['when_take'] : p.paid ? ['will_take', 'when_take'] : ['will_take', 'prepay', 'when_take'])], { car, o: p.k === 'r' ? p.b : p.swap ? lap[0] : p.a, to: other1(p) || '' }]),
       staff: ['who_booked', 'said_when', 'where'], vars: { car, name: (weak || B).name, o: (weak || B).a }, first: [A.by, B.by].filter(Boolean)
     });
     const moves = [moveAct(env, r, B, altB), first.k === 'b' ? moveAct(env, r, A, altA) : null].filter(Boolean);
@@ -414,7 +415,8 @@ function chatCard(env, key, event = null) {
   if (now) add(now.rent ? 'Сейчас у клиента' : 'Бронь', full(now));
   else if (lead?.has) add('Техника клиента', full(lead.has));
   // Просит замену или перенос — что подходит по календарю, уже посчитано в тревоге (rentChange.js)
-  const extra = event?.text?.includes('\n') ? event.text.slice(event.text.indexOf('\n') + 1).trim() : '';
+  // Берём только проверку кода (rentChange.js), а не хвост сообщения клиента
+  const extra = (event?.text || '').split(CHECKED)[1]?.trim() || '';
   if (extra) add('По календарю', extra);
   const ask = askList(env, { clients: [[p, trouble ? ['trouble'] : own?.keys || ['sorry'], own && !trouble ? own.vars : { car: now ? full(now) : '' }]], staff: trouble ? ['help', 'answer_client'] : event?.kind === 'here' ? ['here', 'answer_client'] : ['answer_client', 'said_when'], order: trouble ? MECH : DESK,
     first: [request?.taken_by_name, held?.name].filter(Boolean), vars: { name, car: now ? full(now) : '', o: 0 } });
@@ -486,6 +488,7 @@ const CHATTY = new Set(['promise', 'call', 'trouble', 'here', 'today', 'papers',
 const eventsFor = (card, list) => list.filter((e) => e.level !== 'info' && ((card.vehicleId && e.plate === card.plate && (e.kind in FROM_EVENT || e.kind === 'here')) || (card.key.startsWith('c:') && e.chatKey === card.key.slice(2))));
 
 /** Карточка со всем, что нужно серверу (действия с run). ref: { v, d, o } | { e } | { chat } | { person } | { task } */
+const CHECKED = /Проверено по календарю:/; // не перевод: метка в тексте тревоги
 export async function cardOf(ref, staff, now = Date.now()) {
   const raw = await pultFactsNow(now);
   const deals = new Map();
@@ -575,7 +578,7 @@ export async function pultCardRoute(staff, req, res, url) {
 }
 
 /** Спросить: адресат и текст — из карточки; текст правили — переведёт apTasks.js */
-async function askFrom(card, body, staff) {
+export async function askFrom(card, body, staff) {
   const t = card.ask.find((x) => x.id === body.to);
   if (!t) throw new HttpError(404, 'not_found');
   const channel = String(body.channel || t.best || '');
@@ -585,11 +588,11 @@ async function askFrom(card, body, staff) {
   const ready = t.texts.find((x) => x.ru === text) || null;
   // В группе — двумя языками, даже если вопрос одному человеку
   const out = ready && channel === 'group' && t.type === 'person' ? null : ready?.out;
-  await send({ card: card.key, kind: body.task || ready?.task ? 'task' : 'ask', to: t.to, channel, text: out || text, ru: ready ? ready.ru : null, title: `${card.title}${card.sub ? `, ${card.sub}` : ''}`, plate: card.plate || null, vehicleId: card.vehicleId || null, requestId: t.request || null }, staff);
+  return send({ card: card.key, kind: body.task || ready?.task ? 'task' : 'ask', to: t.to, channel, text: out || text, ru: ready ? ready.ru : null, title: `${card.title}${card.sub ? `, ${card.sub}` : ''}`, plate: card.plate || null, vehicleId: card.vehicleId || null, requestId: t.request || null }, staff);
 }
 
 /** Сделать: сначала само действие, потом сообщение клиенту. Не ушло — действие остаётся, портал скажет об этом */
-async function doFrom(card, body, staff) {
+export async function doFrom(card, body, staff) {
   const a = card.acts.find((x) => x.id === body.act && x.run);
   if (!a) throw new HttpError(409, 'gone');
   const values = Object.fromEntries((a.fields || []).map((f) => [f.name, String(body.values?.[f.name] ?? f.value ?? '').slice(0, 300)]));

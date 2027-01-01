@@ -79,6 +79,7 @@ export function cancelAct(env, r, p, { clash = false } = {}) {
   const combo = p.card && isComboBooking(p.card);
   return {
     id: `cancel:${p.dealId}`, label: clash ? L`Снять бронь: ${p.name}` : 'Отменить бронь', tone: 'bad', needs: 'text',
+    paid: Boolean(p.paid || p.receipt || p.swap?.same),
     does: [
       L`Бронь ${full(r)}, ${p.dates} снимется${combo ? ' целиком, со всей техникой комбо' : ', дни освободятся'}.`,
       p.paid ? L`Предоплата ${rub(p.paid)}: выберите, вернули её или она осталась у нас.` : 'Предоплаты по ней нет, деньги не меняются.',

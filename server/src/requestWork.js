@@ -90,7 +90,7 @@ export async function declineFromPortal(id, staff) {
 }
 
 /** Вернуть в новые (взяли по ошибке): тот, кто взял, или админ/владелец */
-export async function releaseFromPortal(id, staff, isBoss) {
+export async function releaseFromPortal(id, staff, isBoss, { quiet = false } = {}) {
   const r = requestOrFail(id);
   if (r.status !== 'taken') throw new WorkError('not_taken');
   if (!isBoss && r.taken_by_id !== `portal:${staff.email}` && r.taken_by_name !== nameOf(staff)) throw new WorkError('not_yours');
@@ -100,6 +100,8 @@ export async function releaseFromPortal(id, staff, isBoss) {
   console.log(`Request #${r.id} returned to new by «${nameOf(staff)}» (portal)`);
   const text = g('wa.releasedInPortal', { id: r.id, name: nameOf(staff) });
   await refreshStaffMessage(fresh).catch((err) => console.error('Telegram card refresh failed:', err.message));
+  // ИИ-диспетчер возвращает заявку боту: группам это знать не нужно
+  if (quiet) return fresh;
   await noteInWaGroup(fresh, text).catch((err) => console.error('WhatsApp group note failed:', err.message));
   await noteInTgGroup(fresh, text).catch((err) => console.error('Telegram group note failed:', err.message));
   return fresh;

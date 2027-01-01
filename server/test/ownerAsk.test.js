@@ -189,7 +189,7 @@ test('вопросы, которые уже ждали бухгалтера, п�
 
 test('решили в портале — вопрос снят и с пульта; Telegram не дошёл — вопрос не потерян', async () => {
   reset();
-  const x = expense(7000, '8661');
+  const x = expense(7000, '8671');
   down = true;
   await aq.scanQuestions(NOON);
   assert.equal(row(x.h).state, 'queued');
@@ -242,4 +242,49 @@ test('вопрос Аналитика и вечерний список опла�
   const now = ev.eventById(e.id);
   assert.ok(!now.doneAt && now.level === 'yellow' && !now.data.free, 'вопрос не тронут');
   ev.closeEvent(e.id, { answer: 'тест' });
+});
+
+/* ------------------------------------------------------------ ИИ-диспетчер: решение с основанием вместо вопроса */
+
+const { desk } = await import('../src/apRegistry.js');
+const withDesk = async (fn) => {
+  const was = { alive: desk.alive, told: desk.told, takes: desk.takes };
+  const lines = [];
+  Object.assign(desk, { alive: () => true, told: (x) => lines.push(x), takes: () => false });
+  try { await fn(lines); } finally { Object.assign(desk, was); }
+};
+
+test('диспетчер работает: мелочь решается без вопроса, сразу вся; запись не тронута, в ленте — решение с основанием', () => withDesk(async (lines) => {
+  reset();
+  const a = expense(3200, '8691'); const b = expense(4050, '8692');
+  await aq.scanQuestions(NOON);
+  assert.equal(tg.length, 0, 'человека не отвлекаем');
+  assert.equal(lines.length, 2);
+  assert.match(lines[0].decision, /оставить как есть/);
+  assert.match(lines[0].because, /Ни один вариант не подтверждён/);
+  for (const x of [a, b]) { assert.equal(row(x.h).state, 'answered'); assert.equal(get('SELECT plate FROM expenses WHERE id = ?', x.id).plate, null); }
+  assert.equal(oa.bossFree(NOON), true, 'свои решения не занимают очередь человека');
+}));
+
+test('диспетчер работает: крупная сумма — владельцу, но с решением и основанием', () => withDesk(async (lines) => {
+  reset();
+  const x = expense(25000, '8693');
+  await aq.scanQuestions(NOON);
+  assert.equal(lines.length, 0);
+  assert.equal(tg.length, 1);
+  const e = ev.liveEvents().find((q) => q.kind === 'money');
+  assert.ok(e.data.decision && e.data.because);
+  assert.equal(e.data.acts.filter((q) => q.main).length, 1, 'склоняется к одному ответу');
+  assert.ok(e.data.acts.some((q) => q.label === 'Оставить как есть'));
+  assert.equal(row(x.h).state, 'asked');
+}));
+
+test('к чему склоняется: две совпавшие суммы из трёх верны; одинаковые суммы — одни деньги; выплата инвестору — только владелец', () => {
+  const money = oa.leanOf({}, { h: { kind: 'money', data: { contract: 3250, group: 3250, received: 4000 } }, opts: [{ key: 'contract', label: '3 250 ฿' }, { key: 'ok', label: '4 000 ฿' }] });
+assert.equal(money.o.key, 'contract'); assert.equal(money.sure, true);
+  assert.match(money.because.replace(/[\u00a0\u202f]/g, ' '), /Совпали договор и отчёт в группе: 3 250 ฿\. Отличается: портал – 4 000 ฿/);
+  const twin = oa.leanOf({ money: 5000 }, { h: { kind: 'twin', data: { portals: [{ thb: 5000 }], group: { total: 5000 } } }, opts: [{ key: 'same', label: 'Одни' }, { key: 'other', label: 'Разные' }] });
+  assert.equal(twin.o.key, 'same'); assert.equal(twin.sure, true);
+  const inv = oa.leanOf({ money: 500 }, { h: { kind: 'invpay', data: { best: 'a' } }, opts: [{ key: 'a', label: 'А' }] });
+  assert.equal(inv.sure, false, 'даже маленькую');
 });

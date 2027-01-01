@@ -136,8 +136,10 @@ function backupView(now) {
 
 export async function pultView(staff, now = Date.now()) {
   const view = await facts(now);
+  // desk.js сам читает пульт, поэтому подключаем его здесь, а не сверху
+  const { deskView } = await import('./desk.js');
   return {
-    ...view, autopilot: autopilotView(staff), ...needs(liveEvents()), tasks: tasksNow(now), backup: backupView(now),
+    ...view, desk: deskView(now), autopilot: autopilotView(staff), ...needs(liveEvents()), tasks: tasksNow(now), backup: backupView(now),
     log: eventsSince(new Date(now - 2 * DAY_MS).toISOString(), 60).map((e) => ({ id: e.id, at: e.doneAt && e.level !== 'info' ? e.doneAt : e.at, module: e.module, level: e.level, title: e.title, by: e.doneBy, answer: e.answer, open: !e.doneAt, chat: e.chatKey, request: e.requestId }))
   };
 }

@@ -25,6 +25,12 @@ export const groupMissing = () => { const { connected, group } = wa.link(); retu
  */
 export const cashHooks = { words: () => [], evening: () => null, waiting: () => false, settle: () => false };
 
+/**
+ * 🤖 ИИ-диспетчер (desk.js) решает вместо «голого» вопроса в Telegram. covers(e) — тревогу разберёт сам; takes(e), ask(e, opts) —
+ * решение с основанием вместо кнопок; told(…) — строка о решённом без вопроса; alive() — работает ли сейчас. Выключен — всё как раньше
+ */
+export const desk = { covers: () => false, takes: () => false, ask: async () => 0, told: () => {}, alive: () => false };
+
 /** Документы и договор клиента (apContract.js) — строкой для ИИ-консультанта; '' — сказать нечего */
 export const paperHooks = { ai: () => '' };
 

@@ -19,7 +19,7 @@
 import * as db from './db.js';
 import { nowIso, DAY_MS, bangkokDay } from './util.js';
 import { candidates } from './dailyReports.js';
-import { onAction } from './apRegistry.js';
+import { onAction, desk } from './apRegistry.js';
 import { openEvent, closeEvent, keepOnly, eventById, eventByKey } from './apEvents.js';
 import { notify } from './apAlerts.js';
 import { telegramEnabled } from './telegram/api.js';
@@ -195,21 +195,84 @@ async function questionOf(d) {
 
 /** Можно ли сейчас прислать ещё один вопрос (рабочее время проверяет обход) */
 export function bossFree(now = Date.now()) {
-  const rows = q().boss.all(new Date(now - 2 * DAY_MS).toISOString());
+  // Что решил сам ИИ-диспетчер, человека не отвлекало: в паузу и в дневной предел не идёт
+  const rows = q().boss.all(new Date(now - 2 * DAY_MS).toISOString()).filter((r) => r.asked_at);
   const today = rows.filter((r) => r.asked_at && bangkokDay(Date.parse(r.asked_at)) === bangkokDay(now));
   if (today.length >= DAY_MAX) return false;
   return rows.every((r) => (r.state === 'asked' ? now - Date.parse(r.asked_at) >= DAY_MS : !r.answered_at || now - Date.parse(r.answered_at) >= AFTER_ANSWER_MS));
 }
 
-/** Отправить вопрос строки админу. 'sent' | 'gone' (спрашивать не о чем) | false (не ушло, попробуем потом) */
+/* ------------------------------------------------------------ Решить самому */
+
+/** Крупнее — решает владелец, но получает готовое решение с основанием (решение владельца 01.01: некритичное система решает сама) */
+export const BIG_THB = 10000;
+const SURE_PCT = 80;
+const SELF = 'ИИ-диспетчер';
+const SAY = { contract: 'договор', group: 'отчёт в группе', received: 'портал', portal: 'портал', acc: 'бухгалтер' };
+const SKIPPED = { key: SKIP, label: 'оставить без привязки' };
+
+/**
+ * К какому ответу склоняется система: { o — вариант, sure — можно не спрашивая, decision, because }. Доказательств мало, а сумма
+ * небольшая — оставляем запись как есть и не тревожим человека. null — своего мнения нет
+ */
+export function leanOf(d, question) {
+  const { h, opts } = question;
+  const x = h?.data || {};
+  const sum = Number(d.money || d.thb) || (h ? moneyOf(h.kind, x) : 0);
+  const small = sum < BIG_THB;
+  const by = (key) => opts.find((o) => o.key === String(key)) || null;
+  const leave = (because) => ({ o: SKIPPED, sure: small, decision: 'оставить как есть, в расчётах ничего не меняется', because });
+  if (!h) return leave('Доказательств в портале и в группе нет.');
+  if (h.kind === 'money') {
+    const have = SRC.filter(([k]) => hasSum(x, k)).map(([k, name]) => ({ k, name, thb: Math.round(sumOf(x, k)) }));
+    const most = have.map((s) => have.filter((y) => y.thb === s.thb)).sort((a, b) => b.length - a.length)[0] || [];
+    const other = have.filter((s) => s.thb !== most[0]?.thb);
+    const odd = other.map((s) => `${s.name} – ${thb(s.thb)}`).join(', ');
+    if (most.length >= 2 && most.length > other.length) {
+      const o = most.map((s) => by(s.k)).find(Boolean) || (most.some((s) => s.k === 'portal') ? by('ok') : null);
+      if (o) return { o, sure: small || most.length >= 3, decision: `считать верной сумму ${thb(most[0].thb)}`, because: `Совпали ${most.map((s) => s.name).join(' и ')}: ${thb(most[0].thb)}.${odd ? ` Отличается: ${odd}.` : ''}` };
+    }
+    const gap = Math.max(...have.map((s) => s.thb)) - Math.min(...have.map((s) => s.thb));
+    const ok = by('ok');
+    return ok ? { o: ok, sure: gap < BIG_THB, decision: 'оставить сумму портала', because: `Ни одна сумма не подтверждена вторым источником, разница ${thb(gap)}. ${have.map((s) => `${SAY[s.k]} – ${thb(s.thb)}`).join(', ')}.` } : null;
+  }
+  if (h.kind === 'expense' || h.kind === 'pay') {
+    const list = (h.kind === 'expense' ? x.cars : fitRentals(x)) || [];
+    const best = [...list].sort((a, b) => (b.pct || 0) - (a.pct || 0))[0];
+    const o = best && by(h.kind === 'expense' ? best.vehicleId : best.key);
+    const only = list.length === 1;
+    if (o && (only || best.pct >= SURE_PCT)) return { o, sure: small, decision: `записать на ${o.label}`, because: `${only ? 'Подходит только она' : 'Подходит лучше других'}${best.why ? `: ${clip(Array.isArray(best.why) ? best.why.join(', ') : best.why, 200)}` : ''}.` };
+    return small || !o ? leave('Ни один вариант не подтверждён: ни номера, ни модели, ни дня, которые совпали бы.') : { o, sure: false, decision: `записать на ${o.label}`, because: `Это самый вероятный вариант, но не точный${best.why ? `: ${clip(Array.isArray(best.why) ? best.why.join(', ') : best.why, 200)}` : ''}.` };
+  }
+  if (h.kind === 'twin') {
+    const mine = (x.portals || []).reduce((s, p) => s + (p.thb || 0), 0);
+    const theirs = x.partThb ?? x.group?.total;
+    const same = by('same');
+    if (same && Math.round(mine) === Math.round(Number(theirs) || 0)) return { o: same, sure: small, decision: 'считать один раз: это одни и те же деньги', because: `Суммы равны: ${thb(mine)} и в портале, и в отчёте группы.` };
+    return leave('Суммы в портале и в отчёте разные, подтверждения, что это одни деньги, нет.');
+  }
+  if (h.kind === 'invpay') {
+    const best = by(x.best) || null;
+    return best ? { o: best, sure: false, decision: `записать выплату: ${best.label}`, because: 'Подходит по сумме и дню, но выплаты инвесторам подтверждаете вы.' } : null;
+  }
+  return leave('Второго подтверждения этим деньгам нет.');
+}
+
+/** Отправить вопрос строки админу. 'sent' | 'gone' (спрашивать не о чем) | 'done' (решил ИИ-диспетчер) | false (не ушло, попробуем потом) */
 export async function askBoss(row, d, now = Date.now()) {
   if (!canAskBoss()) return false;
   const question = await questionOf(d);
   if (!question) return 'gone';
   const { title, text, opts } = question;
-  const acts = [...opts.map((o, i) => ({ act: ACT, value: String(i), label: clip(o.label, 60), main: false })), { act: ACT, value: SKIP, label: 'Не знаю' }];
+  const lean = desk.alive?.() ? leanOf(d, question) : null;
+  // Некритичное решаем сами: владелец увидит это строкой в сводке и в ленте пульта
+  if (lean?.sure) {
+    const res = await decide(row, d, question.h || null, lean.o, { by: SELF, said: '' });
+    if (!res?.keep) { desk.told({ title, decision: lean.decision, because: [text, lean.because].filter(Boolean).join(' '), plate: d.plate || null }); return 'done'; }
+  }
+  const acts = [...opts.map((o, i) => ({ act: ACT, value: String(i), label: clip(o.label, 60), main: lean?.o === o })), { act: ACT, value: SKIP, label: lean ? 'Оставить как есть' : 'Не знаю', main: lean?.o === SKIPPED }];
   const e = openEvent({ module: MODULE, kind: KIND, level: 'yellow', key: `money:${row.id}`, title, text, plate: d.plate || null, again: true,
-    data: { question: row.id, opts, acts, own: ACT, ownHint: 'Ответить своими словами', ownGo: 'Ответить', reply: true } });
+    data: { question: row.id, opts, acts, ...(lean ? { decision: lean.decision, because: lean.because } : {}), own: ACT, ownHint: 'Ответить своими словами', ownGo: 'Ответить', reply: true } });
   let sent = 0;
   try { sent = await notify(e, { icon: '💰', to: bosses() }); } catch (err) { console.error(`Analyst question ${row.key}: Telegram failed:`, err.message); }
   if (!sent) { closeEvent(e.id, { answer: 'не отправлено' }); return false; }
@@ -239,6 +302,7 @@ async function decide(row, d, h, o, { by, said }) {
   const text = said || o.label;
   d.answers = [...(d.answers || []), { at, by, text: clip(text, 500), telegram: true }];
   d.picked = { key: o.key, how: said ? 'words' : 'button' };
+  if (by === SELF) d.self = true;
   const save = (state, result) => { d.result = result; q().answered.run(state, clip(text, 300), at, JSON.stringify(d), row.id); };
   const done = (words) => { closeEvent(d.eventId, { by, answer: clip(o.label, 200) }); return words; };
   if (o.key === SKIP) {
