@@ -2168,7 +2168,10 @@ export async function investorLedger716(file = new URL('./sealed/investors716.tx
   const has = db.raw.prepare('SELECT 1 FROM investor_payouts WHERE staff_id = ? AND paid_on = ? AND ABS(amount - ?) < 1');
   const add = db.raw.prepare('INSERT INTO investor_payouts (staff_id, amount, paid_on, method, note, by_name, created_at, found) VALUES (?, ?, ?, ?, ?, ?, ?, 0)');
   let paid = 0;
+  const closed = db.raw.prepare('SELECT 1 FROM investor_closings WHERE staff_id = ? AND undone_at IS NULL');
   for (const p of people) {
+    // Сверка уже закрыта кнопкой: её остаток и выплаты важнее того, что записано в файле
+    if (closed.get(p.id)) continue;
     db.raw.prepare('UPDATE access_staff SET investor_since = ?, investor_debt_from = ?, investor_checked_on = ?, investor_opening = ?, investor_in_balance = ? WHERE id = ?').run(p.since, p.debtFrom || null, p.checked || null, p.opening || null, p.inBalance ? 1 : null, p.id);
     for (const x of p.payouts || []) {
       if (has.get(p.id, x.day, x.thb)) continue;
@@ -2266,6 +2269,38 @@ export async function investorBuyout806(file = new URL('./sealed/buyout806.txt',
   await resetAll();
   const { refreshInvestorSheets } = await import('./investorBook.js');
   await refreshInvestorSheets().catch((err) => console.error('Investor sheets failed:', err.message));
+}
+
+/**
+ * Закрыть сверки с инвесторами (просьба владельца 01.01.2027). Кто и каким днём — только в зашифрованном файле:
+ * [{ plate, day, balance, force }], инвестора находим по машине. balance — остаток, который видел владелец: вышло другое —
+ * не закрываем и пишем в журнал. Сверка этим днём уже закрыта — второй раз не трогаем
+ */
+export async function investorClosings868(file = new URL('./sealed/closings868.txt', import.meta.url)) {
+  const FLAG = 'fix:investor-closings-868';
+  if (db.getSetting(FLAG)) return;
+  let data;
+  try { data = JSON.parse(openSealed(fs.readFileSync(file, 'utf8').trim())); } catch (err) {
+    console.log(`One-off: investor reconciliations are not for this server (${err.message})`);
+    return;
+  }
+  const { previewClosing, closeReconciliation, closingsOf } = await import('./investorClosings.js');
+  const { refreshInvestorSheet } = await import('./investorBook.js');
+  const done = [];
+  const late = [];
+  for (const x of data) {
+    const id = listVehicles().find((v) => v.investorId && digits(v.plate) === digits(x.plate))?.investorId;
+    if (!id) throw new Error('investor not found');
+    if (closingsOf(id).some((c) => c.day >= x.day)) continue;
+    const { balance } = await previewClosing(id, x.day);
+    if (Math.abs(balance - x.balance) > 1) { late.push(id); continue; }
+    await closeReconciliation({ id, day: x.day, settle: 'carry', force: x.force === true }, FIXER);
+    done.push(id);
+  }
+  db.setSetting(FLAG, `done ${new Date().toISOString()}: ${done.length} closed, ${late.length} changed`);
+  console.log(`One-off: investor reconciliations — ${done.length} closed${late.length ? `, ${late.length} not closed: the balance has changed` : ''}`);
+  await resetAll();
+  for (const who of done) await refreshInvestorSheet(Date.now(), who).catch((err) => console.error('Investor sheet failed:', err.message));
 }
 
 /**
@@ -2395,7 +2430,7 @@ export function closeIdea799() {
 
 const FIXES = [fixRequest47, mergeRequests48to50, presetAvatars, markRequest83Staff, glueRepeats, fixAnalystIssued, closeTestRequest82, fixPlate9534,
   fixBooking4039Parts, fixJolionPeak, rereadMultiBlockReports, adsAgentSource, agentCommission10, markRent198Agent, mergeAgentDuplicates75,
-  fixAgentAdvance5257, markPartners434, linkAgentMarks437, reapplyBookingAnswers440, fixBooking3961Moved, restoreContacts475, fixTwoOrders479, fixOldTwoOrders483, archiveMoneyRequests484, fixSwap486, rereadReports488, forgetBotQuestions489, provenReports494, delivery1367Euro499, rental3961ToRequest107, reportQuestions514, aiLimit100, booking1788Note519, rent744November525, splitRent276On527, returnFiveRents528, inventoryQuestion550, stockCheck554, swapBookings558, portalTagPlates568, linkMoney575, rent4198Zero581, dupExpense3954, fixMileageScore616, fixMileage3652, askDebt3782, askCost188, returnExpenseNotes735, withdrawCostAsk188, cancelBooking9546On636, rent4198Reread643, wsStatusesToPortal643, correctionQuestions647, swap3954To284On654, twoCarsOrder660, requestSources663, catalogSpecs670, deposit9321Reread715, twin1455712, investorLedger716, olderRents828, investorSheets747, swapPlan752, taxDates753, splitRequest756, cashHistory778, closeIdea799, investorBuyout806, batteryVehicle817];
+  fixAgentAdvance5257, markPartners434, linkAgentMarks437, reapplyBookingAnswers440, fixBooking3961Moved, restoreContacts475, fixTwoOrders479, fixOldTwoOrders483, archiveMoneyRequests484, fixSwap486, rereadReports488, forgetBotQuestions489, provenReports494, delivery1367Euro499, rental3961ToRequest107, reportQuestions514, aiLimit100, booking1788Note519, rent744November525, splitRent276On527, returnFiveRents528, inventoryQuestion550, stockCheck554, swapBookings558, portalTagPlates568, linkMoney575, rent4198Zero581, dupExpense3954, fixMileageScore616, fixMileage3652, askDebt3782, askCost188, returnExpenseNotes735, withdrawCostAsk188, cancelBooking9546On636, rent4198Reread643, wsStatusesToPortal643, correctionQuestions647, swap3954To284On654, twoCarsOrder660, requestSources663, catalogSpecs670, deposit9321Reread715, twin1455712, investorLedger716, olderRents828, investorSheets747, swapPlan752, taxDates753, splitRequest756, cashHistory778, closeIdea799, investorBuyout806, batteryVehicle817, investorClosings868];
 export const _oneOffFixes = FIXES;
 
 /** after — что сделать, когда все правки внесены (таблицы инвесторов берут уже исправленные данные) */

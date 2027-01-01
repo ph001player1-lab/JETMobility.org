@@ -134,6 +134,7 @@ import { avatarsGet, avatarSave } from './avatars.js';
 import { freeBoard } from './freeBoard.js';
 import { agentCabinet, agentRequest, agentPayoutDelete, ownClientTails, agentCashHandover, agentCashDelete, agentsCash, canAcceptAgentCash, pricesForAgent } from './agent.js';
 import { investorExcel, investorSheetRoute } from './investorBook.js';
+import { closingPreviewRoute, closingRoute, closingUndoRoute, closingExcel } from './investorClosings.js';
 import { investorCabinet, investorBriefRoute, investorPayout, investorPayoutDelete, investorList, investorsSummary, vehicleReportRoute } from './investor.js';
 import { gReport as g } from './groupTexts.js';
 import { escapeHtml } from './format.js';
@@ -2424,6 +2425,10 @@ const ROUTES = {
   'GET /api/staff/finance/investors': signedIn(investorsSummary),
   'GET /api/staff/finance/investors/excel': signedIn(investorExcel),
   'POST /api/staff/finance/investors/sheet': signedIn(investorSheetRoute),
+  'GET /api/staff/finance/investors/closing': signedIn(closingExcel),
+  'GET /api/staff/finance/investors/closing/preview': signedIn(closingPreviewRoute),
+  'POST /api/staff/finance/investors/closing': signedIn(closingRoute),
+  'POST /api/staff/finance/investors/closing/undo': signedIn(closingUndoRoute),
   'GET /api/staff/fleet/money': signedIn(vehicleReportRoute),
   'POST /api/staff/investor/payout': signedIn(investorPayout),
   'POST /api/staff/investor/payout/delete': signedIn(investorPayoutDelete),

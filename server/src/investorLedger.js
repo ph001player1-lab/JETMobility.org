@@ -19,7 +19,7 @@
 import * as db from './db.js';
 import { canonKey } from './plateAlias.js';
 import { vehicleEvents, startOf, dayOf } from './vehicleMoney.js';
-import { swapMoves, quietSwaps, withQuiet } from './swapShares.js';
+import { swapMoves, pairedMoves, quietSwaps, withQuiet } from './swapShares.js';
 import { bankCosts, loanPlan, planPayments } from './loanPlan.js';
 
 const NOON = 12 * 3600000;
@@ -123,6 +123,27 @@ function cardsOf(key) {
   } catch (err) { console.error('Swap shares failed:', err.message); return []; }
 }
 
+/** С этого дня обратная пересадка считается только вместе с первой; прежние расчёты не меняем (решение владельца 01.01.2027) */
+const PAIRS_FROM = '2027-01-01';
+
+/** Пересадки машины: { rows — что прибавить и вычесть, extra — дни, которые сверка уже оплатила целиком } */
+function swapsOf(key, info) {
+  const inside = (x) => Boolean(info) && x.day >= info.from && x.day <= info.to;
+  const rents = info ? q.rows.all(key).filter((r) => r.type === 'rent') : [];
+  // Сверка знала о пересадке: в таблице за дни этой оплаты есть строка «Пересадка» или «Поделено»
+  const known = (x) => rents.some((r) => ['swap', 'split'].includes(r.mark) && r.date_from <= x.paid.to && (r.date_to || r.date_from) >= x.paid.from);
+  return pairedMoves(swapMoves(key, cardsOf(key), vehicleEvents), inside, known, PAIRS_FROM);
+}
+
+/** Аренда сверх договора из-за пересадки, которой сверка не знала: [{ plate, day, from, to, thb }] за [from, to] */
+export function swapExcess(plate, from, to) {
+  const key = canonKey(plate);
+  const info = ledgerInfo();
+  if (!key || !info?.plates.has(key)) return [];
+  const { rows, extra } = swapsOf(key, info);
+  return extra.filter((x) => rows.includes(x) && x.thb > 0 && x.day >= from && x.day <= to).map((x) => ({ plate, day: x.day, from: x.paid.from, to: x.paid.to, thb: x.thb }));
+}
+
 /** Деньги машины: сверенные дни — из таблицы, остальные — по записям портала и группы. Вид — как у vehicleEvents() */
 export function moneyEvents(plate) {
   const live = vehicleEvents(plate);
@@ -134,7 +155,7 @@ export function moneyEvents(plate) {
   const checked = Boolean(key && info?.plates.has(key));
   const inside = (x) => checked && x.day >= info.from && x.day <= info.to;
   // Клиент пересел: часть аренды — другой машине. В сверенных месяцах пересадки уже учтены
-  const swaps = key ? swapMoves(key, cardsOf(key), vehicleEvents).filter((x) => !inside(x)) : [];
+  const swaps = key ? swapsOf(key, checked ? info : null).rows : [];
   if (swaps.length) {
     const rows = swaps.map((x) => ({ at: startOf(x.day) + NOON, day: x.day, type: 'rent', cat: 'rent', thb: x.thb, from: x.from, to: x.to, kind: 'swap', text: '', mark: 'swap',
       note: `Пересадка: ${x.days} из ${x.all} дн. оплаты ${x.sum} ฿`, swap: { other: x.other, days: x.days, all: x.all }, src: 'swap', id: x.id }));

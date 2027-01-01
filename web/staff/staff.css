@@ -2212,6 +2212,15 @@ button.fd-u:hover .fd-band { background: color-mix(in srgb, var(--free) 65%, tra
 .iv-paid:hover, .iv-paid:focus-visible { border-color: var(--brand); }
 .iv-paid b { color: var(--brand); }
 .iv-paid i { font-style: normal; }
+.iv-closed { padding: 8px 0; border-top: 1px solid var(--line); }
+.iv-closed h4 { margin: 0 0 6px; }
+.iv-closed ul { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
+.iv-closed li { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; min-width: 0; }
+.iv-closed li > span:first-child { flex: 1 1 200px; min-width: 0; overflow-wrap: anywhere; }
+.iv-closed li > .iv-warn { flex: 1 1 100%; }
+.iv-radios { display: grid; gap: 4px; }
+.iv-radio { display: flex; align-items: center; gap: 10px; min-height: 44px; }
+.iv-radio input { width: 20px; height: 20px; flex: none; }
 .iv-pays { padding: 4px 10px; }
 .iv-pays.cab-payouts li { display: block; padding: 6px 0; overflow-wrap: anywhere; }
 .iv-pays small { display: block; font-size: 12px; }

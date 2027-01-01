@@ -19,7 +19,8 @@
  *
  * Никому ничего не отправляем: файл скачивает и передаёт сам владелец. Google-таблицы — на аккаунте владельца, робот
  * портала в них редактор: общая (для нас) и своя у каждого инвестора — отдельный файл, те же листы, что в его Excel.
- * Обновляются кнопкой и раз в сутки. Ссылки — в настройках investors.sheet и investors.sheet.<номер>, в коде их нет.
+ * Общая обновляется кнопкой и раз в сутки. Таблица инвестора — до первой закрытой сверки; дальше она не меняется, а каждая
+ * закрытая сверка добавляет в неё одну вкладку (closingTab, pushClosings; решение владельца 01.01.2027). Ссылки — в настройках investors.sheet и investors.sheet.<номер>, в коде их нет.
  * Один файл не бывает и общим, и чьим-то (setInvestorSheet): иначе инвестор увидел бы всех.
  *
  *   GET  /api/staff/finance/investors/excel?id=<all или номер инвестора>.<с>.<по> (инвестору — только свой номер)
@@ -684,6 +685,39 @@ export async function bookSheets({ from, to, id = null }, now = Date.now()) {
   return sheets;
 }
 
+/**
+ * Закрытая сверка одной вкладкой: итог, машины, все операции и выплаты. Только готовые числа, без формул: после закрытия она
+ * не меняется. data — bookData() за период сверки, c — { from, day, opening, share, costs, sale, paid, balance, settle }
+ */
+export function closingTab(data, c, now = Date.now()) {
+  const [p] = data.people;
+  const name = `Сверка ${dmy(c.day)}`;
+  const grid = [[S(`${name}: ${p.name}`, 'title')],
+    [S(`С ${dmy(c.from)} по ${dmy(c.day)}. Закрыта ${dmy(dayOf(now))}, дальше не меняется. Суммы в батах.`, 'note')], [], [S('Итог', 'sub')]];
+  const line = (title, v, s = 'text', hint = '') => grid.push([S(title, s), S(v, s === 'total' ? 'totalMoney' : 'money'), ...(hint ? [S(hint, 'hint')] : [])]);
+  line(`Остаток на ${dmy(c.from)}`, c.opening, 'text', c.opening ? (c.opening < 0 ? 'инвестор был должен компании' : 'компания была должна инвестору') : '');
+  line(`Доля инвестора, ${p.percent} % от аренды`, c.share, 'text', `аренда ${money(c.rent)}`);
+  line('Расходы инвестора', c.costs ? -c.costs : 0);
+  const zeroed = cents(c.earned - c.share + c.costs - c.sale);
+  if (zeroed) line('Обнулённые минусы месяцев', zeroed);
+  if (c.sale) line('Выкуп машины', c.sale);
+  if (c.paid) line('Выплачено', -c.paid);
+  line(resultName(c.balance), Math.abs(c.balance), 'total');
+  grid.push([S(c.settle === 'paid' ? 'Рассчитались, остаток – ноль.' : c.balance ? 'Остаток перешёл в следующий период.' : '', 'note')], []);
+  const cars = [...new Map(data.rows.map((r) => [r.car, r])).keys()].sort((a, b) => a.localeCompare(b, 'ru'));
+  if (cars.length) {
+    const value = (rows, key) => S(cents(sum(rows, (r) => r[key])), 'money');
+    grid.push([S('По машинам', 'sub')], heads(['Машина', ...headsOf(data)]), ...cars.map((car) => [car, ...data.cols.map(({ key }) => value(data.rows.filter((r) => r.car === car), key))]),
+      [S('Всего', 'total'), ...data.cols.map(({ key }) => S(value(data.rows, key).v, 'totalMoney'))], []);
+  }
+  if (data.lines.length) {
+    grid.push([S('Операции', 'sub'), '', S(PLANNED, 'note')], heads(['Машина', 'Дата оплаты', 'Вид', 'Начало аренды', 'Конец аренды', N('Аренда'), N('Доля'), N('Расход'), S('Описание', 'headText')]),
+      ...data.lines.map((x) => [x.car, dayCell(x), x.kind, dateCell(x.start), dateCell(x.end), S(x.rent ?? (x.group === 'sale' ? x.net : null), 'money'), S(x.share, 'money'), S(x.cost, 'money'), S(x.text, 'desc')]), []);
+  }
+  if (p.payouts.length) grid.push([S('Выплаты', 'sub')], heads(['Дата', N('Выплачено'), S('Как', 'headText')]), ...p.payouts.map((x) => [S(x.paid_on, 'day'), S(x.amount, 'money'), S(x.method || '', 'desc')]));
+  return { name, widths: [Math.max(36, wideOf(data).car), 11, 17, 11, 11, ...Array.from({ length: Math.max(4, data.cols.length - 4) }, () => 11)], grid, freeze: 0 };
+}
+
 /* ------------------------------------------------------------------- Excel */
 
 /** С какого дня книга: общая — с начала сверенного расчёта, у инвестора — с последней сверки */
@@ -741,7 +775,8 @@ const sheetOwners = () => [null, ...reportPeople().map((p) => p.id)];
 /** Для экрана: ссылка, когда обновляли, что не получилось */
 export function investorSheetInfo(who = null) {
   const s = sheetState(who);
-  return { link: s.id ? `https://docs.google.com/spreadsheets/d/${s.id}/edit` : null, at: s.at || null, error: s.error || null, robot: robotEmail() };
+  // frozen — в таблице закрытые сверки: сама она больше не обновляется
+  return { ...(who && closings?.of(who).some((c) => !c.undone_at) ? { frozen: true } : {}), link: s.id ? `https://docs.google.com/spreadsheets/d/${s.id}/edit` : null, at: s.at || null, error: s.error || null, robot: robotEmail() };
 }
 
 /** Таблицы инвесторов: { номер: { link, at, error } } */
@@ -755,7 +790,7 @@ export function setInvestorSheet(input, who = null) {
   if (who && !reportPeople().some((p) => p.id === who)) throw new HttpError(404, 'unknown_investor');
   if (db.raw.prepare("SELECT key, value FROM settings WHERE key LIKE 'investors.sheet%'").all().some((x) => x.key !== sheetKey(who) && x.value.includes(`"${id}"`))) throw new HttpError(400, 'sheet_taken');
   // Другой файл — в нём наших вкладок ещё нет
-  if (id !== sheetState(who).id) saveState({ id, tabs: [], at: null, error: null }, who);
+  if (id !== sheetState(who).id) { saveState({ id, tabs: [], at: null, error: null }, who); if (who) closings?.forget(who); }
   return id;
 }
 
@@ -811,22 +846,20 @@ async function fixSheetNumbers(id, sheets, have) {
   return bad.length;
 }
 
-/** Записать книгу в таблицу: свои вкладки создать или переписать, лишние свои убрать; чужие вкладки не трогаем */
-export async function writeInvestorSheet(now = Date.now(), who = null) {
-  const { id, tabs: mine = [] } = sheetState(who);
-  if (!id) return { status: 'off' };
-  const min = bookStart(who, now);
-  if (!min) return { status: 'empty' };
-  const sheets = await bookSheets({ from: min, to: lastDay(dayOf(now).slice(0, 7)), id: who }, now);
+/** Вкладки файла: Map(название → номер) и язык таблицы. В файле инвестора листов про других быть не должно: не тот файл — не пишем */
+async function tabsOf(id, who) {
   const meta = await sheetsCall(id, 'GET', '?fields=properties.locale,sheets.properties(sheetId,title,index)');
-  const locale = meta.properties?.locale;
   const have = new Map((meta.sheets || []).map((s) => [s.properties.title, s.properties.sheetId]));
-  // В файле инвестора не должно быть листов про других и нашей сверки: подключили не тот файл — не пишем
   if (who) {
     const alien = new Set([...OURS_ONLY, ...reportPeople().filter((p) => p.id !== who).map((p) => tabTitle(p.name))]);
     const tab = [...have.keys()].find((t) => alien.has(t));
     if (tab) throw Object.assign(new Error('the file has sheets about other investors'), { code: 'mixed' });
   }
+  return { have, locale: meta.properties?.locale };
+}
+
+/** Записать листы во вкладки с теми же названиями: чего нет — создать. drop — свои прежние вкладки, которых в книге больше нет */
+async function writeTabs(id, sheets, { have, locale }, drop = []) {
   const missing = sheets.filter((s) => !have.has(s.name));
   if (missing.length) {
     const res = await sheetsCall(id, 'POST', ':batchUpdate', { requests: missing.map((s) => ({ addSheet: { properties: { title: s.name } } })) });
@@ -851,9 +884,61 @@ export async function writeInvestorSheet(now = Date.now(), who = null) {
   });
   // Инвестора убрали или год ушёл из периода — вкладка, которую создали мы, больше не нужна
   const names = sheets.map((s) => s.name);
-  for (const t of mine) if (!names.includes(t) && have.has(t)) requests.push({ deleteSheet: { sheetId: have.get(t) } });
+  for (const t of drop) if (!names.includes(t) && have.has(t)) requests.push({ deleteSheet: { sheetId: have.get(t) } });
   await sheetsCall(id, 'POST', ':batchUpdate', { requests });
-  const fixed = await fixSheetNumbers(id, sheets, have);
+  return fixSheetNumbers(id, sheets, have);
+}
+
+/** Закрытые сверки инвестора подключает investorClosings.js: прямой импорт замкнул бы модули в круг */
+let closings = null;
+export const setClosings = (x) => { closings = x; };
+
+/**
+ * Таблица инвестора после закрытой сверки. Прежние вкладки в последний раз пишем за эту сверку и подписываем её днём — дальше
+ * они не меняются (и комментарии в них целы). Каждая сверка — своя вкладка, первой в файле. Отменили — вкладку помечаем
+ */
+async function pushClosings(who, now) {
+  const state = sheetState(who);
+  const tabs = await tabsOf(state.id, who);
+  const all = closings.of(who);
+  const live = (state.tabs || []).filter((t) => tabs.have.has(t));
+  const first = all.find((c) => !c.undone_at);
+  if (live.length && first) {
+    const { sheets } = closings.book(first);
+    await writeTabs(state.id, sheets, tabs, live);
+    const mark = `${dm(first.day)}.${first.day.slice(2, 4)}`;
+    await sheetsCall(state.id, 'POST', ':batchUpdate', { requests: sheets.map((s) => ({ updateSheetProperties: { properties: { sheetId: tabs.have.get(s.name), title: `${s.name} ${mark}` }, fields: 'title' } })) });
+    for (const s of sheets) { tabs.have.set(`${s.name} ${mark}`, tabs.have.get(s.name)); tabs.have.delete(s.name); }
+    if (sheetState(who).id === state.id) saveState({ tabs: [] }, who);
+  }
+  let added = 0;
+  for (const c of all) {
+    if (c.undone_at || c.sheet_gid) continue;
+    const { tab } = closings.book(c);
+    await writeTabs(state.id, [tab], tabs);
+    closings.placed(c.id, tabs.have.get(tab.name));
+    added += 1;
+  }
+  const gone = all.filter((c) => c.undone_at && c.sheet_gid && [...tabs.have.values()].includes(c.sheet_gid));
+  if (gone.length) {
+    await sheetsCall(state.id, 'POST', ':batchUpdate', { requests: gone.map((c) => ({ updateSheetProperties: { properties: { sheetId: c.sheet_gid, title: `Сверка ${dmy(c.day)} – отменена ${c.id}` }, fields: 'title' } })) });
+    for (const c of gone) closings.placed(c.id, null);
+  }
+  if (sheetState(who).id === state.id) saveState({ at: new Date(now).toISOString(), error: null, version: version.commit }, who);
+  return { status: 'ok', added };
+}
+
+/** Записать книгу в таблицу: свои вкладки создать или переписать, лишние свои убрать; чужие вкладки не трогаем */
+export async function writeInvestorSheet(now = Date.now(), who = null) {
+  const { id, tabs: mine = [] } = sheetState(who);
+  if (!id) return { status: 'off' };
+  // У инвестора есть закрытая сверка — дальше файл только пополняется сверками, текущие цифры — в портале
+  if (who && closings?.of(who).length) return pushClosings(who, now);
+  const min = bookStart(who, now);
+  if (!min) return { status: 'empty' };
+  const sheets = await bookSheets({ from: min, to: lastDay(dayOf(now).slice(0, 7)), id: who }, now);
+  const fixed = await writeTabs(id, sheets, await tabsOf(id, who), mine);
+  const names = sheets.map((s) => s.name);
   // Пока писали, подключили другой файл — отметка не про него
   if (sheetState(who).id === id) saveState({ tabs: names, at: new Date(now).toISOString(), error: null, version: version.commit }, who);
   return { status: 'ok', tabs: names.length, fixed };
@@ -904,7 +989,9 @@ export async function investorSheetRoute(staff, req, res) {
 /** Обновить таблицы, которые устарели: новая версия портала, прошла ошибка или больше суток */
 export function updateInvestorSheets() {
   const old = (s) => s.id && (!s.at || s.error || s.version !== version.commit || Date.now() - Date.parse(s.at) > 23 * 3600000);
-  if (robotEmail()) for (const who of sheetOwners()) if (old(sheetState(who))) refreshInvestorSheet(Date.now(), who);
+  // После закрытой сверки таблица не меняется: пишем, только пока в неё не попала новая сверка или отмена
+  const due = (who) => { const s = sheetState(who); return who && closings?.of(who).length ? s.id && (s.error || closings.waiting(who) || s.tabs?.length) : old(s); };
+  if (robotEmail()) for (const who of sheetOwners()) if (due(who)) refreshInvestorSheet(Date.now(), who);
 }
 
 /**

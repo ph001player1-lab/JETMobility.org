@@ -246,6 +246,13 @@ function investorFindings(rows, now, add) {
   }
 }
 
+/** Аренды машин инвесторов дороже договора — для закрытия сверки: [{ plate, vars: { from, to, sum, cost } }] */
+export function rentOver(now = Date.now()) {
+  const out = [];
+  investorFindings(q().rows.all(...REPORT_KINDS, new Date(now - DAYS_BACK * DAY_MS).toISOString()), now, (x) => { if (x.type === 'rent_over') out.push(x); });
+  return out;
+}
+
 /* ------------------------------------------------------------ Проход */
 
 /** Все находки сейчас, без записи: [{ key, type, ts, plate, messageId, vars }] */

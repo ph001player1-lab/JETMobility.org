@@ -36,6 +36,7 @@
  *   GET  /api/staff/finance/investors?from=&to=       — блок «📈 Инвесторы» (владелец, админ)
  *   GET  /api/staff/investor/brief?id=                — строка над списком «Парка» (владелец, админ)
  *   GET  /api/staff/fleet/money?plate=&from=&to=      — «📊 Отчёт по машине» (владелец, админ)
+ *   закрытие сверки и её отчёты — investorClosings.js
  *   POST /api/staff/investor/payout          { staffId, amount, date, method, note, force }
  *   POST /api/staff/investor/payout/delete   { id }
  * ============================================================================
@@ -390,6 +391,39 @@ export function investorAccount(person, now = Date.now()) {
   };
 }
 
+/** До целого бата одинаково в обе стороны: минус 1,5 — это минус 2, как плюс 1,5 — плюс 2 */
+const whole = (n) => Math.sign(n) * Math.round(Math.abs(cents(n))) || 0;
+
+/**
+ * Остаток на конец дня day: остаток прошлой сверки, доля минус расходы с её дня и выплаты. Плюс — должны мы, минус — инвестор.
+ * { start, opening, rent, share, costs, sale, earned, paid, balance }
+ */
+export function balanceOn(person, day, now = Date.now()) {
+  const start = accountDay(person, now);
+  const opening = Number(person.investorOpening) || 0;
+  const t = { rent: 0, share: 0, costs: 0, sale: 0, earned: 0 };
+  for (const m of start > day ? [] : monthsBetween(start, day)) {
+    const [a, b] = [monthStart(m, start), day < lastDay(m) ? day : lastDay(m)];
+    const parts = termsOf(person, m).map((x) => carPart(x, a, b));
+    for (const k of ['rent', 'share', 'costs']) t[k] += sum(parts, (p) => p[k]);
+    const sale = sum(salesOf(person.id, a, b), (x) => x.thb);
+    t.sale += sale;
+    t.earned += sum(parts, (p) => p.amount) + sale;
+  }
+  const paid = sum(q.payouts.all(person.id).filter((p) => p.paid_on >= start && p.paid_on <= day), (p) => p.amount);
+  return { start, opening, ...Object.fromEntries(Object.entries(t).map(([k, v]) => [k, cents(v)])), paid: cents(paid), balance: whole(opening + t.earned - paid) };
+}
+
+/** Поставить день сверки и остаток на него (закрыли сверку или отменили её — investorClosings.js) */
+export function setChecked(staffId, day, opening) {
+  db.raw.prepare('UPDATE access_staff SET investor_checked_on = ?, investor_opening = ? WHERE id = ?').run(day || null, opening || null, Number(staffId));
+}
+
+/** Выплата при закрытии сверки: сумма остатка, последним её днём. Вернёт номер записи */
+export function settlePayout(staffId, amount, day, by = {}) {
+  return Number(q.addPayout.run(Number(staffId), amount, day, null, `Расчёт по сверке на ${day.slice(8, 10)}.${day.slice(5, 7)}.${day.slice(0, 4)}`, by.email || null, by.name || by.email || null, new Date().toISOString(), null, 0).lastInsertRowid);
+}
+
 /**
  * Доля инвесторов по дням — вычитается из прибыли компании: % аренды минус их расходы (в «Расходах»
  * компании они уже посчитаны). Считаем со дня начала расчётов. Map(день → ฿)
@@ -587,6 +621,7 @@ export async function investorCabinetData(staff, url, now = Date.now()) {
     .map((m) => monthOut(m)).reverse();
   // Его Google-таблица (investorBook.js сам берёт расчёт отсюда — поэтому подключаем здесь)
   const { investorSheetInfo } = await import('./investorBook.js');
+  const { closingsOf } = await import('./investorClosings.js');
   return {
     preview, upcoming, sheet: upcoming ? null : investorSheetInfo(person.id).link,
     investor: { id: person.id, name: person.name, percent: person.investorPercent, negative: person.investorNegative, since: acc.since, start: acc.start, checked: acc.checked },
@@ -594,7 +629,7 @@ export async function investorCabinetData(staff, url, now = Date.now()) {
     fleet, rows, totals: totalsOf(rows),
     money: { debt: acc.debt, advance: acc.advance, paid: acc.paid, opening: acc.opening, balance: acc.balance, expected: acc.expected, openAmount: acc.openAmount },
     months, history: months.filter((m) => m.status !== 'open').map((m) => ({ month: m.month, amount: m.amount })),
-    payouts: q.payouts.all(person.id).map((p) => payoutView(p, false))
+    payouts: q.payouts.all(person.id).map((p) => payoutView(p, false)), closings: upcoming ? [] : closingsOf(person.id)
   };
 }
 
@@ -634,13 +669,14 @@ export async function investorsSummary(staff, req, res, url, now = Date.now()) {
   const calendars = await vehicleCalendars(now);
   const lang = langOf(url);
   const list = [];
+  const { closingsOf } = await import('./investorClosings.js');
   for (const { p, acc } of accounts) {
     const rows = await periodRows(p, period.from, period.to, { calendars, now, lang });
     list.push({
       id: p.id, name: p.name, percent: p.investorPercent, since: acc.since, start: acc.start, checked: acc.checked, upcoming: isUpcoming(p, now), rows, totals: totalsOf(rows),
       debt: acc.debt, debtFrom: acc.debtFrom, advance: acc.advance, minus: acc.minus, opening: acc.opening, openingLeft: acc.openingLeft, paid: acc.paid, expected: acc.expected, openAmount: acc.openAmount, balance: acc.balance,
       months: acc.months.map((m) => monthOut(m)).reverse(),
-      payouts: q.payouts.all(p.id).map((x) => payoutView(x, true))
+      payouts: q.payouts.all(p.id).map((x) => payoutView(x, true)), closings: closingsOf(p.id, { full: true, now })
     });
   }
   // Google-таблица «Инвесторы»: ссылка и когда обновляли (investorBook.js сам берёт расчёт отсюда — поэтому подключаем здесь)
@@ -842,6 +878,9 @@ export async function investorPayout(staff, req, res) {
   const amount = round(String(body.amount ?? '').replace(/[\s,]/g, ''));
   if (!(amount > 0) || amount > 100000000) throw new HttpError(400, 'bad_amount');
   const date = isIso(body.date) ? body.date : today();
+  // День уже в закрытой сверке: её остаток не меняется, и такая выплата нигде бы не посчиталась
+  const closed = closedDay(person, Date.now());
+  if (closed && date < closed) throw new HttpError(400, 'day_closed');
   // Эту выплату уже нашли в записях бухгалтера — второй раз не считаем, пока не подтвердят
   const same = body.force ? null : samePayout(person.id, amount, date, true);
   if (same) { sendJson(res, 200, { ok: false, same: { date: same.paid_on, amount: same.amount } }); return; }
@@ -855,6 +894,8 @@ export async function investorPayoutDelete(staff, req, res) {
   const { id } = await readJson(req);
   const row = payoutById(id);
   if (!row) throw new HttpError(404, 'unknown_payout');
+  const closed = closedDay(staffById(row.staff_id) || {}, Date.now());
+  if (closed && row.paid_on < closed) throw new HttpError(400, 'day_closed');
   const sources = sourcesOf(row);
   dropPayout(row.id);
   // Нашли сами, а её убрали — эти записи больше не предлагаем

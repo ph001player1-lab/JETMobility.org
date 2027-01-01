@@ -1936,7 +1936,8 @@ export const MIGRATIONS = [
   { version: 103, name: 'Инвесторы: день последней сверки – отчёт начинается с него', up: (db) => addColumns(db, 'access_staff', [['investor_checked_on', 'TEXT']]) },
   { version: 104, name: 'Автопилот: события пульта, оплаты по чекам и скидки', up: autopilotTables },
   { version: 105, name: 'Автопилот: разговор с сотрудниками, черновики отчётов и деньги на руках', up: autopilotStaffTables },
-  { version: 106, name: 'Автопилот: рабочий телефон — переписки до бота, кто пишет, группы с указаниями', up: workPhoneTables }
+  { version: 106, name: 'Автопилот: рабочий телефон — переписки до бота, кто пишет, группы с указаниями', up: workPhoneTables },
+  { version: 107, name: 'Инвесторы: закрытые сверки — отчёт и остаток, которые больше не меняются', up: investorClosings }
 ];
 
 /**
@@ -3788,5 +3789,39 @@ function workPhoneTables(db) {
       by_name    TEXT,
       decided_at TEXT
     );
+  `);
+}
+
+/**
+ * Миграция 107: закрытая сверка с инвестором (investorClosings.js). day — последний день в ней; opening, earned, paid, balance — как
+ * получился остаток (плюс — должны мы); settle: carry — остаток перешёл дальше, paid — рассчитались. book — листы отчёта
+ * (gzip JSON), excel — готовый файл: после закрытия они не меняются. was_* — что стояло у инвестора до этой сверки (для отмены)
+ */
+function investorClosings(db) {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS investor_closings (
+      id          INTEGER PRIMARY KEY AUTOINCREMENT,
+      staff_id    INTEGER NOT NULL,
+      from_day    TEXT NOT NULL,
+      day         TEXT NOT NULL,
+      opening     REAL NOT NULL,
+      earned      REAL NOT NULL,
+      paid        REAL NOT NULL,
+      balance     REAL NOT NULL,
+      settle      TEXT NOT NULL DEFAULT 'carry',
+      payout_id   INTEGER,
+      was_checked TEXT,
+      was_opening REAL,
+      book        BLOB NOT NULL,
+      excel       BLOB NOT NULL,
+      sheet_gid   INTEGER,
+      sheet_at    TEXT,
+      by_email    TEXT,
+      by_name     TEXT,
+      at          TEXT NOT NULL,
+      undone_at   TEXT,
+      undone_by   TEXT
+    );
+    CREATE INDEX IF NOT EXISTS investor_closings_staff ON investor_closings (staff_id, day);
   `);
 }

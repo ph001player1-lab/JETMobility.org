@@ -465,7 +465,7 @@
         if (r.ok === false) { st.same = r.same; st.sameFor = formKey(); }
         else { st.id = null; st.same = null; st.msg = { id, text: tr('Выплата записана.') }; }
       } catch (err) {
-        st.msg = { id, text: err.code === 'bad_amount' ? tr('Укажите сумму числом.') : tr('Не удалось записать выплату. Проверьте связь и попробуйте ещё раз.') };
+        st.msg = { id, text: err.code === 'bad_amount' ? tr('Укажите сумму числом.') : err.code === 'day_closed' ? tr('Этот день уже в закрытой сверке. Запишите выплату более поздним днём.') : tr('Не удалось записать выплату. Проверьте связь и попробуйте ещё раз.') };
       }
       st.busy = false;
       await reload();
@@ -490,6 +490,111 @@
       return true;
     }
     return { form, read, onClick, onSubmit };
+  }
+
+  /* ------------------------------------------------------------ Закрытые сверки */
+
+  /** Список закрытых сверок: остаток, Excel и вкладка — такие, какими были в день закрытия. boss — ещё кто закрыл и «Отменить» */
+  function closedList(esc, list, boss = false) {
+    if (!list?.length) return '';
+    return `<section class="iv-closed"><h4>🔒 ${esc(tr('Закрытые сверки'))}</h4><ul>${list.map((c) => `<li>
+      <span><b>${esc(tr('по {date}', { date: dmy(c.day) }))}</b> <small>${esc(c.settle === 'paid' ? tr('рассчитались: {sum}', { sum: money(Math.abs(c.balance)) }) : !c.balance ? tr('остаток – ноль') : tr(c.balance < 0 ? 'инвестор должен {sum}' : 'компания должна {sum}', { sum: money(Math.abs(c.balance)) }))}${boss && c.by ? ` · ${esc(c.by)}` : ''}</small></span>
+      <span class="iv-actions iv-files"><button type="button" class="btn btn--small" data-iv-closing="${c.id}" aria-label="${esc(`Excel: ${dmy(c.day)}`)}">⬇ Excel</button>
+      ${c.sheet ? `<a class="btn btn--small" href="${esc(c.sheet)}" target="_blank" rel="noopener">📊 ${esc(tr('Вкладка'))}</a>` : ''}
+      ${boss && c.last ? `<button type="button" class="btn btn--small" data-iv-closing-undo="${c.id}">↩ ${esc(tr('Отменить'))}</button>` : ''}</span>
+      ${boss && c.drift ? `<small class="iv-warn">${esc(tr('После закрытия записи за эти дни изменились на {sum}. В остаток это не вошло: отмените сверку и закройте снова или оставьте как есть.', { sum: money(c.drift) }))}</small>` : ''}</li>`).join('')}</ul></section>`;
+  }
+
+  /** «Закрыть сверку»: день уже стоит, итог виден сразу, дальше — одна кнопка */
+  function makeClosings(ctx, reload) {
+    const { api, esc } = ctx;
+    const st = { id: null, day: '', settle: 'carry', data: null, error: null, busy: false, seq: 0 };
+    const WHY = { day_not_over: 'Этот день ещё не закончился: деньги за него могут прийти.', day_closed: 'Этот день уже в закрытой сверке.', bad_day: 'Укажите день.', rent_over: 'Аренды засчитано больше договора.', not_last: 'Отменить можно только последнюю сверку.' };
+    const why = (err) => tr(WHY[err.code] || 'Не получилось. Проверьте связь и попробуйте ещё раз.');
+    const isOpen = (id) => st.id === id;
+    /** Конец прошлого месяца, а если сверка уже позже — вчера */
+    function usualDay(start) {
+      const now = todayIso();
+      const month = new Date(Date.parse(`${now.slice(0, 7)}-01T00:00:00Z`) - 86400000).toISOString().slice(0, 10);
+      const yesterday = new Date(Date.parse(`${now}T00:00:00Z`) - 86400000).toISOString().slice(0, 10);
+      return month >= start ? month : yesterday;
+    }
+    async function look() {
+      const seq = ++st.seq;
+      st.data = null; st.error = null;
+      ctx.rerender();
+      try {
+        const r = await api(`/finance/investors/closing/preview?${new URLSearchParams({ id: st.id, day: st.day })}`);
+        if (seq === st.seq) st.data = r;
+      } catch (err) { if (seq === st.seq) st.error = why(err); }
+      if (seq === st.seq) ctx.rerender();
+    }
+    function read() {
+      const el = document.querySelector('[data-iv-close]');
+      if (!el || Number(el.dataset.ivClose) !== st.id) return;
+      st.settle = el.elements.settle?.value || st.settle;
+      const day = el.elements.day.value;
+      if (day && day !== st.day) { st.day = day; setTimeout(look, 0); }
+    }
+    function form(p) {
+      if (st.id !== p.id) return '';
+      const d = st.data;
+      const how = (id, label) => `<label class="iv-radio"><input type="radio" name="settle" value="${id}"${st.settle === id ? ' checked' : ''}> <span>${esc(label)}</span></label>`;
+      const sum = d ? money(Math.abs(d.balance)) : '';
+      return `<form class="cab-pay iv-pay" data-iv-close="${p.id}" novalidate>
+        <label class="field"><span>${esc(tr('Последний день сверки'))}</span><input class="search" type="date" name="day" value="${esc(st.day)}" max="${esc(todayIso())}" required></label>
+        ${st.error ? `<p class="cab-msg cab-msg--error" role="alert">${esc(st.error)}</p>` : !d ? `<p class="muted jr-small" role="status">${esc(tr('Считаем…'))}</p>` : `<div class="iv-left" role="status">
+          ${line(esc, tr('Остаток на {date}', { date: dmy(d.from) }), money(d.opening))}
+          ${line(esc, tr('Доля от аренды'), money(d.share))}${line(esc, tr('Расходы инвестора'), minus(d.costs))}
+          ${d.sale ? line(esc, tr('Выкуп машины'), money(d.sale)) : ''}${d.paid ? line(esc, tr('Выплачено'), money(-d.paid)) : ''}
+          ${line(esc, tr(d.balance < 0 ? 'Инвестор должен компании' : 'Компания должна инвестору'), sum, { cls: d.balance < 0 ? 'bad' : 'debt' })}</div>
+          ${d.excess.length ? `<div class="cab-msg cab-msg--error"><b>${esc(tr('Аренды засчитано больше, чем в договоре:'))}</b><ul>${d.excess.map((x) => `<li>${esc(`${x.model} ${x.plate}, ${dmy(x.from)} – ${dmy(x.to)}: +${money(x.thb)}`)}</li>`).join('')}</ul>${esc(tr('Проверьте эти аренды. Если всё верно, закройте как есть.'))}</div>` : ''}
+          ${d.balance ? `<div class="iv-radios">${how('carry', tr('Перенести {sum} в следующую сверку', { sum }))}${how('paid', tr(d.balance < 0 ? 'Инвестор отдал {sum}, остаток – ноль' : 'Отдали инвестору {sum}, остаток – ноль', { sum }))}</div>` : ''}`}
+        <div class="cab-actions"><button type="submit" class="btn btn--primary btn--small"${!d || st.busy ? ' disabled' : ''}>🔒 ${esc(tr(d?.excess.length ? 'Закрыть как есть' : 'Закрыть сверку'))}</button>
+          <button type="button" class="btn btn--small" data-iv-close-cancel>${esc(tr('Отмена'))}</button></div>
+        <p class="muted jr-small">${esc(tr('Отчёт и Excel за этот период сохранятся и больше не изменятся, в Google-таблице появится вкладка. Дальше счёт идёт с этого остатка.'))}</p>
+      </form>`;
+    }
+    async function save() {
+      read();
+      st.busy = true;
+      ctx.rerender();
+      try {
+        await api('/finance/investors/closing', { body: { id: st.id, day: st.day, settle: st.settle, force: Boolean(st.data?.excess.length) } });
+        st.id = null;
+      } catch (err) { st.error = why(err); }
+      st.busy = false;
+      await reload();
+    }
+    async function undo(id) {
+      if (!window.confirm(tr('Отменить эту сверку? Остаток и расчёт станут такими, как до неё.'))) return;
+      try { await api('/finance/investors/closing/undo', { body: { id } }); } catch (err) { window.alert(why(err)); }
+      await reload();
+    }
+    function onClick(target) {
+      if (target.closest('[data-iv-close-cancel]')) { st.id = null; ctx.rerender(); return true; }
+      const open = target.closest('[data-iv-close-open]');
+      if (open) {
+        const id = Number(open.dataset.ivCloseOpen);
+        if (st.id === id) { st.id = null; ctx.rerender(); return true; }
+        Object.assign(st, { id, day: usualDay(open.dataset.start), settle: 'carry' });
+        look();
+        return true;
+      }
+      const file = target.closest('[data-iv-closing]');
+      if (file) { ctx.openFile(`/finance/investors/closing?id=${file.dataset.ivClosing}`); return true; }
+      const back = target.closest('[data-iv-closing-undo]');
+      if (back) { undo(Number(back.dataset.ivClosingUndo)); return true; }
+      return false;
+    }
+    function onSubmit(target) {
+      if (!target.closest('[data-iv-close]')) return false;
+      if (!st.busy && st.data) save();
+      return true;
+    }
+    // Поменяли день — итог пересчитывается сам
+    document.addEventListener('change', (e) => { if (e.target.closest?.('[data-iv-close]')) read(); });
+    return { form, read, isOpen, onClick, onSubmit };
   }
 
   /* ------------------------------------------------------------ Кабинет */
@@ -535,6 +640,7 @@
           ${tile(esc, open ? tr('Ожидается') : tr('По расчёту'), money(t.amount), t.amount < 0 ? 'main-bad' : 'main')}
         </div>
         ${d.rows.length ? `<div class="iv-bar-row">${viewChips(esc)}${legendOf(esc, d.rows)}</div><div class="iv-cars">${d.rows.map((r) => carCard(esc, r, { own: true, rows: d.rows, period: d.period })).join('')}</div>` : `<div class="card empty">${esc(tr('Машины ещё не закреплены.'))}</div>`}
+        ${closedList(esc, d.closings)}
         ${past(d)}
       </div>`}`;
     }
@@ -556,6 +662,8 @@
     function onClick(event) {
       const el = event.target;
       if (el.closest('[data-inv-close]')) { ctx.closePreview(); return true; }
+      const closing = el.closest('[data-iv-closing]');
+      if (closing) { ctx.openFile(`/finance/investors/closing?id=${closing.dataset.ivClosing}`); return true; }
       // Свой отчёт целиком: с последней сверки по конец этого месяца
       if (el.closest('[data-inv-excel]')) { const p = st.data.investor; ctx.openFile(`/finance/investors/excel?id=${p.id}.${p.start}.${lastDay(todayIso().slice(0, 7))}`); return true; }
       if (viewClick(el)) { ctx.rerender(); return true; }
@@ -579,6 +687,7 @@
     const st = { data: null, failed: false, loading: false, open: new Set(), paid: new Set(), file: 'all', link: null, seq: 0 };
     const period = makePeriod('fin', ['month', 'quarter', 'year', 'all', 'own'], () => load());
     const pay = makePayouts(ctx, () => load());
+    const close = makeClosings(ctx, () => load());
 
     /** Excel: все инвесторы — для нас, один — файл, который можно отправить ему. Начало «всего времени» знает сервер */
     const wholeFile = () => st.file === 'all' || period.mode() === 'all';
@@ -612,7 +721,7 @@
         <span class="iv-actions iv-files"><button type="button" class="btn btn--small btn--primary" data-iv-excel="${p.id}" aria-label="${esc(`Excel: ${p.name}`)}">⬇ Excel</button>
         ${g.link ? `<a class="btn btn--small" href="${esc(g.link)}" target="_blank" rel="noopener" aria-label="${esc(`${tr('Гугл-таблица')}: ${p.name}`)}">📊 ${esc(tr('Гугл-таблица'))}</a>`
     : `<button type="button" class="btn btn--small" data-iv-link="${p.id}" aria-expanded="${open}">＋ ${esc(tr('Гугл-таблица'))}</button>`}</span>
-        ${g.error ? `<span class="jr-small iv-warn">${esc(tr(SHEET_WHY[g.error] || SHEET_WHY.failed))}</span>` : ''}
+        ${g.error ? `<span class="jr-small iv-warn">${esc(tr(SHEET_WHY[g.error] || SHEET_WHY.failed))}</span>` : g.frozen ? `<span class="jr-small muted">${esc(tr('в таблице – закрытые сверки'))}</span>` : ''}
         ${open ? `<form class="iv-own" data-iv-sheet-link="${p.id}">${linkFields(esc(tr('Ссылка на пустую таблицу')))}${d.sheet?.robot ? `<span class="muted jr-small">${esc(tr('Сначала откройте таблицу для {robot} с правом «Редактор».', { robot: d.sheet.robot }))}</span>` : ''}</form>` : ''}</li>`;
     }
     /** «Скачать»: за какой период, отдельный файл для каждого инвестора, общий Excel и гугл-таблица */
@@ -705,8 +814,10 @@
           <button type="button" class="btn btn--small" data-iv-open="${p.id}" aria-expanded="${open}">${esc(open ? tr('Свернуть') : tr('Подробнее'))}</button>
           <button type="button" class="btn btn--small" data-iv-excel="${p.id}">⬇ ${esc(tr('Excel для инвестора'))}</button>
           ${st.data.sheets?.[p.id]?.link ? `<a class="btn btn--small" href="${esc(st.data.sheets[p.id].link)}" target="_blank" rel="noopener">📊 ${esc(tr('Гугл-таблица'))}</a>` : ''}
-          <button type="button" class="btn btn--small" data-iv-pay-open="${p.id}" data-amount="${p.debt}">${esc(tr('Записать выплату'))}</button></div>
-        ${pay.form(p.id)}
+          <button type="button" class="btn btn--small" data-iv-pay-open="${p.id}" data-amount="${p.debt}">${esc(tr('Записать выплату'))}</button>
+          ${p.upcoming ? '' : `<button type="button" class="btn btn--small" data-iv-close-open="${p.id}" data-start="${esc(p.start)}" aria-expanded="${close.isOpen(p.id)}">🔒 ${esc(tr('Закрыть сверку'))}</button>`}</div>
+        ${pay.form(p.id)}${close.form(p)}
+        ${closedList(esc, p.closings, true)}
         ${open ? `<div class="iv-bar-row">${viewChips(esc)}${legendOf(esc, p.rows)}</div>
         <div class="iv-cars">${p.rows.map((r) => carCard(esc, r, { own: false, rows: p.rows, period: d.period, totalLabel: period1 ? tr('Итого за {month}', { month: period1 }) : tr('Итого за период') })).join('')}</div>` : ''}
         <div class="iv-months">${(open ? past : past.slice(0, 3)).map(monthLine).join('')}${before}
@@ -719,6 +830,7 @@
       if (!ctx.isBoss?.()) return '';
       keepFocus();
       pay.read();
+      close.read();
       period.read();
       const d = st.data;
       const head = `<h2>📈 ${esc(tr('Инвесторы'))}</h2>`;
@@ -774,14 +886,14 @@
       const deal = el.closest('[data-iv-deal]');
       if (deal) { ctx.openDeal?.(Number(deal.dataset.ivDeal)); return true; }
       if (viewClick(el)) { ctx.rerender(); return true; }
-      return period.onClick(el) || pay.onClick(el);
+      return period.onClick(el) || close.onClick(el) || pay.onClick(el);
     }
     function onSubmit(event) {
-      const hit = event.target.closest?.('#fin-investors [data-ivp-own], #fin-investors [data-iv-pay], #fin-investors [data-iv-sheet-link]');
+      const hit = event.target.closest?.('#fin-investors [data-ivp-own], #fin-investors [data-iv-close], #fin-investors [data-iv-pay], #fin-investors [data-iv-sheet-link]');
       if (!hit) return false;
       event.preventDefault();
       if (hit.matches('[data-iv-sheet-link]')) { refreshSheet(hit.elements.link.value.trim(), Number(hit.dataset.ivSheetLink) || null); return true; }
-      return period.onSubmit(hit) || pay.onSubmit(hit);
+      return period.onSubmit(hit) || close.onSubmit(hit) || pay.onSubmit(hit);
     }
     /** Из «Парка»: раскрыть карточку этого инвестора и показать её, когда «Финансы» загрузятся */
     function show(id) {

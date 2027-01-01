@@ -20,7 +20,8 @@ const days = (from, to) => (from && to && to >= from ? Math.round((Date.parse(to
 const near = (iso, n) => new Date(Date.parse(`${iso}T00:00:00Z`) + n * DAY_MS).toISOString().slice(0, 10);
 
 /**
- * Строки пересадок машины key: [{ day, thb, from, to, days, all, sum, other, id }] — other: ключ второй машины.
+ * Строки пересадок машины key: [{ day, thb, from, to, days, all, sum, other, id, chain, paid }] — other: ключ второй машины,
+ * chain — одна оплата и все её пересадки (туда и обратно), paid — дни этой оплаты.
  * cards: [{ id, segments: [{ key, from, to }] }] — аренды, где есть эта машина; eventsOf(key) — её деньги (vehicleEvents)
  */
 export function swapMoves(key, cards, eventsOf) {
@@ -42,7 +43,8 @@ export function swapMoves(key, cards, eventsOf) {
           if (day >= e.to || seg[k].key === at) continue;
           const left = days(day > e.from ? day : e.from, e.to);
           const thb = Math.round((e.thb * left) / all);
-          const row = { day: day > e.day ? day : e.day, from: day > e.from ? day : e.from, to: e.to, days: left, all, sum: e.thb, id: `swap:${card.id}:${k}:${e.id || e.day}` };
+          const row = { day: day > e.day ? day : e.day, from: day > e.from ? day : e.from, to: e.to, days: left, all, sum: e.thb, id: `swap:${card.id}:${k}:${e.id || e.day}`,
+            chain: `${card.id}:${from}:${e.id || e.day}`, paid: { from: e.from, to: e.to } };
           if (thb && at === key) out.push({ ...row, thb: -thb, other: seg[k].key });
           if (thb && seg[k].key === key) out.push({ ...row, thb, other: at });
           at = seg[k].key;
@@ -51,6 +53,23 @@ export function swapMoves(key, cards, eventsOf) {
     }
   }
   return out.sort((a, b) => a.day.localeCompare(b.day));
+}
+
+/**
+ * Пересадка туда и обратно — только парой (решение владельца 01.01.2027). Клиент пересел в сверенные дни, а сверка об этом не знала:
+ * вся оплата там осталась у прежней машины. Вернулся уже после сверки — и его дни прибавились бы к ней второй раз.
+ * inside(x) — строка в сверенных днях; known(x) — сверка эту пересадку учла. → { rows: что считать, extra: что отбросили }
+ */
+export function pairedMoves(moves, inside, known, from = '') {
+  const lost = new Set();
+  const rows = [];
+  const extra = [];
+  for (const x of moves) {
+    if (inside(x)) { if (!known(x)) lost.add(x.chain); continue; }
+    if (lost.has(x.chain)) extra.push(x);
+    if (!lost.has(x.chain) || x.day < from) rows.push(x);
+  }
+  return { rows, extra };
 }
 
 /** Номера отличаются одной цифрой — в отчёте опечатка, а не другая машина */
