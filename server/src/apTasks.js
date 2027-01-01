@@ -430,6 +430,17 @@ async function red(t, now) {
   if (e.fresh && to.length) await notify(e, { to });
 }
 
+/**
+ * Вопрос ИИ-диспетчера, который сегодня задавать уже нельзя: другую модель клиенту предлагает только владелец (deskCheck.js).
+ * Вопрос ушёл до этого правила и ждёт ответа — запасному его не передаём, снимаем; тревога остаётся на пульте
+ */
+async function forbidden(t, now) {
+  if (t.by_email !== 'ai-dispatcher' || t.target === 'client') return false;
+  const { otherModel } = await import('./deskCheck.js');
+  const { fleetRows } = await import('./pultFacts.js');
+  return Boolean(otherModel(t.text_ru || t.text, { card: { plate: t.plate }, rows: await fleetRows(now) }));
+}
+
 async function silent(now) {
   if (night(now)) return;
   const waits = q().open.all();
@@ -441,6 +452,11 @@ async function silent(now) {
     // Одно дело у нескольких: запасному и на пульт — один раз, а не за каждого
     if (t.batch && waits.some((x) => x.batch === t.batch && x.id < t.id)) continue;
     if (!t.passed_at && now - awakeFrom(t.at, now) >= PASS_MS) {
+      if (await forbidden(t, now)) {
+        q().state.run('off', new Date(now).toISOString(), null, t.id);
+        logEvent({ module: 'base', kind: 'order', title: `Вопрос снят: другую модель предлагает только владелец (${t.name || 'группа'})`, text: clip(t.text_ru || t.text, 300), plate: t.plate });
+        continue;
+      }
       back ??= backupPerson(roster(now));
       const sent = back && back.key !== t.who && !(t.batch && batchOf(t.batch).some((x) => x.who === back.key)) ? await pass(t, back, now).catch((err) => { console.error('Pult: question not passed on:', err.code || err.message); return false; }) : false;
       if (!sent) await red(t, now);

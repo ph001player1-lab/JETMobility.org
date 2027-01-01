@@ -34,6 +34,11 @@ const q = () => Q || (Q = {
 
 // Слова предложения: «предложить», «вместо», «заменить», с опечатками и по-английски, по-тайски
 const OFFER = /предл[ао]ж|предлог|вмест[оа]|взамен|замен|пересад|поменя|обменя|друг(?:ую|ой)\s+(?:модель|мотоцикл|скутер|машин|байк)|(?<!\p{L})(?:offer|propos|suggest|replac|instead|swap|substitut|exchange|switch)\p{L}*|(?<!\p{L})change\s+(?:it\s+)?(?:to|for)(?!\p{L})|แทน|เปลี่ยน|เสนอ/iu;
+// «Согласен ли он на…», «устроит ли», «is he OK with…» — то же предложение, только вопросом
+const AGREE = /(?<!\p{L})соглас\p{L}*|(?<!\p{L})(?:не\s+)?(?:устро[ие]т|подойд[её]т|подход[ия]т)(?!\p{L})|(?<!\p{L})(?:хочет|хотят|возьм[её]т|возьмут)\s+ли(?!\p{L})|(?<!\p{L})(?:ok|okay|fine|happy|good)\s+with(?!\p{L})|(?<!\p{L})(?:agree|accept|suit)\p{L}*|(?<!\p{L})(?:if|whether|would|does|do)\s+(?:he|she|they|the\s+client)\s+(?:wants?|would|likes?|takes?)(?!\p{L})|ตกลง|โอเคไหม|สนใจ/iu;
+// Клиент сам просит эту технику: «просит заменить … на …», «asks to swap …». Это его слова, а не наше предложение
+const CLIENT_ASKS = /(?<!\p{L})(?:прос(?:ит|ил[аи]?|ят)|хо(?:чет|тел[аи]?|тят)|asks|asked|wants|wanted|requests|requested|would\s+like)(?!\p{L})/iu;
+const OURS = /предл[ао]ж|предлог|спрос|(?<!\p{L})ли(?!\p{L})|(?<!\p{L})(?:offer|propos|suggest)\p{L}*|(?<!\p{L})(?:ask|if|whether)(?!\p{L})|[?？]/iu;
 const PIECES = /[.!?;,\n«»()]|(?<!\p{L})(?:на|вместо|или|instead\s+of|or|to|for|with|by)(?!\p{L})/iu;
 
 /** Техника парка, названная в тексте: номером или моделью (с опечатками). rows — pultFacts.vehicleRow */
@@ -58,9 +63,10 @@ export function vehiclesIn(text, rows) {
  * её назвал). null — нет; 'offer_other' — да, решает владелец; 'power' — да, и это мощный мотоцикл
  */
 export function otherModel(text, { card = {}, rows = [], said = '' } = {}) {
-  if (!OFFER.test(String(text || ''))) return null;
+  if (!OFFER.test(String(text || '')) && !AGREE.test(String(text || ''))) return null;
   const mine = rows.find((r) => r.plate === card.plate)?.model || null;
-  const asked = mine ? [] : vehiclesIn(said, rows).map((r) => r.model);
+  const own = String(text).split(/[.!;,\n]|(?<=[?？])/u).filter((s) => CLIENT_ASKS.test(s) && !OURS.test(s)).join('. ');
+  const asked = vehiclesIn([mine ? '' : said, own].join('. '), rows).map((r) => r.model);
   const other = vehiclesIn(text, rows).filter((r) => r.model !== mine && !asked.includes(r.model));
   return !other.length ? null : other.some((r) => isPowerful(r.model, r.type)) ? 'power' : 'offer_other';
 }

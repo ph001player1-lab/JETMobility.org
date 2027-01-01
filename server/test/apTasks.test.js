@@ -160,6 +160,29 @@ test('молчит: через 30 минут — запасному, ещё че
   assert.equal(ev.eventByKey(`noanswer:${t.id}`) ?? null, null, 'красное погасло');
 });
 
+test('старый вопрос диспетчера с другой моделью запасному не уходит: снят, её предлагает только владелец; просьба самого клиента и свой вопрос — уходят', async () => {
+  const { saveVehicle } = await import('../src/fleetStore.js');
+  for (const [plate, brand, model] of [['7961', 'Yamaha', 'Tracer 9 GT'], ['7962', 'Ducati', 'Hypermotard 950']]) saveVehicle({ plate, type: 'motorcycle', brand, model, clientModel: `${brand} ${model}`, taxUntil: '2028-12-01', cascoUntil: '2028-12-01' }, BOSS.email);
+  wrote('66800000005', 'Hi', 'Jack Test');
+  const AI = { email: 'ai-dispatcher', name: 'ИИ-диспетчер', role: 'admin', roleId: 'admin', perms: [] };
+  const ask = (who, text) => tasks.send({ card: 'v:61', title: 'Yamaha Tracer 9 GT 7961', plate: '7961', to: { type: 'person', key: key('66800000002') }, channel: 'bot', text }, who, DAY);
+  const offer = await ask(AI, "Please contact him and ask if he's OK with the Ducati Hypermotard 950 7962");
+  const own = await ask(AI, 'The client asks to swap the Tracer 9 GT 7961 for the Ducati Hypermotard 950 7962. Where is it now?');
+  const boss = await ask(BOSS, 'Please offer him the Ducati Hypermotard 950 7962');
+  const before = sent.length;
+  await tasks.tasksTick(DAY + 31 * 60000);
+  const texts = sent.slice(before).map((s) => s.text).join('\n');
+  assert.equal(sent.length, before + 2);
+  assert.doesNotMatch(texts, /OK with/);
+  assert.match(texts, /asks to swap/);
+  assert.match(texts, /offer him/);
+  assert.equal(db.raw.prepare('SELECT state FROM ap_tasks WHERE id = ?').get(offer.id).state, 'off');
+  for (const t of [own, boss]) assert.ok(db.raw.prepare('SELECT passed_at FROM ap_tasks WHERE id = ?').get(t.id).passed_at);
+  await tasks.tasksTick(DAY + 47 * 60000);
+  assert.equal(ev.eventByKey(`noanswer:${offer.id}`) ?? null, null, 'и красного по снятому нет');
+  for (const t of [own, boss]) tasks.closeTask(t.id, BOSS, 'off');
+});
+
 test('ночью не торопим и никого не дёргаем', async () => {
   const late = Date.parse('2027-03-10T13:50:00Z'); // 20:50
   const t = await tasks.send({ card: 'v:7', to: { type: 'person', key: key('66800000002') }, channel: 'bot', text: 'Is #1006 clean?' }, BOSS, late);

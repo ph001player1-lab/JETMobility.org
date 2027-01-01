@@ -464,6 +464,16 @@ test('другая модель в тексте: номер, название с
   assert.equal(ask('Предложите Lambretta V200'), 'offer_other');
   assert.equal(ask('Замени на 7945, пожалуйста'), 'offer_other');
   assert.equal(ask('เปลี่ยนเป็น Lambretta V200 ได้ไหม'), 'offer_other');
+  // Предложение вопросом: «согласен ли», «устроит ли», «is he OK with»
+  assert.equal(ask('Свяжитесь с ним и спросите, согласен ли он на Ducati Hypermotard 950 7942'), 'power');
+  assert.equal(ask("Please contact him and ask if he's OK with the Ducati Hypermotard 950 7942"), 'power');
+  assert.equal(ask('Устроит ли его Lambretta V200?'), 'offer_other');
+  assert.equal(ask('Ask if he wants the Lambretta V200'), 'offer_other');
+  // Клиент просит сам: это его слова, а не наше предложение
+  assert.equal(ask('Клиент просит заменить Yamaha Tracer 9 GT 7941 на Lambretta V200 7945 2 января. Можем так сделать?'), null);
+  assert.equal(ask('The client asks to swap the Tracer 9 GT 7941 for the Lambretta V200 7945 on January 2; can we do that?'), null);
+  assert.equal(ask('Клиент просит заменить мотоцикл, поменяйте на Lambretta V200'), 'offer_other');
+  assert.equal(ask('Клиент хочет другой скутер, предложите Lambretta V200'), 'offer_other');
   assert.equal(ask('Какая резина на Ducati Hypermotard 950?'), null, 'вопрос о состоянии');
   assert.equal(ask('Заменить масло на Yamaha Tracer 9 GT 7941'), null, 'своя техника');
   assert.equal(ask('Поменяем на такой же, 7944', { plate: '7943' }), null, 'та же модель');
