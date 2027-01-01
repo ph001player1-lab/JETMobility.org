@@ -23,7 +23,7 @@ const card = await import('../src/pultCard.js');
 const texts = await import('../src/pultTexts.js');
 const ev = await import('../src/apEvents.js');
 const { alertsTick } = await import('../src/apAlerts.js');
-const { couriersNow } = await import('../src/pultFacts.js');
+const { couriersNow, swapOf } = await import('../src/pultFacts.js');
 
 const BOSS = { id: 1, email: 'owner@example.com', name: 'Owner Test', role: 'admin', roleId: 'owner', perms: [] };
 const add = (name, roleId, whatsapp) => access.saveStaff({ name, email: `${name.toLowerCase().replace(/\W+/g, '')}@example.com`, roleId, whatsapp, active: true }, 'test', { isAdminEmail: () => false });
@@ -321,4 +321,31 @@ test('тексты: на каждом языке, без пустых мест �
   for (const key of ['ready', 'deliver', 'collect', 'who_booked', 'said_when', 'returned', 'issued', 'where', 'topbox', 'repair', 'service', 'tax_paid', 'tax_do', 'here', 'answer_client', 'help', 'free_now']) {
     for (const lang of ['en', 'th', 'group']) assert.equal(/[а-яё{}]/i.test(texts.forStaff(key, vars, lang, today).out), false, `${key} ${lang}`);
   }
+});
+
+/* ---- Замена внутри аренды (решение владельца 01.01.2027, авиационная система) ---- */
+
+test('замена посреди аренды узнаётся по отчёту или по номеру клиента; чужая бронь — нет', () => {
+  const r = (a, b, phone, ref) => ({ k: 'r', a, b, client: { phone }, ref });
+  const b = (a, c, phone, ref) => ({ k: 'b', a, b: c, client: { phone }, ref });
+  const from = { id: 1, plate: '2711', model: 'Honda ADV 350', segs: [r(-2, 0, '+66 80 000 0041', 'group:R1')] };
+  const same = b(0, 4, '', 'group:R1'), phone = b(1, 4, '66800000041', 'portal:9'), other = b(0, 4, '+66 80 000 0042', 'portal:10'), later = b(6, 9, '+66 80 000 0041', 'portal:11');
+  const to = { id: 2, plate: '2712', model: 'Yamaha XMAX', segs: [same, phone, other, later] };
+  const rows = [from, to];
+  assert.deepEqual([swapOf(rows, to, same)?.same, swapOf(rows, to, phone)?.same, swapOf(rows, to, other), swapOf(rows, to, later)], [true, false, null, null]);
+});
+
+test('клиент катается и ждёт замену, на последний день та же техника у другого: бронь катающегося не снимаем', async () => {
+  const E = unit('2713', 'ADV 350'), F = unit('2714', 'Forza 300');
+  addStatusEvent(E, { kind: 'rent', from: day(-2), to: day(0), clientName: 'Dan Test', clientPhone: '+66 80 000 0043' }, BOSS);
+  book(F, 0, 4, 'Dan Test', '+66 80 000 0043');
+  book(F, 3, 9, 'Vera Test', '+66 80 000 0044');
+  const c = await look({ v: F.id, d: 'clash' });
+  const v = card.cardView(c);
+  assert.equal(c.kind, 'clash');
+  assert.match(v.clients.find((p) => p.name === 'Dan Test').paid, /продолжает аренду .*2713/);
+  assert.equal(v.clients.find((p) => p.name === 'Dan Test').tone, 'ok');
+  assert.match(String(v.advice), /У брони \(Vera Test\) предоплаты нет, второй клиент уже катается/);
+  assert.equal(act(c, /Снять бронь: Dan Test/), undefined, 'кнопки «снять» у катающегося нет');
+  assert.ok(act(c, /Снять бронь: Vera Test/));
 });

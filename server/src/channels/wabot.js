@@ -25,7 +25,7 @@ const q = {
 const plain = (s) => String(s || '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
 
 /** «2», «2.», «2)», «2️⃣», «🔟» → номер варианта (с 1); иначе null */
-function numberOf(text) {
+export function numberOf(text) {
   const v = String(text || '').trim();
   if (v === '🔟') return 10;
   const m = /^(\d{1,2})\s*[.)]?$/.exec(v.replace(/️|⃣/g, ''));
@@ -35,10 +35,23 @@ function numberOf(text) {
 const tight = (s) => plain(s).replace(/ /g, '');
 const isPickSet = (options) => Array.isArray(options) && options.length > 0 && options.every((o) => String(o?.id || '').startsWith('pick:'));
 
-/** Вариант, который выбрал клиент: по номеру или по названию */
-export function pickChoice(chatKey, text) {
+/** Номер — выбор из списка, только если пришёл после него. sent и shown — время сообщения клиента и показа списка */
+export const numberIsChoice = (text, sent, shown) => numberOf(text) > 0 && new Date(sent).getTime() >= new Date(shown).getTime();
+
+/** Ждёт ли бот номер из списка: меню или фото с номерами показаны и ещё действуют */
+export function menuWaits(chatKey) {
+  const row = q.get.get(chatKey);
+  return Boolean(row && Date.now() - Date.parse(row.at) <= CHOICE_TTL_MS);
+}
+
+/**
+ * Вариант, который выбрал клиент: по номеру или по названию. sentAt — когда пришло сообщение: номер, присланный раньше списка, —
+ * не выбор из него (01.01.2027: «А XMAX?», следом «2» — два скутера, а бот оформил второй из списка, который ещё не показал)
+ */
+export function pickChoice(chatKey, text, sentAt = null) {
   const row = q.get.get(chatKey);
   if (!row || Date.now() - Date.parse(row.at) > CHOICE_TTL_MS) return null;
+  if (sentAt && numberOf(text) && !numberIsChoice(text, sentAt, row.at)) return null;
   let options;
   try { options = JSON.parse(row.options); } catch { return null; }
   const n = numberOf(text);

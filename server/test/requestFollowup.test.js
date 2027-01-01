@@ -1,7 +1,7 @@
 // Бот сам спрашивает клиента по тихой заявке (решение владельца 22.12): сутки тишины — «аренда ещё
 // актуальна?» с вариантами 1–4, сутки без ответа — второй вопрос, ещё сутки — «Отказ» и архив; клиент
 // написал снова — заявка опять «В работе». Агентам, B2B и без переписки не пишем. Данные выдуманные.
-import { test } from 'node:test';
+import { after, test } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import { tempDataDir } from './helpers.js';
@@ -122,7 +122,7 @@ test('ответы кнопками: «да» — заметка и «перед
   const c1 = fakeChat(9201);
   await handleClientChoice(c1.chat, 'fu', `${yes.id}.1`);
   assert.equal(notesOf(yes.id).at(-1).kind, 'fu_yes');
-  assert.match(c1.out.at(-1), /менеджер/i);
+  assert.match(c1.out.at(-1), fu.nextOpen() ? /Офис откроется .+ в \d+:00/ : /менеджер/i);
 
   const c2 = fakeChat(9202);
   await handleClientChoice(c2.chat, 'fu', `${direct.id}.2`);
@@ -194,5 +194,68 @@ test('кому не пишем: агент, B2B, без переписки, «в
   db.setSetting('bots.reminders', JSON.stringify({ followup: false }));
   assert.equal((await fu.followupTick(noon + DAY, { force: true })).asked, 0);
   db.setSetting('bots.reminders', JSON.stringify({}));
-  tgServer.close();
 });
+
+/* ---- «Ещё актуально?» только когда ход за клиентом (решение владельца 01.01.2027) ---- */
+
+const { addStatusEvent } = await import('../src/vehicleStatus.js');
+const { saveVehicle } = await import('../src/fleetStore.js');
+const { setDayOff } = await import('../src/daysOff.js');
+const { remindersTick, saveReminderSettings } = await import('../src/botReminders.js');
+
+test('ход за нами: клиент задал вопрос и ждёт менеджера — «ещё актуальна?» не спрашиваем и «не ответил» не ставим', async () => {
+  const r = quietRequest(9401, { kind: 'question', model: null, dateFrom: null, dateTo: null, comment: 'Client wants to swap the bike', priority: 'urgent' });
+  tgSent.length = 0;
+  for (const h of [0, 25, 50]) await fu.followupTick(noon + h * HOUR, { force: true });
+  assert.equal(asked().filter((m) => String(m.chat_id) === '9401').length, 0);
+  assert.deepEqual(notesOf(r.id), []);
+  assert.equal(db.getRequest(r.id).archived_at, null);
+  // Спросили ещё старой версией: молчание клиента — не отказ, ждёт он нас
+  db.raw.prepare("INSERT INTO request_notes (request_id, at, by_name, kind, text) VALUES (?, ?, 'Бот', 'fu_ask', '1')").run(r.id, iso(noon - 3 * DAY));
+  await fu.followupTick(noon + 51 * HOUR, { force: true });
+  assert.equal(db.getRequest(r.id).archived_at, null);
+  // Менеджер ответил, клиент замолчал: ни модели, ни дат — спросить не о чем, общего вопроса «аренда техники» нет
+  chats.logOut({ key: 'tg:9401', text: 'Сделаем завтра', who: 'manager', by: { email: 'm@example.com', name: 'Test Manager' } });
+  const at = Date.now() + 26 * HOUR;
+  await fu.followupTick(at, { force: true });
+  assert.equal(asked().filter((m) => String(m.chat_id) === '9401').length, 0);
+});
+
+test('клиент уже с нашей техникой: аренда оформлена до заявки — не спрашиваем ни по заявке, ни по чату', async () => {
+  const BOSS = { email: 'owner@example.com', name: 'Owner Test' };
+  const v = saveVehicle({ plate: '9402', type: 'scooter', brand: 'Honda', model: 'ADV 350', clientModel: 'Honda ADV 350' }, BOSS.email);
+  addStatusEvent(v, { kind: 'rent', from: day(-1), to: day(4), clientName: 'Test Dan', clientPhone: '+66 80 000 9402' }, BOSS);
+  const r = quietRequest(9402, { clientPhone: '+66 80 000 9402', clientName: 'Test Dan' });
+  db.raw.prepare('UPDATE bot_chats SET phone = ? WHERE chat_key = ?').run('66800009402', 'tg:9402');
+  // Заявка новее аренды
+  db.raw.prepare('UPDATE vehicle_events SET at = ? WHERE plate_key = ?').run(iso(noon - 3 * DAY), '9402');
+  tgSent.length = 0;
+  for (const h of [0, 25, 50]) await fu.followupTick(noon + h * HOUR, { force: true });
+  assert.equal(asked().filter((m) => String(m.chat_id) === '9402').length, 0);
+  assert.equal(db.getRequest(r.id).archived_at, null);
+  // То же в чате без заявки: бот показал варианты, клиент замолчал — но он уже катается
+  saveReminderSettings({ nudge: true });
+  for (const [id, phone] of [[9403, '66800009402'], [9404, '66800009404']]) {
+    const key = `tg:${id}`;
+    chats.logClientIn({ channel: 'telegram', key, address: String(id), name: 'Test Dan', text: 'а кофр есть?' });
+    chats.logOut({ key, text: 'Вот варианты', who: 'bot' });
+    db.raw.prepare('UPDATE bot_chats SET last_at = ?, last_client_at = ?, phone = ? WHERE chat_key = ?').run(iso(noon - 5 * HOUR), iso(noon - 5 * HOUR), phone, key);
+    db.saveSession(key, { step: 'dates', vehicleType: 'scooter' });
+  }
+  tgSent.length = 0;
+  await remindersTick(noon, { force: true });
+  assert.deepEqual(tgSent.filter((m) => m.method === 'sendMessage').map((m) => String(m.chat_id)), ['9404'], 'спросили только того, кто без техники');
+});
+
+test('«жду ответа» в закрытый день: называем день, когда откроемся, а не «в ближайшее время»', () => {
+  const t0 = Date.parse(`${day(5)}T11:22:00+07:00`);
+  assert.equal(fu.nextOpen(t0), null, 'рабочий день, рабочее время');
+  assert.equal(fu.nextOpen(Date.parse(`${day(5)}T20:00:00+07:00`)), day(6), 'вечером — завтра');
+  assert.equal(fu.nextOpen(Date.parse(`${day(5)}T07:00:00+07:00`)), day(5), 'рано утром — сегодня');
+  setDayOff(day(5)); setDayOff(day(6));
+  assert.equal(fu.nextOpen(t0), day(7), 'два выходных подряд');
+  assert.equal(fu.nextOpen(Date.parse(`${day(4)}T21:00:00+07:00`)), day(7), 'вечер накануне выходных');
+  setDayOff(day(5), false); setDayOff(day(6), false);
+});
+
+after(() => tgServer.close());

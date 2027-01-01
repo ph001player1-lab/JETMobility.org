@@ -5335,5 +5335,22 @@ window.STAFF_TR.en = {
   "Номер телефона, +7…": "Phone number, +7…",
   "дн.) · всё в батах: оплаты в валюте – по курсу дня оплаты, деньги у нас сейчас –": "d.) · all in baht: currency payments at the rate of the payment day, money we hold now –",
   "Оплата в валюте считается по курсу того дня, когда её заплатили: прошлые суммы больше не меняются": "A currency payment is counted at the rate of the day it was paid: past sums no longer change",
-  "раньше доллары и рубли за прошлые дни пересчитывались по сегодняшнему курсу, и выручка с остатком инвестора каждый день сдвигались. Курс каждого дня портал теперь хранит, с августа они уже внесены": "before, dollars and roubles of past days were recalculated at today's rate, so revenue and the investor balance moved every day. The portal now keeps the rate of every day, filled in since August"
+  "раньше доллары и рубли за прошлые дни пересчитывались по сегодняшнему курсу, и выручка с остатком инвестора каждый день сдвигались. Курс каждого дня портал теперь хранит, с августа они уже внесены": "before, dollars and roubles of past days were recalculated at today's rate, so revenue and the investor balance moved every day. The portal now keeps the rate of every day, filled in since August",
+  "«Аренда ещё актуальна?» бот спрашивает, только когда ход за клиентом": "The bot asks “Is the rental still relevant?” only when it is the client’s turn",
+  "клиент катался и ждал от нас замену байка, а бот через сутки спросил, нужна ли ему аренда. Обещали ответ, есть аренда или бронь, нет ни модели, ни дат – вопрос не уходит, и «не ответил» заявке не ставится": "a client was riding our bike and waiting for us to swap it, and a day later the bot asked if he still needed the rental. If we promised an answer, if there is a rental or a booking, or no model and dates – the question is not sent and the request is not marked “no answer”",
+  "Замена посреди аренды: вторая техника считается оплаченной вместе с первой": "Swap in the middle of a rental: the second vehicle counts as paid together with the first",
+  "пульт писал «без предоплаты» о клиенте, который уже катался и заплатил за все дни, и предлагал снять его бронь": "the console said “no prepayment” about a client who was already riding and had paid for all days, and offered to cancel his booking",
+  "Номер, который клиент прислал раньше списка, – не выбор из него": "A number the client sent before the list is not a choice from it",
+  "клиент спросил про модель и дописал «2» – две штуки, а бот через секунды показал список и оформил второй вариант": "a client asked about a model and added “2” – two bikes, and seconds later the bot showed a list and booked the second option",
+  "оплачено вместе с арендой {0}": "paid together with the rental of {0}",
+  "продолжает аренду {0}": "continues the rental of {0}",
+  "У брони ({0}) предоплаты нет, {1}. {2}": "The booking ({0}) has no prepayment, {1}. {2}",
+  "второй клиент уже катается": "the second client is already riding",
+  "у второго клиента техника уже в аренде": "the second client already has the vehicle",
+  "у второго клиента предоплата есть": "the second client has paid a prepayment",
+  "{0} уже катается, {1}: бронь не снимаем. {2}": "{0} is already riding, {1}: we keep the booking. {2}",
+  "всё оплачено": "everything is paid",
+  "это продолжение аренды": "it continues the rental",
+  "На {0} можно дать {1}, или договоритесь со вторым клиентом.": "For {0} you can give {1}, or agree with the second client.",
+  "Свободной замены на эти дни нет, договоритесь со вторым клиентом.": "No free replacement for these days, agree with the second client."
 };

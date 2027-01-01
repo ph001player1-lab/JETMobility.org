@@ -650,6 +650,13 @@ const TEXTS = {
     th: 'ขอบคุณค่ะ! ส่งต่อให้เจ้าหน้าที่แล้ว จะตอบกลับที่นี่เร็ว ๆ นี้ค่ะ',
     zh: '谢谢！已转告客服，很快会在这里回复您。'
   },
+  // Офис закрыт: называем, когда ответим
+  fu_yes_later: {
+    en: 'Thank you! I have noted your question. Our office opens on {open} at {hour}:00 and we will answer you right here.',
+    ru: 'Спасибо! Вопрос записал. Офис откроется {open} в {hour}:00, тогда и ответим вам здесь.',
+    th: 'ขอบคุณค่ะ! บันทึกคำถามไว้แล้ว ออฟฟิศเปิดวันที่ {open} เวลา {hour}:00 น. แล้วจะตอบกลับที่นี่ค่ะ',
+    zh: '谢谢！已记录您的问题。我们将于{open} {hour}:00 开始营业，届时会在这里回复您。'
+  },
   fu_direct_reply: {
     en: 'Great, thank you! Then I won\'t disturb you — the manager is in touch with you.',
     ru: 'Отлично, спасибо! Тогда не буду беспокоить — менеджер на связи с вами.',

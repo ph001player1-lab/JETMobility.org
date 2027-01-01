@@ -15,7 +15,7 @@ import { phoneKey } from './phoneMatch.js';
 import { lightDeals } from './requestDeals.js';
 import { senderOf } from './staffSender.js';
 import { isWorkKey, workLine } from './waLine.js';
-import { dealAt, bookingCards, bookingPaidThb } from './deals.js';
+import { dealAt, dealsOfVehicle, bookingCards, bookingPaidThb } from './deals.js';
 import { courierTasks, setTasksOff } from './courierTasks.js';
 import { activeStaff } from './access.js';
 import { staffPhones } from './staffUsers.js';
@@ -90,6 +90,34 @@ export function insteadOf(rows, row, a, b, limit = 3) {
   const fits = rows.filter((x) => x.id !== row.id && x.type === row.type && freeOn(x, a, b));
   return [...fits.filter((x) => x.model === row.model), ...fits.filter((x) => x.model !== row.model)].slice(0, limit)
     .map((x) => ({ id: x.id, plate: x.plate, model: x.model, same: x.model === row.model }));
+}
+
+/**
+ * Замена посреди аренды (решение владельца 01.01.2027): бронь начинается там, где кончается идущая аренда этого же клиента на
+ * другой технике. Такой клиент уже катается — его бронь не «без предоплаты» и снимать её пульт не предлагает.
+ * same — обе части из одного отчёта: сумма в нём за все дни, значит вторая часть оплачена вместе с первой.
+ */
+export function swapOf(rows, r, s) {
+  if (s.k !== 'b') return null;
+  const tail = digits(s.client?.phone).slice(-9);
+  let near = null;
+  for (const row of rows) {
+    if (row.id === r.id) continue;
+    for (const seg of row.segs) {
+      if (seg.k !== 'r' || seg.b === null || Math.abs(seg.b - s.a) > 1) continue;
+      if (s.ref && seg.ref === s.ref) return { row, seg, same: true };
+      if (tail.length >= 7 && digits(seg.client?.phone).slice(-9) === tail) near = { row, seg, same: false };
+    }
+  }
+  return near;
+}
+/** Сколько получили по аренде, частью которой стала эта бронь, ฿ */
+export function swapPaid(sw, now = Date.now()) {
+  if (!sw?.same) return 0;
+  const day = new Date(Date.parse(`${bangkokDay(now)}T00:00:00Z`) + Math.min(0, sw.seg.b) * DAY_MS).toISOString().slice(0, 10);
+  const at = dealAt(sw.row.id, 'rent', `${day}T12:00:00+07:00`, now);
+  const m = at ? dealsOfVehicle(sw.row.id, { money: true, now })?.cards.find((c) => c.id === at.id)?.money : null;
+  return Math.max(0, (m?.in || 0) - (m?.out || 0));
 }
 
 export async function fleetRows(now = Date.now()) {
@@ -228,9 +256,10 @@ export function movement(rows, ctx, now = Date.now()) {
     const card = link ? cards.get(link.id) : null;
     const ap = r ? ctx.apByRequest.get(r.id) : null;
     let paid = 0;
-    try { paid = card ? bookingPaidThb(card, now) : 0; } catch { paid = 0; }
+    const sw = swapOf(rows, v, s);
+    try { paid = (card ? bookingPaidThb(card, now) : 0) || swapPaid(sw, now); } catch { paid = 0; }
     add({ kind: 'booking', dealId: link?.id || null, num: link?.num || null, requestId: r?.id || null, plate: v.plate, model: v.model, vehicleId: v.id, name: s.client?.name || r?.client_name || '',
-      from: s.a, to: s.b, stage: deal?.stage || 'booked', confirmed: Boolean(deal?.confirmed), paid, receipt: Boolean(ap?.receipt_at), money: ap?.money || null,
+      from: s.a, to: s.b, stage: deal?.stage || 'booked', confirmed: Boolean(deal?.confirmed), paid, swap: sw ? { plate: sw.row.plate, model: sw.row.model, same: sw.same } : null, receipt: Boolean(ap?.receipt_at), money: ap?.money || null,
       chat: (r && chatForRequest(r)) || ctx.chatOfPhone(s.client?.phone) });
   }
   for (const r of ctx.requests) {

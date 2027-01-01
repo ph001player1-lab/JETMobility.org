@@ -39,7 +39,7 @@ import { keepIncoming, doneIncoming, workOn, tooLate, lateIncoming } from './inb
 import { noReplyNeeded } from './thanksText.js';
 import { aiReady, aiLeads } from './botAi.js';
 import { linkUnknown } from './botHandoff.js';
-import { wabotUi, pickChoice, clearChoices } from './channels/wabot.js';
+import { wabotUi, pickChoice, numberOf, menuWaits, clearChoices } from './channels/wabot.js';
 import { formatStaffRequest, formatShortDate, escapeHtml } from './format.js';
 import { t, normalizeLanguage } from './i18n.js';
 import { g, useRequestsLang } from './groupTexts.js';
@@ -620,9 +620,11 @@ export function clientChatWa(row) {
 
 /**
  * Несколько сообщений подряд — один ответ на все (burst.js): обычный текст копим, пока клиент
- * пишет; цифру варианта, «старт», ссылку с сайта, фото и голосовое — сразу, но после накопленного
+ * пишет; цифру варианта, «старт», ссылку с сайта, фото и голосовое — сразу, но после накопленного.
+ * Цифра, когда бот ничего не предлагал («А XMAX?» и следом «2» — две штуки), — обычные слова: читаем вместе с остальными
  */
 function receiveClient(c, body, inId = null) {
+  body = { ...body, gotAt: Date.now() };
   const text = String(body.text || '').trim();
   const answer = (bodies, direct, ids = []) => inChat(c.key, () => workOn(ids, async (more) => {
     // Пока клиент писал, разговор взял менеджер из портала — бот молчит (сообщения уже в портале);
@@ -636,7 +638,8 @@ function receiveClient(c, body, inId = null) {
       quotedId: quoted.quotedId || null, quotedText: quoted.quotedText || '', quotedPhoto: Boolean(quoted.quotedPhoto), quotedOwn: Boolean(quoted.quotedOwn)
     }, more);
   }));
-  if (text && !body.media && !isCommandText(text) && !hasSourceMark(text)) {
+  const justNumber = numberOf(text) > 0 && !menuWaits(c.key);
+  if (text && !body.media && (justNumber || !isCommandText(text)) && !hasSourceMark(text)) {
     collectBurst(c.key, body, answer, inId);
     return;
   }
@@ -1141,7 +1144,7 @@ async function handleClient(c, rawBody, more = null) {
     // Бот спросил «Передать менеджеру?»: «да» — заявка, иначе разговор идёт дальше (botHandoff.js)
     if (text && await pendingReply(chat, text)) return undefined;
     if (chat.repliedTo && await pickByReply(chat, chat.repliedTo, text)) return undefined;
-    const choice = text ? pickChoice(c.key, text) : null;
+    const choice = text ? pickChoice(c.key, text, body.gotAt) : null;
     if (choice) return await handleClientChoice(chat, choice.action, choice.value);
     // Язык — по первому сообщению (кириллица, тайский, китайский)
     if (text && !db.getChatLanguage(c.key)) {
@@ -1170,7 +1173,9 @@ async function handleClient(c, rawBody, more = null) {
       const lang = db.getChatLanguage(c.key);
       if (lang && session) return await ui.send(t(lang, 'media_unsupported'));
     }
-    return await handleClientText(chat, text);
+    // Номер пришёл раньше списка: ИИ видит его последним и принял бы за выбор — говорим прямо
+    const early = !choice && numberOf(text) > 0 && body.gotAt && menuWaits(c.key);
+    return await handleClientText(chat, early ? `${text} (written before the list of options was shown, not a choice from it)` : text);
   } finally {
     await ui.flush();
   }

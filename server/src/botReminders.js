@@ -11,6 +11,7 @@
  *            ненавязчивое «аренда ещё актуальна?»; если бот уже показал варианты с ценами —
  *            «подобрать варианты выгоднее?» (техника продаж). WhatsApp и Telegram (решение
  *            владельца 18.12); открытая заявка у менеджеров (и присоединённая к открытой) — не пишем.
+ *            Клиент уже с нашей техникой или с бронью впереди, либо ждёт обещанного ответа — не спрашиваем (01.01.2027).
  *            Один вопрос за разговор; ответил «нет», «уже взял» — 30 дней не спрашиваем (решение владельца 30.12)
  * Брони и аренды — из статусов портала (отчёты группы и события портала):
  * телефон клиента там должен быть. Каждое напоминание — один раз (bot_reminders).
@@ -41,6 +42,8 @@ import { samePhone } from './phoneMatch.js';
 import { senderOf } from './staffSender.js';
 import { refusalOf } from './refusalText.js';
 import { closedRun, isDayOff } from './daysOff.js';
+import { openPromises } from './promises.js';
+import { clientContext, dealNow } from './clientRequests.js';
 
 const KEY = 'bots.reminders';
 const TICK_MS = 10 * 60000;
@@ -288,7 +291,8 @@ async function nudges(now, force, { wa: waOn = true } = {}) {
   if (!reminderSettings().nudge) return 0;
   const hour = bkkHour(now);
   if (!force && (hour < 10 || hour >= 20)) return 0;
-  let n = 0;
+  let n = 0, ctx = null;
+  const owed = openPromises(now);
   for (const c of listChats(300)) {
     const wa = c.channel === 'whatsapp';
     if (!((wa && waOn) || (c.channel === 'telegram' && config.telegram.token)) || c.last_who !== 'bot' || !c.last_client_at || !c.address) continue;
@@ -299,7 +303,10 @@ async function nudges(now, force, { wa: waOn = true } = {}) {
     const phone = c.phone || (/^wa:\d+$/.test(c.chat_key) ? c.chat_key.slice(3) : '');
     if (wa && (!waMayAuto(c.address) || !allowedPhone(phone))) continue;
     const ref = `nudge:${c.chat_key}:${c.last_client_at}`;
-    if (q.get.get(ref)) continue;
+    if (q.get.get(ref) || owed.has(c.chat_key)) continue;
+    // Клиент уже катается или забронировал — он с нами, «ещё актуально?» не по делу. Заявки может не быть: ищем по номеру и нику
+    ctx ||= await clientContext(now);
+    if (dealNow({ id: 0, channel: c.channel, client_chat_id: c.address, client_phone: phone, client_username: c.username || null, client_name: c.name }, ctx, now)) continue;
     const lang = normalizeLanguage(db.getChatLanguage(c.chat_key) || 'en');
     const r = { ref, kind: 'nudge', phone, name: c.name, what: null, day: null, jid: c.address, address: c.address, chatKey: c.chat_key };
     // Варианты с ценами уже показаны и клиент замолчал — предлагаем подобрать выгоднее

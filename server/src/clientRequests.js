@@ -19,7 +19,7 @@
  */
 
 import * as db from './db.js';
-import { DAY_MS } from './util.js';
+import { DAY_MS, bangkokDay } from './util.js';
 import { chatForRequest } from './botChats.js';
 import { sameClient, whoOf, mergeRequests } from './requestMerge.js';
 import { notClient, cancelledDeal } from './requestDeals.js';
@@ -74,6 +74,19 @@ export function dealAfter(r, ctx) {
   const other = (c) => ctx.rows.find((x) => x.id === ownerOf(c, ctx) && x.id !== r.id);
   const same = (c) => sameTrip(c, r) && sameWheels(c, r) && !(other(c) && (second(r, other(c)) || second(other(c), r)));
   return best ? { ...best, trip: mine.some(same) } : null;
+}
+
+/**
+ * Аренда или бронь клиента, которая идёт сейчас или впереди, — когда бы её ни оформили, пусть и задолго до заявки
+ * (решение владельца 01.01.2027: клиент на нашей технике просил замену, а бот спросил «аренда ещё актуальна?»).
+ * Вчерашний возврат тоже считаем: технику могли ещё не отметить. r — заявка или чат в виде заявки; null — ничего нет
+ */
+export function dealNow(r, ctx, now = Date.now()) {
+  if (!forClient(r)) return null;
+  const from = bangkokDay(now - DAY_MS);
+  const family = new Set([r.id, ...siblings(r, ctx.rows).map((x) => x.id)]);
+  const mine = ctx.list.filter((c) => (c.to || c.from || '') >= from && (family.has(ownerOf(c, ctx)) || SURE.includes(matchOf(c, r))));
+  return mine.filter((c) => c.kind === 'rent').at(-1) || mine.at(-1) || null;
 }
 
 const sameWheels = (c, r) => !wheels(c.type) || !wheels(r.vehicle_type) || wheels(c.type) === wheels(r.vehicle_type);

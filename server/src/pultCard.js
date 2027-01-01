@@ -15,7 +15,7 @@ import { isOwnerOrAdmin } from './opPerms.js';
 import { bangkokDay, digits, DAY_MS } from './util.js';
 import { eventById, liveEvents } from './apEvents.js';
 import { decideOnPult, resolveEvent, alertsTick } from './apAlerts.js';
-import { AHEAD, dayNo, insteadOf, saidLast, turnOf } from './pultFacts.js';
+import { AHEAD, dayNo, insteadOf, saidLast, swapOf, swapPaid, turnOf } from './pultFacts.js';
 import { pultFactsNow, dropPultCache } from './pult.js';
 import { dealAt, dealById, dealsOfVehicle } from './deals.js';
 import { chatByKey, heldBy, releaseChat } from './botChats.js';
@@ -128,18 +128,20 @@ function party(env, r, s) {
   const last = keys.map((k) => lastWord(k, env.now)).filter(Boolean).sort((a, b) => b.at - a.at)[0] || null;
   const p0 = card?.parts?.[card.parts.length - 1] || null;
   const by = cleanName(p0?.by);
-  const paid = m?.paid || Math.max(0, (brief?.money?.in || 0) - (brief?.money?.out || 0));
+  const sw = swapOf(env.rows, r, s);
+  const paid = m?.paid || Math.max(0, (brief?.money?.in || 0) - (brief?.money?.out || 0)) || swapPaid(sw, env.now);
   return {
+    swap: sw && { car: full(sw.row), same: sw.same },
     name: callName([s.client?.name, card?.client?.name, request?.client_name, chat && chatByKey(chat)?.name], phone), phone, a: s.a, b: s.b, k: s.k, dates: env.w.span(s.a, s.b), card, dealId: link?.id || null, num: link?.num || null,
     request, channels, keys, lang: clientLang(keys, phone), last, paid, receipt: Boolean(m?.receipt), confirmed: Boolean(m?.confirmed), extras: brief?.extras || null, by, docId: card?.docId || null,
     how: p0 ? [p0.src === 'group' ? 'отчёт в группе' : 'внесли в портале', by, p0.start ? env.w.date(dayNo(new Date(p0.start).toISOString(), env.now)) : ''].filter(Boolean).join(', ') : request ? L`заявка ${request.id}` : ''
   };
 }
-const moneyWord = (p) => (p.paid ? (p.k === 'b' ? L`предоплата ${rub(p.paid)}` : L`заплатил ${rub(p.paid)}`) : p.receipt ? 'чек прислал' : p.k === 'b' ? 'без предоплаты' : 'оплата не записана');
+const moneyWord = (p) => (p.swap ? (p.swap.same ? L`оплачено вместе с арендой ${p.swap.car}` : L`продолжает аренду ${p.swap.car}`) : p.paid ? (p.k === 'b' ? L`предоплата ${rub(p.paid)}` : L`заплатил ${rub(p.paid)}`) : p.receipt ? 'чек прислал' : p.k === 'b' ? 'без предоплаты' : 'оплата не записана');
 const wayWord = (p) => (p.channels.length ? p.channels.map((c) => WAY[c.id]).join(', ') : 'нам не писал');
 const talkWord = (p, now) => (!p.last ? 'переписки нет' : p.last.wait === 'client' ? L`клиент ждёт ответа ${ago(now - p.last.at)}` : p.last.client ? L`клиент написал ${ago(now - p.last.at)} назад` : L`ответили ${ago(now - p.last.at)} назад, молчит`);
 const partyView = (p, now) => ({
-  name: p.name, state: p.k === 'r' ? 'аренда' : 'бронь', dates: p.dates, paid: moneyWord(p), tone: p.paid || p.receipt || p.k === 'r' ? 'ok' : 'bad', how: p.how, way: wayWord(p),
+  name: p.name, state: p.k === 'r' ? 'аренда' : 'бронь', dates: p.dates, paid: moneyWord(p), tone: p.paid || p.receipt || p.swap || p.k === 'r' ? 'ok' : 'bad', how: p.how, way: wayWord(p),
   last: p.last?.text ? { text: p.last.text.slice(0, 240), client: p.last.client, ago: ago(now - p.last.at) } : null, chat: p.keys[0] || null, deal: p.dealId, request: p.request?.id || null, lang: p.lang
 });
 
@@ -241,14 +243,19 @@ function vehicleCard(env, r, { d, o = null, event = null }) {
     // Приоритет — у брони с оплатой; кто ответил «не нужна» — того и снимаем
     const no = [A, B].find((p) => p.k === 'b' && saidNo(answerOf(asked, (t) => t.target === 'client' && t.name === p.name)));
     const yes = [A, B].find((p) => p.k === 'b' && !no && (() => { const t = answerOf(asked, (x) => x.target === 'client' && x.name === p.name); return t && readReply(t.answer.text) === 'ok'; })());
-    const unpaid = [A, B].filter((p) => p.k === 'b' && !p.paid && !p.receipt);
+    const unpaid = [A, B].filter((p) => p.k === 'b' && !p.paid && !p.receipt && !p.swap);
+    // Один из них уже катается (замена посреди аренды): ему нужна техника только на совпавшие дни, бронь не снимаем
+    const going = [A, B].find((p) => p.swap);
+    const lap = [Math.max(first.a, second.a), first.b === null ? second.b : second.b === null ? first.b : Math.min(first.b, second.b)];
+    const gap = going && lap[1] !== null ? insteadOf(env.rows, r, Math.max(0, lap[0]), lap[1])[0] : null;
     const weak = no || (unpaid.length === 1 && unpaid[0]) || (A.k === 'r' ? B : null);
     const alt = weak === A ? altA : altB;
     const other = weak === A ? B : A;
     if (no) advice = L`${no.name}: бронь не нужна, так и ответили. Снимите её.`;
     else if (weak && alt[0]?.same) advice = L`Перенести бронь (${weak.name}) на ${full(alt[0])}: модель та же, все дни свободна.`;
-    else if (weak && !weak.paid && weak.k === 'b') advice = L`У брони (${weak.name}) предоплаты нет, у второго клиента ${other.k === 'r' ? 'техника уже в аренде' : 'предоплата есть'}. ${alt.length ? L`Предложить ${full(alt[0])} или снять бронь.` : 'Такой же свободной нет: спросить и снять бронь.'}`;
+    else if (weak && !weak.paid && weak.k === 'b') advice = L`У брони (${weak.name}) предоплаты нет, ${other.swap ? 'второй клиент уже катается' : other.k === 'r' ? 'у второго клиента техника уже в аренде' : 'у второго клиента предоплата есть'}. ${alt.length ? L`Предложить ${full(alt[0])} или снять бронь.` : 'Такой же свободной нет: спросить и снять бронь.'}`;
     else if (weak) advice = alt.length ? L`${other.name} на технике, а у брони (${weak.name}) предоплата. Такой же свободной нет, ближе всего ${full(alt[0])}: спросите клиента.` : L`Свободной замены нет. Спросите, вернёт ли ${other.name} раньше.`;
+    else if (going) advice = L`${going.name} уже катается, ${going.swap.same ? 'всё оплачено' : 'это продолжение аренды'}: бронь не снимаем. ${gap ? L`На ${w.span(...lap)} можно дать ${full(gap)}, или договоритесь со вторым клиентом.` : 'Свободной замены на эти дни нет, договоритесь со вторым клиентом.'}`;
     else if (yes) advice = L`${yes.name}: бронь нужна. ${altB.length ? L`Переносите вторую на ${full(altB[0])}.` : 'Свободной замены нет, решайте со вторым клиентом.'}`;
     else advice = unpaid.length === 2 ? 'Предоплаты нет у обоих. Спросите каждого, кому техника ещё нужна.' : 'Предоплата есть у обоих: одному нужна замена.';
     const other1 = (p) => { const x = (p === A ? altA : altB)[0]; return x && !x.same ? full(x) : null; };
@@ -257,7 +264,7 @@ function vehicleCard(env, r, { d, o = null, event = null }) {
       staff: ['who_booked', 'said_when', 'where'], vars: { car, name: (weak || B).name, o: (weak || B).a }, first: [A.by, B.by].filter(Boolean)
     });
     const moves = [moveAct(env, r, B, altB), first.k === 'b' ? moveAct(env, r, A, altA) : null].filter(Boolean);
-    const drops = [B, A].filter((p) => p.k === 'b' && p.dealId).map((p) => cancelAct(env, r, p, { clash: true }));
+    const drops = [B, A].filter((p) => p.k === 'b' && p.dealId && !p.swap).map((p) => cancelAct(env, r, p, { clash: true }));
     const mine = (p, list) => list.find((x) => p && x.id.endsWith(`:${p.dealId}`));
     const main = no ? mine(no, drops) : mine(weak || (yes ? [A, B].find((p) => p !== yes) : null), moves);
     if (main) main.tone = 'go';
@@ -309,7 +316,7 @@ function vehicleCard(env, r, { d, o = null, event = null }) {
       : r.group === 'fix' ? (alt.length ? L`Техника в сервисе. Можно перенести бронь на ${full(alt[0])}.` : 'Техника в сервисе, замены нет. Спросите механика, когда будет готова.')
         : how === 'delivery' && (!road || road[1] === 'bad') ? 'Назначьте курьера на доставку.' : !p.confirmed && !t ? 'Спросите клиента, во сколько и где получит.' : s.a === 0 && !ready && !busy ? 'Спросите механика, готова ли техника.' : 'Всё в порядке, делать ничего не нужно.';
     if (here) { const list = askList(env, { staff: ['here'], vars: { name: p.name } }); for (const x of ask) { const y = list.find((z) => z.id === x.id); if (y) x.texts = [...y.texts, ...x.texts]; } }
-    const drop = p.dealId ? cancelAct(env, r, p) : null;
+    const drop = p.dealId && !p.swap ? cancelAct(env, r, p) : null;
     if (drop && saidNo(t)) drop.tone = 'go';
     act(here ? assign(ask, 'here', 'Позвать сотрудника') : null, form(mode === 'noissue' ? 'Записать выдачу' : 'Начать выдачу', 'issue', { vehicleId: r.id }, { tone: here || mode === 'noissue' ? 'go' : '' }), s.a === 0 && mode === 'out' ? readyAct(r, ready) : null,
       how === 'pickup' ? null : assign(ask, 'deliver'), p.dealId ? datesAct(env, r, p) : null, p.dealId ? moveAct(env, r, p, r.group === 'fix' || busy ? alt : alt.filter((x) => x.same)) : null, drop, ...tasks.map(taskOffAct));

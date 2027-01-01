@@ -27,6 +27,11 @@
  * У клиента после этой заявки была бронь или аренда, пусть и по другой его заявке (clientRequests.js, решение
  * 25.12) — не спрашиваем и «не ответил» не ставим; аренда на те же даты — заявки объединяет Аналитик.
  *
+ * Ход за нами — не спрашиваем и «не ответил» не ставим (решение владельца 01.01.2027): бот пообещал менеджера или клиент
+ * задал вопрос, а человек не ответил (promises.js). Клиент молчит, потому что ждёт нас; этим занимается диспетчер.
+ * У клиента идёт аренда или впереди бронь (dealNow) — тоже не спрашиваем, даже если её оформили до этой заявки.
+ * В заявке нет ни модели, ни дат — общий вопрос «аренда техники ещё актуальна?» не уходит: он не по теме.
+ *
  * Кому НЕ пишем: агентам, B2B, сотрудникам; заявкам без переписки (только телефон с сайта — первыми с
  * номера компании не пишем, CLAUDE.md); заявкам с «📱 Ведут с личного номера»; когда разговор держит
  * менеджер или бота остановил охранник; режим бота WhatsApp «выключен» (в «тесте» — только тестовым).
@@ -51,7 +56,10 @@ import { guardStops } from './botGuard.js';
 import { directOf, setDirect } from './requestDirect.js';
 import { lightDeals, notClient } from './requestDeals.js';
 import { recheckRequest } from './requestLinks.js';
-import { clientContext, dealAfter, mergeClientRequests } from './clientRequests.js';
+import { clientContext, dealAfter, dealNow, mergeClientRequests } from './clientRequests.js';
+import { openPromises } from './promises.js';
+import { closedRun, dayName } from './daysOff.js';
+import { LIMITS } from './dashboard.js';
 import { offerChoices, clearChoicesOf } from './channels/wabot.js';
 import { allowedPhone, nudgeDone, reminderSettings } from './botReminders.js';
 import { pushFollowup } from './push.js';
@@ -144,6 +152,28 @@ function reachable(chat) {
 
 const langOf = (chat, r) => normalizeLanguage(db.getChatLanguage(chat.chat_key) || r.lang || 'en');
 
+/**
+ * Почему «аренда … ещё актуальна?» спрашивать нельзя: owed — ход за нами, deal — клиент уже с нашей техникой или с бронью,
+ * blank — ни модели, ни дат; null — можно. Случаи — в библиотеке диалогов (правило relevance)
+ */
+export const notOurAsk = ({ owed = false, deal = false, model = null, from = null, to = null }) => (owed ? 'owed' : deal ? 'deal' : !model && !(from && to) ? 'blank' : null);
+
+/** Вопрос клиента, на который человек так и не ответил, — хоть неделю назад: promises.js помнит только семь дней */
+function unansweredQuestion(r, chat) {
+  if (r.kind !== 'question') return false;
+  const said = db.raw.prepare("SELECT MAX(at) AS at FROM bot_messages WHERE chat_key = ? AND who = 'manager' AND deleted_at IS NULL").get(chat.chat_key)?.at || '';
+  return said < r.created_at;
+}
+
+/** Офис сейчас закрыт (выходной, вечер, ночь) — день, когда откроется; открыт — null */
+export function nextOpen(now = Date.now()) {
+  const today = bkkDay(now), hour = bkkHour(now);
+  const run = closedRun(today);
+  if (run.days.length) return run.open;
+  if (hour < LIMITS.workFromHour) return today;
+  return hour < LIMITS.workToHour ? null : closedRun(bkkDay(now + DAY_MS)).open;
+}
+
 /** Вопрос «аренда ещё актуальна?» с вариантами 1–4 — в переписку клиента */
 async function ask(r, chat, n, now) {
   const lang = langOf(chat, r);
@@ -202,6 +232,7 @@ export async function followupTick(now = Date.now(), { force = false } = {}) {
     const open = force || (hour >= FROM_HOUR && hour < TO_HOUR);
     let budget = PER_HOUR - Number(q.asksSince.get(iso(now - HOUR_MS))?.n || 0);
     const today = bkkDay(now);
+    const owed = openPromises(now);
     for (const r of list) {
       if (!['new', 'work'].includes(deals.get(r.id)?.stage)) continue;
       const notes = q.notes.all(r.id);
@@ -213,6 +244,9 @@ export async function followupTick(now = Date.now(), { force = false } = {}) {
         continue;
       }
       if (directOf(r.id)) continue;
+      // Ход за нами (обещали менеджера и не ответили) или клиент уже с нашей техникой — «ещё актуально?» неуместно
+      const stop = notOurAsk({ owed: Boolean(chat) && (owed.has(chat.chat_key) || unansweredQuestion(r, chat)), deal: Boolean(dealNow(r, ctx, now)), model: r.model, from: r.date_from, to: r.date_to });
+      if (stop === 'owed' || stop === 'deal') continue;
       let step = nextStep(notes, moved, now, { single: chat?.channel === 'whatsapp' });
       if (!step || dealAfter(r, ctx)) continue;
       // WhatsApp: другой вопрос бота («вариант заняли», «ещё выбираете?») остался без ответа — второй раз не пишем
@@ -228,6 +262,8 @@ export async function followupTick(now = Date.now(), { force = false } = {}) {
         out.archived += 1;
         continue;
       }
+      // Спросить не о чем: ни модели, ни дат — «аренда техники ещё актуальна?» звучит не по теме
+      if (stop) continue;
       if (!open || budget <= 0 || !reachable(chat) || autoStop(chat, 'followup', now)) continue;
       // Один вопрос за разговор (решение владельца 30.12): уже спросили — по чату или по заявке — или клиент отказался.
       // В Telegram по той же заявке остаётся второй вопрос: он закрывает её
@@ -273,7 +309,9 @@ async function apply(chat, r, kind, words = '') {
       await noteInWaGroup(r, line).catch((err) => console.error(`Follow-up: WhatsApp group note #${r.id} failed:`, err.message));
       await noteInTgGroup(r, line).catch((err) => console.error(`Follow-up: Telegram group note #${r.id} failed:`, err.message));
     }
-    return chat.ui.send(t(lang, 'fu_yes_reply'));
+    // Офис закрыт — «ответит в ближайшее время» было бы неправдой: называем день, когда откроемся
+    const opens = nextOpen(now);
+    return chat.ui.send(opens ? t(lang, 'fu_yes_later', { open: dayName(opens, lang), hour: LIMITS.workFromHour }) : t(lang, 'fu_yes_reply'));
   }
   if (kind === 'direct') {
     setDirect(r.id, { channel: chat.channel, contact: '' }, BOT);

@@ -13,6 +13,8 @@
  */
 import { dayFlaws } from './daySpeak.js';
 import { asksChange } from './rentChange.js';
+import { notOurAsk } from './requestFollowup.js';
+import { numberIsChoice } from './channels/wabot.js';
 import * as db from './db.js';
 import { alike, bare, draftWords, languageTalk, latinWords, scriptOf, withoutGreeting, SAME_SHARE, TALK_MS } from './botOutgoing.js';
 import { chooseModel } from './botPick.js';
@@ -73,6 +75,9 @@ export function solve(c) {
     // Дни, которые бот не может обещать: календарь не подтвердил или офис закрыт
     case 'days': return dayFlaws(c.text, { change: c.change || null, now: Date.parse(c.now), off: (d) => (c.off || []).includes(d) }).map((f) => `${f.day} ${f.why}`);
     case 'change': return asksChange(c.text);
+    // «Аренда ещё актуальна?» — только когда ход за клиентом; номер — выбор, только если список уже был показан
+    case 'relevance': return notOurAsk(c);
+    case 'number': return numberIsChoice(c.text, c.sent, c.shown);
     case 'pick': { const r = chooseModel(c); return r?.ask ? { ask: r.ask } : r?.model || null; }
     case 'when': return whenForClient(c, c.lang, latinWords(c.names || [], c.own || ''));
     case 'join': return joinWhen(c.before, c.now);
