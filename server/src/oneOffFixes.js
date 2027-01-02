@@ -3024,9 +3024,116 @@ export async function inOffice919(now = Date.now()) {
   console.log(`One-off: vehicles in the office – ${done.join(', ') || 'nothing to change'}`);
 }
 
+/**
+ * Сверка с Автопрокатом, «да» владельца 02.01.2027 (#920): брони и сроки, которые менеджер поменял только там, — в портал, чтобы без
+ * Автопроката ничего не потерялось. Клиенты, даты и основания — в запечатанном файле. Деньги не трогаем, клиентам и в группы — ничего.
+ * Каждый шаг сам по себе и только если в портале всё ещё так, как было при сверке:
+ *  - move: бронь на свободную такую же технику; ring: перестановка по кругу (rearrangeBookings: или вся, или ничего);
+ *  - until: другой конец аренды; pickup: как и когда забрать;
+ *  - book: бронь, которой в портале нет; repair: ремонт до названного дня;
+ *  - same: бронь Автопроката, которая в портале уже есть на другой технике, — держать её там незачем.
+ */
+export async function reconcile920(file = new URL('./sealed/reconcile920.txt', import.meta.url), now = Date.now()) {
+  const FLAG = 'fix:reconcile-920';
+  if (db.getSetting(FLAG)) return;
+  let data;
+  try { data = JSON.parse(openSealed(fs.readFileSync(file, 'utf8').trim())); } catch (err) {
+    console.log(`One-off: the comparison is not for this server (${err.message})`);
+    return;
+  }
+  const WHO = { email: null, name: 'Администратор' };
+  const [{ rearrangeBookings }, { freeOnDates, ignoreWsBooking }, { getPortalSnapshot, portalSnapshotNow, invalidateFleet, plateKey }] = await Promise.all([import('./analystBookings.js'), import('./vehicleStatus.js'), import('./fleet.js')]);
+  await getPortalSnapshot();
+  const done = [];
+  const step = async (name, run) => { try { done.push(`${name}: ${await run()}`); } catch (err) { done.push(`${name}: not changed (${[err.code || err.message, err.plate].filter(Boolean).join(' ')})`); } };
+  const tail = (p) => String(p || '').replace(/\D/g, '').slice(-8);
+  const moved = (list) => rearrangeBookings(list, WHO).map((x) => `${x.plate} → ${x.to}`).join(', ');
+  for (const m of data.move || []) await step(`booking ${m.plate}`, () => moved([m]));
+  if (data.ring?.length) await step('ring', () => moved(data.ring));
+  for (const d of data.until || []) {
+    await step(`until ${d.plate}`, async () => {
+      const rent = statusHistories(now).get(keyOf(d.plate))?.rent;
+      if (!rent || rent.src !== 'group' || rent.until !== d.was || tail(rent.client?.phone || rent.contact?.phone) !== tail(d.phone)) return 'another rental, not changed';
+      const ref = `group:${rent.ref}`, old = getStatusFix(ref);
+      setStatusFix(ref, { from: old?.date_from || null, to: d.to, clientName: old?.client_name || '', clientPhone: old?.client_phone || '' }, WHO);
+      if (d.pickup) (await import('./returnPlan.js')).savePlan({ plate: d.plate, day: d.to, state: 'pickup', time: d.pickup.time, place: d.pickup.place, said: d.pickup.said, by_name: WHO.name });
+      return d.to;
+    });
+  }
+  for (const d of data.book || []) {
+    await step(`new booking ${d.plate}`, () => {
+      const car = (portalSnapshotNow()?.cars || []).find((c) => plateKey(c.plate) === plateKey(d.plate));
+      if (!car) return 'no such vehicle';
+      if (!freeOnDates(car, d.from, d.to)) return 'busy, not changed';
+      addStatusEvent({ plate: car.plate }, { kind: 'reserve', from: d.from, to: d.to, clientName: d.name, clientPhone: d.phone, note: d.note }, WHO, now);
+      return `${d.from}…${d.to}`;
+    });
+  }
+  for (const d of data.repair || []) {
+    await step(`repair ${d.plate}`, () => {
+      const v = listVehicles().find((x) => keyOf(x.plate) === keyOf(d.plate));
+      if (!v || (v.repair === 'in_repair' && v.repairUntil >= d.until) || statusHistories(now).get(keyOf(d.plate))?.rent) return 'not changed';
+      setRepair(v.id, 'in_repair', WHO.name, d.until);
+      return d.until;
+    });
+  }
+  for (const d of data.same || []) await step(`same ${d.plate}`, () => { ignoreWsBooking(d.plate, d.from, d.to, WHO); return `${d.from}…${d.to}`; });
+  // Вопросы, на которые сверка уже ответила: людей о них не спрашиваем
+  let asked = 0;
+  for (const key of data.questions || []) {
+    const row = db.raw.prepare("SELECT id, deal FROM analyst_questions WHERE key = ? AND state IN ('queued', 'asked')").get(key);
+    if (!row) continue;
+    db.raw.prepare("UPDATE analyst_questions SET state = 'gone' WHERE id = ?").run(row.id);
+    if (/^hyp:\d+$/.test(row.deal)) db.raw.prepare("UPDATE analyst_hypotheses SET state = 'gone', decided_at = ? WHERE id = ? AND state = 'open'").run(new Date(now).toISOString(), Number(row.deal.slice(4)));
+    asked += 1;
+  }
+  invalidateStatuses();
+  invalidateFleet();
+  (await import('./publicApi.js')).resetCatalog();
+  (await import('./deals.js')).invalidateDeals();
+  (await import('./pult.js')).dropPultCache();
+  db.setSetting(FLAG, `done ${new Date(now).toISOString()}: ${done.join('; ')}; questions ${asked}`);
+  console.log(`One-off: records of the comparison — ${done.join('; ')}; questions closed: ${asked}`);
+}
+
+/**
+ * Год выпуска у всей техники (решение владельца 02.01.2027, #921): «плюс-минус год погоды не делает», главное, чтобы бот отвечал сам.
+ * Год — по фотографиям (поколение кузова, фары, панель приборов), по датам продаж модели в Таиланде и по серии номера; из двух
+ * соседних годов берём младший. Год из книжки потом запишется сам. Год, который ввёл человек, не трогаем; заменяем только два
+ * неверных из Автопроката: MG3 2474 (стоял 2016) и Ford Ranger 6109 (кузов с 2022 года, а стоял 2021).
+ */
+const MODEL_YEARS_921 = {
+  2008: ['5891'],
+  2018: ['2474', '3114', '5403', '8459'],
+  2019: ['4407'],
+  2020: ['5611', '5738', '6907', '8302'],
+  2021: ['43', '1198', '3136', '3194', '5145', '5813', '9370'],
+  2022: ['1193', '1788', '3652', '4165', '5185', '5187', '6164', '9346', '9546', '1752', '7133', '7135', '9563', '9564', '9565', '9567', '9569', '9574', '9575', '9576'],
+  2023: ['276', '1839', '6109', '6267', '278', '4596', '4650', '5148', '5313', '6107', '7920', '1764', '1765', '1766'],
+  2024: ['7105', '8125', '2กง 1455']
+};
+const WRONG_YEARS_921 = { 2474: '2016', 6109: '2021' };
+export async function modelYears921(now = Date.now()) {
+  const FLAG = 'fix:model-years-921';
+  if (db.getSetting(FLAG)) return;
+  const { plateKey, invalidateFleet } = await import('./fleet.js');
+  const cars = new Map(listVehicles().map((v) => [plateKey(v.plate), v]));
+  const set = (plate, year, instead = null) => { const v = cars.get(plateKey(plate)); return Boolean(v && setModelYear(v.id, year, 'ai:analyst', { instead })); };
+  const years = Object.entries(MODEL_YEARS_921).flatMap(([y, plates]) => plates.filter((p) => set(p, y, WRONG_YEARS_921[p])));
+  // С номером 1455 две единицы: скутер – выше, мотоцикл Ducati – здесь
+  const duc = listVehicles().find((v) => v.plate === '1455' && v.type === 'motorcycle');
+  if (duc && setModelYear(duc.id, '2022', 'ai:analyst')) years.push('1455');
+  db.raw.prepare("UPDATE analyst_questions SET state = 'gone' WHERE deal = 'year' AND state IN ('queued', 'asked')").run();
+  invalidateFleet();
+  (await import('./publicApi.js')).resetCatalog();
+  const left = listVehicles().filter((v) => !v.archived && !String(v.year || '').trim()).map((v) => v.plate);
+  db.setSetting(FLAG, `done ${new Date(now).toISOString()}: years ${years.length}, without a year: ${left.join(', ') || 'none'}`);
+  console.log(`One-off: model years by photos ${years.length}, without a year: ${left.join(', ') || 'none'}`);
+}
+
 const FIXES = [fixRequest47, mergeRequests48to50, presetAvatars, markRequest83Staff, glueRepeats, fixAnalystIssued, closeTestRequest82, fixPlate9534,
   fixBooking4039Parts, fixJolionPeak, rereadMultiBlockReports, adsAgentSource, agentCommission10, markRent198Agent, mergeAgentDuplicates75,
-  fixAgentAdvance5257, markPartners434, linkAgentMarks437, reapplyBookingAnswers440, fixBooking3961Moved, restoreContacts475, fixTwoOrders479, fixOldTwoOrders483, archiveMoneyRequests484, fixSwap486, rereadReports488, forgetBotQuestions489, provenReports494, delivery1367Euro499, rental3961ToRequest107, reportQuestions514, aiLimit100, booking1788Note519, rent744November525, splitRent276On527, returnFiveRents528, inventoryQuestion550, stockCheck554, swapBookings558, portalTagPlates568, linkMoney575, rent4198Zero581, dupExpense3954, fixMileageScore616, fixMileage3652, askDebt3782, askCost188, returnExpenseNotes735, withdrawCostAsk188, cancelBooking9546On636, rent4198Reread643, wsStatusesToPortal643, correctionQuestions647, swap3954To284On654, twoCarsOrder660, requestSources663, catalogSpecs670, deposit9321Reread715, twin1455712, investorLedger716, olderRents828, investorSheets747, swapPlan752, taxDates753, splitRequest756, cashHistory778, closeIdea799, investorBuyout806, batteryVehicle817, investorClosings868, investorClosings886, autopilotOn884, deskOn893, deskBudget896, depositRule900, zoneRule906, sbpPhone906, ownerAnswers904, pauseLambretta908, deskBudget910, ownerAnswers913, statusesByPhone915, yearsAndKm916, allowCb500f916, parkNotes916, inOffice919];
+  fixAgentAdvance5257, markPartners434, linkAgentMarks437, reapplyBookingAnswers440, fixBooking3961Moved, restoreContacts475, fixTwoOrders479, fixOldTwoOrders483, archiveMoneyRequests484, fixSwap486, rereadReports488, forgetBotQuestions489, provenReports494, delivery1367Euro499, rental3961ToRequest107, reportQuestions514, aiLimit100, booking1788Note519, rent744November525, splitRent276On527, returnFiveRents528, inventoryQuestion550, stockCheck554, swapBookings558, portalTagPlates568, linkMoney575, rent4198Zero581, dupExpense3954, fixMileageScore616, fixMileage3652, askDebt3782, askCost188, returnExpenseNotes735, withdrawCostAsk188, cancelBooking9546On636, rent4198Reread643, wsStatusesToPortal643, correctionQuestions647, swap3954To284On654, twoCarsOrder660, requestSources663, catalogSpecs670, deposit9321Reread715, twin1455712, investorLedger716, olderRents828, investorSheets747, swapPlan752, taxDates753, splitRequest756, cashHistory778, closeIdea799, investorBuyout806, batteryVehicle817, investorClosings868, investorClosings886, autopilotOn884, deskOn893, deskBudget896, depositRule900, zoneRule906, sbpPhone906, ownerAnswers904, pauseLambretta908, deskBudget910, ownerAnswers913, statusesByPhone915, yearsAndKm916, allowCb500f916, parkNotes916, inOffice919, reconcile920, modelYears921];
 export const _oneOffFixes = FIXES;
 
 /** after — что сделать, когда все правки внесены (таблицы инвесторов берут уже исправленные данные) */

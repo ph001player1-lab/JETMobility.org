@@ -41,6 +41,7 @@ import { checkText, decide, readWords, review } from './deskAi.js';
 import * as tgm from './deskTg.js';
 import { checkCase, checkedOf, otherModel, asksReturn, pickedUp } from './deskCheck.js';
 import { zoneFlaws } from './deliveryZone.js';
+import { openAgreement } from './agreements.js';
 
 const MIN = 60000;
 const HOUR = 60 * MIN;
@@ -66,6 +67,7 @@ export const TRUST = {
   reply: { title: 'Ответить клиенту по фактам', risk: 'small' },
   bot: { title: 'Вернуть разговор боту', risk: 'small' },
   close: { title: 'Закрыть решённый вопрос', risk: 'small' },
+  agreed: { title: 'Кто едет по договорённости', risk: 'big' },
   move_same: { title: 'Перенести на такую же технику', risk: 'small' },
   ready: { title: 'Отметить «готова»', risk: 'small' },
   reply_risky: { title: 'Ответить с ценой или обещанием', risk: 'big' },
@@ -152,7 +154,7 @@ const aiReady = (now) => spent(now) < DAY_USD;
 
 /* ------------------------------------------------------------ Что можно сделать с этим делом */
 
-const ALERTS = new Set(['clash', 'courier', 'promise', 'call', 'here', 'late', 'noreturn', 'howreturn', 'ready', 'repair', 'tax', 'trouble', 'noanswer']);
+const ALERTS = new Set(['clash', 'courier', 'agreed', 'promise', 'call', 'here', 'late', 'noreturn', 'howreturn', 'ready', 'repair', 'tax', 'trouble', 'noanswer']);
 const ours = (e) => (ALERTS.has(e.kind) && ['alerts', 'base'].includes(e.module)) || (e.kind === 'phone_wait' && e.module === 'phone');
 /** События модулей, где рекомендация уже есть (main): владельцу — решение с основанием, а не голые кнопки */
 const ASKS = new Set(['approve', 'receipt', 'nocar', 'unpaid', 'discount', 'phone_group']);
@@ -168,6 +170,8 @@ const NOT_ASKED = new Set(['admin', 'owner', 'finance', 'agent', 'investor', 'gu
 /** own — слова самого владельца: кого спросить, решает он, роль не проверяем */
 export async function optionsOf(card, event, now = Date.now(), { own = false } = {}) {
   const out = [];
+  // Договорились о времени, а ехать некому: закрыть такой разговор нельзя (agreements.js)
+  const pact = event.kind === 'agreed' || Boolean(await pactOf(event.chatKey, now));
   // Вопрос — тому, чья это работа (staffDuty.js): о клиенте и брони — менеджеру, курьеру — только поездки
   const textsFor = (a, p) => (own ? a.texts : a.texts.filter((t) => canAsk(p.roleId, t.key, a.mine)));
   const suits = (a, p) => own || canWrite(p.roleId) || textsFor(a, p).length > 0;
@@ -235,11 +239,12 @@ export async function optionsOf(card, event, now = Date.now(), { own = false } =
     } else if (a.id.startsWith('dates:')) {
       out.push({ ...base, id: a.id, trust: 'dates', dates: true, tell: Boolean(a.text), label: small(a.label), about: `${a.label}: give from and to` });
     } else if (a.id === 'noreply' || /^ev:\d+:noreply:/.test(a.id)) {
-      if (!out.some((o) => o.id === 'close')) out.push({ ...base, id: 'close', trust: 'close', label: 'закрыть: ответ клиенту уже не нужен', about: 'close: the client already has a full answer or does not need one' });
+      if (!pact && !out.some((o) => o.id === 'close')) out.push({ ...base, id: 'close', trust: 'close', label: 'закрыть: ответ клиенту уже не нужен', about: 'close: the client already has a full answer or does not need one' });
     } else if (a.id === 'ready') {
       if (asked.some((t) => t.answer && ['taken', 'answered'].includes(t.state) && (t.answer.photo || /^(?:ok|ок|да|yes|ready|готов)/iu.test(t.answer.ru || t.answer.text)))) out.push({ ...base, id: 'ready', trust: 'ready', label: 'отметить «готова»: сотрудник подтвердил' });
     } else if (/^ev:\d+:taskoff/.test(a.id)) out.push({ ...base, id: a.id, trust: 'close', label: 'больше не ждать ответа на этот вопрос' });
   }
+  if (event.kind === 'agreed') for (const a of event.data?.acts || []) out.push({ id: `agreed:${a.value}`, type: 'ev', trust: 'event', act: a.act, value: a.value, label: small(a.label), about: `${a.label}: only the owner knows this` });
   const chat = event.chatKey ? chatByKey(event.chatKey) : null;
   if (event.data?.own === 'answer') out.push({ id: 'reply', type: 'reply', trust: 'reply', who: chat?.name || 'клиент', label: 'ответить клиенту', about: 'reply to the client yourself (only facts from the case); after that the assistant continues the conversation' });
   if (chat && !chat.no_auto_at && !chat.blocked_at && ['promise', 'call', 'here', 'phone_wait'].includes(event.kind) && saidLately(chat, now) && !tries(event).some((c) => parse(c.option, {}).type === 'bot'))
@@ -252,6 +257,8 @@ const HELLO = {
   en: (c) => `Hello! This is Jet Mobility. To continue about ${subject(c)}, please reply here that you are in touch.`,
   th: (c) => `สวัสดีครับ นี่คือ Jet Mobility เรื่อง ${subject(c)} รบกวนตอบกลับที่นี่ว่าติดต่อได้นะครับ`
 };
+/** Договорённость в этом разговоре, по которой ехать некому */
+const pactOf = async (key, now) => (key ? openAgreement(key, now, (await pultFactsNow(now)).view.couriers?.tasks || []) : null);
 const tries = (e) => q().last.all(e.key || `e:${e.id}`).filter((c) => c.at >= new Date(Date.now() - 2 * DAY_MS).toISOString());
 
 /* ------------------------------------------------------------ Решить */
@@ -281,6 +288,8 @@ function rule(e, card, opts, now, back = null) {
     if (!o || waiting.length || (before && now - Date.parse(before.at) < pause)) return { wait: 180 };
     return { option: o, because: back && ['late', 'noreturn'].includes(e.kind) ? BACK_WORDS(back) : clip(`${e.text}`, 300) || because };
   }
+  // Договорились с клиентом: просим поехать. Первые такие решения показываем владельцу (trust agreed)
+  if (e.kind === 'agreed') { const o = person(opts, { swap: 'swap', deliver: 'deliver' }[e.data?.act] || 'collect'); return o ? { option: { ...o, trust: 'agreed' }, because: clip(e.text, 400) } : waiting.length || e.level !== 'red' ? { wait: 30 } : null; }
   // Взять доставку или забор просим того, кто на смене (он в списке первый)
   if (e.kind === 'courier') { const o = person(opts, e.data?.deliver ? 'deliver' : 'collect'); return o ? { option: o, because: clip(e.text, 300) } : null; }
   if (e.kind === 'here') { const o = person(opts, 'here'); return o ? { option: o, because: clip(e.text, 300) } : null; }
@@ -310,8 +319,10 @@ function sigOf(e, card) {
 }
 
 /** Проверка кода перед делом: риск, который видит он, а не ИИ. { option, text, risk, note } | { bad } */
-export function inspect(option, { text = '', source = 'portal', from = '', to = '' }, known, { card = {}, rows = [], said = '', back = null } = {}) {
+export function inspect(option, { text = '', source = 'portal', from = '', to = '' }, known, { card = {}, rows = [], said = '', back = null, pact = null } = {}) {
   const o = { ...option };
+  // Клиенту обещали время, а ехать некому: разговор закрывать рано, что бы ни решил ИИ
+  if (pact && o.trust === 'close') return { bad: 'договорились о времени, а ехать некому' };
   const words = ['say', 'reply'].includes(o.type) ? text : o.type === 'ask' ? o.text : '';
   // Технику уже забрали: вопрос «когда вернёте» клиенту не уходит, чей бы он ни был
   if (words && !o.staff && back && asksReturn(words)) return { bad: 'технику уже забрали' };
@@ -442,7 +453,7 @@ async function carry(row, option, { by = null, answer = null } = {}, now = Date.
 /* ------------------------------------------------------------ Раз в минуту */
 
 /** Что будет, если выбрать этот вариант: словами кода, когда ИИ не написал своими */
-const EFFECT = { ask_client: 'ждём ответа клиента', ask_staff: 'ждём ответа сотрудника до 30 минут', bot: 'бот ответит клиенту сразу', close: 'клиенту ничего не уйдёт', move_same: 'даты и цена прежние', ready: 'техника станет готовой к выдаче',
+const EFFECT = { ask_client: 'ждём ответа клиента', ask_staff: 'ждём ответа сотрудника до 30 минут', bot: 'бот ответит клиенту сразу', close: 'клиенту ничего не уйдёт', agreed: 'ждём ответа сотрудника до 30 минут', move_same: 'даты и цена прежние', ready: 'техника станет готовой к выдаче',
   move_other: 'другая модель: нужно согласие клиента', offer_other: 'ждём согласия клиента на другую модель', dates: 'даты брони изменятся', cancel_free: 'бронь снимем, предоплаты нет', cancel_paid: 'бронь снимем, предоплату решать вам', power: 'мощный мотоцикл, решаете вы' };
 /** Другие варианты: видны сразу вместе с решением, с последствиями. Сначала те, что назвал ИИ */
 const altsOf = (opts, chosen, others = []) => {
@@ -483,13 +494,17 @@ export async function work(e, now = Date.now(), { more = false } = {}) {
   const { rows } = await pultFactsNow(now);
   const check = checkCase(e, card, rows, now);
   // По этой технике или клиенту решение уже ждёт владельца: второй вопрос о том же деле не задаём
-  const twin = more ? null : q().open.all().find((c) => c.state === 'ask' && c.event_id !== e.id && c.trust !== 'event' && ((c.plate && check.plates.includes(digits(c.plate))) || (c.chat_key && check.keys.includes(c.chat_key))));
+  const twin = more ? null : q().open.all().find((c) => c.state === 'ask' && c.event_id !== e.id && c.trust !== 'event' && !(e.kind === 'agreed' && c.kind !== 'agreed') && ((c.plate && check.plates.includes(digits(c.plate))) || (c.chat_key && check.keys.includes(c.chat_key))));
   if (twin) { hush(e, card, sig, now, 60, 'это же дело уже ждёт решения', 0, twin.id); return null; }
   const facts = { ...factsOf(e, card, now), check };
+  // «Ok 11 am tomorrow I'll wait» ответа не ждёт: ждём, кто поедет, — об этом своя тревога. Клиент спросил ещё что-то — отвечаем
+  const pact = e.kind === 'agreed' ? null : await pactOf(e.chatKey, now);
+  if (pact && !pact.more && !more && ['call', 'promise', 'phone_wait'].includes(e.kind)) { hush(e, card, sig, now, 30, 'договорились о времени, ищем, кто поедет'); return null; }
   let pick = more ? null : rule(e, card, opts, now, check.back), by = 'rule', usd = 0, alts = [];
   if (pick?.wait) { hush(e, card, sig, now, pick.wait); return null; }
   if (pick && all.off && pick.option.trust === 'ask_staff' && canWait(e)) { hush(e, card, sig, now, Math.ceil((nextMorning(now) - now) / MIN), `${all.off}: сегодня выходной, спрошу в рабочий день`); return null; }
-  if (!pick && opts.length && aiReady(now)) {
+  // Кто поедет по договорённости, ИИ не угадывает: спросить некого — тревога с кнопками уходит владельцу
+  if (!pick && e.kind !== 'agreed' && opts.length && aiReady(now)) {
     try {
       const wait = { id: 'wait', type: 'wait', label: 'подождать', about: 'wait, something is already under way' };
       const r = await decide(facts, [...opts, ...(more ? [] : [wait])]);
@@ -503,7 +518,7 @@ export async function work(e, now = Date.now(), { more = false } = {}) {
   if (!pick && !more && e.level === 'red' && !e.tg?.length && !last) await deliver(e).catch((err) => console.error(`AI dispatcher: event ${e.id} not passed to the owner:`, err.message));
   if (!pick) { if (!more) hush(e, card, sig, now, e.level === 'red' ? 30 : 180, 'спросить сейчас некого', usd); return null; }
   const said = facts.talk.filter((m) => m.who === 'client').map((m) => m.text).join('\n');
-  const ground = { card, rows, said, back: check.back };
+  const ground = { card, rows, said, back: check.back, pact };
   let checked = inspect(pick.option, pick, knownOf(facts), ground);
   if (checked.bad) {
     console.log(`AI dispatcher: event ${e.id}, the option ${pick.option.id} rejected: ${checked.bad}`);

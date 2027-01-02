@@ -985,6 +985,32 @@ function moveToPlate(car, d, o, by, target = null) {
   return { moveTo: undo };
 }
 
+/**
+ * Перестановка нескольких броней за один раз: list — [{ plate, from, phone, to }] (бронь этого клиента с этого дня — на
+ * машину to). Брони по кругу (A → B → C → A) по одной не перенести: каждая следующая машина ещё занята. Поэтому сначала
+ * проверяем все: бронь на месте, новая машина свободна, не считая броней из этого же списка. Хоть одна не подходит — не меняется ничего.
+ * Возвращает [{ plate, to, moveTo }], бросает HttpError 409 (gone | busy) с номером машины
+ */
+export function rearrangeBookings(list, by) {
+  const cars = portalSnapshotNow()?.cars || [];
+  const carOf = (plate) => cars.find((c) => plateKey(c.plate) === plateKey(plate));
+  const tail = (p) => String(p || '').replace(/\D/g, '').slice(-8);
+  const fail = (code, plate) => { throw Object.assign(new HttpError(409, code), { plate }); };
+  const steps = list.map((x) => {
+    const car = carOf(x.plate), target = carOf(x.to);
+    if (!car || !target) fail('gone', car ? x.to : x.plate);
+    const b = (car.plan || []).find((p) => p.kind === 'reserve' && p.src !== 'ws' && p.from === x.from && tail(p.client?.phone || p.contact?.phone) === tail(x.phone));
+    if (!b || !b.to) fail('gone', x.plate);
+    return { car, target, b };
+  });
+  const moving = new Set(steps.flatMap(({ b }) => [refOf(b), ...(b.dups || []).map(refOf)]));
+  for (const { target, b } of steps) {
+    const busy = target.needsRepair || (target.plan || []).some((p) => p.src !== 'ws' && ['rent', 'reserve', 'service'].includes(p.kind) && !moving.has(refOf(p)) && p.from <= b.to && (!p.to || p.to >= b.from));
+    if (busy) fail('busy', target.plate);
+  }
+  return steps.map(({ car, target, b }) => ({ plate: car.plate, to: target.plate, ...moveToPlate(car, { b, plate: car.plate }, { plate: target.plate }, by, target) }));
+}
+
 /** Обмен машинами: прежнюю бронь нового клиента на той машине закрыть, старую бронь — туда. Занята — 409 busy */
 function swapBookings(car, d, by) {
   const { plate, own } = d.swap || {};

@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { tempDataDir } from './helpers.js';
 
 tempDataDir();
-const { planFrom, seatsOf, comboSwaps, comboPlates } = await import('../src/combo.js');
+const { planFrom, seatsOf, comboSwaps, comboPlates, COMBO_MAX_SWAPS } = await import('../src/combo.js');
 
 const FROM = '2027-03-01';
 const day = (n) => `2027-03-${String(n).padStart(2, '0')}`;
@@ -39,16 +39,23 @@ test('нужная модель свободна 7 из 10 дней — комб
   assert.equal(comboPlates(JSON.stringify(plan)), '7001, 7002');
 });
 
-test('занята в середине — А → Б → А на той же машине (2 замены)', () => {
+test('занята в середине — не больше одной замены: своя модель до занятых дней, дальше подмена до конца', () => {
   const g = grid([
     { plate: '7101', model: 'Honda ADV 350', type: 'scooter', busy: [busy(4, 6)] },
     { plate: '7102', model: 'Honda PCX 160', type: 'scooter' }
   ]);
   const plan = planFrom(g, 'Honda ADV 350', FROM, day(9));
-  assert.equal(plan.swaps, 2);
-  assert.deepEqual(plan.segments.map((s) => [s.from, s.to, s.plate]), [[day(1), day(3), '7101'], [day(4), day(6), '7102'], [day(7), day(9), '7101']]);
-  assert.equal(plan.wantedDays, 6);
+  assert.equal(COMBO_MAX_SWAPS, 1, 'решение владельца 02.01.2027');
+  assert.equal(plan.swaps, 1);
+  assert.deepEqual(plan.segments.map((s) => [s.from, s.to, s.plate]), [[day(1), day(3), '7101'], [day(4), day(9), '7102']]);
+  assert.equal(plan.wantedDays, 3);
   assert.equal(plan.total, null, 'нет цены — итог не обещаем');
+  // Подмены на весь остаток нет, собрать можно только двумя заменами — комбо не предлагаем
+  const two = grid([
+    { plate: '7111', model: 'Honda ADV 350', type: 'scooter', busy: [busy(4, 6)] },
+    { plate: '7112', model: 'Honda PCX 160', type: 'scooter', busy: [busy(1, 3), busy(7, 9)] }
+  ]);
+  assert.equal(planFrom(two, 'Honda ADV 350', FROM, day(9)), null);
 });
 
 test('две машины одной модели закрывают весь срок — замена на такую же', () => {

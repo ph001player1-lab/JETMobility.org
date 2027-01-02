@@ -6,8 +6,8 @@
 const ALL = null;
 /** Готовые вопросы pultTexts.js по ролям. Роли здесь нет — ограничений нет (менеджер) */
 const DUTY = {
-  courier: new Set(['deliver', 'collect', 'cash', 'free_now']),
-  service: new Set(['ready', 'repair', 'service', 'where', 'topbox', 'returned', 'issued', 'tax_paid', 'tax_do', 'help', 'free_now', 'deliver', 'collect', 'cash'])
+  courier: new Set(['deliver', 'collect', 'swap', 'cash', 'free_now']),
+  service: new Set(['ready', 'repair', 'service', 'where', 'topbox', 'returned', 'issued', 'tax_paid', 'tax_do', 'help', 'free_now', 'deliver', 'collect', 'swap', 'cash'])
 };
 DUTY.delivery = DUTY.courier;
 /** О своей поездке курьер знает больше всех */

@@ -36,6 +36,7 @@ import { botCatalog } from './fleet.js';
 import { isPaused } from './saleStop.js';
 import { listVehicles, keyOf, isModelYear } from './fleetStore.js';
 import { listSeasons, allRates } from './price.js';
+import { vehicleColours, colourName } from './vehicleNames.js';
 import { kbText } from './kb.js';
 import { applySiteContacts, contractContacts } from './siteContacts.js';
 import { jetmobilityDefaults } from './site/brands.js';
@@ -190,14 +191,21 @@ export async function catalogFacts() {
   // Год выпуска — из карточек «Парка» (по госномеру); у модели — диапазон «2022–2024»
   const yearOf = new Map();
   const modelYear = new Set();
+  const kmOf = new Map(), coloursOf = new Map(); // пробег (округлён до тысячи) и цвет — тоже из карточек
   try {
     for (const v of listVehicles()) {
+      if (Number(v.mileage) >= 1000) kmOf.set(keyOf(v.plate), Math.round(Number(v.mileage) / 1000));
+      const colours = vehicleColours(v);
+      if (colours.length) coloursOf.set(keyOf(v.plate), colours);
       const y = Number(String(v.year || '').slice(0, 4));
       if (!(y >= 1990 && y <= 2100)) continue;
       yearOf.set(keyOf(v.plate), y);
       if (isModelYear(v)) modelYear.add(keyOf(v.plate));
     }
   } catch { /* без годов */ }
+  const part = (have, all) => (have < all ? ` (known for ${access.fleet ? `${have} of ${all}` : 'some'} units)` : '');
+  const kmText = (plates) => { const l = plates.map((p) => kmOf.get(keyOf(p))).filter(Boolean); return l.length ? `${Math.min(...l) === Math.max(...l) ? l[0] : `${Math.min(...l)}–${Math.max(...l)}`},000 km${part(l.length, plates.length)}` : ''; };
+  const colourText = (plates) => { const l = plates.map((p) => coloursOf.get(keyOf(p))).filter(Boolean); return l.length ? `${[...new Set(l.map((x) => x.map((c) => colourName(c)).join('-')))].join(', ')}${part(l.length, plates.length)}` : ''; };
   for (const m of models) {
     // Снята с продажи без даты (saleStop.js): цену не называем и сами не предлагаем
     if (isPaused(m.model)) { lines.push(`- ${m.model} | ${m.type || '?'} | NOT RENTED OUT NOW, no date yet: never offer or name it yourself; if the client asks for it, say it is temporarily unavailable and offer a similar model`); continue; }
@@ -205,7 +213,7 @@ export async function catalogFacts() {
     const overKm = [];
     const years = m.plates.map((p) => yearOf.get(keyOf(p))).filter(Boolean);
     // Год известен не у всех машин модели — так и говорим: про остальные ответит менеджер
-    const year = years.length ? `${Math.min(...years) === Math.max(...years) ? years[0] : `${Math.min(...years)}–${Math.max(...years)}`}${years.length < m.plates.length ? ` (known for ${access.fleet ? `${years.length} of ${m.plates.length}` : 'some'} units)` : ''}${m.plates.some((p) => modelYear.has(keyOf(p))) ? ' (model year; a unit may be a year newer or older)' : ''}` : '';
+    const year = years.length ? `${Math.min(...years) === Math.max(...years) ? years[0] : `${Math.min(...years)}–${Math.max(...years)}`}${part(years.length, m.plates.length)}${m.plates.some((p) => modelYear.has(keyOf(p))) ? ' (model year; a unit may be a year newer or older)' : ''}` : '';
     let deposit = null;
     for (const s of seasons) {
       const rate = rates.get(`${s.id}|model|${m.model}`) || m.plates.map((p) => rates.get(`${s.id}|plate|${p}`)).find(Boolean);
@@ -218,12 +226,12 @@ export async function catalogFacts() {
     // Перепробег (сверх 100 км в сутки за весь срок — «📚 Правила» → «Пробег»): одна цена или по сезонам
     const km = !overKm.length ? '' : new Set(overKm.map(([, v]) => v)).size === 1 ? `${overKm[0][1]} THB/km`
       : overKm.map(([n, v]) => `${n} ${v}`).join(', ') + ' THB/km';
-    lines.push(`- ${m.model} | ${m.type || '?'}${year ? ` | year ${year}` : ''}${access.fleet ? ` | ${m.plates.length} pcs` : ''} | ${access.price && parts.length ? parts.join('; ') : 'price: ask manager'}${access.price && deposit ? ` | deposit ${deposit} THB` : ''}${access.price && km ? ` | extra km ${km}` : ''}`);
+    lines.push(`- ${m.model} | ${m.type || '?'}${year ? ` | year ${year}` : ''}${kmText(m.plates) ? ` | mileage about ${kmText(m.plates)}` : ''}${colourText(m.plates) ? ` | colour ${colourText(m.plates)}` : ''}${access.fleet ? ` | ${m.plates.length} pcs` : ''} | ${access.price && parts.length ? parts.join('; ') : 'price: ask manager'}${access.price && deposit ? ` | deposit ${deposit} THB` : ''}${access.price && km ? ` | extra km ${km}` : ''}`);
   }
   return [
     !access.price ? 'Prices and deposits: you cannot see them — a manager tells the client the price.'
       : seasonLines.length ? `Price seasons (dd.mm):\n${seasonLines.join('\n')}` : 'Price seasons: not set — exact prices only from the system after dates.',
-    `Fleet (model | type | year of manufacture, if known${access.fleet ? ' | units' : ''} | THB per day by rental length 1–2/3–6/7–13/14–27/28+ days, per season | deposit | extra km — price per km above the mileage limit, per season). Availability for dates is NOT here — the system checks it:\n${lines.join('\n') || '(fleet not loaded)'}`,
+    `Fleet (model | type | year of manufacture, mileage and colour, if known — answer about them yourself, the year with "about", and name the mileage only when asked${access.fleet ? ' | units' : ''} | THB per day by rental length 1–2/3–6/7–13/14–27/28+ days, per season | deposit | extra km — price per km above the mileage limit, per season). Availability for dates is NOT here — the system checks it:\n${lines.join('\n') || '(fleet not loaded)'}`,
     access.calendar ? null : 'Availability: you cannot check it — when the client wants dates, say a manager will check what is free and offer to pass the request to a manager (intent "offer_manager", handoffReason "other").'
   ].filter(Boolean).join('\n\n');
 }
@@ -433,10 +441,21 @@ export async function aiTurn(chat, { session = null, lang = null, text = '', thr
 
 const cleanReply = (v) => String(v || '').replace(/\*\*/g, '').trim().slice(0, 1500);
 
+/**
+ * Спросили только о годе, и год в ответе назван — менеджеру передавать нечего (решение владельца 02.01.2027: на вопросы до
+ * брони отвечает бот). Каждый четвёртый вопрос «бот не знал» был о годе выпуска
+ */
+const YEAR_ASKED = /(?<!\p{L})(?:model\s+year|year|how\s+old|год(?:а|у|ов)?|сколько\s+лет|возраст)(?!\p{L})/iu;
+const MORE_ASKED = /[,;&+]|(?<!\p{L})(?:and|also|plus|mileage|odometer|photos?|video|box(?:es)?|case|helmets?|rate|price|cost|discount|long(?:er)?|и|а\s+также|ещ[её]|пробег|фото|видео|кофр|шлем\p{L}*|цен\p{L}*|скидк\p{L}*|аренд\p{L}*)(?!\p{L})/iu;
+export function answeredHere(question, reply) {
+  const q = String(question || '');
+  return YEAR_ASKED.test(q) && !MORE_ASKED.test(q.replace(/\([^)]*\)/g, ' ')) && /(?<!\d)(?:19[89]\d|20[0-4]\d)(?!\d)/.test(String(reply || ''));
+}
+
 /** Причина передачи менеджеру и вопрос, на который ИИ не знал ответа (botHandoff.js) */
 const handoffFields = (result) => ({
   handoffReason: HANDOFF_REASONS.includes(result?.handoffReason) ? result.handoffReason : '',
-  unknownQuestion: String(result?.unknownQuestion || '').trim().slice(0, 300)
+  unknownQuestion: answeredHere(result?.unknownQuestion, result?.reply) ? '' : String(result?.unknownQuestion || '').trim().slice(0, 300)
 });
 
 /**
@@ -496,7 +515,7 @@ Other intents:
 - "manager": a person is needed right now. Only for: the client asks for a manager or a person (handoffReason "client_asked"); a problem with the client's current rental or booking — accident, breakdown, police, extension, cancellation, payment or refund for a rental that is already going, return of the deposit (handoffReason "current_rental"); a prepayment for a new booking is not such a problem when "Known so far" says that bookings and prepayment are made in this chat; a complaint (handoffReason "complaint"); an agent or intermediary (travel agent, hotel or villa staff, tour desk, concierge) asks about a booking, price or vehicle for their client (handoffReason "agent"); a cooperation or partnership proposal that is not a rental — listing our vehicles on their site, advertising, supplies, joint business (handoffReason "b2b"); for "agent" and "b2b" never sell, never ask questions, "reply" only thanks them and says a manager got it and will answer soon. "reply" says the managers got the question and will answer soon; when the office is closed now (see "Office now"), say instead that a manager will contact them during working hours, daily 10:00–19:00 Thailand time; for an accident first ask whether everyone is safe; "managerNote" is a one-line summary for the managers.
 - "offer_manager": you offer to pass the client to a manager and wait for the answer; the system creates the request only after the client says yes. For: the client haggles and the cheaper free options do not suit them (handoffReason "bargain": "reply" says a manager will personally discuss the price with them and asks whether to pass it); the client wants a model "On request" (handoffReason "held"); anything else that really needs a person (handoffReason "other"). "reply": one short question whether to pass it. "managerNote": what the manager needs (model, dates, the price the client wants).
 - A question the facts do not answer (a document, a condition, a place, a detail of a model): never invent the answer and do not hand over. Say you want to answer exactly and have asked a manager, who will answer right here in this chat; then, in the same message, go on with a question that leads to the booking (intent "answer", or whatever fits). Put the client's question into "unknownQuestion" — the system sends it to a manager at once. If the conversation shows this question was already passed to a manager, do not repeat it.
-- "combo": only with the block "Combo for …" in the message: the model the client wants is free only on part of their dates, and the system can give it for those days and a swap vehicle for the other days (we deliver the swap and pick up the other vehicle ourselves, free of charge; each model is paid at its own price). Offer it instead of saying the model is busy: "model" = that model, "reply" empty or one short sentence; the system sends the exact offer with the parts, the prices and the choices. When the state says the combo was already shown and the client asks about it, answer from the block (intent "answer"); when they want another model or other dates, go on as usual.
+- "combo": only with the block "Combo for …" in the message: the model the client wants is free only on part of their dates, and the system can give it for those days and a swap vehicle for the other days (we deliver the swap and pick up the other vehicle ourselves, free of charge; each model is paid at its own price). Never more than one swap in a rental: never build a plan with two swaps yourself and never repeat one offered earlier in the conversation. Offer it instead of saying the model is busy: "model" = that model, "reply" empty or one short sentence; the system sends the exact offer with the parts, the prices and the choices. When the state says the combo was already shown and the client asks about it, answer from the block (intent "answer"); when they want another model or other dates, go on as usual.
 - "restart": the client wants to start from scratch (another rental, everything new).
 
 Rules:

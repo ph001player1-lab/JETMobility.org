@@ -39,7 +39,7 @@ const q = () => Q || (Q = {
 /* ------------------------------------------------------------ Что нужно от человека */
 
 // Центр радара: не уйдёт, пока не закрыто. Одинаковое — одной строкой
-const CENTRE = new Set(['here', 'late', 'courier', 'nocrew', 'trouble', 'promise', 'repair', 'tax']);
+const CENTRE = new Set(['here', 'late', 'courier', 'nocrew', 'agreed', 'trouble', 'promise', 'repair', 'tax']);
 const GROUP = {
   courier: 'Нужно сейчас, а курьера нет', courierword: 'Курьер спрашивает',
   noreturn: 'Возврат не записан', howreturn: 'Как вернут, неизвестно', noissue: 'Выдача не записана', tax: 'Скоро кончаются налог и ОСАГО', repair: 'Срок ремонта прошёл', service: 'Пора на ТО или скоро',
@@ -54,6 +54,7 @@ function needs(list) {
   const centre = [];
   const push = (kind, title, items) => { if (items.length) centre.push({ kind, title: items.length > 1 ? L`${title}: ${items.length}` : title, items: items.map(item) }); };
   for (const e of list) if (['here', 'late', 'courier', 'nocrew', 'trouble'].includes(e.kind)) centre.push({ kind: e.kind, title: e.title.split(': ')[0], items: [item(e)] });
+  push('courier', 'Договорились с клиентом, а ехать некому', list.filter((e) => e.kind === 'agreed'));
   push('promise', 'Ждут менеджера', list.filter((e) => e.kind === 'promise'));
   push('tax', 'Налог и ОСАГО истекли', list.filter(expired));
   push('repair', 'Срок ремонта прошёл', list.filter((e) => e.kind === 'repair'));

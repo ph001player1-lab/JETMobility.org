@@ -409,6 +409,9 @@ function leadPart(env, lead) {
   return { facts, keys, advice, vars: { car, ...(ahead ? { span: [o.from, o.to] } : {}) } };
 }
 
+/** Что обещали клиенту: слова для карточки и готовое задание сотруднику (pultTexts.js) */
+const PACT = { swap: { label: 'поменять', key: 'swap' }, deliver: { label: 'отвезти', key: 'deliver' }, collect: { label: 'забрать', key: 'collect' } };
+
 function chatCard(env, key, event = null) {
   const c = chatByKey(key);
   const work = isWorkKey(key);
@@ -439,21 +442,26 @@ function chatCard(env, key, event = null) {
   const now = mine.find((x) => x.rent) || mine[0] || null;
   if (now) add(now.rent ? 'Сейчас у клиента' : 'Бронь', full(now));
   else if (lead?.has) add('Техника клиента', full(lead.has));
+  // Договорились о времени (agreements.js): дело, день, час и кто едет
+  const pact = event?.kind === 'agreed' ? event.data : null, ride = pact ? PACT[pact.act] || PACT.collect : null;
+  const pactDay = pact ? dayNo(pact.day, env.now) : 0;
+  if (pact) { add('Договорились', L`${ride.label} ${env.w.day(pactDay)}, ${pact.time}`, 'warn'); add('Кто едет', 'никто не назначен', 'bad'); }
   // Просит замену или перенос — что подходит по календарю, уже посчитано в тревоге (rentChange.js)
   // Берём только проверку кода (rentChange.js), а не хвост сообщения клиента
   const extra = (event?.text || '').split(CHECKED)[1]?.trim() || '';
   if (extra) add('По календарю', extra);
-  const ask = askList(env, { clients: [[p, trouble ? ['trouble'] : own?.keys || ['sorry'], own && !trouble ? own.vars : { car: now ? full(now) : '' }]], staff: trouble ? ['help', 'answer_client'] : event?.kind === 'here' ? ['here', 'answer_client'] : ['answer_client', 'said_when'], order: trouble ? MECH : DESK,
-    first: [request?.taken_by_name, held?.name].filter(Boolean), vars: { name, car: now ? full(now) : '', o: 0 } });
+  const ask = askList(env, { clients: [[p, trouble ? ['trouble'] : own?.keys || ['sorry'], own && !trouble ? own.vars : { car: now ? full(now) : '' }]], staff: trouble ? ['help', 'answer_client'] : event?.kind === 'here' ? ['here', 'answer_client'] : pact ? [ride.key] : ['answer_client', 'said_when'], order: trouble ? MECH : pact ? ROAD : DESK,
+    first: [request?.taken_by_name, held?.name].filter(Boolean), vars: { name, car: now ? full(now) : '', o: pact ? pactDay : 0, ...(pact ? { at: `, ${[pact.time, phone].filter(Boolean).join(', ')}` } : {}) } });
   const asked = tasksOfCard(`c:${key}`, env.now);
   const waits = Boolean(owed) || last?.wait === 'client';
-  const advice = lead && !trouble ? own.advice : trouble ? 'Узнайте, что случилось и где клиент. Потом отправьте механика или замените технику.' : event?.kind === 'here' ? 'Клиент в офисе. Позовите того, кто рядом.'
+  const advice = pact ? 'Клиенту обещали время, а задания нет. Назначьте, кто поедет, или отметьте, что клиент приедет сам.' : lead && !trouble ? own.advice : trouble ? 'Узнайте, что случилось и где клиент. Потом отправьте механика или замените технику.' : event?.kind === 'here' ? 'Клиент в офисе. Позовите того, кто рядом.'
     : owed ? 'Клиенту обещали человека. Ответьте сами или попросите того, кто ведёт разговор.' : waits && held ? 'Разговор ведёт человек, клиент ждёт ответа.' : waits ? 'Клиент ждёт ответа. Бот отвечает сам, вмешиваться не обязательно.' : 'Слово за клиентом, делать ничего не нужно.';
-  if (c) acts.push({ id: 'self', label: 'Отвечу сам', go: { chat: key }, tone: waits ? 'go' : '' });
+  if (pact) { const a = assign(ask, ride.key, 'Назначить, кто едет'); if (a) acts.push({ ...a, tone: 'go' }); }
+  if (c) acts.push({ id: 'self', label: 'Отвечу сам', go: { chat: key }, tone: waits && !pact ? 'go' : '' });
   if (trouble) { const a = ask.find((x) => x.type === 'person'); if (a) acts.push(point('Отправить механика', a.id, 'help')); if (now?.vehicleId) acts.push(form('Заменить технику', 'swap', { vehicleId: now.vehicleId })); }
   if (lead?.offer?.unit && lead.kind !== 'wait') acts.push(form('Забронировать', 'booking', { vehicleId: lead.offer.unit, bookFrom: env.w.iso(lead.offer.from), bookTo: env.w.iso(lead.offer.to), clientName: lead.name || '', clientPhone: phone, requestId: request?.id || null }));
   if (lead) acts.push(noReplyAct(key, name, c ? async (staff) => { const { markNoReply } = await import('./botChats.js'); markNoReply(key, { name: staff.name || staff.email }); } : null), notClientAct(key, name));
-  else if (c && waits) acts.push({ id: 'noreply', label: 'Ответ не нужен', quick: true, does: ['Строка исчезнет, пока клиент не напишет снова.'],
+  else if (c && waits && !pact) acts.push({ id: 'noreply', label: 'Ответ не нужен', quick: true, does: ['Строка исчезнет, пока клиент не напишет снова.'],
     run: async (v, staff) => { const { markNoReply } = await import('./botChats.js'); markNoReply(key, { name: staff.name || staff.email }); if (event && !event.doneAt) resolveEvent(event.id, staff, 'ответ не нужен'); return { title: L`${name}: ответ не нужен` }; } });
   if (held) acts.push({ id: 'release', label: 'Вернуть разговор боту', quick: true, does: ['Дальше клиенту снова отвечает бот.'], run: async () => { releaseChat(key); return { title: L`${name}: разговор ведёт бот` }; } });
   if (request && ['new', 'taken'].includes(request.status)) {
@@ -461,7 +469,7 @@ function chatCard(env, key, event = null) {
     if (team.length) acts.push({ id: 'handover', label: 'Передать другому', does: [L`Заявку ${request.id} поведёт этот сотрудник, он получит уведомление.`], fields: [{ name: 'to', type: 'select', label: 'Кому', value: String(team[0].id), options: team.map((x) => [String(x.id), x.name]) }],
       run: async (v, staff) => { await handoverRequest(request.id, staff, { to: v.to, comment: 'с пульта', tell: false }, true); return { title: L`Заявка ${request.id}: передали, ${team.find((x) => String(x.id) === String(v.to))?.name || ''}` }; } });
   }
-  return { key: `c:${key}`, kind: trouble ? 'trouble' : 'chat', title: name, sub: t?.step === 5 ? 'чек или бронь есть' : trouble ? 'авария или поломка' : lead ? LEAD[lead.kind] : 'переписка', plate: now?.plate || null, clients: [], quote: !lead && last?.text && last.client ? last.text.slice(0, 400) : '', facts,
+  return { key: `c:${key}`, kind: trouble ? 'trouble' : 'chat', title: name, sub: t?.step === 5 ? 'чек или бронь есть' : trouble ? 'авария или поломка' : pact ? 'договорились о времени' : lead ? LEAD[lead.kind] : 'переписка', plate: now?.plate || null, clients: [], quote: !lead && last?.text && last.client ? last.text.slice(0, 400) : '', facts,
     // Переписки рабочего телефона в портале нет — последние слова видны прямо в карточке
     said: lead ? q().talk.all(key).reverse().map((m) => ({ client: m.who === 'them', text: (m.text || MEDIA[m.media] || 'вложение').slice(0, 400), ago: ago(env.now - Date.parse(m.at)) })) : null, advice, ask, acts, asked,
     open: { chat: c ? key : null, request: request?.id || null, vehicle: now?.plate || null } };
@@ -508,7 +516,7 @@ function eventCard(env, e) {
 /* ------------------------------------------------------------ Сборка */
 
 const FROM_EVENT = { courier: 'out', nocrew: 'out', courierword: 'out', clash: 'clash', late: 'late', noreturn: 'noreturn', howreturn: 'in', noissue: 'noissue', ready: 'out', tax: 'doc', repair: 'svc', service: 'svc' };
-const CHATTY = new Set(['promise', 'call', 'trouble', 'here', 'today', 'papers', 'nocontract', 'discount']);
+const CHATTY = new Set(['promise', 'call', 'agreed', 'trouble', 'here', 'today', 'papers', 'nocontract', 'discount']);
 /** Тревоги этого объекта: их решения и «Принял» — в той же карточке */
 const eventsFor = (card, list) => list.filter((e) => e.level !== 'info' && ((card.vehicleId && e.plate === card.plate && (e.kind in FROM_EVENT || e.kind === 'here')) || (card.key.startsWith('c:') && e.chatKey === card.key.slice(2))));
 
@@ -544,7 +552,7 @@ export async function cardOf(ref, staff, now = Date.now()) {
     const r = byId(ref.v);
     if (!r) throw new HttpError(404, 'not_found');
     card = vehicleCard(env, r, { d: ref.d || null, o: ref.o === undefined || ref.o === null || ref.o === '' ? null : Number(ref.o) });
-  } else if (ref.chat) card = chatCard(env, String(ref.chat), liveEvents().find((e) => e.chatKey === String(ref.chat) && ['promise', 'trouble', 'here', 'call'].includes(e.kind)) || null);
+  } else if (ref.chat) card = chatCard(env, String(ref.chat), liveEvents().find((e) => e.chatKey === String(ref.chat) && ['agreed', 'promise', 'trouble', 'here', 'call'].includes(e.kind)) || null);
   else if (ref.person) card = personCard(env, ref.person);
   else if (ref.task) {
     const t = env.view.couriers.tasks.find((x) => String(x.id) === String(ref.task));

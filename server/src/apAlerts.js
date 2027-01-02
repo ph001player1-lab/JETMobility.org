@@ -17,6 +17,7 @@ import { openEvent, keepOnly, closeEvent, eventById, saveSent, logEvent, liveEve
 import { fleetRows, freeOn, insteadOf, dayNo, couriersNow, AHEAD } from './pultFacts.js';
 import { plateKey } from './fleet.js';
 import { openPromises, RED_AFTER_MS } from './promises.js';
+import { agreementsNow } from './agreements.js';
 import { checkChange, changeNote } from './rentChange.js';
 import { J, L } from './phrase.js';
 import { chatByKey, chatForRequest, markNoReply, holdChat } from './botChats.js';
@@ -83,6 +84,8 @@ const dayText = (o, now) => {
   return `${d.getUTCDate()} ${MONTHS[d.getUTCMonth()]}`;
 };
 const isoOf = (o, now) => new Date(Date.parse(`${bangkokDay(now)}T00:00:00Z`) + o * DAY_MS).toISOString().slice(0, 10);
+/** Что обещали клиенту сделать */
+const AGREED = { swap: 'Поменять технику', deliver: 'Отвезти клиенту', collect: 'Забрать у клиента' };
 const num = (n) => new Intl.NumberFormat('ru-RU').format(Math.round(n));
 const thb = (n) => `${num(n)} ฿`;
 const bkkHour = (now) => new Date(now + 7 * HOUR).getUTCHours();
@@ -186,6 +189,16 @@ export async function conditions(now = Date.now(), { rows = null, board = null, 
     add('courier', 'red', t.id, L`Нужно сейчас, а курьера нет: ${`${t.model} ${t.plate}`.trim()}`,
       J([t.task === 'deliver' ? 'Отвезти клиенту.' : t.task === 'change' ? 'Поменять у клиента.' : 'Забрать у клиента.', L`Написали в группе в ${new Date(Date.parse(t.ts) + 7 * HOUR).toISOString().slice(11, 16)}, никто не взял.`, t.location ? L`Место: ${t.location}` : '']),
       { plate: t.plate, data: { vehicleId: r?.id || null, task: t.id, deliver: t.task === 'deliver' } });
+  }
+
+  // Клиенту обещали время, он согласился, а задания или исполнителя нет (agreements.js)
+  for (const x of await agreementsNow(now, tasks)) {
+    const o = dayNo(x.day, now), left = x.due - now;
+    const soon = left <= 3 * HOUR || (bkkHour(now) >= 17 && left <= 18 * HOUR && x.time < '13:00');
+    add('agreed', soon ? 'red' : 'yellow', `${x.chatKey}:${x.day}:${x.time}`, L`Договорились, а ехать некому: ${name(x)}`,
+      J([L`${AGREED[x.act]} ${dayText(o, now)} в ${x.time}${x.name ? L`, ${x.name}` : ''}.`, x.said ? L`Клиент: «${String(x.said).replace(/\s+/g, ' ').slice(0, 300)}»` : '', 'Задания нет, никто не назначен.']),
+      { plate: x.plate, chatKey: x.chatKey, data: { vehicleId: x.vehicleId, act: x.act, o, day: x.day, time: x.time, phone: x.phone,
+        acts: [{ act: 'agreed', value: 'me', label: 'Везу сам' }, { act: 'agreed', value: 'comes', label: 'Клиент приедет сам' }, { act: 'agreed', value: 'off', label: 'Уже не нужно' }] } });
   }
 
   const ask = cars.filter((r) => r.group === 'ask');
@@ -296,7 +309,7 @@ export async function alertsTick(now = Date.now()) {
     const tasks = await tasksNow(now).catch((err) => { console.error('Autopilot: couriers not checked:', err.message); return []; });
     const returns = await returnsNow(now).catch((err) => { console.error('Autopilot: returns not checked:', err.message); return []; });
     const list = await conditions(now, { rows: cars, tasks, returns });
-    const kinds = new Map(['clash', 'courier', 'late', 'here', 'call', 'promise', 'trouble', 'noreturn', 'noissue', 'howreturn', 'tax', 'repair', 'service', 'ready'].map((k) => [k, []]));
+    const kinds = new Map(['clash', 'courier', 'agreed', 'late', 'here', 'call', 'promise', 'trouble', 'noreturn', 'noissue', 'howreturn', 'tax', 'repair', 'service', 'ready'].map((k) => [k, []]));
     const fresh = [];
     for (const c of list) {
       kinds.get(c.kind).push(c.key);
@@ -426,6 +439,15 @@ onAction('takereq', async ({ event, who }) => {
   if (event.chatKey) holdChat(event.chatKey, staff);
   closeEvent(event.id, { by: staff.name, answer: 'взял сам' });
   return 'Заявка ваша. Бот в этом разговоре молчит два часа';
+});
+
+// Договорились о времени (agreements.js): человек сказал, кто едет или что ехать не нужно
+const AGREED_SAID = { me: 'везёт сам', comes: 'клиент приедет сам', off: 'уже не нужно' };
+onAction('agreed', ({ event, value, who }) => {
+  if (!event || event.doneAt) return 'Уже решено';
+  const said = AGREED_SAID[value];
+  if (!said) return { text: 'Выберите, кто едет', keep: true };
+  return closeEvent(event.id, { by: who.name || who.email || 'пульт', answer: said }) ? L`Записал: ${said}` : 'Уже решено';
 });
 
 // Бот обещал менеджера, а отвечать уже не на что: клиент больше не ждёт, пока не напишет снова

@@ -332,9 +332,12 @@ const MODEL_YEARS = 'fleet.model_years';
 const modelYears = () => { try { return JSON.parse(db.getSetting(MODEL_YEARS) || '{}') || {}; } catch { return {}; } };
 /** Год в карточке — модельный (поправили вручную — уже нет) */
 export const isModelYear = (v) => Boolean(v && !isEmpty(v.year) && modelYears()[v.id] === String(v.year).trim());
-export function setModelYear(id, year, by) {
+/** instead — год в карточке, который оказался неверным: его заменяем. Любой другой год, который ввёл человек, остаётся */
+export function setModelYear(id, year, by, { instead = null } = {}) {
   const y = String(year);
-  if (!/^(19[89]\d|20[0-4]\d)$/.test(y) || !fillVehicleField(id, 'year', y, by)) return false;
+  if (!/^(19[89]\d|20[0-4]\d)$/.test(y)) return false;
+  const wrong = instead && String(q.vehicle.get(Number(id) || 0)?.year ?? '').trim() === String(instead);
+  if (!(wrong ? setVehicleField(id, 'year', y, by) : fillVehicleField(id, 'year', y, by))) return false;
   db.setSetting(MODEL_YEARS, JSON.stringify({ ...modelYears(), [id]: y }));
   return true;
 }
