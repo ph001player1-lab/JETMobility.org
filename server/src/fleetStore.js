@@ -324,15 +324,30 @@ export function setServiceFields(id, input, by) {
 export const FILLABLE = ['vin', 'color', 'year', 'mileage'];
 const isEmpty = (v) => v === null || v === undefined || String(v).trim() === '';
 
-/** Заполнить пустое поле (только пустое — то, что ввели люди, не трогаем); true — записано */
+/**
+ * Модельный год (решение владельца 02.01.2027): год известен по модели, а не по документу, точность ± год. Клиенту его называть
+ * можно, менеджера не спрашиваем, а год из книжки записывается поверх сам, без вопроса. { id машины: год }
+ */
+const MODEL_YEARS = 'fleet.model_years';
+const modelYears = () => { try { return JSON.parse(db.getSetting(MODEL_YEARS) || '{}') || {}; } catch { return {}; } };
+/** Год в карточке — модельный (поправили вручную — уже нет) */
+export const isModelYear = (v) => Boolean(v && !isEmpty(v.year) && modelYears()[v.id] === String(v.year).trim());
+export function setModelYear(id, year, by) {
+  const y = String(year);
+  if (!/^(19[89]\d|20[0-4]\d)$/.test(y) || !fillVehicleField(id, 'year', y, by)) return false;
+  db.setSetting(MODEL_YEARS, JSON.stringify({ ...modelYears(), [id]: y }));
+  return true;
+}
+
+/** Заполнить пустое поле (только пустое или модельный год — то, что ввели люди, не трогаем); true — записано */
 export function fillVehicleField(id, field, value, by) {
   if (!FILLABLE.includes(field) || isEmpty(value)) return false;
   const old = q.vehicle.get(Number(id) || 0);
-  if (!old || !isEmpty(old[field])) return false;
+  if (!old || !(isEmpty(old[field]) || (field === 'year' && isModelYear(old)))) return false;
   const v = field === 'mileage' ? Math.round(Number(value)) : String(value).trim().slice(0, 60);
   if (field === 'mileage' && !(v > 0)) return false;
   db.raw.prepare(`UPDATE fleet_vehicles SET ${field} = ?, updated_at = ?, updated_by = ? WHERE id = ?`).run(v, nowIso(), by, old.id);
-  q.log.run(nowIso(), by, old.plate, 'update', JSON.stringify({ [field]: `— → ${v}` }));
+  q.log.run(nowIso(), by, old.plate, 'update', JSON.stringify({ [field]: `${isEmpty(old[field]) ? '—' : old[field]} → ${v}` }));
   return true;
 }
 

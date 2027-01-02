@@ -79,3 +79,23 @@ test('о той же машине две недели не спрашиваем,
   put('year:2026-12-29', 'none', '2026-12-29T05:00:00Z');
   assert.equal(yearAskItem(now + 20 * 86400000).model, 'Yamaha Tracer 9 GT');
 });
+
+test('модельный год: спрашивать не о чем, год из книжки пишется поверх, правка человека – уже не модельный', async () => {
+  const { setModelYear, isModelYear, fillVehicleField, setVehicleField, getVehicle } = await import('../src/fleetStore.js');
+  car('8801', 'Haval', 'Jolion');
+  const id = listVehicles().find((v) => v.plate === '8801').id;
+  const v = () => getVehicle(id);
+  assert.equal(setModelYear(id, 'около 2022', 'admin@test'), false, 'не год');
+  assert.equal(setModelYear(id, 2022, 'admin@test'), true);
+  assert.equal(isModelYear(v()), true);
+  assert.equal(setModelYear(id, 2023, 'admin@test'), true, 'модельный год можно уточнить');
+  assert.equal(fillVehicleField(id, 'year', '2021', 'ai:analyst'), true, 'книжка точнее');
+  assert.equal(v().year, '2021');
+  assert.equal(isModelYear(v()), false);
+  assert.equal(fillVehicleField(id, 'year', '2020', 'ai:analyst'), false, 'год из документа не трогаем');
+  setVehicleField(id, 'year', null, 'admin@test');
+  setModelYear(id, 2022, 'admin@test');
+  setVehicleField(id, 'year', '2024', 'admin@test');
+  assert.equal(isModelYear(v()), false);
+  assert.equal(setModelYear(id, 2022, 'admin@test'), false, 'год, который внёс человек, не трогаем');
+});

@@ -30,7 +30,7 @@ import { spawn } from 'node:child_process';
 import * as db from './db.js';
 import { DAY_MS, nowIso } from './util.js';
 import { todayIso } from './dates.js';
-import { listVehicles, getVehicle, fillVehicleField, clearFilledField, updateVehicleStats, setVehicleField } from './fleetStore.js';
+import { listVehicles, getVehicle, fillVehicleField, clearFilledField, updateVehicleStats, setVehicleField, isModelYear } from './fleetStore.js';
 import { isSold } from './sold.js';
 import { mediaFile } from './journal/journal.js';
 import { samePlate } from './analystMoney.js';
@@ -660,7 +660,8 @@ export function photoProposals(now, out, hyps) {
         const value = field === 'year' ? (read.year ? String(read.year) : '') : read[field];
         if (!value) continue;
         const card = v[field];
-        if (!String(card ?? '').trim()) {
+        // Модельный год — не из документа: книжка пишется поверх без вопроса
+        if (!String(card ?? '').trim() || (field === 'year' && isModelYear(v) && norm(field, card) !== norm(field, value))) {
           out.push({ key: `photo:${v.id}:${field}:${norm(field, value)}`, rule: ruleOf[field], kind: 'field', target: `veh:${v.id}`,
             confidence: it.confirmed ? PHOTO_RULES[ruleOf[field]] : confOf(ruleOf[field], it.sure), data: { ...base, field, value, note } });
           continue;
@@ -733,7 +734,7 @@ export function photoStillValid(d) {
     return check === 'near' || !d.at || !strayDash(v.id, Number(d.value), d.at, { mediaId: d.photo?.mediaId, textKm: d.textKm });
   }
   if (d.overwrite) return norm(d.field, v[d.field]) === norm(d.field, d.old);
-  return !String(v[d.field] ?? '').trim();
+  return !String(v[d.field] ?? '').trim() || (d.field === 'year' && isModelYear(v));
 }
 
 /** Сделать (уверенное предложение): заполнить пустое поле или записать пробег вперёд */

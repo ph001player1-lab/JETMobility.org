@@ -35,7 +35,7 @@ import { saveCashHistory } from './cashHistory.js';
 import { invalidateStatuses, statusHistories, closeHiddenRent, clearStatusFix, getStatusFix, setStatusFix, setEventWa, addCheck, addStatusEvent, addPastRent, storeOldCheck, storeWsRepair } from './vehicleStatus.js';
 import { getWsSnapshot } from './ws/sync.js';
 import { checkoutTime } from './rentRules.js';
-import { catalogEntry, getVehicle, keyOf, listVehicles, saveVehicle, setCatalogFields, setRepair, setVehicleDocs, setVehicleField } from './fleetStore.js';
+import { catalogEntry, getVehicle, keyOf, listVehicles, saveVehicle, setCatalogFields, setModelYear, setRepair, setVehicleDocs, setVehicleField, setVehicleParking } from './fleetStore.js';
 import { changePlate } from './plateAlias.js';
 import { archivePhotos } from './vehicleMedia.js';
 
@@ -2908,9 +2908,88 @@ export async function statusesByPhone915(file = new URL('./sealed/phone915.txt',
   console.log(`One-off: vehicle statuses from the work phone — ${done.join('; ')}`);
 }
 
+/**
+ * Год выпуска и пробег в карточках (решение владельца 02.01.2027, #916). Год – модельный, точность ± год: со слов менеджера или по
+ * такой же машине с известным годом. Книжка потом запишет точный сама. Пробег – последний из отчёта или с фото панели: только если
+ * в карточке всё ещё прежнее число (у 3114 опечатка 140 924 вместо 100 924: за месяц до неё было 100 098; у 7032 стояло чужое).
+ */
+const MODEL_YEARS_916 = {
+  2018: ['421', '7046', '7051', '7400', '9245'],
+  2022: ['1367', '1891', '3682', '3683', '3782', '4329', '5129', '6131', '6594', '8444', '7323', '715', '8209', '1124', '1174', '181', '284', '6391', '7032', '7037', '7376', '7980'],
+  2023: ['5951', '3954'],
+  2024: ['5811'],
+  2026: ['9321']
+};
+const KM_916 = [['5423', 36784, 39442], ['3114', 140924, 100924], ['6131', 29170, 65281], ['1338', 212035, 215578], ['2474', 141629, 142107], ['3652', 23522, 23732], ['6164', null, 15992], ['1124', null, 43789], ['1174', null, 31045], ['7032', 36252, 13736], ['7046', null, 47991], ['6107', null, 5820], ['1764', 24841, 25710]];
+export async function yearsAndKm916(now = Date.now()) {
+  const FLAG = 'fix:years-km-916';
+  if (db.getSetting(FLAG)) return;
+  const cars = new Map(listVehicles().map((v) => [keyOf(v.plate), v]));
+  const years = Object.entries(MODEL_YEARS_916).flatMap(([y, plates]) => plates.filter((p) => cars.has(keyOf(p)) && setModelYear(cars.get(keyOf(p)).id, y, 'ai:analyst')));
+  const km = KM_916.filter(([p, was, next]) => {
+    const v = cars.get(keyOf(p));
+    return v && (v.mileage ?? null) === was && setVehicleField(v.id, 'mileage', next, 'ai:analyst');
+  }).map(([p]) => p);
+  (await import('./fleet.js')).invalidateFleet();
+  db.setSetting(FLAG, `done ${new Date(now).toISOString()}: years ${years.length}, mileage ${km.join(', ') || 'none'}`);
+  console.log(`One-off: model years ${years.length}, mileage ${km.join(', ') || 'none'}`);
+}
+
+/**
+ * Honda CB500F 5403 снова предлагаем (решение владельца 02.01.2027): байк стоит на другой парковке, на нём ездит знакомая и сдаст его,
+ * как только найдётся клиент. Перед выдачей его надо забрать, поэтому пометка – в карточке техники.
+ */
+export async function allowCb500f916(now = Date.now()) {
+  const FLAG = 'fix:allow-cb500f-916';
+  if (db.getSetting(FLAG)) return;
+  const opened = (await import('./saleStop.js')).allowSale('Honda CB500F', now);
+  const v = listVehicles().find((x) => keyOf(x.plate) === '5403');
+  const note = 'Стоит на другой парковке, ездит знакомая. Есть клиент – она сдаёт байк: забрать и проверить до выдачи.';
+  if (v && !String(v.comment || '').trim()) db.raw.prepare('UPDATE fleet_vehicles SET comment = ?, updated_at = ?, updated_by = ? WHERE id = ?').run(note, new Date(now).toISOString(), 'ai:analyst', v.id);
+  (await import('./publicApi.js')).resetCatalog();
+  (await import('./fleet.js')).invalidateFleet();
+  db.setSetting(FLAG, `done ${new Date(now).toISOString()}: ${opened ? 'on sale' : 'was on sale'}`);
+  console.log(`One-off: Honda CB500F is ${opened ? 'on sale again' : 'already on sale'}`);
+}
+
+/**
+ * Дополнения владельца по парку, 02.01.2027. Две единицы стоят не у офиса, но сдаются: место записываем стоянкой – тогда «Обзор» сам
+ * предупредит за два дня до брони, что технику надо привезти, а проверка парка не посчитает её пропавшей. Три мотоцикла надолго
+ * в ремонте: срок ремонта – до конца января, раньше их не предлагаем. Чужую отметку (техника уже из ремонта) не трогаем.
+ */
+const PLACES_916 = [
+  { plate: '5423', name: 'У Алексея / Alexey', person: 'Алексей', note: 'Удалённая парковка. Есть клиент – попросить Алексея привезти заранее.' },
+  { plate: '5403', name: 'У знакомой / friend', person: '', note: 'Ездит знакомая. Есть клиент – она сдаёт байк: забрать и проверить до выдачи.' }
+];
+const REPAIR_916 = ['6267', '4165', '5185'];
+const REPAIR_TILL_916 = '2027-01-31';
+export async function parkNotes916(now = Date.now()) {
+  const FLAG = 'fix:park-notes-916';
+  if (db.getSetting(FLAG)) return;
+  const { listParkings, saveParking } = await import('./parkings.js');
+  const done = [];
+  for (const p of PLACES_916) {
+    const v = listVehicles().find((x) => keyOf(x.plate) === p.plate);
+    if (!v || v.parkingId) continue;
+    const place = listParkings().find((x) => x.name === p.name && !x.archived) || saveParking({ name: p.name, person: p.person, note: p.note, inUse: true, leadHours: 24 }, 'ai:analyst');
+    if (setVehicleParking(v.id, place.id, 'ai:analyst')) done.push(`#${p.plate} place`);
+  }
+  for (const plate of REPAIR_916) {
+    const v = listVehicles().find((x) => keyOf(x.plate) === plate);
+    if (!v || v.repair !== 'in_repair' || String(v.repairUntil || '') >= REPAIR_TILL_916) continue;
+    setRepair(v.id, 'in_repair', 'ai:analyst', REPAIR_TILL_916);
+    done.push(`#${plate} repair`);
+  }
+  invalidateStatuses();
+  (await import('./publicApi.js')).resetCatalog();
+  (await import('./fleet.js')).invalidateFleet();
+  db.setSetting(FLAG, `done ${new Date(now).toISOString()}: ${done.join(', ') || 'nothing to change'}`);
+  console.log(`One-off: park notes – ${done.join(', ') || 'nothing to change'}`);
+}
+
 const FIXES = [fixRequest47, mergeRequests48to50, presetAvatars, markRequest83Staff, glueRepeats, fixAnalystIssued, closeTestRequest82, fixPlate9534,
   fixBooking4039Parts, fixJolionPeak, rereadMultiBlockReports, adsAgentSource, agentCommission10, markRent198Agent, mergeAgentDuplicates75,
-  fixAgentAdvance5257, markPartners434, linkAgentMarks437, reapplyBookingAnswers440, fixBooking3961Moved, restoreContacts475, fixTwoOrders479, fixOldTwoOrders483, archiveMoneyRequests484, fixSwap486, rereadReports488, forgetBotQuestions489, provenReports494, delivery1367Euro499, rental3961ToRequest107, reportQuestions514, aiLimit100, booking1788Note519, rent744November525, splitRent276On527, returnFiveRents528, inventoryQuestion550, stockCheck554, swapBookings558, portalTagPlates568, linkMoney575, rent4198Zero581, dupExpense3954, fixMileageScore616, fixMileage3652, askDebt3782, askCost188, returnExpenseNotes735, withdrawCostAsk188, cancelBooking9546On636, rent4198Reread643, wsStatusesToPortal643, correctionQuestions647, swap3954To284On654, twoCarsOrder660, requestSources663, catalogSpecs670, deposit9321Reread715, twin1455712, investorLedger716, olderRents828, investorSheets747, swapPlan752, taxDates753, splitRequest756, cashHistory778, closeIdea799, investorBuyout806, batteryVehicle817, investorClosings868, investorClosings886, autopilotOn884, deskOn893, deskBudget896, depositRule900, zoneRule906, sbpPhone906, ownerAnswers904, pauseLambretta908, deskBudget910, ownerAnswers913, statusesByPhone915];
+  fixAgentAdvance5257, markPartners434, linkAgentMarks437, reapplyBookingAnswers440, fixBooking3961Moved, restoreContacts475, fixTwoOrders479, fixOldTwoOrders483, archiveMoneyRequests484, fixSwap486, rereadReports488, forgetBotQuestions489, provenReports494, delivery1367Euro499, rental3961ToRequest107, reportQuestions514, aiLimit100, booking1788Note519, rent744November525, splitRent276On527, returnFiveRents528, inventoryQuestion550, stockCheck554, swapBookings558, portalTagPlates568, linkMoney575, rent4198Zero581, dupExpense3954, fixMileageScore616, fixMileage3652, askDebt3782, askCost188, returnExpenseNotes735, withdrawCostAsk188, cancelBooking9546On636, rent4198Reread643, wsStatusesToPortal643, correctionQuestions647, swap3954To284On654, twoCarsOrder660, requestSources663, catalogSpecs670, deposit9321Reread715, twin1455712, investorLedger716, olderRents828, investorSheets747, swapPlan752, taxDates753, splitRequest756, cashHistory778, closeIdea799, investorBuyout806, batteryVehicle817, investorClosings868, investorClosings886, autopilotOn884, deskOn893, deskBudget896, depositRule900, zoneRule906, sbpPhone906, ownerAnswers904, pauseLambretta908, deskBudget910, ownerAnswers913, statusesByPhone915, yearsAndKm916, allowCb500f916, parkNotes916];
 export const _oneOffFixes = FIXES;
 
 /** after — что сделать, когда все правки внесены (таблицы инвесторов берут уже исправленные данные) */

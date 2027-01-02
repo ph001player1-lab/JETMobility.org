@@ -34,7 +34,7 @@ import { clientBookings, bookingsBlock, aiAccess, prepayOnlyLine } from './aiCli
 import { alertAdminsOnce } from './serverStats.js';
 import { botCatalog } from './fleet.js';
 import { isPaused } from './saleStop.js';
-import { listVehicles, keyOf } from './fleetStore.js';
+import { listVehicles, keyOf, isModelYear } from './fleetStore.js';
 import { listSeasons, allRates } from './price.js';
 import { kbText } from './kb.js';
 import { applySiteContacts, contractContacts } from './siteContacts.js';
@@ -189,8 +189,14 @@ export async function catalogFacts() {
   const lines = [];
   // Год выпуска — из карточек «Парка» (по госномеру); у модели — диапазон «2022–2024»
   const yearOf = new Map();
+  const modelYear = new Set();
   try {
-    for (const v of listVehicles()) { const y = Number(String(v.year || '').slice(0, 4)); if (y >= 1990 && y <= 2100) yearOf.set(keyOf(v.plate), y); }
+    for (const v of listVehicles()) {
+      const y = Number(String(v.year || '').slice(0, 4));
+      if (!(y >= 1990 && y <= 2100)) continue;
+      yearOf.set(keyOf(v.plate), y);
+      if (isModelYear(v)) modelYear.add(keyOf(v.plate));
+    }
   } catch { /* без годов */ }
   for (const m of models) {
     // Снята с продажи без даты (saleStop.js): цену не называем и сами не предлагаем
@@ -199,7 +205,7 @@ export async function catalogFacts() {
     const overKm = [];
     const years = m.plates.map((p) => yearOf.get(keyOf(p))).filter(Boolean);
     // Год известен не у всех машин модели — так и говорим: про остальные ответит менеджер
-    const year = years.length ? `${Math.min(...years) === Math.max(...years) ? years[0] : `${Math.min(...years)}–${Math.max(...years)}`}${years.length < m.plates.length ? ` (known for ${access.fleet ? `${years.length} of ${m.plates.length}` : 'some'} units)` : ''}` : '';
+    const year = years.length ? `${Math.min(...years) === Math.max(...years) ? years[0] : `${Math.min(...years)}–${Math.max(...years)}`}${years.length < m.plates.length ? ` (known for ${access.fleet ? `${years.length} of ${m.plates.length}` : 'some'} units)` : ''}${m.plates.some((p) => modelYear.has(keyOf(p))) ? ' (model year; a unit may be a year newer or older)' : ''}` : '';
     let deposit = null;
     for (const s of seasons) {
       const rate = rates.get(`${s.id}|model|${m.model}`) || m.plates.map((p) => rates.get(`${s.id}|plate|${p}`)).find(Boolean);
