@@ -2,14 +2,9 @@
  * Свои клиенты агента вне офиса — отдельно от agent.js: его используют «Документы» и «＋ Операция»,
  * а agent.js тянет за собой CRM, заявки и Telegram (круговые импорты при старте сервера)
  */
+import { tail9 } from './phoneMatch.js';
 import * as db from './db.js';
 import { agentCodes } from './marketing.js';
-
-/** Хвост номера для сравнения: последние 9 цифр (код страны и «0» в начале не мешают) */
-export const tail9 = (phone) => {
-  const digits = String(phone || '').replace(/\D/g, '');
-  return digits.length >= 6 ? digits.slice(-9) : null;
-};
 
 const q = {
   source: db.raw.prepare('SELECT code FROM marketing_sources WHERE id = ?'),

@@ -72,7 +72,7 @@ function staffOfRole(role) {
 
 /** Сотрудник — автор сообщения группы (по номеру WhatsApp) */
 async function staffOfAuthor(author) {
-  const { tail9 } = await import('./agentClients.js');
+  const { tail9 } = await import('./phoneMatch.js');
   const t = tail9(author);
   if (!t) return null;
   return activeStaff().find((s) => s.phones.some((p) => tail9(p) === t)) || null;
@@ -248,7 +248,8 @@ function overlapHyp(car, { svc, other }, snap, cat, today) {
  */
 export async function agentProposals(now, props, hyps) {
   const { agentsList, agentsByName } = await import('./agentMarks.js');
-  const { tail9, ownClientTails } = await import('./agentClients.js');
+  const { ownClientTails } = await import('./agentClients.js');
+  const { tail9 } = await import('./phoneMatch.js');
   const agents = agentsList();
   if (!agents.length) return;
   const asks = db.raw.prepare("SELECT * FROM agent_marks WHERE state = 'ask' ORDER BY report_at DESC LIMIT 50").all();

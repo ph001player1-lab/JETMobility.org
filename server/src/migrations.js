@@ -2965,10 +2965,10 @@ export const CLIENT_ANSWERS_RULES = [
   },
   {
     key: 'islands_terms', icon: '⛴',
-    ru: { title: 'Панган, Самуи и другие острова', body: 'На нашей технике можно поехать на острова на пароме, например на Панган или Самуи. Паром оплачивает клиент, доплаты нам за выезд нет, пробег считается как обычно. Доставка и возврат — на Пхукете. Привезти технику на другой остров или забрать её там можем только по запросу: клиент оплачивает паром, топливо и работу водителя, точную сумму считает менеджер.' },
-    en: { title: 'Koh Phangan, Koh Samui and other islands', body: 'You can take our vehicles to the islands by ferry, for example to Koh Phangan or Koh Samui. The client pays for the ferry; there is no extra fee from us for the trip, and mileage is counted as usual. Delivery and return are in Phuket. We can bring a vehicle to another island or collect it there only on request: the client pays for the ferry, the fuel and the driver, and a manager calculates the exact amount.' },
-    th: { title: 'เกาะพะงัน เกาะสมุย และเกาะอื่น ๆ', body: 'นำรถของเราขึ้นเรือเฟอร์รี่ไปเกาะต่าง ๆ ได้ เช่น เกาะพะงันหรือเกาะสมุย ลูกค้าจ่ายค่าเรือเอง เราไม่คิดค่าเดินทางออกนอกเกาะเพิ่ม และนับระยะทางตามปกติ การส่งและคืนรถอยู่ที่ภูเก็ต การส่งหรือรับรถที่เกาะอื่นทำได้เฉพาะเมื่อขอเท่านั้น ลูกค้าจ่ายค่าเรือ ค่าน้ำมัน และค่าคนขับ ผู้จัดการจะคำนวณยอดที่แน่นอน' },
-    zh: { title: '帕岸岛、苏梅岛及其他岛屿', body: '您可以乘渡轮把我们的车开到其他岛屿，例如帕岸岛或苏梅岛。渡轮费用由客户承担，出岛我们不另收费，里程照常计算。送车和还车均在普吉岛。如需在其他岛屿送车或取车，仅可按需安排：客户承担渡轮、燃油和司机费用，具体金额由经理计算。' }
+    ru: { title: 'Панган, Самуи и другие острова', body: 'На нашей технике можно поехать на острова на пароме, например на Панган или Самуи. Паром оплачивает клиент, доплаты нам за выезд нет, пробег считается как обычно. Доставка и возврат — только на Пхукете: на другие острова и в другие города мы технику не привозим и оттуда не забираем.' },
+    en: { title: 'Koh Phangan, Koh Samui and other islands', body: 'You can take our vehicles to the islands by ferry, for example to Koh Phangan or Koh Samui. The client pays for the ferry; there is no extra fee from us for the trip, and mileage is counted as usual. Delivery and return are in Phuket only: we do not bring vehicles to other islands or cities and do not collect them there.' },
+    th: { title: 'เกาะพะงัน เกาะสมุย และเกาะอื่น ๆ', body: 'นำรถของเราขึ้นเรือเฟอร์รี่ไปเกาะต่าง ๆ ได้ เช่น เกาะพะงันหรือเกาะสมุย ลูกค้าจ่ายค่าเรือเอง เราไม่คิดค่าเดินทางออกนอกเกาะเพิ่ม และนับระยะทางตามปกติ การส่งและคืนรถอยู่ที่ภูเก็ตเท่านั้น เราไม่มีบริการส่งหรือรับรถที่เกาะอื่นหรือจังหวัดอื่น' },
+    zh: { title: '帕岸岛、苏梅岛及其他岛屿', body: '您可以乘渡轮把我们的车开到其他岛屿，例如帕岸岛或苏梅岛。渡轮费用由客户承担，出岛我们不另收费，里程照常计算。送车和还车仅限普吉岛：我们不送车到其他岛屿或城市，也不在那里取车。' }
   }
 ];
 

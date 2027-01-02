@@ -120,6 +120,19 @@ test('заявки: новая желтеет, взятая уходит; бот
   assert.equal((await board()).requests.find((c) => c.code === code), undefined);
 });
 
+test('заявку закрыли этапом, хотя её никто не брал: с табло уходит, автопилот её не подхватывает', async () => {
+  const { closeRequestQuiet } = await import('../src/requestDeals.js');
+  const { closedAt } = await import('../src/leadRoute.js');
+  const r = db.createRequest({ channel: 'whatsapp', kind: null, clientChatId: '66800000794@s.whatsapp.net', clientName: 'Zlata Second', clientPhone: '+66800000794', model: 'Test ADV 350', comment: '' });
+  db.raw.prepare('UPDATE requests SET created_at = ? WHERE id = ?').run(iso(T - 6 * MIN), r.id);
+  const code = `R-${r.id}`;
+  assert.ok((await board()).requests.find((c) => c.code === code));
+  assert.ok(!closedAt(r.id));
+  closeRequestQuiet(r.id, { stage: 'lost', reason: 'other', note: 'клиент отказался', by: BOSS.name });
+  assert.ok(closedAt(r.id));
+  assert.equal((await board()).requests.find((c) => c.code === code), undefined);
+});
+
 test('клиент в офисе: карточка его выдачи загорается, без брони — карточка заявки', async () => {
   addStatusEvent(adv, { kind: 'reserve', from: today, to: plus(4), clientName: SECRET.name, clientPhone: '+66 80 000 0794' }, BOSS, T - DAY);
   chats.logClientIn({ channel: 'whatsapp', key: 'wa:66800000794', address: '66800000794@s.whatsapp.net', name: SECRET.name, phone: '+66800000794', text: ARRIVED_TEXT });

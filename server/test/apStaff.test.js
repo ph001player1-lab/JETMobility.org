@@ -242,6 +242,8 @@ test('агент бронирует для клиента: без госноме
     assert.equal(args.tools.some((t) => ['vehicle', 'day_plan', 'group_reports'].includes(t.name)), false, 'чужих броней агент не видит');
     const free = await tool(args, 'free_on_dates').run({ from: FROM, to: TO, words: 'ADV' });
     assert.doesNotMatch(free, /847\d/);
+    const far = JSON.parse(await tool(args, 'prepare_booking').run({ model: 'ADV 350', from: FROM, to: TO, client_name: 'Test Client', client_phone: '+66 80 000 0077', place: 'Test Hotel, Koh Samui', time: '3pm' }));
+    assert.equal(far.error, 'delivery_only_in_phuket');
     const r = JSON.parse(await tool(args, 'prepare_booking').run({ model: 'ADV 350', from: FROM, to: TO, client_name: 'Test Client', client_phone: '+66 80 000 0077', place: 'Test Hotel, Patong', time: '3pm' }));
     assert.equal(r.ok, true, JSON.stringify(r));
     return { text: 'Here is the card.' };

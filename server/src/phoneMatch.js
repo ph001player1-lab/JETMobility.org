@@ -24,3 +24,9 @@ export function samePhone(a, b, { aIntl = false, bIntl = false } = {}) {
   if (x.full && y.full) return x.full === y.full;
   return x.tail === y.tail;
 }
+
+/** Хвост номера для сравнения: последние 9 цифр (код страны и «0» в начале не мешают) */
+export const tail9 = (phone) => {
+  const digits = String(phone || '').replace(/\D/g, '');
+  return digits.length >= 6 ? digits.slice(-9) : null;
+};

@@ -13,6 +13,7 @@
  */
 import { dayFlaws } from './daySpeak.js';
 import { depositFlaws } from './depositRule.js';
+import { zoneFlaws } from './deliveryZone.js';
 import { asksChange } from './rentChange.js';
 import { notOurAsk } from './requestFollowup.js';
 import { numberIsChoice } from './channels/wabot.js';
@@ -77,6 +78,7 @@ export function solve(c) {
     // Дни, которые бот не может обещать: календарь не подтвердил или офис закрыт
     case 'days': return dayFlaws(c.text, { change: c.change || null, now: Date.parse(c.now), off: (d) => (c.off || []).includes(d) }).map((f) => `${f.day} ${f.why}`);
     case 'deposit': return depositFlaws(c.text, { client: c.client || '', before: c.before || '' })[0]?.why || null;
+    case 'zone': return zoneFlaws(c.text, { client: c.client || '', before: c.before || '' })[0]?.why || null;
     case 'change': return asksChange(c.text);
     // «Аренда ещё актуальна?» — только когда ход за клиентом; номер — выбор, только если список уже был показан
     case 'relevance': return notOurAsk(c);

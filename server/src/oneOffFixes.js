@@ -2535,12 +2535,69 @@ export async function depositRule900(now = Date.now()) {
 }
 
 /**
+ * Доставка и забор — только по Пхукету (решение владельца 02.01.2027): правило «Панган, Самуи и другие острова» разрешало
+ * «по запросу». Текст с тех пор правили в портале — дописываем, а не заменяем. Слова ответов проверяет deliveryZone.js.
+ */
+export async function zoneRule906(now = Date.now()) {
+  const FLAG = 'fix:delivery-zone-906';
+  if (db.getSetting(FLAG)) return;
+  const row = db.raw.prepare("SELECT * FROM kb_items WHERE key = 'islands_terms'").get();
+  if (!row) { db.setSetting(FLAG, `done ${new Date(now).toISOString()}: no rule`); return; }
+  const { CLIENT_ANSWERS_RULES } = await import('./migrations.js');
+  const { ZONE_RULE, zoneFlaws } = await import('./deliveryZone.js');
+  const rule = CLIENT_ANSWERS_RULES.find((x) => x.key === 'islands_terms');
+  let tr = {};
+  try { tr = JSON.parse(row.site_tr || '{}') || {}; } catch { /* переводов нет */ }
+  const same = row.updated_by === 'система';
+  const next = (lang, was) => (same || !was.trim() ? rule[lang].body : was.includes(ZONE_RULE[lang]) ? was : `${zoneFlaws(was).reduce((s, x) => s.replace(x.sentence, ''), was).trim()} ${ZONE_RULE[lang]}`.trim());
+  const body = next('ru', row.body);
+  for (const lang of ['en', 'th', 'zh']) tr[lang] = { title: tr[lang]?.title || rule[lang].title, body: next(lang, tr[lang]?.body || '') };
+  const { kbSave } = await import('./kb.js');
+  await kbSave(FIXER, { id: row.id, icon: row.icon, title: row.title, body, client: row.for_client, staff: row.for_staff, site: row.for_site, section: row.section, tr });
+  db.setSetting(FLAG, `done ${new Date(now).toISOString()}: ${same ? 'replaced' : 'added'}`);
+  console.log(`One-off: company rule «Islands» — delivery in Phuket only (${same ? 'replaced' : 'added to the edited text'})`);
+}
+
+/**
+ * Телефон для перевода рублей по СБП — к уже внесённой карте (владелец прислал 02.01.2027). Номер запечатан: он только на сервере.
+ * Телефон уже внесли в портале — не трогаем. Кто ждал этот номер, получит его: вопросы о нём закрывает то же действие пульта.
+ */
+export async function sbpPhone906(file = new URL('./sealed/sbp906.txt', import.meta.url), now = Date.now()) {
+  const FLAG = 'fix:sbp-phone-906';
+  if (db.getSetting(FLAG)) return;
+  let data;
+  try { data = JSON.parse(openSealed(fs.readFileSync(file, 'utf8').trim())); } catch (err) {
+    console.log(`One-off: the phone for rouble transfers is not for this server (${err.message})`);
+    return;
+  }
+  const ap = await import('./autopilot.js');
+  const had = ap.requisites().rub;
+  let what = had?.phone ? 'already there' : had ? 'added' : 'no rouble details yet';
+  if (had && !had.phone) {
+    const change = ap.saveRequisites('rub', { ...had, phone: data.phone }, FIXER);
+    if (change) await ap.tellRequisites(change);
+    else what = 'not changed';
+  }
+  // Клиент уже ждёт этот номер: отвечаем тем же действием, что и кнопка пульта
+  const { liveEvents } = await import('./apEvents.js');
+  const waiting = ap.requisites().rub?.phone ? liveEvents().filter((e) => e.kind === 'sbp') : [];
+  if (waiting.length) {
+    const { decideOnPult } = await import('./apAlerts.js');
+    for (const e of waiting) await decideOnPult(e.id, { act: 'sbp', value: `own:${ap.requisites().rub.phone}` }, FIXER).catch((err) => console.error('One-off: SBP answer not sent:', err.message));
+  }
+  db.setSetting(FLAG, `done ${new Date(now).toISOString()}: ${what}`);
+  console.log(`One-off: phone for rouble transfers — ${what}`);
+}
+
+/**
  * Ответы владельца на вопросы диспетчера (02.01.2027), разово и зашифровано: в них телефоны клиентов. Каждый шаг — только если
  * дело ещё не решили без нас: повторный запуск и новый ответ клиента ничего не испортят.
  *  - release: «пропусти» — Охранник отпускает разговор, бот сам отвечает на пропущенное;
  *  - polite: «вежливо ответь или просто закрой» — готовый вежливый ответ; не ушёл — карточка просто закрывается;
  *  - cancel: клиент взял технику в другом месте — бронь снята с отчётом в группу, вопросы о нём закрыты;
- *  - settled: дело решено раньше — вопросы закрыты, заявка завершена.
+ *  - settled: дело решено раньше — вопросы закрыты, заявка завершена;
+ *  - keep, until: обмена не будет — аренда до дня, который уже оплачен;
+ *  - drop: брони, по которым выдачи не будет, уходят с табло без сообщений.
  */
 export async function ownerAnswers904(file = new URL('./sealed/answers904.txt', import.meta.url), now = Date.now(), wait = { times: 20, ms: 15000 }) {
   const FLAG = 'fix:owner-answers-904';
@@ -2629,6 +2686,36 @@ export async function ownerAnswers904(file = new URL('./sealed/answers904.txt', 
       return `${ref ? `rental until ${until}` : 'rental not found'}, closed ${n}, request ${closeRequestQuiet(request, { stage: 'done', note, by: WHO.name })}`;
     });
   }
+  // Лишние брони на табло: выдачи по ним не будет (замена не понадобилась, предоплату вернули). Клиенту и в группу — ничего
+  for (const d of data.drop || []) {
+    await step(`drop ${d.num}`, async () => {
+      const c = (await import('./deals.js')).bookingCards(now).find((x) => x.num === d.num && x.from === d.from && ['planned', 'waiting', 'missed'].includes(x.state)
+        && String(x.parts.at(-1)?.v?.plate || '') === d.plate);
+      if (!c) return 'not found';
+      await (await import('./analystBookingAnswer.js')).closeBooking(c, { code: 'other', comment: d.note, refund: { mode: d.refund } }, { staff: WHO, quiet: true }, now);
+      return 'removed';
+    });
+  }
+  // Клиент остаётся на первой технике до конца оплаченного срока: ссылка на отчёт должна совпасть — чужую аренду не продлеваем
+  for (const d of data.until || []) {
+    await step(`until ${d.plate}`, async () => {
+      const { statusHistories, getStatusFix, setStatusFix } = await import('./vehicleStatus.js');
+      const rent = statusHistories(now).get(d.plate)?.rent;
+      if (rent?.src !== 'group' || rent.ref !== d.ref || rent.until >= d.to) return 'not needed';
+      const ref = `group:${rent.ref}`, old = getStatusFix(ref);
+      setStatusFix(ref, { from: old?.date_from || null, to: d.to, clientName: old?.client_name || '', clientPhone: old?.client_phone || '' }, WHO);
+      // Пересадки не было: весь срок и все деньги отчёта — у этой техники, у второй движения денег нет
+      const row = d.only && db.raw.prepare('SELECT data FROM wa_messages WHERE id = ?').get(d.ref);
+      if (row) {
+        const x = JSON.parse(row.data || '{}');
+        x.plates = (x.plates || []).filter((p) => p.role !== 'later');
+        if (x.fields) { delete x.fields.blocks; x.fields.to = d.to; }
+        db.raw.prepare('UPDATE wa_messages SET data = ? WHERE id = ?').run(JSON.stringify(x), d.ref);
+        db.raw.prepare("DELETE FROM wa_message_plates WHERE message_id = ? AND role = 'later'").run(d.ref);
+      }
+      return d.to;
+    });
+  }
   (await import('./fleet.js')).invalidateFleet();
   (await import('./pult.js')).dropPultCache();
   db.setSetting(FLAG, `done ${new Date(now).toISOString()}: ${done.join('; ')}`);
@@ -2637,7 +2724,7 @@ export async function ownerAnswers904(file = new URL('./sealed/answers904.txt', 
 
 const FIXES = [fixRequest47, mergeRequests48to50, presetAvatars, markRequest83Staff, glueRepeats, fixAnalystIssued, closeTestRequest82, fixPlate9534,
   fixBooking4039Parts, fixJolionPeak, rereadMultiBlockReports, adsAgentSource, agentCommission10, markRent198Agent, mergeAgentDuplicates75,
-  fixAgentAdvance5257, markPartners434, linkAgentMarks437, reapplyBookingAnswers440, fixBooking3961Moved, restoreContacts475, fixTwoOrders479, fixOldTwoOrders483, archiveMoneyRequests484, fixSwap486, rereadReports488, forgetBotQuestions489, provenReports494, delivery1367Euro499, rental3961ToRequest107, reportQuestions514, aiLimit100, booking1788Note519, rent744November525, splitRent276On527, returnFiveRents528, inventoryQuestion550, stockCheck554, swapBookings558, portalTagPlates568, linkMoney575, rent4198Zero581, dupExpense3954, fixMileageScore616, fixMileage3652, askDebt3782, askCost188, returnExpenseNotes735, withdrawCostAsk188, cancelBooking9546On636, rent4198Reread643, wsStatusesToPortal643, correctionQuestions647, swap3954To284On654, twoCarsOrder660, requestSources663, catalogSpecs670, deposit9321Reread715, twin1455712, investorLedger716, olderRents828, investorSheets747, swapPlan752, taxDates753, splitRequest756, cashHistory778, closeIdea799, investorBuyout806, batteryVehicle817, investorClosings868, investorClosings886, autopilotOn884, deskOn893, deskBudget896, depositRule900, ownerAnswers904];
+  fixAgentAdvance5257, markPartners434, linkAgentMarks437, reapplyBookingAnswers440, fixBooking3961Moved, restoreContacts475, fixTwoOrders479, fixOldTwoOrders483, archiveMoneyRequests484, fixSwap486, rereadReports488, forgetBotQuestions489, provenReports494, delivery1367Euro499, rental3961ToRequest107, reportQuestions514, aiLimit100, booking1788Note519, rent744November525, splitRent276On527, returnFiveRents528, inventoryQuestion550, stockCheck554, swapBookings558, portalTagPlates568, linkMoney575, rent4198Zero581, dupExpense3954, fixMileageScore616, fixMileage3652, askDebt3782, askCost188, returnExpenseNotes735, withdrawCostAsk188, cancelBooking9546On636, rent4198Reread643, wsStatusesToPortal643, correctionQuestions647, swap3954To284On654, twoCarsOrder660, requestSources663, catalogSpecs670, deposit9321Reread715, twin1455712, investorLedger716, olderRents828, investorSheets747, swapPlan752, taxDates753, splitRequest756, cashHistory778, closeIdea799, investorBuyout806, batteryVehicle817, investorClosings868, investorClosings886, autopilotOn884, deskOn893, deskBudget896, depositRule900, zoneRule906, sbpPhone906, ownerAnswers904];
 export const _oneOffFixes = FIXES;
 
 /** after — что сделать, когда все правки внесены (таблицы инвесторов берут уже исправленные данные) */

@@ -765,5 +765,15 @@
 {"what": "две единицы — не второй вариант", "rule": "confirm", "text": "2 bikes please", "want": null},
 {"what": "вопрос — не согласие", "rule": "confirm", "text": "Can you confirm?", "want": null},
 {"what": "«верните залог» — не «верно»", "rule": "confirm", "text": "Верните", "want": null},
-{"what": "отказ со значком — не выбор первого", "rule": "confirm", "text": "1❌", "want": null}
+{"what": "отказ со значком — не выбор первого", "rule": "confirm", "text": "1❌", "want": null},
+{"what": "обещание привезти на Самуи «по запросу»", "rule": "zone", "text": "Forza 300 с 9 января мы по запросу привозим вам прямо на Самуи.", "want": "said"},
+{"what": "обещание забрать с Самуи, цену посчитает менеджер", "rule": "zone", "text": "On request we can collect the car from Koh Samui: you'd cover the ferry, fuel and our driver's work, and a manager calculates the exact price.", "want": "manager"},
+{"what": "доставка на Панган в итоге брони", "rule": "zone", "text": "Да, всё верно: Ford Ranger 4WD на 4–14 января 39 490 ฿ + доставка на Панган 8 000 ฿ + возврат оттуда 8 000 ฿.", "want": "said"},
+{"what": "«менеджер проверит, возможна ли выдача на Пангане»", "rule": "zone", "text": "Передать менеджеру, чтобы он проверил, возможны ли выдача и возврат на Пангане?", "want": "manager"},
+{"what": "«да» на вопрос о доставке на Самуи", "rule": "zone", "text": "Да, конечно!", "want": "agreed", "client": "Вы доставите на Самуи?"},
+{"what": "опечатка в слове и названии", "rule": "zone", "text": "Дастовка на Самуй возможна, 8 000 ฿.", "want": "said"},
+{"what": "верно: доставляем только по Пхукету", "rule": "zone", "text": "Yamaha NMAX у нас нет, а доставляем мы только по Пхукету, не на Панган: за пределы Пхукета ездить можно.", "want": null},
+{"what": "верно: ехать самому можно, вернуть к нам", "rule": "zone", "text": "Yes, you can take the car to Koh Samui, with no extra fee for leaving Phuket, as long as you bring it back to us.", "want": null},
+{"what": "верно: «да» на вопрос о поездке", "rule": "zone", "text": "Да, можно, паром оплачиваете вы.", "want": null, "client": "можно поехать на Самуи?"},
+{"what": "верно: доставка в Патонг, потом поездка", "rule": "zone", "text": "Доставка в отель на Патонге 500 ฿, а потом можно поехать на Самуи.", "want": null}
 ]

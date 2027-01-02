@@ -89,3 +89,54 @@ test('чужая аренда не продлевается: телефон не
   assert.match(db.getSetting('fix:owner-answers-904'), /rental not found/);
   assert.equal(statusHistories(NOW).get('7941').rent.until, until);
 });
+
+test('лишняя бронь уходит с табло без сообщений, срок первой техники — до конца оплаченного; чужой номер брони и другой отчёт не трогаем', async () => {
+  saveVehicle({ plate: '7942', type: 'scooter', brand: 'Honda', model: 'ADV 350', clientModel: 'Honda ADV 350' }, 'boss904@example.com');
+  saveVehicle({ plate: '7943', type: 'scooter', brand: 'Honda', model: 'ADV 350', clientModel: 'Honda ADV 350' }, 'boss904@example.com');
+  journal.storeMessage({ id: 'OA2', source: 'live', ts: new Date(NOW - 72 * HOUR).toISOString(), author: '66800000009', authorName: 'Test Writer', mediaCount: 0,
+    text: `Rented\nHonda ADV 350 #7942\n\nFrom: ${dmy(day(-3))}\nTo: ${dmy(day(0))}\nRent: 2,000 thb\n\nContact\n+66 80 000 0944` });
+  journal.storeMessage({ id: 'OA3', source: 'live', ts: new Date(NOW - 71 * HOUR).toISOString(), author: '66800000009', authorName: 'Test Writer', mediaCount: 0,
+    text: `Booking\nHonda ADV 350 #7943\n\nFrom: ${dmy(day(1))}\nTo: ${dmy(day(4))}\nRent: 2,000 thb\nReceived: 1,000 thb\n\nContact\n+66 80 000 0945` });
+  invalidateStatuses();
+  const { bookingCards, invalidateDeals } = await import('../src/deals.js');
+  invalidateDeals();
+  const card = () => bookingCards(NOW).find((c) => c.parts.at(-1).v.plate === '7943');
+  const num = card().num;
+  const sent = [];
+  globalThis.fetch = async (url, o = {}) => { sent.push([String(url), String(o.body || '')]); return new Response(JSON.stringify({ ok: true, id: 'X' }), { status: 200, headers: { 'content-type': 'application/json' } }); };
+  const run = async (name, data) => {
+    db.setSetting('fix:owner-answers-904', '');
+    const file = path.join(process.env.DATA_DIR || dir, name);
+    fs.writeFileSync(file, seal(JSON.stringify(data)));
+    await ownerAnswers904(file, NOW, { times: 0, ms: 1 });
+    invalidateDeals();
+    return db.getSetting('fix:owner-answers-904');
+  };
+  const wrong = { drop: [{ num: num + 500, plate: '7943', from: day(1), refund: 'returned', note: 'x' }], until: [{ plate: '7942', ref: 'OTHER', to: day(4) }] };
+  assert.match(await run('a3.txt', wrong), /not found.*not needed/);
+  assert.equal(card().state, 'planned');
+  const right = { drop: [{ num, plate: '7943', from: day(1), refund: 'returned', note: 'предоплату вернули' }], until: [{ plate: '7942', ref: 'OA2', to: day(4) }] };
+  assert.match(await run('a4.txt', right), new RegExp(`removed.*${day(4)}`));
+  assert.equal(card().state, 'cancelled');
+  assert.equal(statusHistories(NOW).get('7942').rent.until, day(4));
+  assert.equal(sent.filter(([u]) => /\/send/.test(u)).length, 0);
+  assert.match(await run('a5.txt', right), /not found.*not needed/);
+
+  // Пересадка из отчёта не состоялась: срок и деньги целиком остаются у первой техники, у второй движения денег нет
+  saveVehicle({ plate: '7944', type: 'scooter', brand: 'Honda', model: 'ADV 350', clientModel: 'Honda ADV 350' }, 'boss904@example.com');
+  saveVehicle({ plate: '7945', type: 'scooter', brand: 'Honda', model: 'ADV 350', clientModel: 'Honda ADV 350' }, 'boss904@example.com');
+  journal.storeMessage({ id: 'OA4', source: 'live', ts: new Date(NOW - 70 * HOUR).toISOString(), author: '66800000009', authorName: 'Test Writer', mediaCount: 0,
+    text: `Rented\nHonda ADV 350 #7944\n\nFrom: ${dmy(day(-3))}\nTo: ${dmy(day(0))}\nRent: 7,000 thb\nReceived: 7,000 thb\n\nContact\n+66 80 000 0946` });
+  const row = db.raw.prepare("SELECT data FROM wa_messages WHERE id = 'OA4'").get();
+  const data = JSON.parse(row.data);
+  data.plates.push({ plate: '7945', role: 'later', model: 'ADV 350' });
+  data.fields.blocks = [{ plate: '7945', from: day(0), to: day(4), same: true }];
+  db.raw.prepare("UPDATE wa_messages SET data = ? WHERE id = 'OA4'").run(JSON.stringify(data));
+  db.raw.prepare("INSERT INTO wa_message_plates (message_id, plate, role) VALUES ('OA4', '7945', 'later')").run();
+  invalidateStatuses();
+  assert.match(await run('a6.txt', { until: [{ plate: '7944', ref: 'OA4', to: day(4), only: true }] }), new RegExp(day(4)));
+  assert.equal(statusHistories(NOW).get('7944').rent.until, day(4));
+  const after = JSON.parse(db.raw.prepare("SELECT data FROM wa_messages WHERE id = 'OA4'").get().data);
+  assert.deepEqual([after.plates.map((p) => p.plate), after.fields.blocks, after.fields.to], [['7944'], undefined, day(4)]);
+  assert.equal(db.raw.prepare("SELECT COUNT(*) n FROM wa_message_plates WHERE message_id = 'OA4' AND plate = '7945'").get().n, 0);
+});

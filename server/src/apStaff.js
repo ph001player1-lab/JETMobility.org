@@ -18,8 +18,9 @@ import { scriptOf } from './chatTranslate.js';
 import { kbText, deliveryPrices } from './kb.js';
 import { formatThb } from './format.js';
 import { deliveryFee } from './apPay.js';
+import { farDelivery, zoneFlaws } from './deliveryZone.js';
 import { activeStaff } from './access.js';
-import { tail9 } from './agentClients.js';
+import { tail9 } from './phoneMatch.js';
 import { senderOf } from './staffSender.js';
 import { isWork } from './waLine.js';
 import { quotedMessage } from './quotedReport.js';
@@ -129,7 +130,8 @@ export async function answerFor({ question, quoted = '', history = '', name = ''
     const answer = String(said || '').trim();
     if (!answer || /^SKIP\b/i.test(answer)) return { skip: true };
     if (/^UNSURE\b/i.test(answer)) return { unsure: clip(answer.replace(/^UNSURE\s*:?\s*/i, ''), 300) || 'в портале нет ответа' };
-    const bad = checkAnswer(answer, { facts, question: `${question}\n${known}`, now, agent, models });
+    const bad = [...checkAnswer(answer, { facts, question: `${question}\n${known}`, now, agent, models }),
+      ...(zoneFlaws(answer).length ? ['delivery or collection outside Phuket: we do it in Phuket only, there is nothing to check or calculate'] : [])];
     if (!bad.length) return { text: answer };
     console.log(`Autopilot staff: the answer is not sent, not from the portal: ${bad.join('; ')}`);
     messages.push({ role: 'assistant', content: [{ type: 'text', text: answer }] },
@@ -366,6 +368,7 @@ function bookingTool(chat, now, keep) {
       // Запас: та единица, у которой следующая бронь дальше всех (без брони — лучше всего)
       const unit = [...m.units].sort((a, b) => String(b.nextBookingFrom || '9999').localeCompare(String(a.nextBookingFrom || '9999')))[0];
       const place = String(i.place || '').trim(), time = hourOf(i.time);
+      if (place && farDelivery(place)) return { error: 'delivery_only_in_phuket', say: 'we deliver and collect in Phuket only: ask for an address in Phuket or offer the office' };
       if (place && !time) return { error: 'delivery_time_required' };
       keep({ plate: unit.plate, model: m.model, from: r.from, to: r.to, days: r.days, total: m.priceForPeriod, deposit: m.deposit || 0, fee: place ? deliveryFee(time, deliveryPrices()) : 0,
         clientName: String(i.client_name).trim().slice(0, 100), clientPhone: `+${digits(i.client_phone)}`, place: place.slice(0, 300), time: time || '' });

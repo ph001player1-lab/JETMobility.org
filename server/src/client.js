@@ -51,6 +51,7 @@ import { markRequestSender, isTestStart, isTestStop, isBareNumber, startClientTe
 import { followupChoice, followupText } from './requestFollowup.js';
 import { holdBurst, freeBurst } from './burst.js';
 import { DEPOSIT_RULE } from './depositRule.js';
+import { ZONE_RULE, ZONE_ASK, farDelivery } from './deliveryZone.js';
 import { talking, humanTalk, draftFlaws, fixNote, withoutNumbers, withoutGreeting, withoutQuestion, latinWords, recentMessages, alike, REPEAT_MS, scriptOf } from './botOutgoing.js';
 import { namedModels, pickedModel, chooseModel as decideModel } from './botPick.js';
 import { cleanWhen, hasTime, joinWhen, whenForClient } from './botWhen.js';
@@ -649,6 +650,12 @@ async function askConfirm(chat, lang, session, phone = chat.phone || null, name 
   if (open && sameBooking(open, session)) {
     db.clearSession(chat.key);
     return ui.send(t(lang, 'request_exists', { id: open.id, what: openLine(lang, ui, open) }));
+  }
+  // Место за пределами Пхукета: туда не возим (deliveryZone.js). Говорим сразу и спрашиваем место на Пхукете
+  if (session.handover !== 'pickup' && farDelivery(session.handoverTime || '')) {
+    const { handoverTime, handoverOwn, handoverClient, ...rest } = session;
+    db.saveSession(chat.key, { ...rest, handover: null, step: 'when', confirmPhone: phone, confirmName: name, openId: null, whenAsked: undefined, lead: session.lead || leadOn(chat) || undefined, at: new Date().toISOString() });
+    return askText(chat, lang, `${ZONE_RULE[lang] || ZONE_RULE.en}\n\n${ZONE_ASK[lang] || ZONE_ASK.en}`);
   }
   // Перед заявкой — как и когда нужна техника (один раз за оформление; клиент уже сказал — не спрашиваем).
   // Место назвал, а время нет — спросим время, тоже один раз
@@ -1751,6 +1758,13 @@ async function careful(chat, ask, { current, text }) {
     if (r.outro) r.outro = withoutSentences(r.outro, deposit);
     r.options = (r.options || []).map((o) => ({ ...o, pitch: withoutSentences(o.pitch, deposit) }));
     r.reply = [withoutSentences(r.reply, deposit), DEPOSIT_RULE[turnLanguage(current, r.language, text)] || DEPOSIT_RULE.en].filter(Boolean).join('\n\n');
+  }
+  // Возим только по Пхукету: обещание привезти на острова или «уточню у менеджера» убираем, вместо него — само правило (deliveryZone.js)
+  const zone = flaws.find((f) => f.rule === 'zone')?.zone;
+  if (zone) {
+    if (r.outro) r.outro = withoutSentences(r.outro, zone);
+    r.options = (r.options || []).map((o) => ({ ...o, pitch: withoutSentences(o.pitch, zone) }));
+    r.reply = [withoutSentences(r.reply, zone), ZONE_RULE[turnLanguage(current, r.language, text)] || ZONE_RULE.en].filter(Boolean).join('\n\n');
   }
   // И со второго раза почти то же самое — бот застрял: два раза подряд — зовём человека
   chat.stuck = flaws.some((f) => f.rule === 'repeat') && noteStumble(chat.key, 'repeat', r.reply);

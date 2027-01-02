@@ -221,7 +221,7 @@ export const PAY_WAYS = Object.keys(CLEAN);
 export const requisites = () => parse(db.getSetting(PAY_KEY), {}) || {};
 export const payWays = () => PAY_WAYS.filter((k) => requisites()[k]);
 const tail = (v) => (v ? `…${String(v).slice(-4)}` : '');
-const shortWay = (k, x) => (!x ? 'нет' : k === 'usdt' ? `${x.network} ${tail(x.address)}` : [tail(x.account || x.promptpay || x.card || x.phone), x.qr ? `QR ${tail(x.qr)}` : ''].filter(Boolean).join(' + '));
+const shortWay = (k, x) => (!x ? 'нет' : k === 'usdt' ? `${x.network} ${tail(x.address)}` : [tail(x.account || x.promptpay || x.card || x.phone), x.card && x.phone ? `телефон ${tail(x.phone)}` : '', x.qr ? `QR ${tail(x.qr)}` : ''].filter(Boolean).join(' + '));
 
 const printOf = (qr) => createHash('sha256').update(String(qr)).digest('hex').slice(0, 24);
 /** Сумму в QR магазина подставляем только после проверочной оплаты. Сменили QR — проверка нужна заново */

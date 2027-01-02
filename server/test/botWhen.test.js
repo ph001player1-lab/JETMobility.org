@@ -11,6 +11,7 @@ await import('../src/staffPortal.js');
 const db = await import('../src/db.js');
 const { handleClientText, handleClientChoice } = await import('../src/client.js');
 const { formatStaffRequest } = await import('../src/format.js');
+const { ZONE_RULE } = await import('../src/deliveryZone.js');
 const m = await import('../src/requestMerge.js');
 // Тексты для менеджеров здесь проверяем по-русски (по умолчанию — английский, см. requestsLang.test.js)
 (await import('../src/groupTexts.js')).useRequestsLang(() => 'ru');
@@ -58,6 +59,19 @@ test('перед подтверждением — «доставка / забе�
   assert.equal(r.handover, 'delivery');
   assert.equal(r.handover_time, 'отель Andaman, Патонг, к 14:00');
   assert.match(formatStaffRequest(r), /🚚 Доставка: отель Andaman, Патонг, к 14:00/);
+});
+
+test('доставка за пределы Пхукета: правило сразу и вопрос о месте на Пхукете, заявки с Самуи не бывает', async () => {
+  const c = fakeChat(931);
+  await upToModel(c);
+  await handleClientChoice(c.chat, 'when', 'delivery');
+  await handleClientText(c.chat, 'отель на Самуи, к 14:00');
+  assert.ok(c.last().text.includes(ZONE_RULE.ru), c.last().text);
+  assert.match(c.last().text, /Куда на Пхукете/);
+  assert.equal(db.getSession(c.chat.key).step, 'when');
+  await handleClientText(c.chat, 'доставьте в отель Andaman, Патонг, к 14:00');
+  assert.match(c.last().text, /🚚 Доставка: .*Andaman, Патонг, к 14:00/);
+  assert.equal(db.getSession(c.chat.key).step, 'confirm');
 });
 
 test('ответ словами сразу: «заберу сам в офисе около 11» — самовывоз', async () => {

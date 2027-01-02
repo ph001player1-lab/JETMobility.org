@@ -23,7 +23,7 @@ import { activeDeal, dealOfRequest } from './apDealStore.js';
 import { withChat } from './apChat.js';
 import { chatForRequest, clientWrote, heldBy } from './botChats.js';
 import { isWorkKey } from './waLine.js';
-import { untakenNew } from './leadRoute.js';
+import { untakenNew, closedAt } from './leadRoute.js';
 import { directOf } from './requestDirect.js';
 import { isTestRequest } from './staffSender.js';
 
@@ -65,7 +65,7 @@ export function readyToBook(session, today = bangkokDay()) {
 
 /** Ждёт ли эта заявка автопилота; возвращает переписку или null */
 function waits(r, now) {
-  if (!untakenNew(r) || directOf(r.id) || r.sender || isTestRequest(r) || r.channel === 'test') return null;
+  if (!untakenNew(r) || closedAt(r.id) !== null || directOf(r.id) || r.sender || isTestRequest(r) || r.channel === 'test') return null;
   const age = now - Date.parse(r.created_at);
   if (age < YOUNG_MS || age > OLD_MS) return null;
   const c = chatForRequest(r);

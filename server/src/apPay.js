@@ -20,14 +20,6 @@ export function isPowerful(model, type) {
   return !n.length || Math.max(...n) > 350;
 }
 
-// Доставка за пределы Пхукета: цена и паром считаются отдельно, это решает человек
-const FAR = new RegExp([
-  W('панган\\p{L}*|самуи|ко\\s*тао|крабь?и|пхи-?\\s?пхи|као-?\\s?лак\\p{L}*|бангкок\\p{L}*|патта\\p{L}*|самет|ланта|яо\\s*(?:яй|ной)|сурат\\p{L}*|донсак\\p{L}*|пангнга|пханг\\s*нга|хат\\s*яй'),
-  W('pha?ngan|koh?\\s*pha?ngan|samui|koh?\\s*tao|krabi|phi\\s?-?phi|khao\\s?-?lak|bangkok|pattaya|lanta|yao\\s*(?:yai|noi)|surat(?:\\s*thani)?|don\\s?sak|pha?ng?\\s*nga|hat\\s*yai|ferry|паром\\p{L}*'),
-  'พะงัน|สมุย|เกาะเต่า|กระบี่|พีพี|เขาหลัก|กรุงเทพ|พัทยา|ลันตา|สุราษฎร์|ดอนสัก|พังงา|苏梅|帕岸|甲米|皮皮|考拉克|曼谷|芭提雅'
-].join('|'), 'iu');
-export const farPlace = (text) => FAR.test(String(text || ''));
-
 const PARTS = [
   [/утр\p{L}*|morning|เช้า|早上|上午/iu, '10:00'], [/обед\p{L}*|полд\p{L}*|noon|midday|เที่ยง|中午/iu, '12:00'],
   [/вечер\p{L}*|evening|เย็น|ค่ำ|晚上/iu, '18:00'], [/дн[её]м|(?<!\d\s*)дня|afternoon|บ่าย|下午/iu, '14:00']

@@ -98,13 +98,24 @@ test('не хватает места или времени — один вопр
   asked(x);
   const a = await answer(x, 'Pick up please');
   assert.deepEqual([a.taken, a.plan.state], [true, 'where']);
-  const b = await answer(x, 'Green Villa 12, Chaweng');
+  const b = await answer(x, 'Green Villa 12, Rawai');
   assert.equal(b.taken, true, JSON.stringify(b.plan));
   assert.equal(b.plan.state, 'where');
   assert.match(b.out[0], /What time/);
   const c = await answer(x, '11am');
   assert.deepEqual([c.plan.state, c.plan.time], ['pickup', '11:00']);
   assert.match(c.plan.place, /Green Villa 12/);
+});
+
+test('за пределами Пхукета не забираем: говорим сразу, ждём адрес на Пхукете или офис', async () => {
+  const x = rented('8821');
+  asked(x);
+  const a = await answer(x, 'Заберите в 14:00 с Самуи, отель Test Hotel');
+  assert.deepEqual([a.taken, a.plan.state, a.plan.place || null], [true, 'where', null]);
+  assert.match(a.out[0], /только на Пхукете/);
+  const b = await answer(x, 'Тогда Test Villa 5, Раваи, в 15:00');
+  assert.deepEqual([b.plan.state, b.plan.time], ['pickup', '15:00']);
+  assert.match(b.plan.place, /Test Villa 5/);
 });
 
 test('«там же» — куда привозили; привезёт сам; продлить — ведёт обычный бот; «ок» — переспросили один раз', async () => {

@@ -30,7 +30,7 @@ import { plateKey } from './fleet.js';
 import { listVehicles } from './fleetStore.js';
 import { vehicleColours } from './vehicleNames.js';
 import { dayPlan, fleetNow, withPlaces, dayStart } from './gameDesk.js';
-import { untakenNew, clientsWaiting } from './leadRoute.js';
+import { untakenNew, clientsWaiting, closedAt } from './leadRoute.js';
 import { chatByKey, chatForRequest } from './botChats.js';
 import { directOf } from './requestDirect.js';
 import { samePhone } from './phoneMatch.js';
@@ -142,7 +142,7 @@ function requestCards(now, here) {
   const open = (id) => { const r = id ? stmts().request.get(Number(id)) : null; return r && !r.archived_at && !r.merged_into && r.channel !== 'test' && r.sender !== 'staff' && !directOf(r.id) ? r : null; };
   const keyOf = (r, chat) => (r ? `r${r.id}` : `c${chat}`);
 
-  for (const r of db.listActiveRequests()) if (untakenNew(r) && !directOf(r.id)) put(keyOf(r), 'new', Date.parse(r.created_at), r);
+  for (const r of db.listActiveRequests()) if (untakenNew(r) && !directOf(r.id) && closedAt(r.id) === null) put(keyOf(r), 'new', Date.parse(r.created_at), r);
   for (const w of clientsWaiting(now)) {
     const since = Date.parse(w.since);
     if (now - since > WAIT_SHOWN_MS) continue;
@@ -154,7 +154,7 @@ function requestCards(now, here) {
   for (const c of [...stmts().calls.all(iso(now - CALL_SHOWN_MS)), ...stmts().unknown.all(iso(now - CALL_SHOWN_MS)), ...stmts().guarded.all(iso(now - CALL_SHOWN_MS))]) {
     const r = open(c.request_id);
     // Ответил в переписке или взял заявку после этого — человек уже занимается
-    if (!r || (r.taken_at && r.taken_at >= c.at) || stmts().answered.get(c.chat_key, c.at)) continue;
+    if (!r || (r.taken_at && r.taken_at >= c.at) || (closedAt(r.id) || '') >= c.at || stmts().answered.get(c.chat_key, c.at)) continue;
     if (cards.get(keyOf(r))?.state !== 'bot') put(keyOf(r), 'bot', Date.parse(c.at), r, c.chat_key);
   }
   // Пришёл в офис, а выдачи сегодня на него нет: брони нет или она в другой день

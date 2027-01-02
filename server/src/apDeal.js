@@ -4,7 +4,7 @@
  * Первые оплаты и мощные мотоциклы — только после кнопки диспетчера. Последнюю свободную машину держим за одним клиентом.
  * Реквизиты берём из портала (autopilot.js); ИИ их не знает и не называет. Чек читает ИИ, а подходит ли он, решает код (apPay.js).
  * Деньги подтверждает владелец: вечерний список в финансовой группе (apMoney.js).
- * Не наше (другой остров, агент, проблемный клиент) — заявка идёт менеджерам, как раньше, а диспетчер узнаёт причину (apPickup.js).
+ * Не наше (доставка не на Пхукет, агент, проблемный клиент) — заявка идёт менеджерам, как раньше, а диспетчер узнаёт причину (apPickup.js).
  */
 import * as db from './db.js';
 import { nowIso, bangkokDay } from './util.js';
@@ -35,8 +35,9 @@ import { comboOf } from './comboText.js';
 import { comboCheck } from './comboBooking.js';
 import { AUTO_ID, AUTO_NAME, HOLDS, FIRST_BY_HAND, holdsOf, dealById, dealOfRequest, activeDeal, lastDeal, dealForReceipt, liveDeals, paidCount, refUsed, put, openDeal } from './apDealStore.js';
 import {
-  isPowerful, farPlace, splitPlace, deliveryFee, payAmount, sumText, holdUntil, saysPaid, wayFrom, asksSbp, asksDetails, quits, readReceipt, checkReceipt, RECEIPT_PROBLEMS
+  isPowerful, splitPlace, deliveryFee, payAmount, sumText, holdUntil, saysPaid, wayFrom, asksSbp, asksDetails, quits, readReceipt, checkReceipt, RECEIPT_PROBLEMS
 } from './apPay.js';
+import { ZONE_RULE, ZONE_ASK, farDelivery } from './deliveryZone.js';
 
 export { activeDeal };
 
@@ -101,6 +102,9 @@ const stockOf = (d, now) => stock({ type: d.data.type, model: d.model, from: d.d
 /** Машина (или куски комбо) — в сделку */
 const unitPatch = (row) => ({ vehicle_id: row?.id || null, plate: row?.plate || null });
 
+const FAR_WHY = 'доставка за пределы Пхукета';
+/** Просит привезти за пределы Пхукета. Заберёт сам — неважно, где он живёт */
+const tooFar = (r, session) => (session.handover || r.handover) !== 'pickup' && [session.handoverTime || r.handover_time, r.client_stay].filter(Boolean).some(farDelivery);
 /** Почему эту заявку оформляет человек; null — оформляет бот */
 function notOurs(chat, r, session, test, now = Date.now()) {
   if (r.sender && !test) return 'это не клиент';
@@ -109,7 +113,7 @@ function notOurs(chat, r, session, test, now = Date.now()) {
   if (r.date_from < bangkokDay(now)) return 'дата начала прошла';
   if (r.date_from === bangkokDay(now) && dayOffNow(now)) return 'офис сегодня закрыт';
   if (!contactOf(r, chat)) return 'нет телефона и ника';
-  if (farPlace([r.handover_time, session.handoverTime, r.client_stay].join(' '))) return 'доставка за пределы Пхукета';
+  if (tooFar(r, session)) return FAR_WHY;
   return null;
 }
 
@@ -158,6 +162,8 @@ export async function dealStart(chat, langCode, request, session = {}, now = Dat
     return false;
   };
   const why = notOurs(chat, request, session, test, now);
+  // Ответ один для всех (deliveryZone.js): клиент узнаёт его сразу и называет место на Пхукете, менеджер это увидит в заявке
+  if (why === FAR_WHY) await chat.ui.send(`${ZONE_RULE[lang] || ZONE_RULE.en}\n\n${ZONE_ASK[lang] || ZONE_ASK.en}`);
   if (why) return back(why);
   const client = await clientByContact(contactOf(request, chat)).catch(() => null);
   const level = levelOf(client);

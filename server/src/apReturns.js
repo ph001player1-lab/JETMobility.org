@@ -14,7 +14,8 @@ import { isOn } from './autopilot.js';
 import { monthHooks } from './apRegistry.js';
 import { logEvent } from './apEvents.js';
 import { at } from './apTexts.js';
-import { splitPlace, deliveryFee, farPlace } from './apPay.js';
+import { splitPlace, deliveryFee } from './apPay.js';
+import { farDelivery } from './deliveryZone.js';
 import { deliveryPrices } from './kb.js';
 import { checkoutTime } from './rentRules.js';
 import { normalizeLanguage } from './i18n.js';
@@ -120,7 +121,8 @@ function apply(p, text, how) {
   const last = lastPlace(carBy(p).plate);
   // Место не назвал — значит, там же, куда привозили: он увидит его в ответе и поправит
   const place = got.place || was.place || last || null;
-  if (place && farPlace(place)) { save({ state: 'where', time, place }); return null; }
+  // За пределами Пхукета не забираем: говорим сразу и ждём адрес на Пхукете или «привезём в офис»
+  if (place && farDelivery(place)) { save({ state: 'where', time, place: null }); return 'ret_far'; }
   if (time && place) { save({ state: 'pickup', time, place, fee: deliveryFee(time, deliveryPrices()) }); return 'ret_pickup'; }
   save({ state: 'where', time, place });
   return time ? 'ret_place' : place ? 'ret_time' : 'ret_where';

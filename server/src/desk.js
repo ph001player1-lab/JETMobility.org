@@ -39,6 +39,7 @@ import { isOff, nextMorning } from './staffOff.js';
 import { checkText, decide, readWords, review } from './deskAi.js';
 import * as tgm from './deskTg.js';
 import { checkCase, checkedOf, otherModel, asksReturn, pickedUp } from './deskCheck.js';
+import { zoneFlaws } from './deliveryZone.js';
 
 const MIN = 60000;
 const HOUR = 60 * MIN;
@@ -308,6 +309,8 @@ export function inspect(option, { text = '', source = 'portal', from = '', to = 
   const words = ['say', 'reply'].includes(o.type) ? text : o.type === 'ask' ? o.text : '';
   // Технику уже забрали: вопрос «когда вернёте» клиенту не уходит, чей бы он ни был
   if (words && !o.staff && back && asksReturn(words)) return { bad: 'технику уже забрали' };
+  // Возим и забираем только по Пхукету (deliveryZone.js): другого клиенту не обещаем и не предлагаем
+  if (words && !o.staff && zoneFlaws(words).length) return { bad: 'доставка и забор только по Пхукету' };
   // Другую модель предлагают только с согласия владельца — и через сотрудника тоже
   const other = words ? otherModel(words, { card, rows, said }) : null;
   if (['say', 'reply'].includes(o.type)) {

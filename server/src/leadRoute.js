@@ -73,6 +73,14 @@ const q = {
   clientSince: db.raw.prepare(`SELECT COUNT(*) n FROM bot_messages WHERE chat_key = ? AND who = 'client' AND at > ?`)
 };
 
+/** Когда заявку закрыли этапом («Отказ», «Завершена»), хотя её никто не брал; открыта — null. Закрытая никого не ждёт */
+let closedStmt = null;
+export function closedAt(id) {
+  closedStmt ||= db.raw.prepare("SELECT stage_at FROM request_stages WHERE request_id = ? AND stage IN ('lost', 'done')");
+  const row = closedStmt.get(Number(id) || 0);
+  return row ? row.stage_at || '' : null;
+}
+
 /**
  * Новая клиентская заявка, которую ещё никто не взял: её карточка уже в группе, дальнейшие
  * сообщения клиента туда не шлём (они в портале). Заявки сотрудников (👷) — как раньше:
@@ -337,7 +345,7 @@ async function checkUntaken(now) {
   const saved = untakenDone();
   const done = saved || new Set();
   const keep = new Set();
-  for (const r of db.listActiveRequests().filter(untakenNew)) {
+  for (const r of db.listActiveRequests().filter((x) => untakenNew(x) && closedAt(x.id) === null)) {
     if (done.has(r.id)) { keep.add(r.id); continue; }
     const at = Date.parse(r.created_at);
     if (!Number.isFinite(at) || now - at > WAIT_MAX_MS) continue;

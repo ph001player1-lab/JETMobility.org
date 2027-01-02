@@ -14,7 +14,7 @@ import { digits, nowIso, DAY_MS, BANGKOK_MS } from './util.js';
 import { activeStaff, getRole } from './access.js';
 import { HttpError } from './http.js';
 import { scriptOf, translateTo } from './chatTranslate.js';
-import { tail9 } from './agentClients.js';
+import { tail9 } from './phoneMatch.js';
 
 const KEY = 'autopilot_people';
 export const LANGS = ['th', 'en', 'ru'];

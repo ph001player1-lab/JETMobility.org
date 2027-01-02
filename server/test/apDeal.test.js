@@ -75,6 +75,7 @@ const deal = await import('../src/apDeal.js');
 const store = await import('../src/apDealStore.js');
 const money = await import('../src/apMoney.js');
 const P = await import('../src/apPay.js');
+const { farPlace, ZONE_RULE } = await import('../src/deliveryZone.js');
 const texts = await import('../src/apTexts.js');
 const { crc16 } = await import('../src/docs/promptpay.js');
 const out_ = await import('../src/botOutgoing.js');
@@ -168,9 +169,9 @@ test('время и адрес доставки: опечатки, языки, �
   assert.equal(P.deliveryFee('21:00', { day: 500, overtime: 900, early: 800 }), 900);
 });
 
-test('другой остров и мощный мотоцикл бот сам не оформляет', () => {
-  for (const s of ['доставка на Панган', 'Koh Samui please', 'пирс Донсак', 'Пхи-Пхи', 'Krabi airport', 'เกาะสมุย']) assert.equal(P.farPlace(s), true, s);
-  for (const s of ['Patong', 'Равай', 'Bang Tao', 'аэропорт', 'Kata', 'Phuket Town', '']) assert.equal(P.farPlace(s), false, s);
+test('другой остров — не наше место; мощный мотоцикл бот сам не оформляет', () => {
+  for (const s of ['доставка на Панган', 'Koh Samui please', 'пирс Донсак', 'Пхи-Пхи', 'Krabi airport', 'เกาะสมุย']) assert.equal(farPlace(s), true, s);
+  for (const s of ['Patong', 'Равай', 'Bang Tao', 'аэропорт', 'Kata', 'Phuket Town', '']) assert.equal(farPlace(s), false, s);
   assert.equal(P.isPowerful('Ducati Monster 937', 'motorcycle'), true);
   assert.equal(P.isPowerful('Royal Enfield Meteor', 'motorcycle'), true);
   assert.equal(P.isPowerful('Honda Rebel 300', 'motorcycle'), false);
@@ -466,8 +467,14 @@ test('срок вышел: одно напоминание, потом маши�
 
 test('другой остров и мощный мотоцикл: первое – менеджерам, второе – всегда через кнопку', async () => {
   const c = client({ from: shift(FROM, 120), to: shift(TO, 120), time: 'пирс Донсак, на Панган' });
-  assert.match((await c.confirm()).join('\n'), /Заявка #/);
+  const said = (await c.confirm()).join('\n');
+  assert.match(said, /Заявка #/);
+  assert.ok(said.includes(ZONE_RULE.ru), 'клиент сразу узнаёт, что возим только по Пхукету');
   assert.equal(store.activeDeal(c.key), null);
+  // Живёт на Самуи, но заберёт в офисе: обычная бронь
+  const own = client({ from: shift(FROM, 140), to: shift(TO, 140), handover: 'pickup', time: '12:00, потом едем на Самуи' });
+  assert.doesNotMatch((await own.confirm()).join('\n'), /только на Пхукете/);
+  await own.say('передумал');
   const m = client({ model: DUC, type: 'motorcycle', from: shift(FROM, 120), to: shift(TO, 120), handover: 'pickup', time: '15:00' });
   await m.confirm();
   assert.equal(store.activeDeal(m.key).state, 'approve');
@@ -665,6 +672,40 @@ test('номер для СБП: карта – сразу, номер спраш
   assert.equal(ap.requisites().rub.phone, '79000000001');
   await c.say('передумал');
   if (!before) db.setSetting('autopilot_requisites', JSON.stringify({ ...ap.requisites(), rub: undefined }));
+});
+
+test('разовая правка: телефон к карте из зашифрованного файла; внесённый не меняем; кто ждал номер, получает его', async () => {
+  const { sbpPhone906 } = await import('../src/oneOffFixes.js');
+  const FLAG = 'fix:sbp-phone-906', all = ap.requisites();
+  const reset = (rub) => { db.setSetting(FLAG, ''); db.setSetting('autopilot_requisites', JSON.stringify({ ...ap.requisites(), rub })); };
+  const card = { card: '2200000000000004', bank: 'Test Bank', name: 'Test Owner' };
+  const file = path.join(fs.mkdtempSync(path.join(process.env.DATA_DIR, 'sbp-')), 'x.txt');
+  reset(card);
+  fs.writeFileSync(file, 'не тот ключ');
+  await sbpPhone906(file);
+  assert.deepEqual([db.getSetting(FLAG) || '', ap.requisites().rub.phone || ''], ['', ''], 'чужой сервер — ничего');
+  const c = client({ from: shift(FROM, 300), to: shift(TO, 300) });
+  await c.confirm(); await go(c);
+  await c.say('А можно по СБП, по номеру телефона?');
+  assert.equal(live('sbp').length, 1);
+  c.mark();
+  fs.writeFileSync(file, seal(JSON.stringify({ phone: '79000000001' })));
+  await sbpPhone906(file); await settle();
+  assert.deepEqual([ap.requisites().rub.phone, ap.requisites().rub.card], ['79000000001', card.card]);
+  assert.match(db.getSetting(FLAG), /: added$/);
+  assert.equal(live('sbp').length, 0);
+  const said = c.said().join('\n');
+  assert.match(said, /2200/); assert.match(said, /По номеру телефона: \+?7 ?\(?900/);
+  // Чек на этот телефон — наш: сверяем и карту, и номер
+  assert.equal(P.sameAccount('+7 (900) ***-**-01', '79000000001'), true);
+  await c.say('передумал');
+  reset({ ...card, phone: '79000000002' });
+  await sbpPhone906(file);
+  assert.equal(ap.requisites().rub.phone, '79000000002', 'внесённый в портале не трогаем');
+  reset(undefined);
+  await sbpPhone906(file);
+  assert.match(db.getSetting(FLAG), /no rouble details yet/);
+  db.setSetting('autopilot_requisites', JSON.stringify(all));
 });
 
 test('слова клиента про СБП и дата рядом с адресом', () => {

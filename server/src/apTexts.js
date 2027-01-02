@@ -372,6 +372,12 @@ const TEXTS = {
     ru: 'Записали: {date} в {time} заберём {what}. Место: {place}. Стоимость {fee} ฿. Если что-то не так, напишите, пожалуйста.', en: 'Noted: on {date} at {time} we will pick up the {what}. Place: {place}. The price is {fee} THB. If anything is wrong, please write to us.',
     th: 'รับทราบค่ะ วันที่ {date} เวลา {time} น. เราจะไปรับ {what} ที่ {place} ค่าบริการ {fee} บาท หากมีอะไรไม่ถูกต้อง รบกวนแจ้งเราค่ะ', zh: '已记录：{date} {time} 我们来取 {what}。地点：{place}。费用 {fee} 泰铢。如有不对，请告诉我们。'
   },
+  ret_far: {
+    ru: 'Забираем технику только на Пхукете, с других островов и из других городов не забираем. {what} нужно вернуть {date}: в наш офис до {hour} или по адресу на Пхукете. Как вам удобнее?',
+    en: 'We collect vehicles in Phuket only, not from other islands or cities. Please return the {what} on {date}: to our office by {hour} or at an address in Phuket. Which is easier for you?',
+    th: 'เรารับรถคืนเฉพาะในภูเก็ตเท่านั้นค่ะ ไม่มีบริการไปรับที่เกาะหรือจังหวัดอื่น รบกวนคืน {what} วันที่ {date} ที่ออฟฟิศภายใน {hour} น. หรือแจ้งที่อยู่ในภูเก็ตค่ะ สะดวกแบบไหนคะ',
+    zh: '我们只在普吉岛取车，不去其他岛屿或城市取车。{what} 请于 {date} 归还：{hour} 前送到我们门店，或告诉我们普吉岛内的地址。您觉得哪种方便？'
+  },
   ret_where: {
     ru: 'Хорошо, заберём {what}. Напишите, пожалуйста, во сколько и откуда. С 11:00 до 18:00 это {fee} ฿.', en: 'Sure, we will pick up the {what}. Please write what time and where. Between 11:00 and 18:00 it is {fee} THB.',
     th: 'ได้ค่ะ เราจะไปรับ {what} รบกวนแจ้งเวลาและสถานที่ค่ะ ระหว่าง 11:00–18:00 น. ค่าบริการ {fee} บาท', zh: '好的，我们来取 {what}。请告诉我们时间和地点。11:00 至 18:00 费用为 {fee} 泰铢。'

@@ -17,7 +17,7 @@ import { DAY_MS, shiftMonths } from './util.js';
 import { dateInText } from './reportProof.js';
 import { matchOf } from './requestLinks.js';
 import { infoOfReport } from './agentMarks.js';
-import { tail9 } from './agentClients.js';
+import { tail9 } from './phoneMatch.js';
 import { chatForRequest } from './botChats.js';
 
 /** Отчёты, где «с / по» — срок аренды */
