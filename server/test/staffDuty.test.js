@@ -2,6 +2,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { canAsk, canWrite, clientWork, notTheirs } from '../src/staffDuty.js';
+import { tempDataDir } from './helpers.js';
+
+tempDataDir();
 
 test('курьеру — только поездки, механику — техника, менеджеру — всё', () => {
   for (const key of ['deliver', 'collect', 'cash', 'free_now']) assert.ok(canAsk('courier', key), key);
