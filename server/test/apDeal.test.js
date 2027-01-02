@@ -580,6 +580,44 @@ test('техники нет – сразу похожая; дата прошла
   allowSale(XMAX);
 });
 
+test('комбо с двумя заменами из прошлой версии: план снят, клиенту – причина и то, что свободно на весь срок', async () => {
+  const { comboOneSwap923 } = await import('../src/oneOffFixes.js');
+  const [from, to] = [shift(FROM, 240), shift(TO, 240)];
+  const { c, r } = await untaken({ from, to });
+  await pickupTick(noon());
+  await settle();
+  const d = store.activeDeal(c.key);
+  assert.equal(d.state, 'approve');
+  const plan = (n) => JSON.stringify({ model: 'Honda Forza 750', segments: Array.from({ length: n }, (_, i) => ({ from: shift(from, i * 3), to: i === n - 1 ? to : shift(from, i * 3 + 2), model: ADV, plate: `847${i + 1}` })) });
+  db.raw.prepare("UPDATE requests SET model = 'Honda Forza 750', combo = ?, free_units = '8471, 8472, 8473' WHERE id = ?").run(plan(3), r.id);
+  // Одна замена – по правилу; эту заявку ведёт человек – оба плана остаются как есть
+  const one = await untaken({ from, to }), own = await untaken({ from, to });
+  db.raw.prepare('UPDATE requests SET combo = ? WHERE id = ?').run(plan(2), one.r.id);
+  db.raw.prepare("UPDATE requests SET combo = ?, status = 'taken', taken_by_id = 'manager1' WHERE id = ?").run(plan(3), own.r.id);
+  await comboOneSwap923();
+  assert.match(db.getSetting('fix:combo-one-923'), new RegExp(`: ${r.id}; left as is: ${own.r.id}$`));
+  const q = db.getRequest(r.id);
+  assert.deepEqual([q.status, q.combo, q.free_units, q.date_from], ['new', null, null, from]);
+  assert.equal(store.dealById(d.id).state, 'off');
+  assert.equal(live('approve').some((e) => e.data?.dealId === d.id), false, 'вопрос владельцу снят');
+  assert.ok(db.getRequest(one.r.id).combo && db.getRequest(own.r.id).combo);
+  db.raw.prepare("UPDATE requests SET status = 'taken', taken_by_id = 'manager1' WHERE id = ?").run(one.r.id);
+  c.mark();
+  assert.equal((await pickupTick(noon())).find((x) => x.id === r.id)?.did, 'offer');
+  await settle();
+  const said = c.said().join('\n');
+  assert.match(said, /не больше одного раза/);
+  assert.doesNotMatch(said, /Здравствуйте/, 'посреди разговора второй раз не здороваемся');
+  assert.match(said, /Honda ADV 350|Yamaha XMAX/);
+  assert.doesNotMatch(said, /1234567890/);
+  // Второй раз то же самое не пишем
+  c.mark();
+  assert.equal((await pickupTick(noon())).some((x) => x.id === r.id), false);
+  await comboOneSwap923();
+  assert.equal(db.getRequest(r.id).status, 'new');
+  db.raw.prepare("UPDATE requests SET archived_at = ? WHERE id IN (?, ?, ?)").run(new Date().toISOString(), r.id, one.r.id, own.r.id);
+});
+
 test('вопрос, где даты и техника уже выбраны: бот отвечает на последнее сообщение ещё раз, один раз', async () => {
   const c = client();
   await c.say('Здравствуйте');

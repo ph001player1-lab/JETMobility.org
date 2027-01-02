@@ -223,6 +223,12 @@ const TEXTS = {
     th: 'สวัสดีค่ะ วันเริ่มเช่า {model} ผ่านไปแล้ว ต้องการเช่าตั้งแต่วันที่เท่าไรถึงวันที่เท่าไรคะ จะเช็กและจองให้ทันทีค่ะ',
     zh: '您好！{model} 的起租日期已过。您需要从哪天租到哪天？我核对后马上为您预订。'
   },
+  one_swap: {
+    ru: 'Мы пересмотрели ваш вариант: за одну аренду меняем технику не больше одного раза, а там было две замены. Извините, что не сказали об этом сразу.',
+    en: 'We have reviewed your plan: we swap the vehicle no more than once per rental, and it had two swaps. Sorry we did not say so at once.',
+    th: 'เราตรวจสอบแผนของคุณอีกครั้งค่ะ ในการเช่าหนึ่งครั้งเราเปลี่ยนรถให้ได้ไม่เกิน 1 ครั้ง แต่แผนนี้ต้องเปลี่ยน 2 ครั้ง ขออภัยที่ไม่ได้แจ้งตั้งแต่แรกค่ะ',
+    zh: '我们重新核对了您的方案：一次租期内最多换一次车，而该方案需要换两次。抱歉没有一开始就说明。'
+  },
   pick_closed: {
     ru: 'Здравствуйте! Сегодня офис закрыт, откроемся {open} в 10:00. Оформить {model} с {open}{to}? Если нужны другие даты, напишите их.',
     en: 'Hello! Our office is closed today and opens on {open} at 10:00. Shall I book {model} from {open}{to}? If you need other dates, just write them.',

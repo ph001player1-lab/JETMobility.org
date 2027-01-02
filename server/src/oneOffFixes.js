@@ -3131,9 +3131,44 @@ export async function modelYears921(now = Date.now()) {
   console.log(`One-off: model years by photos ${years.length}, without a year: ${left.join(', ') || 'none'}`);
 }
 
+/**
+ * #923. Комбо с двумя заменами больше не делаем (решение владельца 02.01.2027). Планы, собранные раньше и ещё не оплаченные,
+ * снимаем: сделку автопилота закрываем, заявку возвращаем в очередь. Дальше автопилот сам объясняет клиенту причину и предлагает
+ * то, что свободно на весь срок (apPickup.js, с 9 до 21). Реквизиты уже отправлены или заявку ведёт человек – не трогаем.
+ */
+export async function comboOneSwap923(now = Date.now()) {
+  const FLAG = 'fix:combo-one-923';
+  if (db.getSetting(FLAG)) return;
+  const { COMBO_MAX_SWAPS } = await import('./combo.js');
+  const { dealOfRequest, put, AUTO_ID } = await import('./apDealStore.js');
+  const { closeEvent, logEvent } = await import('./apEvents.js');
+  const { botNote } = await import('./requestMerge.js');
+  const local = new Date(now + 7 * 3600000);
+  const today = local.toISOString().slice(0, 10);
+  // Сегодня уже не выдать: офис закрывается в 19:00
+  const start = local.getUTCHours() >= 18 ? new Date(Date.parse(today) + 86400000).toISOString().slice(0, 10) : today;
+  const done = [], left = [];
+  for (const r of db.raw.prepare("SELECT * FROM requests WHERE combo IS NOT NULL AND archived_at IS NULL AND merged_into IS NULL AND date_to > ? AND status IN ('new', 'taken')").all(start)) {
+    let parts = [];
+    try { parts = JSON.parse(r.combo)?.segments || []; } catch { continue; }
+    if (parts.length <= COMBO_MAX_SWAPS + 1) continue;
+    const d = dealOfRequest(r.id);
+    if ((r.status === 'taken' && r.taken_by_id !== AUTO_ID) || ['details', 'receipt', 'booked'].includes(d?.state)) { left.push(r.id); continue; }
+    const why = 'в комбо было две замены, а делаем не больше одной';
+    if (d && d.state !== 'off') { put(d, { state: 'off' }, { why }); closeEvent(`pay:${d.id}`, { answer: why }); }
+    db.raw.prepare("UPDATE requests SET combo = NULL, free_units = NULL, estimate_thb = NULL, date_from = ?, status = 'new', taken_by_id = NULL, taken_by_name = NULL, taken_at = NULL WHERE id = ?")
+      .run(r.date_from < start ? start : r.date_from, r.id);
+    botNote(r.id, `Старый план снят: ${why}. Клиенту предложим то, что свободно на весь срок`);
+    logEvent({ module: 'pay', kind: 'replan', title: `Заявка ${r.id}: план снят, ${why}`, requestId: r.id });
+    done.push(r.id);
+  }
+  db.setSetting(FLAG, `done ${new Date(now).toISOString()}: ${done.join(', ') || 'none'}${left.length ? `; left as is: ${left.join(', ')}` : ''}`);
+  console.log(`One-off: plans with two swaps removed: ${done.join(', ') || 'none'}${left.length ? `; left as is: ${left.join(', ')}` : ''}`);
+}
+
 const FIXES = [fixRequest47, mergeRequests48to50, presetAvatars, markRequest83Staff, glueRepeats, fixAnalystIssued, closeTestRequest82, fixPlate9534,
   fixBooking4039Parts, fixJolionPeak, rereadMultiBlockReports, adsAgentSource, agentCommission10, markRent198Agent, mergeAgentDuplicates75,
-  fixAgentAdvance5257, markPartners434, linkAgentMarks437, reapplyBookingAnswers440, fixBooking3961Moved, restoreContacts475, fixTwoOrders479, fixOldTwoOrders483, archiveMoneyRequests484, fixSwap486, rereadReports488, forgetBotQuestions489, provenReports494, delivery1367Euro499, rental3961ToRequest107, reportQuestions514, aiLimit100, booking1788Note519, rent744November525, splitRent276On527, returnFiveRents528, inventoryQuestion550, stockCheck554, swapBookings558, portalTagPlates568, linkMoney575, rent4198Zero581, dupExpense3954, fixMileageScore616, fixMileage3652, askDebt3782, askCost188, returnExpenseNotes735, withdrawCostAsk188, cancelBooking9546On636, rent4198Reread643, wsStatusesToPortal643, correctionQuestions647, swap3954To284On654, twoCarsOrder660, requestSources663, catalogSpecs670, deposit9321Reread715, twin1455712, investorLedger716, olderRents828, investorSheets747, swapPlan752, taxDates753, splitRequest756, cashHistory778, closeIdea799, investorBuyout806, batteryVehicle817, investorClosings868, investorClosings886, autopilotOn884, deskOn893, deskBudget896, depositRule900, zoneRule906, sbpPhone906, ownerAnswers904, pauseLambretta908, deskBudget910, ownerAnswers913, statusesByPhone915, yearsAndKm916, allowCb500f916, parkNotes916, inOffice919, reconcile920, modelYears921];
+  fixAgentAdvance5257, markPartners434, linkAgentMarks437, reapplyBookingAnswers440, fixBooking3961Moved, restoreContacts475, fixTwoOrders479, fixOldTwoOrders483, archiveMoneyRequests484, fixSwap486, rereadReports488, forgetBotQuestions489, provenReports494, delivery1367Euro499, rental3961ToRequest107, reportQuestions514, aiLimit100, booking1788Note519, rent744November525, splitRent276On527, returnFiveRents528, inventoryQuestion550, stockCheck554, swapBookings558, portalTagPlates568, linkMoney575, rent4198Zero581, dupExpense3954, fixMileageScore616, fixMileage3652, askDebt3782, askCost188, returnExpenseNotes735, withdrawCostAsk188, cancelBooking9546On636, rent4198Reread643, wsStatusesToPortal643, correctionQuestions647, swap3954To284On654, twoCarsOrder660, requestSources663, catalogSpecs670, deposit9321Reread715, twin1455712, investorLedger716, olderRents828, investorSheets747, swapPlan752, taxDates753, splitRequest756, cashHistory778, closeIdea799, investorBuyout806, batteryVehicle817, investorClosings868, investorClosings886, autopilotOn884, deskOn893, deskBudget896, depositRule900, zoneRule906, sbpPhone906, ownerAnswers904, pauseLambretta908, deskBudget910, ownerAnswers913, statusesByPhone915, yearsAndKm916, allowCb500f916, parkNotes916, inOffice919, reconcile920, modelYears921, comboOneSwap923];
 export const _oneOffFixes = FIXES;
 
 /** after — что сделать, когда все правки внесены (таблицы инвесторов берут уже исправленные данные) */

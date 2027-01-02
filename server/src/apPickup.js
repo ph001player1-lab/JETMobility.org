@@ -9,7 +9,8 @@
  * Остальное (замена, осмотр, нет дат) остаётся человеку: его зовут тревоги «никто не ответил» (promises.js, apAlerts.js).
  *
  * Пишем только тому, кто сам писал нам, в тот же чат, с 9 до 21. Разговор ведёт человек — не вмешиваемся. Одна и та же заявка
- * берётся один раз: снова — только если у неё поменялись модель, даты или место.
+ * берётся один раз: снова — только если у неё поменялись модель, даты или место либо план сняли (событие «replan»: в комбо было
+ * больше одной замены) — тогда клиенту сначала объясняем, почему подбираем заново.
  */
 import * as db from './db.js';
 import { bangkokDay } from './util.js';
@@ -39,6 +40,7 @@ const AT_ONCE = 2;
 export const NO_CAR = /^нет машины/;
 export const PASSED = /^дата начала прошла/;
 export const CLOSED = /^офис сегодня закрыт/;
+const HELLO = /^(?:Здравствуйте|Hello|สวัสดี(?:ค่ะ|ครับ)?|您好)[!！,，]?\s*/u;
 /** Клиент просит оплату или бронь: «QR for deposit», «to reserve», «куда перевести» */
 const PAY_WORDS = /\bqr\b|deposit|депозит|предоплат|оплат|оплач|\bpay|reserv|\bbook|заброни|бронир|реквизит|перев(?:од|ест)|จอง|โอน|预订|付款|定金/iu;
 const hour = (now) => new Date(now + 7 * HOUR).getUTCHours();
@@ -46,14 +48,17 @@ const parse = (v) => { try { return JSON.parse(v || '{}') || {}; } catch { retur
 
 let Q = null;
 const q = () => Q || (Q = {
-  picked: db.raw.prepare("SELECT data FROM ap_events WHERE kind = 'picked' AND request_id = ? ORDER BY id DESC LIMIT 10"),
-  refused: db.raw.prepare("SELECT data FROM ap_events WHERE kind = 'manager' AND request_id = ? ORDER BY id DESC LIMIT 1"),
+  picked: db.raw.prepare("SELECT data FROM ap_events WHERE kind = 'picked' AND request_id = ? AND id > ? ORDER BY id DESC LIMIT 10"),
+  refused: db.raw.prepare("SELECT data FROM ap_events WHERE kind = 'manager' AND request_id = ? AND id > ? ORDER BY id DESC LIMIT 1"),
+  replan: db.raw.prepare("SELECT MAX(id) id FROM ap_events WHERE kind = 'replan' AND request_id = ?"),
   human: db.raw.prepare("SELECT 1 FROM bot_messages WHERE chat_key = ? AND who = 'manager' AND COALESCE(by_email, '') != 'ai-dispatcher' AND at > ? AND deleted_at IS NULL LIMIT 1"),
   said: db.raw.prepare("SELECT text FROM bot_messages WHERE chat_key = ? AND who = 'client' AND deleted_at IS NULL AND text IS NOT NULL AND text != '' AND at >= ? ORDER BY id DESC LIMIT 30")
 });
 
-const wasPicked = (r) => q().picked.all(r.id).some((e) => parse(e.data).sig === sigOf(r));
-const refusal = (r) => { const d = parse(q().refused.get(r.id)?.data); return d.sig === sigOf(r) ? String(d.why || '') : ''; };
+/** План этой заявки сняли: всё, что было до этого, уже не считается */
+const replanned = (r) => q().replan.get(r.id)?.id || 0;
+const wasPicked = (r) => q().picked.all(r.id, replanned(r)).some((e) => parse(e.data).sig === sigOf(r));
+const refusal = (r) => { const d = parse(q().refused.get(r.id, replanned(r))?.data); return d.sig === sigOf(r) ? String(d.why || '') : ''; };
 const mark = (r, c, title, more = {}) => logEvent({ module: MODULE, kind: 'picked', title, data: { sig: sigOf(r), ...more }, chatKey: c.chat_key, requestId: r.id });
 const who = (r, c) => r.client_name || c.name || 'клиент';
 
@@ -82,7 +87,9 @@ async function offerOther(chat, lang, r) {
   const days = Math.round((Date.parse(r.date_to) - Date.parse(r.date_from)) / 86400000) + 1;
   const alts = await alternativesFor(r.model, r.vehicle_type, r.date_from, r.date_to, r.estimate_thb ? r.estimate_thb / days : 0).catch(() => []);
   db.saveSession(chat.key, { step: 'ai', vehicleType: r.vehicle_type, dateFrom: r.date_from, dateTo: r.date_to, handover: r.handover || null, handoverTime: r.handover_time || null, whenAsked: true, shown: [], lastShown: alts.map((a) => a.model), at: new Date().toISOString() });
-  await chat.ui.send(offerText(lang, { model: r.model, from: r.date_from, to: r.date_to, alts, combo: null, self: true }));
+  const text = offerText(lang, { model: r.model, from: r.date_from, to: r.date_to, alts, combo: null, self: true });
+  // План сняли посреди разговора: сначала причина, второй раз не здороваемся
+  await chat.ui.send(replanned(r) ? `${at(lang, 'one_swap')}\n\n${text.replace(HELLO, '')}` : text);
   return alts.length;
 }
 
