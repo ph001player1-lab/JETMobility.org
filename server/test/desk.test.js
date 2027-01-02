@@ -294,18 +294,20 @@ test('сотруднику писать некуда: зовёт человек�
   const { workLine } = await import('../src/waLine.js');
   workLine.connected = () => true;
   add('Test Driver', 'courier', '66800000006');
+  add('Test Jay', 'manager', '66800000007');
   desk.setAway([{ name: 'Test Mechanic' }]);
-  event({ key: 'promise:call', title: 'Бот обещал менеджера: Dan Test', text: 'Where is the driver?', chatKey: 'wa:66800000034', data: { own: 'answer' } });
-  say((t) => ({ option: pick(t, /^call:/), decision: 'попросить курьера выйти на связь', because: 'Клиент ждёт курьера.' }));
+  event({ key: 'promise:call', title: 'Бот обещал менеджера: Dan Test', text: 'Where is my bike?', chatKey: 'wa:66800000034', data: { own: 'answer' } });
+  say((t) => ({ option: pick(t, /^call:/), decision: 'попросить менеджера выйти на связь', because: 'Клиент ждёт менеджера.' }));
   await tick();
   const row = last();
   assert.equal(row.state, 'call', JSON.stringify([row, asked.at(-1)?.content[0].text.split('OPTIONS:')[1]]));
   const view = desk.deskView().now;
-  assert.match(view.call.link, /^https:\/\/wa\.me\/66800000006\?text=/);
+  assert.match(view.call.link, /^https:\/\/wa\.me\/66800000007\?text=/);
   assert.match(decodeURIComponent(view.call.link.split('text=')[1]), /Jet Mobility/);
-  assert.match(plain(tg.at(-1)), /Напишите, пожалуйста, с рабочего телефона: Test Driver/);
+  assert.match(plain(tg.at(-1)), /Напишите, пожалуйста, с рабочего телефона: Test Jay/);
   assert.equal(sent.length, 0, 'сами первыми не пишем');
-  wrote('66800000006', 'Hi, I am here', 'Test Driver');
+  assert.doesNotMatch(asked.at(-1).content[0].text.split('OPTIONS:')[1], /Test Driver/, 'курьера о клиенте не спрашиваем');
+  wrote('66800000007', 'Hi, I am here', 'Test Jay');
   await tick();
   assert.equal(db.raw.prepare('SELECT state FROM disp_cases WHERE id = ?').get(row.id).state, 'done');
 });
@@ -579,7 +581,6 @@ test('выходной: сотрудника не спрашиваем; неср
   reset();
   const { workLine } = await import('../src/waLine.js');
   workLine.connected = () => true;
-  add('Test Jay', 'manager', '66800000007');
   for (const tel of ['66800000003', '66800000006', '66800000007']) wrote(tel, 'ok', 'Test');
   skip(5);
   const note = (text) => db.raw.prepare("INSERT INTO wp_messages (id, chat, at, who, text) VALUES (?, 'wa:work:66800000078', ?, 'we', ?)").run(`OFF${Math.random()}`, new Date().toISOString(), text);
@@ -617,4 +618,44 @@ test('выходной: сотрудника не спрашиваем; неср
   assert.deepEqual(view.waiting.map((c) => c.event), [red.id, soft.id]);
   assert.equal(view.now.event, red.id);
   db.raw.exec('DELETE FROM wp_messages');
+});
+
+test('вопрос о клиенте — менеджеру: курьеру только поездки, его не спрашивают, даже если открыт чат только с ним', async () => {
+  reset();
+  db.raw.exec("DELETE FROM wp_messages");
+  const { workLine } = await import('../src/waLine.js');
+  workLine.connected = () => true;
+  const roles = { manager: ['66800000007', 'Test Jay'], courier: ['66800000006', 'Test Driver'], service: ['66800000003', 'Test Mechanic'] };
+  wrote('66800000036', 'Hello? Any news about my booking?', 'Eve Test');
+  for (const [tel, name] of Object.values(roles)) wrote(tel, 'ok', name);
+  skip(5);
+  const red = event({ key: 'promise:duty', title: 'Бот обещал менеджера: Eve Test', text: 'Any news about my booking?', chatKey: 'wa:66800000036', data: { own: 'answer' } });
+  let seen = '';
+  say((t) => { seen = t.split('OPTIONS:')[1]; return { option: pick(t, /^ask:person.*answer_client/), decision: 'попросить менеджера ответить', because: 'Клиент ждёт.' }; });
+  await tick();
+  assert.equal(last().event_id, red.id);
+  assert.equal(JSON.parse(last().option).who, 'Test Jay', seen);
+  assert.doesNotMatch(seen, /Test Driver/);
+  assert.doesNotMatch(seen.split('\n').filter((l) => /Test Mechanic/.test(l)).join('\n'), /ответ\S* ему|ждёт ответа/, 'механику — только о технике');
+  // Механику своими словами: о технике можно, «напишите клиенту» — нельзя
+  const mech = { type: 'say', trust: 'ask_staff', staff: true, roleId: 'service', who: 'Test Mechanic' };
+  assert.ok(desk.inspect(mech, { text: 'Клиент спрашивает, можно ли поставить кофр?' }, '').option);
+  assert.match(desk.inspect(mech, { text: 'Свяжитесь с ним, пожалуйста, сегодня' }, '').bad || '', /менеджера/);
+
+  // Прежние вопросы, ушедшие не тому: снимаются сами, молча; дело получает менеджер
+  db.raw.exec('DELETE FROM ap_tasks; DELETE FROM disp_cases');
+  const key = tasks.roster().find((p) => p.name === 'Test Driver').key;
+  const put = (text, by = 'ИИ-диспетчер') => Number(db.raw.prepare(`INSERT INTO ap_tasks (at, kind, card, target, who, name, channel, address, lang, text, text_ru, state, red_at, by_email, by_name)
+    VALUES (?, 'ask', 'c:wa:66800000036', 'person', ?, 'Test Driver', 'bot', 'x', 'en', ?, ?, 'wait', ?, 'ai-dispatcher', ?)`).run(new Date().toISOString(), key, text, text, new Date().toISOString(), by).lastInsertRowid);
+  const wrong = put('Клиент Eve Test ждёт ответа. Ответьте ему, пожалуйста, сейчас и напишите мне, что решили.'), free = put('Свяжитесь с ним, пожалуйста, и спросите, подходит ли другой день.');
+  const ride = put('Honda Click 160 7981: где сейчас стоит?'), asked2 = put('Свяжитесь с клиентом, вы его знаете.', 'Owner Test');
+  ev.openEvent({ module: 'base', kind: 'noanswer', level: 'red', key: `noanswer:${wrong}`, title: 'Нет ответа: Test Driver', text: '', data: { taskId: wrong } });
+  const before = sent.length;
+  await tasks.tasksTick(Date.now());
+  const state = (id) => db.raw.prepare('SELECT state FROM ap_tasks WHERE id = ?').get(id).state;
+  assert.deepEqual([wrong, free, ride, asked2].map(state), ['off', 'off', 'wait', 'wait'], 'поездку и то, что спросил сам владелец, не трогаем');
+  assert.equal(ev.liveEvents().some((e) => e.key === `noanswer:${wrong}`), false, 'красная строка закрыта');
+  assert.equal(sent.length, before, 'курьеру ничего не пишем');
+  await tick();
+  assert.equal(JSON.parse(last().option).who, 'Test Jay');
 });

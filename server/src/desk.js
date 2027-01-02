@@ -28,6 +28,7 @@ import { cardOf, askFrom, doFrom } from './pultCard.js';
 import { actsDone, undoAct } from './pultActs.js';
 import { pultFactsNow, dropPultCache } from './pult.js';
 import { roster, tasksOfCard } from './apTasks.js';
+import { canAsk, canWrite, notTheirs } from './staffDuty.js';
 import { recipients } from './autopilot.js';
 import { chatByKey, heldBy, releaseChat } from './botChats.js';
 import { replayChat } from './apPickup.js';
@@ -164,12 +165,17 @@ const SKIP_ACTS = /^(?:retplan:.*|self|parking|handover|tax|fixed|repair|hold|un
 const NOT_ASKED = new Set(['admin', 'owner', 'finance', 'agent', 'investor', 'guest']);
 
 /** Все действия, доступные по этому делу: [{ id, trust, label, about, … }]. Только то, что код сможет выполнить */
-export async function optionsOf(card, event, now = Date.now()) {
+/** own — слова самого владельца: кого спросить, решает он, роль не проверяем */
+export async function optionsOf(card, event, now = Date.now(), { own = false } = {}) {
   const out = [];
+  // Вопрос — тому, чья это работа (staffDuty.js): о клиенте и брони — менеджеру, курьеру — только поездки
+  const textsFor = (a, p) => (own ? a.texts : a.texts.filter((t) => canAsk(p.roleId, t.key, a.mine)));
+  const suits = (a, p) => own || canWrite(p.roleId) || textsFor(a, p).length > 0;
   const people = new Map(roster(now).map((p) => [p.key, p]));
   const asked = card.asked || [];
   const waits = (type, name) => asked.some((t) => t.open && t.target === type && t.name === name);
-  const done = (key) => asked.some((t) => t.ru && t.ru === key || t.text === key);
+  // Вопрос снят системой (ушёл не тому) — его ещё никому из нужных людей не задавали
+  const done = (key) => asked.some((t) => !t.dropped && (t.ru && t.ru === key || t.text === key));
   const { rows } = await pultFactsNow(now);
   // Технику уже забрали — клиента не спрашиваем, когда он её вернёт
   const back = card.plate ? pickedUp(card.plate, now) : null;
@@ -185,19 +191,19 @@ export async function optionsOf(card, event, now = Date.now()) {
   let staff = 0;
   for (const a of card.ask.filter((x) => x.type === 'person' && x.best && x.best !== 'group')) {
     const p = people.get(a.to.key);
-    if (!p || NOT_ASKED.has(p.roleId) || isAway(p.name, now) || waits('person', a.name) || staff >= 4) continue;
+    if (!p || NOT_ASKED.has(p.roleId) || isAway(p.name, now) || waits('person', a.name) || staff >= 4 || !suits(a, p)) continue;
     // Сегодня выходной — не спрашиваем. Это его дело (он в списке первый) — несрочное ждёт его рабочего дня
     if (isOff(p.key, now)) { if (!staff) out.off ||= p.name; continue; }
     if (night || (closed && event.level !== 'red')) continue;
     // Свой предел на человека. По жёлтому ждём его же следующего часа, а не дёргаем остальных
     if (q().hour.get(DESK.email, p.key, new Date(now - HOUR).toISOString()).n >= PER_PERSON_HOUR) { if (event.level !== 'red') break; continue; }
     staff += 1;
-    for (const t of a.texts) if (!done(t.ru) && !/…|\.\.\.\s*$/.test(t.ru.slice(-2))) out.push({ id: `ask:${a.id}:${t.key}`, type: 'ask', trust: otherModel(t.ru, { card, rows }) || 'ask_staff', to: a.id, channel: a.best, key: t.key, text: t.ru, who: a.name, role: p.role, staff: true, label: `${t.task ? 'поручить' : 'спросить'}: ${a.name} (${p.role || 'сотрудник'}), «${clip(t.ru, 160)}»` });
-    out.push({ id: `say:${a.id}`, type: 'say', trust: 'ask_staff', to: a.id, channel: a.best, who: a.name, role: p.role, staff: true, label: `спросить: ${a.name}`, about: `ask the colleague ${a.name} (${p.role || 'staff'}) your own question` });
+    for (const t of textsFor(a, p)) if (!done(t.ru) && !/…|\.\.\.\s*$/.test(t.ru.slice(-2))) out.push({ id: `ask:${a.id}:${t.key}`, type: 'ask', trust: otherModel(t.ru, { card, rows }) || 'ask_staff', to: a.id, channel: a.best, key: t.key, text: t.ru, who: a.name, role: p.role, ...(own ? { own } : {}), staff: true, label: `${t.task ? 'поручить' : 'спросить'}: ${a.name} (${p.role || 'сотрудник'}), «${clip(t.ru, 160)}»` });
+    if (own || canWrite(p.roleId)) out.push({ id: `say:${a.id}`, type: 'say', trust: 'ask_staff', to: a.id, channel: a.best, who: a.name, role: p.role, ...(own ? { own } : { roleId: p.roleId }), staff: true, label: `спросить: ${a.name}`, about: `ask the colleague ${a.name} (${p.role || 'staff'}) your own question` });
   }
   // Писать некому: личной переписки с нужными людьми ещё нет. Первое сообщение отправляет человек с рабочего телефона
   if (!staff && !night) {
-    for (const a of card.ask.filter((x) => x.type === 'person' && (!x.best || x.best === 'group')).slice(0, 3)) {
+    for (const a of card.ask.filter((x) => x.type === 'person' && (!x.best || x.best === 'group') && people.get(x.to.key) && suits(x, people.get(x.to.key))).slice(0, 3)) {
       const p = people.get(a.to.key);
       if (!p?.phones?.length || NOT_ASKED.has(p.roleId) || isAway(p.name, now) || isOff(p.key, now)) continue;
       // Рабочий телефон не привязан — писать с него бесполезно: ответа портал не увидит
@@ -316,6 +322,7 @@ export function inspect(option, { text = '', source = 'portal', from = '', to = 
   if (['say', 'reply'].includes(o.type)) {
     const c = checkText(text, known);
     if (c.bad) return { bad: c.bad };
+    if (o.staff && o.roleId && notTheirs(o.roleId, { text })) return { bad: 'о клиенте спрашиваем менеджера' };
     o.text = text;
     if (other) return { option: { ...o, trust: other }, note: other === 'power' ? 'речь о мощном мотоцикле' : 'это другая модель' };
     if (!o.staff && (c.risky || source === 'none')) return { option: { ...o, trust: 'reply_risky' }, note: c.risky || 'этого факта нет в портале' };
@@ -373,7 +380,7 @@ function saidLately(chat, now) {
 }
 
 /** Выполнить решение. Возвращает { result, act, task, next } или бросает ошибку */
-async function perform(row, option, now) {
+async function perform(row, option, now, by = null) {
   const e = eventById(row.event_id);
   if (!e || (e.doneAt && option.type !== 'bot')) throw new HttpError(409, 'gone');
   if (option.type === 'ev') {
@@ -404,7 +411,8 @@ async function perform(row, option, now) {
   }
   const card = await cardOf({ e: e.id }, DESK, now);
   if (['ask', 'say'].includes(option.type)) {
-    const t = await askFrom(card, { to: option.to, channel: option.channel, text: option.text }, DESK);
+    // Кого спросить, назвал сам владелец — вопрос от его имени: правило о ролях такой вопрос не снимает
+    const t = await askFrom(card, { to: option.to, channel: option.channel, text: option.text }, option.own && by ? { ...DESK, name: by } : DESK);
     return { result: `${option.staff ? 'спросил' : 'написал клиенту'}: ${option.who}`, task: t?.id || null, next: option.staff ? 50 : 120 };
   }
   const act = option.id === 'close' ? card.acts.find((a) => a.run && (a.id === 'noreply' || /^ev:\d+:noreply:/.test(a.id)))?.id : option.act;
@@ -415,7 +423,7 @@ async function perform(row, option, now) {
 
 async function carry(row, option, { by = null, answer = null } = {}, now = Date.now()) {
   try {
-    const r = await perform(row, option, now);
+    const r = await perform(row, option, now, by);
     dropPultCache();
     const fresh = setCase(row, { state: 'done', at: by ? nowIso() : null, who: by, answer, result: r.result, act: r.act, task: r.task, next: r.next ? new Date(now + r.next * MIN).toISOString() : null }, `Сделал: ${r.result}`);
     logEvent({ module: 'base', kind: 'order', title: `ИИ-диспетчер: ${row.decision}`, text: row.because || '', chatKey: row.chat_key, plate: row.plate, by: by || DESK.name });
@@ -671,7 +679,7 @@ export async function answerWords(id, text, who, now = Date.now()) {
     return { row, said: r?.text || 'Не понял ответ. Нажмите кнопку под вопросом' };
   }
   if (first.type === 'ev') opts = (e.data?.acts || []).map((a) => evOption(e, a));
-  else { card = await cardOf({ e: e.id }, DESK, now); opts = await optionsOf(card, e, now); }
+  else { card = await cardOf({ e: e.id }, DESK, now); opts = await optionsOf(card, e, now, { own: true }); }
   const facts = card ? factsOf(e, card, now) : { event: e, card: { title: e.title, facts: [] }, talk: talkOf(e.chatKey), asked: [], tried: [], day: bangkokDay(now) };
   let r;
   try { r = await readWords(facts, opts, `${row.decision}. ${row.because || ''}`, s); } catch (err) { console.error('AI dispatcher: words not read:', err.code || err.message); return { row, said: 'Не понял ответ. Нажмите кнопку под вопросом' }; }

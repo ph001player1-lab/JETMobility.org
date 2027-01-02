@@ -28,6 +28,8 @@ import { isWorkKey, lineKey, onWork, workLine } from './waLine.js';
 import { phoneIds, linked } from './workPhone.js';
 import { answeredByHand } from './handReply.js';
 import { isOff } from './staffOff.js';
+import { notTheirs } from './staffDuty.js';
+import { staffKey } from './pultTexts.js';
 
 const MIN = 60000;
 /** Сотрудник молчит столько — спрашиваем запасного; ещё столько — зовём диспетчера */
@@ -460,6 +462,24 @@ function byHand() {
   }
 }
 
+/**
+ * Вопрос ИИ-диспетчера ушёл не тому: о клиенте спросили курьера (до правила staffDuty.js). Снимаем сами, человеку ничего не пишем;
+ * дело остаётся у диспетчера, и он спросит менеджера. Что решил спросить сам владелец, не трогаем
+ */
+function wrongPerson() {
+  const list = q().open.all().filter((t) => t.by_email === 'ai-dispatcher' && t.by_name === 'ИИ-диспетчер' && t.target === 'person' && t.who && !t.batch);
+  if (!list.length) return;
+  const roles = new Map(activeStaff().flatMap((s) => (s.phones || []).map((p) => [personKey(digits(p)), s.roleId])));
+  for (const t of list) {
+    const key = staffKey(t.text_ru);
+    // О своей поездке курьера спросить можно: «где стоит», «вернули», «выдали» не снимаем
+    if (!notTheirs(roles.get(t.who), { key, text: t.text_ru || t.text, mine: true })) continue;
+    q().state.run('off', nowIso(), null, t.id);
+    closeEvent(`noanswer:${t.id}`, { answer: 'вопрос не по его части, спросим менеджера' });
+    logEvent({ module: 'base', kind: 'order', title: `Вопрос снят: это дело менеджера (${t.name || 'сотрудник'})`, text: clip(t.text_ru || t.text, 300), plate: t.plate || null, vehicleId: t.vehicle_id || null, data: { card: t.card, taskId: t.id } });
+  }
+}
+
 async function silent(now) {
   if (night(now)) return;
   const waits = q().open.all();
@@ -495,6 +515,7 @@ export async function tasksTick(now = Date.now()) {
     clientAnswers(now);
     await groupAnswers(now);
     byHand();
+    wrongPerson();
     await silent(now);
   } finally { busy = false; }
 }
@@ -521,7 +542,7 @@ export function taskView(t) {
     id: t.id, at: t.at, kind: t.kind, card: t.card, title: t.title || '', target: t.target, name: t.name || '', channel: t.channel, lang: t.lang, text: t.text, ru: t.text_ru && t.text_ru !== t.text ? t.text_ru : null, state: t.state,
     answer: t.answer_at ? { text: t.answer || '', ru: t.answer_ru || null, by: t.answer_by || '', at: t.answer_at,
       photo: String(shot?.media_ref || '').startsWith('file:') ? `/api/staff/bots/photo?id=${shot.id}` : group ? `/api/staff/journal/media?id=${group.id}` : null } : null,
-    more: parse(t.talk, []), passed: t.passed_at ? { at: t.passed_at, to: roster().find((p) => p.key === t.passed_to)?.name || '' } : null, red: t.red_at || null, plate: t.plate || null, by: t.by_name || null, batch: t.batch || null, open: t.state === 'wait'
+    more: parse(t.talk, []), passed: t.passed_at ? { at: t.passed_at, to: roster().find((p) => p.key === t.passed_to)?.name || '' } : null, red: t.red_at || null, dropped: t.state === 'off' && !t.done_by, plate: t.plate || null, by: t.by_name || null, batch: t.batch || null, open: t.state === 'wait'
   };
 }
 export const taskById = (id) => taskView(q().one.get(Number(id)));

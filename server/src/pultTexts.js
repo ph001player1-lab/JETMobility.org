@@ -156,6 +156,10 @@ export function forStaff(key, vars, lang, today) {
   const l = t[lang] ? lang : 'en';
   return { key, title: t.title, task: Boolean(t.task), ru: one('ru'), en: one('en'), th: one('th'), out: lang === 'group' ? `${one('th')}\n\n${one('en')}` : one(l) };
 }
+const esc = (s) => s.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+const SHAPES = Object.entries(STAFF).map(([key, t]) => [key, new RegExp(`^${t.ru.split(/\{\w+\}/).map(esc).join('[^]*?')}$`, 'u')]);
+/** Какой это готовый вопрос — по его русскому тексту; свои слова — пусто */
+export const staffKey = (ru) => SHAPES.find(([, re]) => re.test(String(ru || '').trim()))?.[0] || '';
 /** Новые даты в тексте: {from} и {till} — на языке получателя */
 export const withDates = (text, { from, to }, lang) => String(text).replaceAll('{from}', dayName(from, lang)).replaceAll('{till}', dayName(to, lang));
 /** Готовый ли это текст: диспетчер видит его на языке портала */

@@ -173,7 +173,7 @@ function askList(env, { clients = [], staff = [], vars = {}, order = DESK, first
     const c = couriers.get(p.staffId);
     out.push({
       id: `person:${p.key}`, type: 'person', name: p.name, sub: [p.role, c ? (c.off ? 'сегодня выходной' : c.shift ? 'на смене' : 'сегодня не писал') : ''].filter(Boolean).join(', '), lang: p.lang,
-      channels: p.channels.map((x) => ({ id: x.id, state: x.state })), best: best(p.channels), texts: staff.map((k) => forStaff(k, vars, p.lang, env.today)), to: { type: 'person', key: p.key }
+      channels: p.channels.map((x) => ({ id: x.id, state: x.state })), best: best(p.channels), texts: staff.map((k) => forStaff(k, vars, p.lang, env.today)), mine: first.includes(p.name), to: { type: 'person', key: p.key }
     });
   }
   if (group) out.push({ id: 'group', type: 'group', name: 'Вся рабочая группа', sub: 'если касается всех', lang: 'group', channels: [{ id: 'group', state: env.people[0]?.channels.find((c) => c.id === 'group')?.state || 'off' }], best: 'group',
@@ -578,7 +578,7 @@ export function cardView(card, now = Date.now()) {
   const view = {
     ...Object.fromEntries(['key', 'kind', 'title', 'sub', 'photo', 'plate', 'vehicleId', 'quote', 'said', 'facts', 'advice', 'asked', 'open'].map((k) => [k, card[k] ?? null])),
     clients: card.clients.map((p) => partyView(p, now)),
-    ask: card.ask.map(({ to, request, ...t }) => t),
+    ask: card.ask.map(({ to, request, mine, ...t }) => t),
     acts: card.acts.map(({ run, text, ...a }) => ({ ...a, text: text ? { name: text.name, way: text.way, lang: text.lang, ru: text.ru, en: text.en, th: text.th, out: text.out, by: text.by || null, map: text.map || null } : null })),
     done: actsDone(card.key, now), off: dayOffNow(now) ? 'day' : isWorkTime(now) ? null : 'evening'
   };

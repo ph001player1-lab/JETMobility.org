@@ -5774,5 +5774,10 @@ window.STAFF_TR.en = {
   "бронь перенесли на другую машину и продлили, а в договоре остались прежний номер и прежний срок. Не трогаем выданные, подписанные и те, что правил человек": "a booking was moved to another car and extended, while the contract kept the old plate and the old dates. Issued and signed contracts and those edited by a person are not touched",
   "Доставка и забор – только по Пхукету: бот не обещает привезти технику на Панган и Самуи и не отправляет за этим к менеджеру": "Delivery and collection in Phuket only: the bot does not promise to bring vehicles to Koh Phangan or Koh Samui and does not send clients to a manager for that",
   "правило компании разрешало «по запросу», и бот пообещал двум клиентам доставку на остров. Теперь обещание не уходит клиенту, а место за пределами Пхукета переспрашивается сразу. Поехать туда самому по-прежнему можно": "the company rule allowed it «on request», and the bot promised island delivery to two clients. Now such a promise does not reach the client, and a place outside Phuket is asked again at once. Clients may still travel there themselves",
-  "доставка и забор только по Пхукету": "delivery and collection in Phuket only"
+  "доставка и забор только по Пхукету": "delivery and collection in Phuket only",
+  "Вопросы о клиентах, бронях и заменах диспетчер задаёт только менеджеру, курьеру – только о поездках": "The dispatcher asks only a manager about clients, bookings and swaps; a courier is asked only about rides",
+  "курьеру ушло шесть вопросов о клиентах: личный чат с ботом был открыт только у него, и система брала первого доступного. Теперь роль проверяет код, вопросы не по адресу снимаются сами, а если написать менеджеру негде, диспетчер просит об этом владельца": "six questions about clients went to a courier: only he had a private chat with the bot, and the system took the first person available. Now the code checks the role, misdirected questions are withdrawn by themselves, and if there is no chat with a manager the dispatcher asks the owner to start one",
+  "Вопрос снят: это дело менеджера ({0})": "Question withdrawn: this is a manager's job ({0})",
+  "вопрос не по его части, спросим менеджера": "not their job, we will ask a manager",
+  "о клиенте спрашиваем менеджера": "questions about a client go to a manager"
 };

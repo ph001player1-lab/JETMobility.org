@@ -163,9 +163,9 @@ test('молчит: через 30 минут — запасному, ещё че
 test('старый вопрос диспетчера с другой моделью запасному не уходит: снят, её предлагает только владелец; просьба самого клиента и свой вопрос — уходят', async () => {
   const { saveVehicle } = await import('../src/fleetStore.js');
   for (const [plate, brand, model] of [['7961', 'Yamaha', 'Tracer 9 GT'], ['7962', 'Ducati', 'Hypermotard 950']]) saveVehicle({ plate, type: 'motorcycle', brand, model, clientModel: `${brand} ${model}`, taxUntil: '2028-12-01', cascoUntil: '2028-12-01' }, BOSS.email);
-  wrote('66800000005', 'Hi', 'Jack Test');
+  wrote('66800000005', 'Hi', 'Jack Test'); wrote('66800000003', 'ok', 'Test Manager');
   const AI = { email: 'ai-dispatcher', name: 'ИИ-диспетчер', role: 'admin', roleId: 'admin', perms: [] };
-  const ask = (who, text) => tasks.send({ card: 'v:61', title: 'Yamaha Tracer 9 GT 7961', plate: '7961', to: { type: 'person', key: key('66800000002') }, channel: 'bot', text }, who, DAY);
+  const ask = (who, text) => tasks.send({ card: 'v:61', title: 'Yamaha Tracer 9 GT 7961', plate: '7961', to: { type: 'person', key: key('66800000003') }, channel: 'bot', text }, who, DAY);
   const offer = await ask(AI, "Please contact him and ask if he's OK with the Ducati Hypermotard 950 7962");
   const own = await ask(AI, 'The client asks to swap the Tracer 9 GT 7961 for the Ducati Hypermotard 950 7962. Where is it now?');
   const boss = await ask(BOSS, 'Please offer him the Ducati Hypermotard 950 7962');
@@ -207,15 +207,16 @@ test('нет связи — честная ошибка, ничего не за�
 
 test('у спрошенного выходной: срочный вопрос диспетчера сразу запасному, несрочный ждёт; запасной тоже отдыхает — красное', async () => {
   const AI = { email: 'ai-dispatcher', name: 'ИИ-диспетчер', role: 'admin', roleId: 'admin', perms: [] };
-  const ask = (level, text) => tasks.send({ card: 'v:71', title: 'Honda Forza 300 1071', to: { type: 'person', key: key('66800000002') }, channel: 'bot', text }, AI, DAY).then((t) => {
+  const ask = (level, text) => tasks.send({ card: 'v:71', title: 'Honda Forza 300 1071', to: { type: 'person', key: key('66800000008') }, channel: 'bot', text }, AI, DAY).then((t) => {
     const e = ev.openEvent({ module: 'alerts', kind: 'repair', key: `off:${t.id}`, level, title: 'Тест' });
     db.raw.prepare("INSERT INTO disp_cases (at, event_id, event_key, kind, title, state, risk, trust, option, decision, by, steps, task_id) VALUES (?, ?, ?, 'repair', 'Тест', 'done', 'small', 'ask_staff', '{}', 'спросить', 'rule', '[]', ?)").run(new Date(DAY).toISOString(), e.id, e.key, t.id);
     return t.id;
   });
-  wrote('66800000002', 'ok'); wrote('66800000005', 'Hi', 'Jack Test');
+  add('Test Mechanic', 'service', '66800000008');
+  wrote('66800000008', 'ok', 'Test Mechanic'); wrote('66800000005', 'Hi', 'Jack Test');
   db.raw.exec("UPDATE ap_tasks SET state = 'off' WHERE state = 'wait'");
   const hot = await ask('red', 'Where is #1071 now?'), cold = await ask('yellow', 'Is the repair of #1071 finished?');
-  work('66800000078', 'All drivers off today', 'we', new Date(DAY - 1800000).toISOString());
+  work('66800000078', 'All mechanics off today', 'we', new Date(DAY - 1800000).toISOString());
   const row = (id) => db.raw.prepare('SELECT * FROM ap_tasks WHERE id = ?').get(id);
   db.raw.prepare("UPDATE bot_messages SET at = ? WHERE who = 'client'").run(new Date(DAY - 7200000).toISOString());
   db.raw.prepare("UPDATE wp_messages SET at = ? WHERE who = 'them'").run(new Date(DAY - 7200000).toISOString());
