@@ -35,7 +35,7 @@ import { saveCashHistory } from './cashHistory.js';
 import { invalidateStatuses, statusHistories, closeHiddenRent, clearStatusFix, getStatusFix, setStatusFix, setEventWa, addCheck, addStatusEvent, addPastRent, storeOldCheck, storeWsRepair } from './vehicleStatus.js';
 import { getWsSnapshot } from './ws/sync.js';
 import { checkoutTime } from './rentRules.js';
-import { catalogEntry, getVehicle, keyOf, listVehicles, saveVehicle, setCatalogFields, setModelYear, setRepair, setVehicleDocs, setVehicleField, setVehicleParking } from './fleetStore.js';
+import { catalogEntry, getVehicle, keyOf, listVehicles, saveVehicle, setCatalogFields, setModelYear, setRepair, setVehicleDocs, setVehicleField, setVehicleParking, setVehiclePhoto } from './fleetStore.js';
 import { changePlate } from './plateAlias.js';
 import { archivePhotos } from './vehicleMedia.js';
 
@@ -2987,9 +2987,46 @@ export async function parkNotes916(now = Date.now()) {
   console.log(`One-off: park notes – ${done.join(', ') || 'nothing to change'}`);
 }
 
+/**
+ * Вечер 02.01.2027: владелец увидел в офисе Honda X-ADV 750 3954 и Honda Forza 300 7051, отчётов о возврате в группе нет.
+ *  - 3954: аренда кончалась в этот день, её забрали курьером – возврат этим днём. Бронь со следующего дня не трогаем;
+ *  - 7051: аренда закрыта раньше (#915), на табло она висела выдачей «сегодня» – пересадкой из отчёта о CBR500R 5145. Байк стоит в офисе,
+ *    значит, сегодня не выдали: начало её брони – завтра. Отчёт и аренду 5145 не трогаем, по ним решает владелец;
+ *  - у 7051 чёрно-серый пластик, а фото модели снято с жёлтой 7046: своё фото и цвет – в карточки.
+ */
+export async function inOffice919(now = Date.now()) {
+  const FLAG = 'fix:in-office-919';
+  if (db.getSetting(FLAG)) return;
+  const WHO = { email: null, name: 'Владелец (фото из офиса)' };
+  const DAY = '2027-01-02', NEXT = '2027-01-03';
+  const done = [];
+  const state = (plate) => statusHistories(now).get(plate);
+  const rent = state('3954')?.rent;
+  if (rent?.until === DAY && rent.start < Date.parse(`${DAY}T00:00:00+07:00`)) {
+    addStatusEvent({ plate: '3954' }, { kind: 'free', note: 'Забрали 02.01, стоит в офисе – фото владельца. За забор 500 ฿ клиент ещё не прислал' }, WHO, Date.parse(`${DAY}T18:00:00+07:00`));
+    done.push('#3954 returned');
+  }
+  const swap = state('7051'), cbr = state('5145')?.rent;
+  const b = swap?.rent ? null : swap?.bookings.find((x) => x.src === 'group' && x.from === DAY && x.to > NEXT && x.ref === cbr?.ref);
+  if (b && !getStatusFix(`group:${b.ref}:7051`)) {
+    setStatusFix(`group:${b.ref}:7051`, { from: NEXT, to: b.to, clientName: b.client?.name || b.contact?.name || '', clientPhone: b.client?.phone || b.contact?.phone || '' }, WHO);
+    done.push(`#7051 swap from ${NEXT}`);
+  }
+  const car = (plate) => listVehicles().find((v) => keyOf(v.plate) === plate);
+  const forza = car('7051'), yellow = car('7046');
+  if (forza && !forza.photo && setVehiclePhoto(forza.id, 'img/units/honda-forza-300-7051.webp', 'ai:analyst')) done.push('#7051 photo');
+  if (forza && /^(black)?$/i.test(String(forza.color || '').trim()) && setVehicleField(forza.id, 'color', 'Black, grey', 'ai:analyst')) done.push('#7051 colour');
+  if (yellow && !yellow.color && setVehicleField(yellow.id, 'color', 'Yellow, grey', 'ai:analyst')) done.push('#7046 colour');
+  invalidateStatuses();
+  (await import('./fleet.js')).invalidateFleet();
+  (await import('./deals.js')).invalidateDeals();
+  db.setSetting(FLAG, `done ${new Date(now).toISOString()}: ${done.join(', ') || 'nothing to change'}`);
+  console.log(`One-off: vehicles in the office – ${done.join(', ') || 'nothing to change'}`);
+}
+
 const FIXES = [fixRequest47, mergeRequests48to50, presetAvatars, markRequest83Staff, glueRepeats, fixAnalystIssued, closeTestRequest82, fixPlate9534,
   fixBooking4039Parts, fixJolionPeak, rereadMultiBlockReports, adsAgentSource, agentCommission10, markRent198Agent, mergeAgentDuplicates75,
-  fixAgentAdvance5257, markPartners434, linkAgentMarks437, reapplyBookingAnswers440, fixBooking3961Moved, restoreContacts475, fixTwoOrders479, fixOldTwoOrders483, archiveMoneyRequests484, fixSwap486, rereadReports488, forgetBotQuestions489, provenReports494, delivery1367Euro499, rental3961ToRequest107, reportQuestions514, aiLimit100, booking1788Note519, rent744November525, splitRent276On527, returnFiveRents528, inventoryQuestion550, stockCheck554, swapBookings558, portalTagPlates568, linkMoney575, rent4198Zero581, dupExpense3954, fixMileageScore616, fixMileage3652, askDebt3782, askCost188, returnExpenseNotes735, withdrawCostAsk188, cancelBooking9546On636, rent4198Reread643, wsStatusesToPortal643, correctionQuestions647, swap3954To284On654, twoCarsOrder660, requestSources663, catalogSpecs670, deposit9321Reread715, twin1455712, investorLedger716, olderRents828, investorSheets747, swapPlan752, taxDates753, splitRequest756, cashHistory778, closeIdea799, investorBuyout806, batteryVehicle817, investorClosings868, investorClosings886, autopilotOn884, deskOn893, deskBudget896, depositRule900, zoneRule906, sbpPhone906, ownerAnswers904, pauseLambretta908, deskBudget910, ownerAnswers913, statusesByPhone915, yearsAndKm916, allowCb500f916, parkNotes916];
+  fixAgentAdvance5257, markPartners434, linkAgentMarks437, reapplyBookingAnswers440, fixBooking3961Moved, restoreContacts475, fixTwoOrders479, fixOldTwoOrders483, archiveMoneyRequests484, fixSwap486, rereadReports488, forgetBotQuestions489, provenReports494, delivery1367Euro499, rental3961ToRequest107, reportQuestions514, aiLimit100, booking1788Note519, rent744November525, splitRent276On527, returnFiveRents528, inventoryQuestion550, stockCheck554, swapBookings558, portalTagPlates568, linkMoney575, rent4198Zero581, dupExpense3954, fixMileageScore616, fixMileage3652, askDebt3782, askCost188, returnExpenseNotes735, withdrawCostAsk188, cancelBooking9546On636, rent4198Reread643, wsStatusesToPortal643, correctionQuestions647, swap3954To284On654, twoCarsOrder660, requestSources663, catalogSpecs670, deposit9321Reread715, twin1455712, investorLedger716, olderRents828, investorSheets747, swapPlan752, taxDates753, splitRequest756, cashHistory778, closeIdea799, investorBuyout806, batteryVehicle817, investorClosings868, investorClosings886, autopilotOn884, deskOn893, deskBudget896, depositRule900, zoneRule906, sbpPhone906, ownerAnswers904, pauseLambretta908, deskBudget910, ownerAnswers913, statusesByPhone915, yearsAndKm916, allowCb500f916, parkNotes916, inOffice919];
 export const _oneOffFixes = FIXES;
 
 /** after — что сделать, когда все правки внесены (таблицы инвесторов берут уже исправленные данные) */

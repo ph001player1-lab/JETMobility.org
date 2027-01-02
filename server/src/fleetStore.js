@@ -380,6 +380,16 @@ export function setVehicleField(id, field, value, by) {
   return true;
 }
 
+/** Своё фото единицы (файл сайта img/… или uploads/…): табло и пульт показывают его вместо фото модели. true — записано */
+export function setVehiclePhoto(id, photo, by) {
+  const old = q.vehicle.get(Number(id) || 0);
+  const v = text(photo, 300);
+  if (!old || String(old.photo ?? '') === String(v ?? '')) return false;
+  db.raw.prepare('UPDATE fleet_vehicles SET photo = ?, updated_at = ?, updated_by = ? WHERE id = ?').run(v, nowIso(), by, old.id);
+  q.log.run(nowIso(), by, old.plate, 'update', JSON.stringify({ photo: `${old.photo || '—'} → ${v || '—'}` }));
+  return true;
+}
+
 /** Машина больше не инвестора: компания её выкупила (investor.js, buyFromInvestor). Инвестор, его доля и правило минуса — убраны */
 export function releaseInvestor(id, by) {
   const old = q.vehicle.get(Number(id) || 0);

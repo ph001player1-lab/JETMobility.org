@@ -35,6 +35,7 @@ import { chatByKey, chatForRequest } from './botChats.js';
 import { directOf } from './requestDirect.js';
 import { samePhone } from './phoneMatch.js';
 import { getCatalog } from './publicApi.js';
+import { photoExists, safePhoto } from './photos.js';
 import { saysArrived } from './botArrived.js';
 import { whereTo } from './deliveries.js';
 import { serviceDoneOf } from './journal/parse.js';
@@ -210,13 +211,20 @@ function deskCard(x, now, { colours, isReady, here, phoneOf }) {
 /** Срочные сверху, среди равных — кто раньше */
 const urgent = (a, b) => b.level - a.level || a.order - b.order;
 
-/** Фото модели из каталога сайта — уменьшенное */
+/**
+ * Фото для карточки: своё фото этой единицы (поле «Фото» в карточке парка, файл на нашем сервере), нет — фото модели из каталога
+ * сайта. Фото модели снято с одной единицы, и на другой цвет не тот: вместо чёрной Forza 300 стояла жёлтая (02.01.2027)
+ */
 export async function photosNow() {
   const { models = [] } = await getCatalog().catch(() => ({}));
   const map = new Map();
   for (const m of models) { const src = m.gallery?.[0]?.thumb || m.photo; if (src) map.set(String(m.model).trim().toLowerCase(), src); }
-  return (model) => map.get(String(model || '').trim().toLowerCase()) || '';
+  const own = new Map();
+  for (const v of listVehicles()) { const src = ownPhoto(v); if (src) own.set(plateKey(v.plate), src); }
+  return (model, plate = '') => (plate && own.get(plateKey(plate))) || map.get(String(model || '').trim().toLowerCase()) || '';
 }
+/** Своё фото единицы: первая ссылка из карточки, которая ведёт на файл нашего сайта. Чужие адреса на открытое табло не выводим */
+export const ownPhoto = (v) => String(v?.photo || '').split(/[\s,]+/).map(safePhoto).find((src) => src.startsWith('/') && photoExists(src)) || '';
 
 /** Всё табло: колонки и счётчики, со всеми полями карточек — наружу через boardNow и staffBoard */
 async function build(now) {
@@ -245,7 +253,7 @@ async function build(now) {
   for (const a of here) if (issued.some((s) => isClientOf(a, s.client?.phone) && Date.parse(s.from) >= a.at - HOUR)) a.used = true;
 
   const photo = await photosNow();
-  const full = (c) => ({ ...c, photo: photo(c.photoOf) });
+  const full = (c) => ({ ...c, photo: photo(c.photoOf, c.plate) });
   return {
     now, done: issued.length, requests: requestCards(now, here).sort(urgent).map(full),
     pickups: desk.filter((c) => c.kind === 'B').sort(urgent).map(full), returns: desk.filter((c) => c.kind === 'A').sort(urgent).map(full)

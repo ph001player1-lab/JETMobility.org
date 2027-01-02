@@ -382,7 +382,7 @@ function vehicleCard(env, r, { d, o = null, event = null }) {
     act(form('Забронировать', 'booking', { vehicleId: r.id }, { tone: 'go' }), form('Выдать', 'issue', { vehicleId: r.id }), repairAct(env, r));
   }
   act(parkingAct(r));
-  return { key, kind: mode, title: car, sub: MODE[mode] || STATE[r.group], photo: env.photoOf(r.model) || null, plate: r.plate, vehicleId: r.id, clients, facts, advice, ask, acts, asked, open: { vehicle: r.plate } };
+  return { key, kind: mode, title: car, sub: MODE[mode] || STATE[r.group], photo: env.photoOf(r.model, r.plate) || null, plate: r.plate, vehicleId: r.id, clients, facts, advice, ask, acts, asked, open: { vehicle: r.plate } };
 }
 
 /* ------------------------------------------------------------ Переписка */
