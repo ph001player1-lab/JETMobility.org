@@ -11,6 +11,7 @@
  * Клиентам и в группы отсюда ничего не отправляется.
  * ============================================================================
  */
+import { saysAccident } from './accidentTalk.js';
 import { dayFlaws } from './daySpeak.js';
 import { depositFlaws } from './depositRule.js';
 import { zoneFlaws } from './deliveryZone.js';
@@ -94,6 +95,8 @@ export function solve(c) {
     case 'again': return askedAgain(c.text, c.messages.map((m, i) => ({ at: new Date(Date.now() - i * 30000).toISOString(), ...m })));
     // Охранник: останавливать ли бота на этом сообщении (texts — что клиент написал за час) и на что клиенту не ответили
     case 'guard': return (textHit(c.text, GUARD_DEFAULTS) || repeatHit(c.texts || [c.text], c.text, GUARD_DEFAULTS))?.reason || null;
+    // Авария: отвечает код, без торга и обещаний (accidentTalk.js); «accident insurance» и «без аварий» — не авария
+    case 'accident': return saysAccident(c.text);
     case 'missed': return missedMessages(c.messages, c.stopped).map((m) => m.text);
     default: throw new Error(`unknown rule ${c.rule}`);
   }

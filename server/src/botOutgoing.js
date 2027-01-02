@@ -59,7 +59,15 @@ export function strangeNumbers(text, known = []) {
   const found = String(text || '').replace(LINK, ' ').match(PAY_NUMBER) || [];
   return found.filter((n) => !justList(n)).filter((n) => { const d = onlyDigits(n); return /^(?:0x|T)/.test(n.trim()) || !ok.includes(d.length > 9 ? d.slice(-9) : d); });
 }
-export const withoutNumbers = (text, numbers) => numbers.reduce((s, n) => s.split(n).join(''), String(text || '')).replace(/[ \t]{2,}/g, ' ').trim();
+/** Ответ без чужих номеров: предложение с номером — целиком («Звоните нам по номеру .» клиенту не уйдёт); осталось пусто — только номер */
+export function withoutNumbers(text, numbers) {
+  const said = String(text || '');
+  const marked = numbers.reduce((s, n) => s.split(n).join('\u0001'), said);
+  if (marked === said) return said.trim();
+  const tidy = (s) => s.replace(/[ \t]{2,}/g, ' ').replace(/ *\n */g, '\n').replace(/\n{3,}/g, '\n\n').trim();
+  const rest = tidy(marked.replace(/[^.!?。！？\n]*\u0001[^.!?。！？\n]*[.!?。！？]*/gu, ' '));
+  return rest || tidy(marked.split('\u0001').join(''));
+}
 
 /** Текст без разметки, эмодзи и знаков — для сравнения */
 export const bare = (text) => String(text || '').replace(/<[^>]+>/g, ' ').toLowerCase().normalize('NFKC').replace(/ё/g, 'е')

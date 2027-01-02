@@ -14,6 +14,7 @@ import { comboGrid, dateBoard, unitsLike, plateKey, getFleet } from './fleet.js'
 import { busySpans } from './vehicleStatus.js';
 import { vehicleColours, brandOf } from './vehicleNames.js';
 import { listVehicles } from './fleetStore.js';
+import { isStopped } from './saleStop.js';
 import { fleetRows, dayNo } from './pultFacts.js';
 import { getCatalog } from './publicApi.js';
 import { datesFor } from './journal/parse.js';
@@ -68,6 +69,8 @@ export async function freeOnDates({ from, to, type = null, words = '' }, { plate
     model: r.model, type: r.type, free: r.units.length, inFleet: r.count,
     priceForPeriod: r.price?.total || null, perDay: r.price?.perDay || r.price?.fromPerDay || null, deposit: r.price?.deposit || null,
     ...(r.units.length ? {} : { firstFreeDay: r.freeFrom || null }),
+    // Сотрудник видит парк как есть, но знает, что клиентам эту модель сейчас не предлагаем
+    ...(plates && isStopped(r.model, now) ? { notForSaleNow: 'do not offer this model to clients until the ban is lifted' } : {}),
     ...(plates && r.units.length ? { units: r.cars.filter((x) => x.free).map((x) => {
       const next = busySpans(x.car, addDaysIso(last, 1), addDaysIso(last, AHEAD_DAYS), today)[0];
       return { plate: String(x.unit.plate), colour: vehicleColours(x.unit).join('/') || null, nextBookingFrom: next ? addDaysIso(last, 1 + next[1]) : null };

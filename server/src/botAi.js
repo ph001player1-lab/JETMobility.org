@@ -33,10 +33,11 @@ import { aiAllowed, aiBotSettings, aiBotMonth, aiBotModel, saveAiBot } from './i
 import { clientBookings, bookingsBlock, aiAccess, prepayOnlyLine } from './aiClientData.js';
 import { alertAdminsOnce } from './serverStats.js';
 import { botCatalog } from './fleet.js';
+import { isPaused } from './saleStop.js';
 import { listVehicles, keyOf } from './fleetStore.js';
 import { listSeasons, allRates } from './price.js';
 import { kbText } from './kb.js';
-import { applySiteContacts } from './siteContacts.js';
+import { applySiteContacts, contractContacts } from './siteContacts.js';
 import { jetmobilityDefaults } from './site/brands.js';
 import { messagesOf } from './botChats.js';
 import { CLIENT_STYLE_DEFAULT } from './botStyle.js';
@@ -192,6 +193,8 @@ export async function catalogFacts() {
     for (const v of listVehicles()) { const y = Number(String(v.year || '').slice(0, 4)); if (y >= 1990 && y <= 2100) yearOf.set(keyOf(v.plate), y); }
   } catch { /* без годов */ }
   for (const m of models) {
+    // Снята с продажи без даты (saleStop.js): цену не называем и сами не предлагаем
+    if (isPaused(m.model)) { lines.push(`- ${m.model} | ${m.type || '?'} | NOT RENTED OUT NOW, no date yet: never offer or name it yourself; if the client asks for it, say it is temporarily unavailable and offer a similar model`); continue; }
     const parts = [];
     const overKm = [];
     const years = m.plates.map((p) => yearOf.get(keyOf(p))).filter(Boolean);
@@ -223,6 +226,13 @@ export async function catalogFacts() {
 function kbBlock() {
   const kb = kbText('client');
   return kb ? `Company knowledge base (the owner's rules: delivery, hours, documents, conditions…):\n${kb}\n\n` : '';
+}
+
+/** Номера компании и экстренные: их боту называть можно (сторож на выходе, botOutgoing.js) */
+export function companyNumbers() {
+  const b = applySiteContacts(jetmobilityDefaults());
+  const c = contractContacts(jetmobilityDefaults());
+  return [...(b.phones || []).map((p) => p.full || p.tel), b.whatsapp, c.phone, c.whatsapp, ...c.emergency.map((x) => x.n)].filter(Boolean).join(' | ');
 }
 
 function contactFacts() {

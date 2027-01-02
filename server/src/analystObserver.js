@@ -247,7 +247,9 @@ export function aiFix(rec, said, text = '', facts = {}) {
     if ((pf || pt) && fix.main.length) { fix.main = []; if (!diff.includes('plateFrom') && !diff.includes('plateTo')) diff.push('plate'); }
   } else {
     const p = digits(a.plate);
-    if (p && !rec.main.includes(p)) { fix.main = [p]; diff.push('plate'); }
+    // Список номеров («#1124 + #284 #7032 + 7376») код прочитал целиком: один номер от ИИ его не заменяет (решение 02.01)
+    const list = rec.main.length > 1 && rec.main.every((x) => numberInText(Number(x), text));
+    if (p && !rec.main.includes(p) && !list) { fix.main = [p]; diff.push('plate'); }
     // Была замена, стала другая операция: машина — та, что назвал ИИ (или «куда»)
     if (SWAP.has(rec.kind)) {
       if (!fix.main.length && (rec.to || rec.from)) fix.main = [rec.to || rec.from];

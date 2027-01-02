@@ -27,7 +27,7 @@ export const PENDING_MS = 6 * 3600000;
 // Клиент просит человека: менеджер, оператор, живой человек, позвоните
 const ASK_HUMAN = /менеджер|оператор|человек|живой|сотрудник|администратор|позвон|созвон|manager|operator|human|real person|a person|someone|staff|call me|phone me|speak to|talk to|ผู้จัดการ|พนักงาน|เจ้าหน้าที่|คุยกับคน|โทรหา|人工|客服|真人|经理|打电话/iu;
 // Действующая аренда: беда с техникой или полиция
-const URGENT = /дтп|авари|разбил|сломал|слома|поломк|не заводит|не едет|заглох|прокол|спустил|колесо|полици|штраф|эвакуат|украл|угнал|accident|crash|broke|broken|won'?t start|doesn'?t start|not starting|flat tyre|flat tire|puncture|police|fine|towed|stolen|อุบัติเหตุ|ชน|รถเสีย|เสีย|สตาร์ทไม่ติด|ยางแบน|ตำรวจ|ถูกขโมย|事故|撞|坏了|爆胎|警察|罚款|被偷/iu;
+const URGENT = /дтп|авари|разбил|сломал|слома|поломк|не заводит|не едет|заглох|прокол|спустил|колесо|полици|штраф|эвакуат|украл|угнал|accident|crash|broke|broken|won'?t start|doesn'?t start|not starting|flat tyre|flat tire|puncture|police|(?:traffic|parking|speeding|police|pay|paid|got|get|a|the)\s+(?:a\s+|the\s+)?fines?\b|\bfines?\s+(?:for|from|ticket|of)\b|towed|stolen|อุบัติเหตุ|ชน|รถเสีย|เสีย|สตาร์ทไม่ติด|ยางแบน|ตำรวจ|ถูกขโมย|事故|撞|坏了|爆胎|警察|罚款|被偷/iu;
 
 const YES = /^(да|ага|угу|давай|давайте|передай|передайте|передавай|конечно|хорошо|ок|окей|ok|okay|yes|yeah|yep|yup|sure|please|pls|go ahead|of course|ใช่|ได้|โอเค|ตกลง|เอา|好|好的|是|可以|行|嗯)$/iu;
 // Слова согласия своими словами: «Escalate it please», «передай ему», «connect me», «do it», «пусть напишет менеджер»

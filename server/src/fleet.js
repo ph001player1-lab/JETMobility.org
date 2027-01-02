@@ -15,7 +15,7 @@ import { parsePrice, buildPricing, priceSheetNames, SEASONS_SHEET, quotePlate, q
 import { priceActive, importFromSheets, buildPortalPricing, priceFromByModel } from './price.js';
 import { getSetting, raw } from './db.js';
 import { portalSnapshot, freeOnDates, freeChecker } from './vehicleStatus.js';
-import { carsForClients } from './saleStop.js';
+import { carsForClients, isPaused } from './saleStop.js';
 import { isSold, rememberSoldModels } from './sold.js';
 import { coloursIn, fleetNames, modelsNamed, vehicleColours } from './vehicleNames.js';
 
@@ -341,7 +341,8 @@ function firstFreeDay(cars, from, to) {
 export async function busyModels(vehicleType, from, to, freeNames = []) {
   await loadFleet();
   const units = await clientUnits(loadedUnits());
-  const skip = new Set(freeNames);
+  // Модель, снятую с продажи без даты, не показываем и среди занятых
+  const skip = new Set([...freeNames, ...units.map((u) => u.model).filter((m, i, all) => m && all.indexOf(m) === i && isPaused(m))]);
   const carByPlate = clientCars(units);
   const byModel = new Map();
   for (const u of units) {

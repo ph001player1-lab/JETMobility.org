@@ -100,3 +100,27 @@ function planDay(text, { from, to, ref, readDate }) {
   for (let d = nextDay(from, 1), k = 0; d < to && k < 370; d = nextDay(d, 1), k += 1) if (Number(d.slice(8)) === n) fits.push(d);
   return fits.length === 1 ? fits[0] : null;
 }
+
+/**
+ * Пересадки, записанные в отчёте заранее: [{ from, to, day, end, block, done }].
+ * from — на чём едет, to — на что пересядет, day — когда, end — до какого дня вторая часть; done — сказали «поменяли» (день).
+ * Части — подряд: вторая начинается в день конца первой или на следующий. Две машины на одни дни — не пересадка
+ */
+export function swapSteps(fields, plates) {
+  const list = (fields?.blocks || []).map((b, block) => ({ ...b, block })).filter((b) => !b.own);
+  if (!list.length || !fields.from || !fields.to) return [];
+  const named = new Set(list.map((b) => b.plate).filter(Boolean));
+  const mains = (plates || []).filter((p) => ['main', 'later'].includes(p.role));
+  const firsts = mains.filter((p) => !named.has(p.plate));
+  const first = firsts.length === 1 ? firsts[0] : !firsts.length ? mains[0] : null;
+  if (!first) return [];
+  const out = [];
+  let prev = { plate: first.plate, to: fields.to };
+  for (const b of list) {
+    if (prev.plate && b.plate && b.plate !== prev.plate && b.from && b.to && b.from >= prev.to && b.from <= nextDay(prev.to, 1)) {
+      out.push({ from: prev.plate, to: b.plate, day: b.from, end: b.to, block: b.block, done: b.swapped || null });
+    }
+    prev = { plate: b.plate, to: b.to };
+  }
+  return out;
+}

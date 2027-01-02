@@ -39,6 +39,7 @@ import { config } from './config.js';
 import * as db from './db.js';
 import { HttpError, sendJson, readJson, readBody } from './http.js';
 import { can, isExternal } from './roles.js';
+import { isStopped } from './saleStop.js';
 import { isOwnerOrAdmin, mayKind, anyKind, allowedOps } from './opPerms.js';
 import { todayIso } from './dates.js';
 import { getVehicle, vehicleByPlate, updateVehicleStats, setRepair, setVehicleParking, FleetError } from './fleetStore.js';
@@ -324,6 +325,8 @@ export async function opFree(staff, req, res, url) {
   for (const car of snap.cars) {
     const v = car.vehicleId ? getVehicle(car.vehicleId) : null;
     if (!v || isSold(v.plate) || !freeOnDates(car, from, to)) continue;
+    // Агент продаёт клиентам: модель под запретом (saleStop.js) ему не показываем
+    if (isExternal(staff) && isStopped(v.clientModel || vehicleName(v))) continue;
     const quote = quotePlate(pricing, plateKey(v.plate), from, to);
     items.push({ vehicleId: v.id, plate: v.plate, model: v.clientModel || vehicleName(v), type: v.type, total: quote?.total ?? null, perDay: quote?.perDay ?? null, deposit: quote?.deposit ?? null });
   }

@@ -34,7 +34,7 @@ import { config } from './config.js';
 import { HttpError, sendJson, readJson } from './http.js';
 import { can, roleOf } from './roles.js';
 import * as db from './db.js';
-import { handleClientText, handleClientChoice, isRestartText, isCommandText, answerInThread, tWork, hoursNote, withHours, modelOfCaption, pickByReply, staffTestCommand, pendingReply, leadInThread, askHeardAfterQuestion, heardStep } from './client.js';
+import { accidentAnswer, handleClientText, handleClientChoice, isRestartText, isCommandText, answerInThread, tWork, hoursNote, withHours, modelOfCaption, pickByReply, staffTestCommand, pendingReply, leadInThread, askHeardAfterQuestion, heardStep } from './client.js';
 import { collectBurst, flushBurst, absorbBurst } from './burst.js';
 import { alike, REPEAT_MS } from './botOutgoing.js';
 import { keepIncoming, doneIncoming, workOn, tooLate, lateIncoming } from './inbox.js';
@@ -1137,6 +1137,8 @@ async function handleClient(c, rawBody, more = null) {
     // Агент («Доступы» или «🤝 Это агент» в заявке) — без продаж и «Передать?»: сразу менеджеру
     const agent = staff ? null : agentOf(c);
     if (agent) return await staffInbound(c, ui, body, agent);
+    // 🆘 Авария: отвечает код — все ли целы, место, фото, рабочий номер; без торга и обещаний (accidentTalk.js)
+    if (await accidentAnswer(chat, { text, media: body.media || '' })) return undefined;
     // Бот спросил про скидку: какую хотите, забронируете ли сегодня (apDiscount.js) — и при открытой заявке
     if (text && await discountReply(chat, text)) return undefined;
     // Бот сверял наличные: «да», другая сумма (apClientCash.js)

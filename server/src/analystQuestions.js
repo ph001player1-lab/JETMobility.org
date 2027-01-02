@@ -63,6 +63,7 @@ import { getPortalSnapshot, portalSnapshotNow, invalidateFleet, plateKey, freePl
 import { movesBooking } from './analystBookings.js';
 import { addStatusEvent, addCheck, confirmAfterEvent, setEventWa, invalidateStatuses, StatusError, cancelledBookings, freeOnDates, repairStarts, statusHistories, sameModel } from './vehicleStatus.js';
 import { closedRepairJob } from './analystStatus.js';
+import { swapWaits, swapOpen, swapText, swapSaid, answerSwap } from './swapWait.js';
 import { isWsRent, askNow, wsRentQuestion, wsRentTag, managerTag, readWsRent, enterByAnswer } from './analystWsRent.js';
 import { getVehicle, listVehicles, setVehicleDocs, setRepair } from './fleetStore.js';
 import { activeStaff } from './access.js';
@@ -435,6 +436,7 @@ function oldText(row, d) {
     return `🔎 Booking ${d.what || ''} ${dm(d.from)}–${dm(d.to || d.from)}${need} has no plate number — which vehicle is it?\n${free}Reply with the plate (#1234).\n${MARK(row.id)}`;
   }
   if (d.kind === 'overdue') return `🔎 ${d.what}: rent ended ${dm(d.until)}${d.why ? ` (${d.why})` : ''}. Returned?\nReply: «returned» or «extended to DD.MM».\n${MARK(row.id)}`;
+  if (d.kind === 'swap') return `${swapText(d)}\n${MARK(row.id)}`;
   if (d.kind === 'notissued') {
     // Бронь с предоплатой — с отметкой @ автору; иначе закроется сама, об этом и предупреждаем (решение 25.12)
     const pay = d.paid > 0 ? `, prepayment ${Number(d.paid).toLocaleString('en-US')} THB` : '';
@@ -999,6 +1001,14 @@ async function oldCandidates(now) {
       }
     }
   }
+  // «Поменяем 1 января», день прошёл, отчёта о пересадке нет: «поменяли?» — автору отчёта (swapWait.js, решение 02.01)
+  for (const w of swapWaits(now)) {
+    const of = (plate) => (snap.cars || []).find((c) => String(c.plate || '').replace(/\D/g, '') === w[plate]);
+    const a = of('from');
+    if (!a || !of('to')) continue;
+    out.push({ key: `swap:${w.from}:${w.to}:${w.day}`, prio: 1, msgId: w.refs[w.refs.length - 1],
+      data: { what: carName(a), whatFrom: carName(a), whatTo: carName(of('to')), plate: a.plate, vehicleId: a.vehicleId || null, kind: 'swap', from: w.from, to: w.to, day: w.day, end: w.end, refs: w.refs, msg: w.refs[w.refs.length - 1] } });
+  }
   // Бронь так и не выдали, и сам ответа не нашёл: один вопрос на второй день (analystStale.js, решение 25.12)
   for (const s of staleQuestions(snap, now)) {
     const car = (snap.cars || []).find((c) => c.vehicleId === s.vehicleId);
@@ -1099,6 +1109,7 @@ function stillOpen(d, snap, now, docAskOpen = null) {
   if (d.kind === 'cost') return Boolean(costOf(d.expense));
   if (d.kind === 'year') return yearLeft(d);
   if (d.kind === 'noplate') return platelessBookings(now, snap).some((b) => String(b.id) === String(d.msgId));
+  if (d.kind === 'swap') return swapOpen(d, now);
   const car = (snap?.cars || []).find((c) => plateKey(c.plate) === plateKey(d.plate));
   if (!car) return false;
   if (d.kind === 'overdue') return Boolean(car.overdue) && car.until === d.until;
@@ -1172,6 +1183,13 @@ async function askOld(row, d0, now) {
     const dd = { ...d, items, tag };
     return send(row, oldText(row, dd), null, dd, now, { mentions: tag ? [tag.id] : [] });
   }
+  // «Поменяли?» — ответом на отчёт, где пересадка записана, с отметкой @ автору
+  if (d.kind === 'swap') {
+    const rep = q.report.get(d.msg);
+    const tag = tagFor(row, { ...d, reportId: rep?.id || null });
+    const dd = { ...d, tag, reportId: rep?.id || null };
+    return send(row, oldText(row, dd), rep ? quoteOf(rep.id, rep.author, rep.text) : null, dd, now, { mentions: tag ? [tag.id] : [] });
+  }
   // «Выдана?» — ответом на отчёт об этой брони (бронь портала — без отчёта); с предоплатой — с отметкой @ автору
   if (d.kind === 'notissued' && d.dealId) {
     const rep = d.msg ? q.report.get(d.msg) : null;
@@ -1240,6 +1258,7 @@ async function applyOld(row, d, ans, snap, who = null) {
       throw err;
     }
   };
+  if (d.kind === 'swap') return answerSwap(d, ans) ? (invalidateFleet(), 'done') : 'followup';
   if (ans.action === 'returned') return status({ kind: 'free' }, `Returned · ${src}`);
   if (ans.action === 'extended') {
     const rent = (car?.segments || []).find((x) => x.kind === 'rent' && x.client);
@@ -1377,7 +1396,7 @@ async function oldAnswer(row, d, replies, snap, now) {
   for (const r of replies) {
     const text = String(r.text || '').trim();
     if (!text) continue;
-    const ans = ruleAnswer(d.kind, text, now) || await aiOld(d.kind, row.question, text, now);
+    const ans = d.kind === 'swap' ? swapSaid(text, dateIn(text, now), d, todayIso(new Date(now))) : ruleAnswer(d.kind, text, now) || await aiOld(d.kind, row.question, text, now);
     d.answers = [...(d.answers || []), { at: r.ts, by: r.author_name || (r.author ? `+${r.author}` : ''), text: clip(text, 300) }];
     if (!ans) {
       // «Выдали?» — непонятный ответ: бронь не трогаем, переспрашиваем один раз (ответом на свой вопрос)
@@ -1456,7 +1475,7 @@ async function inventoryReply(row, d, replies, snap) {
  * портала — кто и когда её внёс. Вопрос ждёт дальше, переспросом это не считается. true — показали
  */
 async function showAsked(row, d, replies, now) {
-  if (d.fin || !row.sent_id || isDry() || (d.shown || 0) >= SHOWS || !['hyp', 'notissued', 'overdue', 'wsext'].includes(d.kind)) return false;
+  if (d.fin || !row.sent_id || isDry() || (d.shown || 0) >= SHOWS || !['hyp', 'notissued', 'overdue', 'wsext', 'swap'].includes(d.kind)) return false;
   const last = replies[replies.length - 1];
   const text = replies.map((r) => String(r.text || '').trim()).filter(Boolean).join('\n');
   if (!wantsToSee(text)) return false;
@@ -1517,7 +1536,7 @@ async function lateAnswers(snap, now) {
 /* ------------------------------------------------------------ Догадки: ответ, напоминания, проверка (решение 22.12) */
 
 // Заданный вопрос, дело которого решили без ответа в группе, — больше не напоминать (машинным — нужен снимок парка)
-const GONE_KINDS = new Set(['hyp', 'overdue', 'repair_late', 'repair_date', 'repair_ready', 'notissued', 'wsext', 'tax', 'regbook', 'regbooks', 'inventory', 'debt', 'cost', 'year']);
+const GONE_KINDS = new Set(['hyp', 'swap', 'overdue', 'repair_late', 'repair_date', 'repair_ready', 'notissued', 'wsext', 'tax', 'regbook', 'regbooks', 'inventory', 'debt', 'cost', 'year']);
 const CAR_KINDS = new Set(['overdue', 'repair_late', 'repair_date', 'repair_ready', 'notissued', 'wsext']);
 
 // Догадки, у которых есть предупреждение в «Обзоре» (после внесения — проверить, ушло ли оно)
@@ -2286,6 +2305,7 @@ const PORTAL_ACTIONS = {
   overdue: ['returned', 'extended'],
   notissued: ['issued', 'cancelled', 'new_date'],
   wsext: ['yes', 'no'],
+  swap: ['yes', 'no'],
   tax: ['date', 'not_yet'],
   regbook: ['none'],
   regbooks: [],
@@ -2787,7 +2807,8 @@ function questionRow(r) {
   const rep = (r.fresh || d.kind === 'noplate') && r.msg_id ? q.report.get(r.msg_id) : null;
   return { id: r.id, at: r.asked_at || r.at, plate: r.plate || '', text: String(r.question || '').replace(/\n?\[portal[^\]]*\]\s*$/, '').replace(/\n/g, ' '),
     state: r.state, answer: r.answer || '', tries: d.tries || 0, task: d.task || null,
-    kind, what: d.what || null, missing: d.missing || [], until: d.until || null, doneDay: d.doneDay || null, jobId: d.jobId || null, from: d.from || null, to: d.to || null,
+    kind, what: d.what || null, missing: d.missing || [], until: d.until || null, doneDay: d.doneDay || null, jobId: d.jobId || null,
+    ...(d.kind === 'swap' ? { day: d.day, from: null, to: null } : { from: d.from || null, to: d.to || null }),
     wsUntil: d.wsUntil || null, portalUntil: d.portalUntil || null, hypId: d.hypId || null, vehicleId: d.vehicleId || null,
     msgId: r.fresh ? r.msg_id : d.reportId || d.msgId || d.msg || null, result: d.result || null,
     year: d.kind === 'year' ? { model: d.model, clients: d.clients || 0, cars: (d.items || []).length } : null,

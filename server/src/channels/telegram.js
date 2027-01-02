@@ -8,7 +8,7 @@ import * as db from '../db.js';
 import { escapeHtml } from '../format.js';
 import { tg, telegramEnabled, sendMessage, sendPhoto, inlineKeyboard, answerCallback, downloadFile } from '../telegram/api.js';
 import { sttConfigured, transcribe } from '../stt.js';
-import { handleClientText, handleClientChoice, isCommandText, mediaForManager, questionForManager, staffMessage, staffTestCommand } from '../client.js';
+import { handleClientText, handleClientChoice, isCommandText, mediaForManager, questionForManager, staffMessage, staffTestCommand, accidentAnswer } from '../client.js';
 import { senderOf, clientTestOf, isTestStart, isTestStop } from '../staffSender.js';
 import { collectBurst, flushBurst, absorbBurst, isThinking } from '../burst.js';
 import { repeats, noteSaid, forgetSaid } from '../botOutgoing.js';
@@ -272,6 +272,8 @@ export async function handleTelegramPrivateMessage(msg, inId = null) {
     return undefined;
   }
   await flushBurst(chat.key, true);
+  // 🆘 Идёт разговор об аварии: место и фото принимает код (accidentTalk.js)
+  if (media && !testing && await accidentAnswer(chat, { text: msg.caption || spoken || '', media })) return undefined;
   // Чек об оплате: бронь ставит автопилот (apDeal.js). Не чек — обычный путь
   // Паспорт и права к договору — apContract.js
   if (['photo', 'document'].includes(media) && await clientFile(chat, {

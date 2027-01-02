@@ -114,7 +114,8 @@ function reportErrors(put) {
   }
   // Исправил человек в «Журнале»: как было, портал не хранит — берём чтение по правилам, без словаря
   for (const row of trustedRows()) {
-    if (!row.edited_by || row.edited_by === ANALYST) continue;
+    // Ответ «поменяли?» меняет план, а не чтение отчёта (swapWait.js)
+    if (!row.edited_by || [ANALYST, 'swap-answer'].includes(row.edited_by)) continue;
     const right = recordOf(row);
     const p = parsePlain(row.text, new Date(row.ts));
     const was = recordOf({ kind: p.kind, status: p.status, data: JSON.stringify({ plates: p.plates, fields: p.fields }) });

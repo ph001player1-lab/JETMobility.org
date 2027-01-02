@@ -62,6 +62,27 @@ const NOT = /(^|[^\p{L}])(not|never|no|isn['’]?t|wasn['’]?t|aren['’]?t|don
 // Собираются отменить — ещё не отменили
 const WANT = /(^|[^\p{L}])((need|needs|have|has|want|wants|wanted|wanna|going|plans?|planning|like|thinks?|thinking|about|ought|try|trying)\s+to|will|should|must|to\s+be|will\s+be|must\s+be|should\s+be|нужно|надо|нада|хоч\p{L}*|хот\p{L}*|собира\p{L}*|планиру\p{L}*|дума\p{L}*|будет|будем|должн\p{L}*|потребу\p{L}*)\s*$/u;
 
+// Вернуть предоплату: «Return predeposit: 5.000 ₽», «refund the booking payment», «вернули предоплату», «возврат брони»
+const BACK = /(^|[^\p{L}])(ret[urn]{2,4}\p{L}*|re+f+[uo]nd\p{L}*|give\s+back|gave\s+back|send\s+back|sent\s+back|pay\s*back|paid\s*back|верн\p{L}*|возвр\p{L}*|возвращ\p{L}*|отда(?:ть|ли|й\p{L}*))(?![\p{L}])(?!\s*:?\s*\d{1,2}[./]\d{1,2}(?!\d))|()(คืน)/iu;
+const PREPAID = /(pre\s*-?\s*d[eiy]?p[oa]?[sz]+[iea]?t\p{L}*|pre\s*-?\s*pa(?:y|i)\p{L}*|advance(?:\s+payment)?|(?:b[ou]+k+ing|reservation)\s*(?:payment|deposit|money|fee|prepayment)|пр[еи]д\s*-?\s*[оа]пл[ао]т\p{L}*|пр[еи]д\s*-?\s*д[еи]п[оа]з[ие]т\p{L}*|аванс\p{L}*|задат\p{L}*|(?:деньг\p{L}*|оплат\p{L}*)\s+за\s+брон\p{L}*|เงินจอง|ค่าจอง|มัดจำ(?:การ)?จอง)/iu;
+/**
+ * Вернуть предоплату по брони (решение владельца 02.01.2027: ответ «Return predeposit: 5.000 ₽» на бронь — это отмена, а портал
+ * держал технику дальше). Сама фраза — ещё не отмена: она ею становится только ответом на бронь, которую не выдали
+ * (cancelReport.js). Возврат залога («Return deposit») — конец аренды, не отмена. { text } или null
+ */
+export function prepayBackIn(body) {
+  for (const line of String(body || '').replace(/[\p{Extended_Pictographic}️*_~]/gu, ' ').split('\n')) {
+    for (const c of clausesOf(line)) {
+      const s = low(c);
+      if (/\?\s*$/.test(s) || !PREPAID.test(c)) continue;
+      const m = BACK.exec(c);
+      if (!m || IF.test(s) || NOT.test(s.slice(0, m.index + (m[1] || '').length)) || /(^|[^\p{L}])(not|non|no|without|не|без|нет)\s*-?\s*(re|верн|возвр)/u.test(s)) continue;
+      return { text: c.replace(/\s+/g, ' ').trim().slice(0, 300) };
+    }
+  }
+  return null;
+}
+
 /* ------------------------------------------------------------ Разбор */
 
 /** Предложения сообщения: точка внутри даты («22.12») предложение не делит */

@@ -22,6 +22,7 @@ import { J, L } from './phrase.js';
 import { chatByKey, chatForRequest, markNoReply, holdChat } from './botChats.js';
 import { senderOf } from './staffSender.js';
 import { urgentWords } from './botHandoff.js';
+import { saysAccident } from './accidentTalk.js';
 import { sendMessage, inlineKeyboard, answerCallback, telegramEnabled, tg } from './telegram/api.js';
 import { candidates } from './dailyReports.js';
 import { normalizeLanguage } from './i18n.js';
@@ -92,7 +93,7 @@ const isNight = (now) => { const h = bkkHour(now); return h >= NIGHT.from || h <
 // «Если сломается», «что при аварии», «страховка от ДТП» — вопрос до аренды, а не беда
 const MAYBE = /(?<!\p{L})(?:если|вдруг|в\s+случае|при\s+(?:дтп|авари\p{L}*|поломк\p{L}*)|страхов\p{L}*|залог|депозит|if|in\s+case|what\s+happens|insur\p{L}*|deposit|cover\p{L}*|would|should)(?!\p{L})|如果|保险|ถ้า|ประกัน/iu;
 /** Клиент пишет, что беда уже случилась */
-export const saysTrouble = (text) => { const s = String(text || '').trim(); return Boolean(s) && s.length <= 600 && urgentWords(s) && !MAYBE.test(s); };
+export const saysTrouble = (text) => { const s = String(text || '').trim(); return saysAccident(s) || (Boolean(s) && s.length <= 600 && urgentWords(s) && !MAYBE.test(s)); };
 
 /* ------------------------------------------------------------ Что сейчас не так */
 

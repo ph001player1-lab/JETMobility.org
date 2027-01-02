@@ -312,9 +312,9 @@ test('сотруднику писать некуда: зовёт человек�
   assert.equal(db.raw.prepare('SELECT state FROM disp_cases WHERE id = ?').get(row.id).state, 'done');
 });
 
-test('предел 1 $ в день: дальше правила и один раз — сообщение; ИИ не ответил — безопасный вариант', async () => {
+test('предел на день: дальше правила и один раз — сообщение; ИИ не ответил — безопасный вариант', async () => {
   reset();
-  db.raw.prepare("INSERT INTO ai_usage (at, model, usd, purpose) VALUES (?, 'test', 1.1, 'desk_decide')").run(new Date().toISOString());
+  db.raw.prepare("INSERT INTO ai_usage (at, model, usd, purpose) VALUES (?, 'test', ?, 'desk_decide')").run(new Date().toISOString(), desk.DAY_USD + 0.1);
   event({ key: 'promise:lim', title: 'Бот обещал менеджера: Dan Test', text: 'hello?', chatKey: 'wa:66800000034', data: { own: 'answer' } });
   await tick();
   assert.equal(asked.length, 0);

@@ -775,5 +775,10 @@
 {"what": "верно: доставляем только по Пхукету", "rule": "zone", "text": "Yamaha NMAX у нас нет, а доставляем мы только по Пхукету, не на Панган: за пределы Пхукета ездить можно.", "want": null},
 {"what": "верно: ехать самому можно, вернуть к нам", "rule": "zone", "text": "Yes, you can take the car to Koh Samui, with no extra fee for leaving Phuket, as long as you bring it back to us.", "want": null},
 {"what": "верно: «да» на вопрос о поездке", "rule": "zone", "text": "Да, можно, паром оплачиваете вы.", "want": null, "client": "можно поехать на Самуи?"},
-{"what": "верно: доставка в Патонг, потом поездка", "rule": "zone", "text": "Доставка в отель на Патонге 500 ฿, а потом можно поехать на Самуи.", "want": null}
+{"what": "верно: доставка в Патонг, потом поездка", "rule": "zone", "text": "Доставка в отель на Патонге 500 ฿, а потом можно поехать на Самуи.", "want": null},
+{"what": "авария: «небольшой инцидент с машиной»", "rule": "accident", "text": "There is a small car incident", "want": true},
+{"what": "авария с опечаткой", "rule": "accident", "text": "we had an acident with the bike, what to do", "want": true},
+{"what": "авария по-русски", "rule": "accident", "text": "Попали в аварию, все целы", "want": true},
+{"what": "верно: вопрос о страховке – не авария", "rule": "accident", "text": "What if there is an accident, is insurance included?", "want": false},
+{"what": "верно: «без аварий»", "rule": "accident", "text": "Вожу 10 лет без аварий", "want": false}
 ]

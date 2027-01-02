@@ -40,6 +40,7 @@ import * as db from './db.js';
 import { workingMinutes } from './util.js';
 import { HttpError } from './http.js';
 import { plateKey, pricingNow, portalSnapshotNow } from './fleet.js';
+import { saleStops } from './saleStop.js';
 import { quotePlate } from './pricing.js';
 import { seatsOf } from './combo.js';
 import { markPrepaySeparate } from './prepaySeparate.js';
@@ -450,7 +451,10 @@ export function aheadAlts(d, cars, pricing = pricingNow()) {
   // Помесячная техника занята и после оплаченного месяца: клиент обычно продлевает (monthPay.js)
   const months = monthHooks.holds();
   const kept = (c) => { const h = months.get(plateKey(c.plate)); return Boolean(h && b.from && b.to && b.from <= h.to && b.to >= h.from); };
-  const pool = cars.filter((c) => fits(c) && !kept(c)).sort(byRank);
+  // Другую модель, которую сейчас не продаём, на замену не называем
+  const stopped = new Set(saleStops().map((x) => modelKey(x.model)));
+  const offered = (c) => modelKey(c.model) === modelKey(model) || !stopped.has(modelKey(c.model));
+  const pool = cars.filter((c) => fits(c) && !kept(c) && offered(c)).sort(byRank);
   const view = (c) => ({ plate: c.plate, model: c.model || '', vehicleId: c.vehicleId || null });
   // Та же модель — любые номера; другие модели — по одной машине: «три одинаковых скутера» — это не выбор
   const seen = new Set();

@@ -26,6 +26,7 @@ import { config } from './config.js';
 import { recordHit } from './siteStats.js';
 import { bangkokDay } from './util.js';
 import { findAvailableModels, busyModels, budgetModels, getFleet, sheetsEnabled, portalSnapshotNow, wantedModelOffer, plateKey, clientHiddenPlates } from './fleet.js';
+import { isPaused } from './saleStop.js';
 import { quoteDetail, seasonFor } from './pricing.js';
 import { seasonLook } from './site/data.js';
 import { soldList } from './sold.js';
@@ -101,7 +102,8 @@ async function buildCatalog() {
 
   const models = [];
   for (const [model, entry] of catalog) {
-    const soldOut = soldModels.has(model);
+    // Снята с продажи без даты (saleStop.js) — как проданная: в списках её нет, страница говорит «сейчас нет в наличии»
+    const soldOut = soldModels.has(model) || isPaused(model);
     if ((!unitCount.get(model) && !soldOut) || !entry.type) continue;
     const tiers = [entry.pricePerDay, entry.pricePerDayWeek, entry.pricePerDayMonth].filter(Boolean);
     // Удалённые с сервера файлы не показываем; нет главного фото — берём первое из галереи

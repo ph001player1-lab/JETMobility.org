@@ -48,7 +48,7 @@ export const TICK_MS = MIN;
 /** Столько без проверки — тревоги снова идут прямо человеку */
 export const ALIVE_MS = 5 * MIN;
 /** Решения ИИ за день, $: дальше только правила, о чём владелец узнаёт один раз */
-export const DAY_USD = 1;
+export const DAY_USD = 2;
 const YES_IN_ROW = 5;
 const AT_ONCE = 2;
 /** По одному делу за день: дальше решает владелец */

@@ -8,6 +8,7 @@
  * Числа из слов клиента достаёт код (readDiscount), ИИ скидку не обещает и цифр не называет.
  */
 
+import { accidentOf, saysAccident } from './accidentTalk.js';
 import { activeDeal } from './apDealStore.js';
 import * as db from './db.js';
 import { nowIso, DAY_MS, offHoursSince } from './util.js';
@@ -60,17 +61,17 @@ const isoDay = (v) => /^\d{4}-\d{2}-\d{2}$/.test(String(v || ''));
 const W = (words) => `(?<![\\p{L}])(?:${words})(?![\\p{L}])`;
 const ASKS = new RegExp([
   W('скид\\p{L}*|скин(?:ь|е)те|скинете|сброс(?:ь|и)те|уступ(?:ите|ишь|ка)|поторгу\\p{L}*|торг'),
-  W('(?:по)?дешевле'), W('discounts?|deal|(?:best|better|last|lower|good)\\s+price|cheaper|any\\s+offer'),
+  W('(?:по)?дешевле'), W('discounts?|(?:best|better|good|great|nice|special|any|cheaper)\\s+deals?|(?:make|give|do|offer)\\s+(?:me\\s+|us\\s+)?(?:a\\s+)?deal|(?:best|better|last|lower|good)\\s+price|cheaper|any\\s+offer'),
   'ส่วนลด|ลด(?:ราคา|ได้|หน่อย|อีก)|折扣|便宜[点些一]|优惠|打折'
 ].join('|'), 'iu');
 // «Есть модели подешевле?» — это другая модель, а не скидка на эту
 const OTHER_MODEL = new RegExp(`${W('модел\\p{L}*|вариант\\p{L}*|что-?(?:нибудь|то)|друг\\p{L}*|есть\\s+(?:что|ли)|model|another|other|something|option')}|รุ่น|คันอื่น|别的|其他|车型`, 'iu');
-const CHEAPER_ONLY = new RegExp(`${W('(?:по)?дешевле|cheaper|deal')}`, 'iu');
+const CHEAPER_ONLY = new RegExp(`${W('(?:по)?дешевле|cheaper|deals?')}`, 'iu');
 
 /** Клиент просит скидку на то, что уже выбрал */
 export function asksDiscount(text) {
   const s = String(text || '');
-  if (!ASKS.test(s) || s.length > 500) return false;
+  if (!ASKS.test(s) || s.length > 500 || saysAccident(s)) return false;
   const strong = ASKS.test(s.replace(new RegExp(CHEAPER_ONLY.source, 'giu'), ' '));
   return strong || !OTHER_MODEL.test(s);
 }
@@ -178,6 +179,8 @@ const promiseText = (lang, d) => {
  * state — что известно о брони (модель, даты)
  */
 export async function discountStart(chat, langCode, { text = '', state = null } = {}, now = Date.now()) {
+  // При аварии не торгуемся (accidentTalk.js)
+  if (accidentOf(chat.key)) return false;
   if (!isOn(MODULE)) return false;
   const lang = normalizeLanguage(langCode);
   const cur = openOf(chat.key, now);
@@ -225,7 +228,7 @@ function answersUs(key) {
 export async function discountReply(chat, text, now = Date.now()) {
   if (!isOn(MODULE) || !String(text || '').trim()) return false;
   const d = openOf(chat.key, now);
-  if (!d || d.state === 'wait') return false;
+  if (!d || d.state === 'wait' || accidentOf(chat.key, now)) return false;
   const lang = normalizeLanguage(db.getChatLanguage(chat.key));
   const days = rentalDays(d.date_from, d.date_to);
   const want = readDiscount(text, d.list_thb, days);

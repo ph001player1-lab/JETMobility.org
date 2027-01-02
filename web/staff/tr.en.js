@@ -5779,5 +5779,21 @@ window.STAFF_TR.en = {
   "курьеру ушло шесть вопросов о клиентах: личный чат с ботом был открыт только у него, и система брала первого доступного. Теперь роль проверяет код, вопросы не по адресу снимаются сами, а если написать менеджеру негде, диспетчер просит об этом владельца": "six questions about clients went to a courier: only he had a private chat with the bot, and the system took the first person available. Now the code checks the role, misdirected questions are withdrawn by themselves, and if there is no chat with a manager the dispatcher asks the owner to start one",
   "Вопрос снят: это дело менеджера ({0})": "Question withdrawn: this is a manager's job ({0})",
   "вопрос не по его части, спросим менеджера": "not their job, we will ask a manager",
-  "о клиенте спрашиваем менеджера": "questions about a client go to a manager"
+  "о клиенте спрашиваем менеджера": "questions about a client go to a manager",
+  "бот, сайт и агенты не предлагают эти модели, в комбо их нет": "the bot, the website and agents do not offer these models, and combos do not include them",
+  "пока не снимете запрет": "until you lift the stop",
+  "Не продавать, пока не сниму": "Stop until I lift it",
+  "Больше не предлагаем, пока не снимете запрет": "No longer offered until you lift the stop",
+  "Авария: бот спрашивает, все ли целы, место и фото, даёт рабочий номер – и не торгуется": "Accident: the bot asks if everyone is safe, the place and photos, gives a working phone number – and does not bargain",
+  "клиент написал об аварии, а бот ответил про скидку, дал пустой номер телефона и переспросил место, которое уже прислали. Теперь разговор об аварии ведёт код на четырёх языках, с опечатками, а менеджеру уходит срочный вызов": "a client wrote about an accident, and the bot answered about a discount, gave an empty phone number and asked again for the place already sent. Now code leads this talk in four languages, typos included, and the manager gets an urgent call",
+  "«Поменяем 1 января» без отчёта – вопрос менеджеру «Поменяли?», а не две занятые машины на табло": "«We will change on 1 January» without a report – a question to the manager «Swapped?» instead of two busy vehicles on the board",
+  "обмен собирались сделать, но не сделали или не написали: обе машины стояли на табло зря. Портал помнит обещанный обмен и спрашивает один раз, с кнопками": "a swap was planned but not done or not reported: both vehicles stood on the board for nothing. The portal remembers the planned swap and asks once, with buttons",
+  "Табло показывает номер самой брони, а не отменённой брони того же отчёта": "The board shows the plate of the booking itself, not of a cancelled booking from the same report",
+  "у двух броней на табло стояли чужие номера: карточка брала первую бронь сообщения, даже если её отменили": "two bookings on the board had wrong plates: the card took the first booking of the message even if it was cancelled",
+  "«Return predeposit» в ответ на бронь – это отмена брони": "«Return predeposit» in reply to a booking means the booking is cancelled",
+  "предоплату вернули, а бронь осталась и держала скутер. Портал понимает такие слова на английском и русском, с опечатками": "the prepayment was returned, but the booking stayed and held the scooter. The portal understands such words in English and Russian, typos included",
+  "Список номеров в отчёте читается целиком: «#1124 + #284 #7032 + 7376» – четыре байка": "A list of plates in a report is read in full: «#1124 + #284 #7032 + 7376» is four bikes",
+  "номер без решётки пропадал: байк отдали клиенту, а портал считал его свободным": "a plate without the hash sign was lost: the bike was with a client, and the portal counted it as free",
+  "Модель можно снять с продажи без даты: бот, сайт, агенты и комбо её не предлагают, пока не разрешите": "A model can be taken off sale without a date: the bot, the website, agents and combos do not offer it until you allow",
+  "скутеры без подтверждённого техсостояния попадали в предложения и в комбо: запрет ставился только до даты. Брони, которые уже есть, остаются": "scooters without a confirmed technical condition got into offers and combos: a stop could only be set until a date. Existing bookings stay"
 };

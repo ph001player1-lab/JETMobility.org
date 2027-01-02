@@ -976,6 +976,7 @@
       const missing = (x.missing || []).map((k) => tOr(`an.q.miss.${k}`, k)).join(', ');
       const ctxLine = x.kind === 'overdue' ? t('an.q.ctx.overdue', { d: dShort(x.until) })
         : x.kind === 'notissued' ? t('an.q.ctx.notissued', { d: dShort(x.from) })
+          : x.kind === 'swap' ? t('an.q.ctx.swap', { d: dShort(x.day) })
           : x.kind === 'wsext' ? t('an.q.ctx.wsext', { ws: dShort(x.wsUntil), p: dShort(x.portalUntil) })
             : x.kind === 'tax' ? t('an.q.ctx.tax', { d: x.until ? `${dShort(x.until)}.${String(x.until).slice(0, 4)}` : '…' })
               : x.kind === 'regbook' ? t('an.q.ctx.regbook', { x: missing || '—' })
@@ -1036,6 +1037,8 @@
         body = `<div class="an-q__row">${date(t('an.q.issuedOn'))}${b('issued', `✅ ${t('an.q.issued')}`, 'opt', 'btn btn--small btn--primary')}${b('new_date', `📅 ${t('an.q.newDate')}`, 'date')}</div>
           <div class="an-q__row"><input type="text" maxlength="300" data-an-keep="qt:${id}" value="${kept(`qt:${id}`)}" placeholder="${esc(t('an.q.whyPh'))}" aria-label="${esc(t('an.q.whyPh'))}">${b('cancelled', `✖ ${t('an.q.cancelled')}`, 'why')}</div>
           <p class="muted jr-small">${esc(t('an.q.issuedHint'))}</p>`;
+      } else if (x.kind === 'swap') {
+        body = `<div class="an-q__row">${b('yes', `✅ ${t('an.q.swapYes')}`, '', 'btn btn--small btn--primary')}${b('no', `✖ ${t('an.q.swapNo')}`)}</div>`;
       } else if (x.kind === 'wsext') {
         body = `<div class="an-q__row">${b('yes', `🟧 ${t('an.q.wsYes')}`)}${b('no', `🟦 ${t('an.q.wsNo')}`)}</div>`;
       } else if (x.kind === 'repair_date' || x.kind === 'repair_late' || x.kind === 'repair_ready') {

@@ -37,6 +37,7 @@ import { compose, vehicleTitle, datesBlock, contactBlock, portalMark, ddmmyy, st
 import { getParking } from './parkings.js';
 import { getVehicle, setRepair, restoreRepair } from './fleetStore.js';
 import { datesFor, blockOf, againOf } from './journal/parse.js';
+import { swapSteps } from './journal/swapPlan.js';
 import { monthHooks } from './apRegistry.js';
 
 const DAY_MS = 86400000;
@@ -202,6 +203,27 @@ function swapTerms(it, st, before) {
 // Брони комбо, внесённые в портале, — с этой пометкой (opsRegistry.js)
 const COMBO_NOTE = /🔀|\bcombo\b/i;
 
+/**
+ * День пересадки прошёл, а отчёта о ней нет (решение владельца 02.01: 7032 и 7376 стояли на табло зря).
+ * Пока менеджер не ответил «поменяли?», клиент ездит на первой машине до конца всей аренды, вторая — за ним
+ */
+function waitSwaps(byPlate, plans) {
+  const today = dayOf();
+  const refs = (x) => [x, ...(x?.dups || [])].filter((d) => d?.src === 'group').map((d) => d.ref);
+  for (const p of plans.values()) {
+    for (const s of p.steps) {
+      if (s.done || today <= s.day) continue;
+      const a = byPlate.get(s.from);
+      const book = byPlate.get(s.to)?.bookings.find((b) => b.from >= s.day && b.to <= s.end && refs(b).includes(p.id));
+      if (!a?.rent || !book || ![a.rent, ...a.rent.bookings].some((x) => refs(x).includes(p.id))) continue;
+      const wait = { from: s.from, to: s.to, day: s.day, end: s.end, refs: [...new Set([...(book.swapWait?.refs || []), ...refs(book), ...refs(a.rent), ...a.rent.bookings.flatMap(refs)])] };
+      if (!a.rent.until || a.rent.until <= addDays(s.day, 1)) a.rent.until = s.end;
+      a.rent.swapWait = wait;
+      book.swapWait = wait;
+    }
+  }
+}
+
 /** Все события по госномерам (отчёты группы + события портала) → состояние каждой техники */
 function histories() {
   const items = [];
@@ -216,8 +238,14 @@ function histories() {
   const cancels = cancelledBookings();
   // Помесячная оплата ждёт «ок» владельца: клиент ездит дальше, до следующей оплаты техника занята (monthPay.js)
   const paying = monthHooks.pending();
+  // Отчёты, где пересадка на другую машину записана заранее («поменяем 1 января»)
+  const plans = new Map();
   for (const r of q.reports.all(...REPORT_KINDS)) {
     if (hidden.has(`group:${r.id}:${keyOf(r.plate)}`)) continue;
+    if (['booking', 'issue'].includes(r.kind) && r.data.includes('"blocks"')) {
+      if (!plans.has(r.id)) plans.set(r.id, { id: r.id, ts: Date.parse(r.ts), by: r.author_name || null, fields: parseJson(r.data).fields || {}, plates: [] });
+      plans.get(r.id).plates.push({ plate: r.plate, role: r.role });
+    }
     // Отчёт о нескольких машинах: у каждой свои даты (новая машина — даты аренды, старая — своё продление)
     const f = { ...(parseJson(r.data).fields || {}) };
     // Та же аренда с пересадкой на эту машину: её бронь — часть брони первой машины (deals.js)
@@ -258,6 +286,15 @@ function histories() {
       fixed: Boolean(e.edited_at), fixAt: e.edited_at ? Date.parse(e.edited_at) : null, fixFrom: e.kind === 'rent' && isIso(e.date_from) ? e.date_from : null,
       opId: e.op_id || null, note: e.note || null,
       past: e.kind === 'past' ? { price: Number(e.price) || 0, unknown: e.price === null, reason: e.reason || '', note: e.note || '', by: e.by_name || e.by_email, at: e.at } : null });
+  }
+  for (const p of plans.values()) {
+    p.steps = swapSteps(p.fields, p.plates);
+    // «Поменяли?» — «да»: пересадка состоялась, хотя отчёта о ней не было
+    for (const s of p.steps) {
+      if (!s.done) continue;
+      const at = { ts: Math.max(dayStart(s.done) + 12 * 3600000, p.ts + 60000), kind: 'changed', src: 'group', ref: p.id, by: p.by, contact: contactOf(p.fields.contact), from: null };
+      items.push({ ...at, plate: s.from, role: 'from', to: null }, { ...at, plate: s.to, role: 'to', to: s.end });
+    }
   }
   // Пересадка: сначала машина, с которой пересели (её аренда даёт срок и клиента), потом — на которую
   const taken = (it) => (it.kind === 'changed' && it.role === 'to' ? 1 : 0);
@@ -390,6 +427,7 @@ function histories() {
     st.log.push(st.last);
     if (st.log.length > 8) st.log.shift();
   }
+  waitSwaps(byPlate, plans);
   // Прошлой арендой внесли ту, которой не хватало: бронь этого клиента (или без контакта), которая начиналась
   // в тот же день (±1), — выдана
   for (const st of byPlate.values()) {

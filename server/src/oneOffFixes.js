@@ -2722,9 +2722,99 @@ export async function ownerAnswers904(file = new URL('./sealed/answers904.txt', 
   console.log(`One-off: owner's answers — ${done.join('; ')}`);
 }
 
+/**
+ * 🛵 Lambretta V200 не предлагаем, пока не подтвердили техсостояние (владелец 02.01.2027: «и в комбо их не включать»): запрет без даты
+ * для бота, сайта, агентов и комбо (saleStop.js). Уже записанные брони не трогаем. Снимают на пульте: «Весь парк» → «Не продаём».
+ */
+export async function pauseLambretta908(now = Date.now()) {
+  const FLAG = 'fix:pause-lambretta-908';
+  if (db.getSetting(FLAG)) return;
+  const { stopSale, isPaused } = await import('./saleStop.js');
+  const model = 'Lambretta V200', was = isPaused(model, now);
+  if (!was) stopSale({ model, until: null, why: 'техсостояние не подтверждено' }, FIXER, now);
+  (await import('./publicApi.js')).resetCatalog();
+  (await import('./fleet.js')).invalidateFleet();
+  db.setSetting(FLAG, `done ${new Date(now).toISOString()}: ${was ? 'already paused' : 'paused'}`);
+}
+
+/**
+ * Предел ИИ-диспетчера на время испытаний — 2 $ в день (владелец 02.01.2027; desk.js DAY_USD): месячного предела 30 $ хватило бы
+ * на полмесяца. 60 $, общий предел — больше на столько же. Владелец уже поставил своё число — не трогаем.
+ */
+const DESK_MONTH_TEST = 60;
+export async function deskBudget910(now = Date.now()) {
+  const FLAG = 'fix:desk-budget-910';
+  if (db.getSetting(FLAG) || !String(db.getSetting('fix:desk-budget-896') || '').startsWith('done')) return;
+  const was = Number(db.getSetting('ai.bot.dispatcher.budget_usd')) || 0;
+  const total = Number(db.getSetting('ai_limit_usd')) || 0;
+  const more = was === DESK_MONTH_NOW ? DESK_MONTH_TEST - DESK_MONTH_NOW : 0;
+  if (more) db.setSetting('ai.bot.dispatcher.budget_usd', String(DESK_MONTH_TEST));
+  if (more && total > 0) db.setSetting('ai_limit_usd', String(total + more));
+  db.setSetting(FLAG, `done ${new Date(now).toISOString()}: ai budget ${was} -> ${was + more}, total ${total} -> ${total > 0 ? total + more : total}`);
+  console.log(`One-off: AI dispatcher budget ${was} -> ${was + more} $ a month while testing`);
+}
+
+/**
+ * Решения владельца по клиентам 02.01.2027 (#897) и выдачи, о которых в группу не написали (#913). Тексты, чаты и клиенты — в
+ * запечатанном файле. Каждый шаг сам по себе:
+ *  - polite: готовый ответ на языке клиента, только если тревога «ждёт менеджера» ещё горит (иначе ему уже ответили);
+ *    request с close — заявка закрыта, без него клиент может согласиться, и она остаётся;
+ *  - settled: дело решено без нас — тревоги, задания и вопросы диспетчера закрыты, клиенту ничего;
+ *  - issued: техника у клиента по броне, а отчёта «Rented» нет (фото и «All ok» с рабочего телефона) — аренда до конца брони.
+ *    Иначе через три дня Аналитик закрыл бы бронь как не выданную, и технику продали бы второй раз.
+ */
+export async function ownerAnswers913(file = new URL('./sealed/answers913.txt', import.meta.url), now = Date.now(), wait = { times: 20, ms: 15000 }) {
+  const FLAG = 'fix:owner-answers-913';
+  if (db.getSetting(FLAG)) return;
+  let data;
+  try { data = JSON.parse(openSealed(fs.readFileSync(file, 'utf8').trim())); } catch (err) {
+    console.log(`One-off: the owner's answers are not for this server (${err.message})`);
+    return;
+  }
+  const { wabotStatus } = await import('./wabot.js');
+  for (let i = 0; i < wait.times && !wabotStatus().connected; i++) await new Promise((r) => { setTimeout(r, wait.ms); });
+  db.setSetting(FLAG, `started ${new Date(now).toISOString()}`);   // до сообщений клиентам: второй раз не отправим
+  const WHO = { email: null, name: 'Администратор' };
+  const [{ closeEvent, liveEvents }, tasks, desk, { closeRequestQuiet }] = await Promise.all([import('./apEvents.js'), import('./apTasks.js'), import('./desk.js'), import('./requestDeals.js')]);
+  const done = [];
+  const step = async (name, run) => { try { done.push(`${name}: ${await run()}`); } catch (err) { done.push(`${name}: failed (${err.message})`); } };
+  const closeTalk = async (key, answer) => {
+    for (const x of db.raw.prepare("SELECT id FROM disp_cases WHERE state = 'ask' AND (chat_key = ? OR card = ?) ORDER BY id").all(key, `c:${key}`)) await desk.answerCase(x.id, 'no', WHO, { now });
+    let n = 0;
+    for (const t of db.raw.prepare("SELECT id FROM ap_tasks WHERE card = ? AND state IN ('wait', 'answered', 'taken')").all(`c:${key}`)) { tasks.closeTask(t.id, WHO, 'off'); n += 1; }
+    for (const e of liveEvents().filter((x) => x.chatKey === key)) { closeEvent(e.id, { by: WHO.name, answer }); n += 1; }
+    return n;
+  };
+  const closeRequest = (x) => (x.close ? closeRequestQuiet(x.request, { stage: x.close, reason: x.close === 'lost' ? 'other' : undefined, note: x.note, by: WHO.name }) : 'stays open');
+  // Выдачи — первыми: они не зависят от связи, и до полуночи их ждут брони
+  for (const d of data.issued || []) {
+    await step(`issued ${d.plate}`, async () => {
+      const { statusHistories, addStatusEvent } = await import('./vehicleStatus.js');
+      const tail = (p) => String(p || '').replace(/\D/g, '').slice(-8);
+      const rent = statusHistories(now).get(d.plate)?.rent;
+      if (rent) return tail(rent.contact?.phone) === tail(d.phone) ? 'already rented by this client' : 'rented by another client, not changed';
+      addStatusEvent({ plate: d.plate }, { kind: 'rent', to: d.to, clientName: d.name, clientPhone: d.phone, note: d.note }, WHO, Date.parse(d.at));
+      return `until ${d.to}`;
+    });
+  }
+  for (const p of data.polite || []) {
+    await step(`answer ${p.request}`, async () => {
+      const e = liveEvents().find((x) => x.chatKey === p.chat && x.kind === 'promise');
+      const said = e ? await (await import('./apAlerts.js')).decideOnPult(e.id, { act: 'answer', value: `own:${p.text}` }, WHO) : null;
+      const n = await closeTalk(p.chat, p.note);
+      return `${said && !said.keep ? 'answered' : 'no message, already answered'}, closed ${n}, request ${closeRequest(p)}`;
+    });
+  }
+  for (const s of data.settled || []) await step(`settled ${s.request}`, async () => `closed ${await closeTalk(s.chat, s.note)}, request ${closeRequest(s)}`);
+  (await import('./fleet.js')).invalidateFleet();
+  (await import('./pult.js')).dropPultCache();
+  db.setSetting(FLAG, `done ${new Date(now).toISOString()}: ${done.join('; ')}`);
+  console.log(`One-off: owner's answers of 2 January — ${done.join('; ')}`);
+}
+
 const FIXES = [fixRequest47, mergeRequests48to50, presetAvatars, markRequest83Staff, glueRepeats, fixAnalystIssued, closeTestRequest82, fixPlate9534,
   fixBooking4039Parts, fixJolionPeak, rereadMultiBlockReports, adsAgentSource, agentCommission10, markRent198Agent, mergeAgentDuplicates75,
-  fixAgentAdvance5257, markPartners434, linkAgentMarks437, reapplyBookingAnswers440, fixBooking3961Moved, restoreContacts475, fixTwoOrders479, fixOldTwoOrders483, archiveMoneyRequests484, fixSwap486, rereadReports488, forgetBotQuestions489, provenReports494, delivery1367Euro499, rental3961ToRequest107, reportQuestions514, aiLimit100, booking1788Note519, rent744November525, splitRent276On527, returnFiveRents528, inventoryQuestion550, stockCheck554, swapBookings558, portalTagPlates568, linkMoney575, rent4198Zero581, dupExpense3954, fixMileageScore616, fixMileage3652, askDebt3782, askCost188, returnExpenseNotes735, withdrawCostAsk188, cancelBooking9546On636, rent4198Reread643, wsStatusesToPortal643, correctionQuestions647, swap3954To284On654, twoCarsOrder660, requestSources663, catalogSpecs670, deposit9321Reread715, twin1455712, investorLedger716, olderRents828, investorSheets747, swapPlan752, taxDates753, splitRequest756, cashHistory778, closeIdea799, investorBuyout806, batteryVehicle817, investorClosings868, investorClosings886, autopilotOn884, deskOn893, deskBudget896, depositRule900, zoneRule906, sbpPhone906, ownerAnswers904];
+  fixAgentAdvance5257, markPartners434, linkAgentMarks437, reapplyBookingAnswers440, fixBooking3961Moved, restoreContacts475, fixTwoOrders479, fixOldTwoOrders483, archiveMoneyRequests484, fixSwap486, rereadReports488, forgetBotQuestions489, provenReports494, delivery1367Euro499, rental3961ToRequest107, reportQuestions514, aiLimit100, booking1788Note519, rent744November525, splitRent276On527, returnFiveRents528, inventoryQuestion550, stockCheck554, swapBookings558, portalTagPlates568, linkMoney575, rent4198Zero581, dupExpense3954, fixMileageScore616, fixMileage3652, askDebt3782, askCost188, returnExpenseNotes735, withdrawCostAsk188, cancelBooking9546On636, rent4198Reread643, wsStatusesToPortal643, correctionQuestions647, swap3954To284On654, twoCarsOrder660, requestSources663, catalogSpecs670, deposit9321Reread715, twin1455712, investorLedger716, olderRents828, investorSheets747, swapPlan752, taxDates753, splitRequest756, cashHistory778, closeIdea799, investorBuyout806, batteryVehicle817, investorClosings868, investorClosings886, autopilotOn884, deskOn893, deskBudget896, depositRule900, zoneRule906, sbpPhone906, ownerAnswers904, pauseLambretta908, deskBudget910, ownerAnswers913];
 export const _oneOffFixes = FIXES;
 
 /** after — что сделать, когда все правки внесены (таблицы инвесторов берут уже исправленные данные) */

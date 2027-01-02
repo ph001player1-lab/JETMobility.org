@@ -290,6 +290,9 @@ export function autopilotView(staff, { qr = false } = {}) {
 
 const boss = (staff) => { if (!isOwnerOrAdmin(staff)) throw new HttpError(403, 'forbidden'); };
 
+/** Каталог сайта помнит модели несколько минут: запрет и разрешение должны быть видны сразу */
+const freshSite = async () => (await import('./publicApi.js')).resetCatalog();
+
 /** GET — состояние; POST { module, on } | { stop } | { recipients } | { person, lang } | { way, requisites } | { expenseFrom } | { qrSum } | { stopSale: { model, until } } | { allowSale: model } */
 export async function autopilotRoute(staff, req, res) {
   boss(staff);
@@ -300,7 +303,7 @@ export async function autopilotRoute(staff, req, res) {
     else if (body.recipients) setRecipients(body.recipients, staff);
     else if (typeof body.qrSum === 'boolean') setQrSum(body.qrSum, staff);
     else if (body.expenseFrom !== undefined) setExpenseFrom(body.expenseFrom, staff);
-    else if (body.stopSale) { const x = stopSale(body.stopSale, staff); note(staff, `Не продаём до ${x.until}: ${x.model}`); } else if (body.allowSale) { if (allowSale(String(body.allowSale))) note(staff, `Снова продаём: ${String(body.allowSale).slice(0, 80)}`); } else if (body.person) setLang(String(body.person), body.lang ? String(body.lang) : null, { by: staff.name || staff.email });
+    else if (body.stopSale) { const x = stopSale(body.stopSale, staff); await freshSite(); note(staff, x.until ? `Не продаём до ${x.until}: ${x.model}` : `Не продаём, пока не снимете запрет: ${x.model}`); } else if (body.allowSale) { if (allowSale(String(body.allowSale))) { await freshSite(); note(staff, `Снова продаём: ${String(body.allowSale).slice(0, 80)}`); } } else if (body.person) setLang(String(body.person), body.lang ? String(body.lang) : null, { by: staff.name || staff.email });
     else if (body.way) {
       const change = saveRequisites(String(body.way), body.requisites, staff);
       if (change) tellRequisites(change).catch((err) => console.error('Autopilot: requisites notice failed:', err.message));

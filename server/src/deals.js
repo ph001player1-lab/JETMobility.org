@@ -115,7 +115,7 @@ function collect(now) {
         kind: 'booking', origin: bookingOrigin(b, key), part: b.part || null, key, v, start: b.at, from: b.from, to: b.to, src: b.src, ref: b.ref,
         client: clientOf(b.client || b.contact), docId: b.docId || null, fixed: Boolean(b.fixed), by: b.by || null, opId: b.opId || null, note: b.note || null,
         dups: b.dups || [], issued: b.issued ? { ts: b.issued.ts, origin: `rent:${b.issued.src}:${b.issued.ref}:${key}` } : null,
-        same: Boolean(b.same), noDates: Boolean(b.noDates),
+        same: Boolean(b.same), noDates: Boolean(b.noDates), swapWait: b.swapWait || null,
         // «✖ Отменить бронь» (bookingCancel.js): причина-код и комментарий
         cancelled: b.cancelled ? { ts: b.cancelled.ts, by: b.cancelled.by, reason: b.cancelled.comment || null, code: b.cancelled.code } : null
       });
@@ -223,13 +223,13 @@ function collect(now) {
   const closedByRef = new Map();
   for (const a of eps) {
     if (a.kind !== 'rent' || !a.closedBy) continue;
-    if (a.closedBy.kind === 'changed') closedByRef.set(`g:${a.closedBy.ref}`, a);
+    if (a.closedBy.kind === 'changed') closedByRef.set(`g:${a.closedBy.ref}:${a.closedBy.ts}`, a);
     if (a.closedBy.kind === 'p_free' && a.closedBy.opId) closedByRef.set(`op:${a.closedBy.opId}`, a);
   }
   for (const b of eps) {
     if (b.kind !== 'rent') continue;
     const o = b.opener;
-    const a = o.kind === 'changed' && o.role === 'to' ? closedByRef.get(`g:${o.ref}`)
+    const a = o.kind === 'changed' && o.role === 'to' ? closedByRef.get(`g:${o.ref}:${o.ts}`)
       : o.kind === 'p_rent' && o.opId ? closedByRef.get(`op:${o.opId}`) : null;
     if (a && a !== b && a.key !== b.key) { b.swapFrom = a; a.swapTo = b; }
   }
@@ -366,6 +366,8 @@ function shape(c, { today, now, byOrigin }) {
     c.issuedTo = given ? byOrigin.get(given) || null : null;
     // Дат в отчёте нет: неделю ждём ответа автора — «впереди»; не ответили — как обычная не выданная бронь
     c.noDates = Boolean(cur.noDates && !cur.cancelled && !cur.issued);
+    // Пересадка по плану, отчёта нет: о ней спрашивает Аналитик, «не выдана» тут не причина закрывать бронь
+    c.swapWait = !cur.cancelled && !cur.issued ? cur.swapWait || null : null;
     const waits = c.noDates && now - cur.start < 7 * DAY_MS;
     c.state = cur.cancelled ? 'cancelled' : cur.issued ? 'issued' : waits ? 'planned' : cur.to < today ? 'missed' : cur.from <= today ? 'waiting' : 'planned';
     c.end = cur.cancelled ? cur.cancelled.ts : cur.issued ? first.issued?.ts ?? cur.issued.ts : null;
@@ -1072,7 +1074,12 @@ export function dealAt(vehicleId, kind, at, now = Date.now()) {
   const list = build(now).byVehicle.get(Number(vehicleId)) || [];
   const t = Date.parse(at);
   const k = kind === 'reserve' ? 'booking' : kind;
-  const hit = list.find((c) => c.kind === k && c.parts.some((p) => p.v.id === Number(vehicleId) && t >= p.span.from - 3600000 && t <= p.span.to + 3600000));
+  const spans = (c) => c.parts.filter((p) => p.v.id === Number(vehicleId) && t >= p.span.from - 3600000 && t <= p.span.to + 3600000);
+  // На одни дни бывает несколько карточек: отменённая и живая, конец одной и начало другой. Сначала живая, потом — чьё
+  // начало или конец ближе к этому моменту (решение владельца 02.01.2027: на табло стояли номера отменённых броней)
+  const far = (c) => Math.min(...spans(c).flatMap((p) => [Math.abs(t - p.span.from), Math.abs(t - p.span.to)]));
+  const [hit] = list.filter((c) => c.kind === k && spans(c).length)
+    .sort((a, b) => Number(a.state === 'cancelled') - Number(b.state === 'cancelled') || far(a) - far(b));
   return hit ? { id: hit.id, kind: hit.kind, num: hit.num } : null;
 }
 

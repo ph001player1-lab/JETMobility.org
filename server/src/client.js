@@ -26,6 +26,7 @@ import { kbText } from './kb.js';
 import { dealStart, dealChoice, dealReply } from './apDeal.js';
 import { clientCashReply } from './apClientCash.js';
 import * as db from './db.js';
+import { accidentReply, accidentOf } from './accidentTalk.js';
 import { asksDiscount, discountStart, discountReply, discountPending, discountNote, agreedPrice } from './apDiscount.js';
 import { VEHICLE_TYPES, formatShortDate, formatThb, rentalDays } from './format.js';
 import { parseDateRange, todayIso } from './dates.js';
@@ -35,7 +36,7 @@ import { publishRequest } from './staff.js';
 import { rememberChatRef, chatRefOf, chatSourceKnown, heardOptions, resolveHeard, rememberHeard, heardKeyOfText, setRequestHeard } from './marketing.js';
 import { LANGUAGES, LANGUAGE_PROMPT, LANGUAGE_LIST_BUTTON, normalizeLanguage, t } from './i18n.js';
 import { noteBotChat } from './gameLive.js';
-import { aiTurn, aiWanted, validDates, aiLeads, aiLeadTurn, aiReady } from './botAi.js';
+import { aiTurn, aiWanted, validDates, aiLeads, aiLeadTurn, aiReady, companyNumbers } from './botAi.js';
 import { clientBookings, aiAccess } from './aiClientData.js';
 import { modelPhoto, moreModelPhotos, modelInfo } from './botCards.js';
 import { offHoursSince } from './util.js';
@@ -1134,6 +1135,8 @@ async function askModelDates(chat, lang, session, model, type = null) {
 export async function handleClientText(chat, text, contact = null) {
   noteBotChat(chat);
   // Бот спросил про скидку: какую хотите, забронируете ли сегодня (WhatsApp разбирает это раньше, в wabot.js)
+  // 🆘 Авария — раньше торга и всего остального (WhatsApp разбирает это раньше, в wabot.js)
+  if (chat.channel === 'telegram' && await accidentAnswer(chat, { text })) return undefined;
   if (chat.channel === 'telegram' && (await discountReply(chat, text) || await clientCashReply(chat, text) || await dealReply(chat, text))) return undefined;
   // Код источника из ссылки на бота («/start ref_КОД», «[ref:КОД]») — для вкладки «Маркетинг»
   try { rememberChatRef(chat.key, text); } catch (err) { console.error('Chat ref failed:', err.message); }
@@ -1446,7 +1449,7 @@ function newChangeNote(chat) {
 async function managerTurn(chat, lang, r, keep, { text = '', thread: given = null } = {}) {
   const { ui } = chat;
   // 💸 Скидка на автопилоте: решает руководство, а не менеджер (apDiscount.js)
-  if (r.handoffReason === 'bargain' || asksDiscount(text)) {
+  if (!accidentOf(chat.key) && (r.handoffReason === 'bargain' || asksDiscount(text))) {
     const state = keep || leadState(db.getSession(chat.key));
     if (await discountStart(chat, lang, { text, state: { ...state, model: state.model || r.model || null } })) {
       db.saveSession(chat.key, { ...state, step: 'ai', at: new Date().toISOString() });
@@ -1725,7 +1728,8 @@ async function careful(chat, ask, { current, text }) {
   if (!r || r.guarded) return r;
   const allowed = await latinOf(chat, text);
   // Разрешённые номера: из правил компании, телефон клиента и то, что он написал сам
-  const numbers = [kbText('client'), chat.phone, text, ...recentMessages(chat.key, 20).filter((m) => m.who === 'client').map((m) => m.text)];
+  // Телефоны компании и экстренные — свои: без них ответ «позвоните нам по номеру …» уходил с пустым местом (02.01)
+  const numbers = [kbText('client'), companyNumbers(), chat.phone, text, ...recentMessages(chat.key, 20).filter((m) => m.who === 'client').map((m) => m.text)];
   const before = lastBotText(chat, []);
   const check = () => draftFlaws(chat.key, { reply: r.reply, outro: r.outro || '', pitches: (r.options || []).map((o) => o.pitch) }, turnLanguage(current, r.language, text),
     { allowed, numbers, client: text, before, repeat: !['show', 'search', 'photos', 'dates', 'combo', 'restart'].includes(r.intent),
@@ -1852,6 +1856,16 @@ async function atOffice(chat, text) {
 }
 
 /** Разговор не получается — зовём менеджера сами (botStumbles.js): клиент знает, что ответит человек */
+/** 🆘 Авария у клиента: отвечает код, менеджеру — срочно (accidentTalk.js). true — ответили здесь */
+export async function accidentAnswer(chat, { text = '', media = '' }) {
+  const lang = normalizeLanguage(scriptOf(text) || chatLanguage(chat) || 'en');
+  return accidentReply(chat, { text, media }, { lang, tell: async (note) => {
+    const question = await questionForManager(chat, note, { lang, priority: 'urgent' });
+    if (question) chat.afterRequest?.(question);
+    logHandoff(chat.key, 'current_rental', 'now', { requestId: question?.id || null });
+  } });
+}
+
 async function callHuman(chat, text) {
   const lang = normalizeLanguage(chatLanguage(chat) || scriptOf(text) || 'en');
   console.log(`Client bot: ${chat.key} — two failures in a row, calling a manager`);

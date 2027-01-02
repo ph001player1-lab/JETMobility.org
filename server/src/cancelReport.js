@@ -48,7 +48,8 @@ const norm = (s) => String(s || '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' 
 let Q = null;
 const q = () => Q || (Q = {
   fresh: db.raw.prepare(`SELECT m.* FROM wa_messages m WHERE m.source = 'live' AND m.ts >= ? AND m.repeat_of IS NULL AND m.status != 'ignored'
-    AND instr(COALESCE(m.text, ''), '[portal ') = 0 AND (m.kind = 'cancel' OR json_extract(m.data, '$.fields.cancel') IS NOT NULL)
+    AND instr(COALESCE(m.text, ''), '[portal ') = 0 AND (m.kind = 'cancel' OR json_extract(m.data, '$.fields.cancel') IS NOT NULL
+      OR (m.quoted_id IS NOT NULL AND json_extract(m.data, '$.fields.prepayBack') IS NOT NULL))
     AND m.id NOT IN (SELECT message_id FROM cancel_reports) ORDER BY m.ts`),
   done: db.raw.prepare(`SELECT c.message_id, c.state AS c_state, c.sig, c.data AS c_data, m.* FROM cancel_reports c LEFT JOIN wa_messages m ON m.id = c.message_id
     WHERE c.at >= ? AND c.state != 'undone'`),
@@ -72,8 +73,13 @@ const q = () => Q || (Q = {
 /** Отмена в этом сообщении: { sure, text } или null. Вид «отмена» выбрал человек в «Журнале» — верим ему */
 export function cancelOf(row) {
   if (!row || !row.id || row.status === 'ignored') return null;
-  const c = parse(row.data, {}).fields?.cancel;
+  const { cancel: c, prepayBack: back } = parse(row.data, {}).fields || {};
   if (c) return { sure: Boolean(c.sure), text: c.text || '', own: Boolean(c.own) };
+  // Предоплату вернули ответом на саму бронь: «Return predeposit: 5.000 ₽» (решение владельца 02.01.2027)
+  if (back && row.quoted_id) {
+    const was = quotedMessage(row.quoted_id);
+    if (was && (was.kind === 'booking' || (was.kind !== 'cancel' && /\[portal #/.test(String(was.text || ''))))) return { sure: true, text: back.text || '', back: true };
+  }
   if (row.kind !== 'cancel') return null;
   return { sure: Boolean(row.edited_by && row.edited_by !== ANALYST), text: clip(row.text, 300) };
 }
@@ -151,7 +157,7 @@ const phonesIn = (text) => contactKeys(String(text || '').replace(/@~?\d[\d\s]*/
 function factsOf(row, cancel) {
   const data = parse(row.data, {});
   const f = data.fields || {};
-  const note = row.kind !== 'cancel';
+  const note = row.kind !== 'cancel' && !cancel.back;
   const text = [row.text, data.analystAdd].filter(Boolean).join('\n');
   const client = contactOf(f.contact);
   const plates = (data.plates || []).filter((p) => p.role !== 'mention');
@@ -277,6 +283,11 @@ function saidOf(text, cancelText) {
 async function closeOne(row, b, f, { answer, by, partial = true }, now) {
   const said = `${saidOf(row.text, cancelOf(row)?.text)}${answer ? `. ${answer}` : ''}`;
   const why = cancelReasonOf(said);
+  // «Return predeposit» — предоплату вернули, даже если слово написано с ошибкой; сумма в батах — столько и вернули
+  if (cancelOf(row)?.back) {
+    if (why.refund.mode === 'kept') why.refund = { mode: 'returned' };
+    if (why.code === 'other') why.comment = `предоплату вернули: «${clip(said, 160)}»`;
+  }
   if (!partial && why.refund.mode === 'partial') why.refund = { mode: 'kept' };
   why.keptAt = row.ts; // отказ — день сообщения, даже если бронь закрываем позже, после ответа
   const staff = answerStaff(by, answer ? 'group' : 'message');
@@ -408,6 +419,8 @@ async function applyOne(row, now, { quiet = false } = {}) {
   const open = list.filter((b) => b.open);
   const recent = list.filter((b) => !b.open && (b.offAt >= Date.parse(row.ts) - DAY_MS || (b.to || '') >= todayIso(new Date(now))));
   const r = matchBooking(f, open);
+  // Возврат предоплаты — отмена, только если ответили на саму бронь и технику ещё не выдали
+  if (cancel.back && !(r.hit && r.how === 'quote')) return save('none');
   if (alreadyOff(f, recent.filter((b) => !r.hit || b.offAt >= Date.parse(row.ts) - DAY_MS), r.hit?.[0] || null)) return save('already');
   if (r.hit && cancel.sure) {
     try {

@@ -9,6 +9,7 @@
  *  - подмена: сначала та же модель (другая машина); машины — мест не меньше, чем у нужной, из них
  *    сначала самая дешёвая (решение владельца 22.12); байки — сначала ближайшие (тот же тип, цена ближе),
  *    нет таких — любой байк, хоть скутер вместо Харлея; класс ниже можно;
+ *  - модель, которую сейчас не продаём (saleStop.js), на замену не предлагаем и сотрудникам;
  *  - цена куска — по прайсу его машины за его дни, ступень тарифа — по всему сроку аренды;
  *  - залог один — самый большой из моделей комбо.
  *
@@ -19,6 +20,7 @@
 import { comboGrid, plateKey, priceFor } from './fleet.js';
 import { freeChecker } from './vehicleStatus.js';
 import { quoteDetail } from './pricing.js';
+import { isStopped } from './saleStop.js';
 
 export const COMBO_MIN_DAYS = 3;
 export const COMBO_MAX_SWAPS = 2;
@@ -79,7 +81,9 @@ export function planFrom(grid, model, from, to, { vehicleType = null } = {}) {
   const fits = (u) => u.model && u.plate && u.model !== name && carByPlate.get(plateKey(u.plate)) && (type === 'car'
     ? u.type === 'car' && seatsOf(u.model) >= wantSeats
     : BIKES.has(type) && BIKES.has(u.type));
-  const others = units.filter(fits);
+  const closed = new Map();
+  const offered = (m) => { if (!closed.has(m)) closed.set(m, isStopped(m)); return !closed.get(m); };
+  const others = units.filter((u) => fits(u) && offered(u.model));
 
   // Цена модели за день (для близости подмены): прайс первой единицы на весь срок → каталог
   const refCache = new Map();

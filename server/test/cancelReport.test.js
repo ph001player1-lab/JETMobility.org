@@ -298,3 +298,36 @@ test('разовая правка 9546: лишняя бронь убрана, н
   assert.equal(prepaidInCashbook({ plate: '9546', amount: 7500 }), null);
   assert.equal(prepaidInCashbook({ plate: '7601', amount: 7400 }), null);
 });
+
+// Решение владельца 02.01: «Return predeposit: 5.000 ₽» ответом на бронь — это отмена (бронь 6391 осталась висеть)
+test('«Return predeposit» ответом на бронь: бронь снята, предоплату вернули; с опечатками, по-русски и по-тайски', async () => {
+  for (const [i, text] of ['Return predeposit: 5.000 ₽', 'Retrun predeposite 5000 rub', 'Вернули предаплату 5 000 ₽', 'คืนเงินจอง 2000'].entries()) {
+    const plate = `769${i}`;
+    const u = car(plate, 'Honda', `ADV 69${i}`);
+    const rep = say(`Booking\nHonda ADV 69${i} #${plate}\nFrom: ${dm(2)}\nTo: ${dm(6)}\nPrepayment: 5000 rub\n\nContact: +66 80 000 769${i}`, { at: NOON - 60 * MIN });
+    assert.ok(isOpen(cards(u)[0]), text);
+    const id = say(text, { quoted: rep });
+    await pass();
+    assert.equal(cards(u)[0].state, 'cancelled', text);
+    assert.equal(JSON.parse(actionsOf(id)[0].data).refund, 'returned', text);
+    assert.equal(questionOf(id), undefined, 'ничего не спрашиваем');
+  }
+});
+
+test('возврат залога, «не вернули», слова без ответа на бронь и выданная техника — бронь не трогаем', async () => {
+  const u = car('7697', 'Honda', 'ADV 697');
+  const rep = say(`Booking\nHonda ADV 697 #7697\nFrom: ${dm(2)}\nTo: ${dm(6)}\n\nContact: +66 80 000 7697`, { at: NOON - 60 * MIN });
+  for (const text of ['Return deposit: 5000', "We didn't return predeposit", 'Should we return predeposit?', 'If he cancels, return predeposit']) say(text, { quoted: rep });
+  say('Return predeposit: 5000');
+  await pass();
+  assert.ok(isOpen(cards(u)[0]));
+  // Ответили на отчёт о брони, которую уже выдали
+  car('7698', 'Honda', 'ADV 698');
+  const was = say(`Booking\nHonda ADV 698 #7698\nFrom: ${dm(-1)}\nTo: ${dm(6)}\n\nContact: +66 80 000 7698`, { at: NOON - 2 * DAY });
+  say(`Rented\nHonda ADV 698 #7698\nFrom: ${dm(-1)}\nTo: ${dm(6)}\nRent: 5000\n\nContact: +66 80 000 7698`, { at: NOON - DAY });
+  const id = say('Return predeposit: 5000', { quoted: was });
+  await pass();
+  refresh();
+  assert.ok(statusHistories().get('7698').rent, 'аренда идёт');
+  assert.equal(questionOf(id), undefined);
+});

@@ -17,7 +17,7 @@
  */
 import { plainText } from '../util.js';
 import { unmix, fixWords, fixLabel, fixHead, addColon, nearest } from './words.js';
-import { cancelIn, takenInstead } from './cancelText.js';
+import { cancelIn, takenInstead, prepayBackIn } from './cancelText.js';
 import { termOf, endBy, splitDates, noTime, swapLine, pickHead, timeOf } from './term.js';
 import { ownMoneyIn } from './ownMoney.js';
 import { saysSwap, swapPlanIn } from './swapPlan.js';
@@ -303,6 +303,38 @@ const SENTENCE = /\b(you|we|he|she|they|i|customers?|clients?|needs?|can|will|ha
 // То же по-русски: «клиент захочет — поменяем на #4596», «поменяли на #4596» (решение 29.12: вторую машину бронировали по рассказу)
 const SENTENCE_RU = /(?<!\p{L})(?:мы|вы|он|она|они|клиент\p{L}*|если|может|можно|нужно|надо|потом|пожалуйста|хо(?:чет|тят|тел\p{L}*)|захо[чт]\p{L}*|буд[еу]т|п[оа]м[еи]н[яюи]?\p{L}*|см[еи]н[яюи]\p{L}*|з[ао]м[еи]н[яюи]\p{L}*|пер[еи]с[аея]\p{L}*|заб[еи]?р\p{L}*|отв[её]з\p{L}*|прив[её]з\p{L}*|отда\p{L}*|в[еи]рн\p{L}*)(?!\p{L})/iu;
 const wordsOf = (s) => String(s || '').toLowerCase().match(/[a-z]+|\d+/g) || [];
+
+// Между номерами одного списка: «+», запятая, «&», «/», «and», «и», «และ» или просто пробел
+const LIST_SEP = String.raw`\s*(?:[+,;&/]|and(?![a-z])|и(?!\p{L})|และ)?\s*`;
+const LIST_ITEM = new RegExp(String.raw`^(${LIST_SEP})(?:([\p{L}][\p{L}\d .\-]{1,30}?)\s*(?=#))?(#\s?)?(\d{2,5})(?![\d.:%]|\p{L}|,\d)`, 'iu');
+/**
+ * Несколько номеров в одной строке — все, а не только первый (решение владельца 02.01.2027: из «#1124 + #284 #7032 + 7376»
+ * портал узнал одну технику из четырёх). Номер без «#» тоже номер, если он стоит в списке. Список целиком без «#» —
+ * только под названием модели (model). Замена («#4329 → #5129»), даты и предложения — не список.
+ */
+export function platesListed(line, model = null) {
+  const s = String(line || '').replace(/[\p{Extended_Pictographic}️*_~]/gu, ' ').replace(/^\s*\d{1,2}\.\s+/, '').trim();
+  const at = s.indexOf('#');
+  if (at < 0 && !(model && /^\d{3,5}(\s*[+,;&/]\s*\d{3,5})+$/.test(s))) return [];
+  const head = at > 0 ? s.slice(0, at).trim() : '';
+  if (/\d{3,5}\s*[+,;&/]\s*$/.test(head) || /[:→]|->/.test(head) || SENTENCE.test(head) || SENTENCE_RU.test(head)) return [];
+  const out = [];
+  let rest = at > 0 ? s.slice(at) : s;
+  let name = head || model;
+  while (rest) {
+    const m = LIST_ITEM.exec(rest);
+    if (!m) break;
+    const bare = !m[3];
+    // Голое число в списке: не год и не две цифры
+    if (bare && (m[4].length < 3 || (/^(19|20)\d\d$/.test(m[4]) && !/[+&]/.test(m[1])))) break;
+    if (m[2]) name = m[2].trim();
+    if (!out.some((p) => p.plate === m[4])) out.push({ plate: m[4], model: name || null });
+    rest = rest.slice(m[0].length);
+  }
+  // После списка — только пояснение в скобках («(4 bikes)») или ничего
+  if (/^\s*[^\s(]/u.test(rest)) return [];
+  return out.length > 1 ? out : [];
+}
 // «Залог» с опечатками, по-русски, по-английски и по-тайски; «перенесли»: transferred, tranfered, moved, перенесён, переведён
 const DEPOSIT_WORD = /(?<!\p{L})(?:d[eiya]{0,2}p[oa]?[sz]{1,2}[iea]{0,2}t\p{L}*|зал[оа]г\p{L}*|д[еи]п[оа]з[ие]т\p{L}*|มัดจำ)/iu;
 const MOVED_WORD = /(?<!\p{L})(?:tr[ae]?n?s?f[eai]?r+\p{L}*|moved?|shift(?:ed)?|carried|пер[еи]н[её]?[сo]\p{L}*|п[еи]р[еи]в[её]?[дл]\p{L}*|остал\p{L}*|โอน)/iu;
@@ -345,6 +377,8 @@ function onlyMentioned(line, plates, model, kind) {
 
 // Отчёты, где клиент мог пересесть: «Honda CBR500R #5145 (changed from Rebel300 #4407)»
 const SWAP_KINDS = new Set(['issue', 'return', 'extension', 'payment', 'pickup_task']);
+// Отчёт может быть сразу о нескольких единицах: «#1124 + #284 #7032 + 7376»
+const LIST_KINDS = new Set(['booking', 'issue', 'return', 'pickup_task', 'extension']);
 const SWAPPED_FROM = /\b(?:changed|swapped|switched|exchanged)\s+from\b([^#\n]{0,40})#\s?(\d{2,5})(?!\d)/i;
 /** На чём клиент ездил до этого: { plate, model } или null */
 function swappedFrom(line) {
@@ -706,19 +740,22 @@ export function parsePlain(text, ref = new Date(), knownKind = null) {
   // Словарь узнал отмену по первой строке, которой код ещё не знает: сам не отменяет, спросит автора
   if (!base && knownKind === 'cancel') return parseCancel(body, { text: body.split('\n')[0].slice(0, 300), sure: false }, ref);
   const kind = base || knownKind;
+  // «Return predeposit: 5.000 ₽» в ответ на бронь — это отмена: ответ ли это на бронь, решает cancelReport.js
+  const back = cancel || OWN.test(text) || body.length > 1500 || !(!kind || ['question', 'return', 'payment'].includes(kind)) ? null : prepayBackIn(body);
   if (!kind) {
     // «-2856 / I paid the agent's commission out of my own funds» — расход из своих денег: сумму подтвердит бухгалтер
     const own = OWN.test(text) ? null : ownMoneyIn(body, amountsIn);
-    return { kind: 'note', status: 'ok', plates: platesMentioned(body), fields: own ? { ownMoney: own } : {} };
+    return { kind: 'note', status: 'ok', plates: platesMentioned(body), fields: { ...(own ? { ownMoney: own } : {}), ...(back ? { prepayBack: back } : {}) } };
   }
   if (kind === 'shift_start' || kind === 'shift_end' || kind === 'question') {
-    return { kind, status: 'ok', plates: platesMentioned(body), fields: kind === 'question' ? { text: body.slice(0, 300) } : {} };
+    return { kind, status: 'ok', plates: platesMentioned(body), fields: kind === 'question' ? { text: body.slice(0, 300), ...(back ? { prepayBack: back } : {}) } : {} };
   }
 
   const lines = splitDates(splitLabels(body)).split('\n').map((l) => addColon(l.trim()));
   const fields = { money: [], notes: [], assignees: [] };
   // Отмена другой брони в примечании: «Note! Customer cancelled the booking for …»
   if (cancel) fields.cancel = { text: cancel.text, sure: cancel.sure };
+  if (back) fields.prepayBack = back;
   const plates = [];
   // Госномер прямо в первой строке: «Rented #6907»
   const firstPlate = plateOf(lines[0]);
@@ -819,6 +856,13 @@ export function parsePlain(text, ref = new Date(), knownKind = null) {
     }
 
     const was = plate && !lv && SWAP_KINDS.has(kind) ? swappedFrom(line) : null;
+    // Все номера строки — техника этой операции; даты и деньги ниже общие на всех
+    const listed = !lv && !was && LIST_KINDS.has(kind) && !fields.from && !fields.money.length ? platesListed(line, !plates.length && i <= 3 ? fields.model : null) : [];
+    if (listed.length) {
+      const many = (x) => (x ? x.replace(/\(?\s*[*x×]?\s*\d{1,2}\s*(bikes?|cars?|scooters?|units?|pcs|шт\p{L}*|байк\p{L}*|машин\p{L}*)\s*\)?/iu, '').trim() : null) || null;
+      for (const p of listed) if (!plates.some((x) => x.plate === p.plate)) plates.push({ plate: p.plate, model: many(p.model || fields.model), role: 'main' });
+      continue;
+    }
     if (plate && !lv && !was && onlyMentioned(line, plates, fields.model, kind)) { fields.notes.push(line); continue; }
     // Машины: строки «Модель #1234» до полей, «From: X #1» / «To: Y #2» при замене, «1. 🏍️ ADV 350 #1124»
     if (plate && (!lv || /^(from|to|fron)$/.test(lv.label))) {

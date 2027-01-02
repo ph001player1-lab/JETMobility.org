@@ -455,9 +455,9 @@ The system will appear in the list as Google Chrome (Mac OS). For now it only re
       const stops = st.d.autopilot.saleStops || [];
       const models = [...new Set(st.d.fleet.map((v) => v.model))].sort((a, b) => a.localeCompare(b));
       const day = (n) => new Date(Date.parse(`${st.d.day}T00:00:00Z`) + n * 86400000).toISOString().slice(0, 10);
-      return `<div class="pl-nosale"><h4>${esc(tr('Не продаём'))}: ${stops.length}<span>${esc(tr('бот, сайт и агенты не предлагают модель до этой даты'))}</span></h4>
-        ${stops.length ? `<div class="pl-chips">${stops.map((x) => `<span class="pl-stopsale"><b>${esc(x.model)}</b> ${esc(tr('до {d}', { d: dayWord(x.until) }))}${x.why ? `, ${esc(tr(x.why))}` : ''} ${btn(`data-pl-sale="${esc(x.model)}"`, tr('Снова продаём'))}</span>`).join('')}</div>` : ''}
-        <form class="pl-nosaleform" data-pl-nosale data-nodraft><label>${esc(tr('Модель'))}<select name="model">${models.map((m) => `<option>${esc(m)}</option>`).join('')}</select></label><label>${esc(tr('До какого числа'))}<input type="date" name="until" value="${day(7)}" min="${st.d.day}" max="${day(60)}" required></label><button type="submit">${esc(tr('Не продавать'))}</button></form></div>`;
+      return `<div class="pl-nosale"><h4>${esc(tr('Не продаём'))}: ${stops.length}<span>${esc(tr('бот, сайт и агенты не предлагают эти модели, в комбо их нет'))}</span></h4>
+        ${stops.length ? `<div class="pl-chips">${stops.map((x) => `<span class="pl-stopsale"><b>${esc(x.model)}</b> ${esc(x.until ? tr('до {d}', { d: dayWord(x.until) }) : tr('пока не снимете запрет'))}${x.why ? `, ${esc(tr(x.why))}` : ''} ${btn(`data-pl-sale="${esc(x.model)}"`, tr('Снова продаём'))}</span>`).join('')}</div>` : ''}
+        <form class="pl-nosaleform" data-pl-nosale data-nodraft><label>${esc(tr('Модель'))}<select name="model">${models.map((m) => `<option>${esc(m)}</option>`).join('')}</select></label><label>${esc(tr('До какого числа'))}<input type="date" name="until" value="${day(7)}" min="${st.d.day}" max="${day(60)}" required></label><button type="submit">${esc(tr('Не продавать'))}</button><button type="submit" name="open" value="1" formnovalidate>${esc(tr('Не продавать, пока не сниму'))}</button></form></div>`;
     }
     function park() {
       const F = st.d.fleet;
@@ -683,8 +683,11 @@ The system will appear in the list as Google Chrome (Mac OS). For now it only re
         run(async () => { st.d.autopilot = await api('/autopilot', { body: { way, requisites: body } }); st.qr = st.d.autopilot.qrSum; delete st.draft[way]; st.drawn.modules = ''; }, tr('Реквизиты сохранены'));
       } else if ('plNosale' in f.dataset) {
         const stopSale = Object.fromEntries(new FormData(f));
+        // «Пока не сниму» — без даты
+        const open = event.submitter?.name === 'open';
+        if (open) stopSale.until = null;
         document.activeElement?.blur();
-        run(async () => { st.d.autopilot = await api('/autopilot', { body: { stopSale } }); st.drawn.park = ''; }, tr('Больше не предлагаем до этой даты'));
+        run(async () => { st.d.autopilot = await api('/autopilot', { body: { stopSale } }); st.drawn.park = ''; }, open ? tr('Больше не предлагаем, пока не снимете запрет') : tr('Больше не предлагаем до этой даты'));
       } else if ('plFrom' in f.dataset) {
         const expenseFrom = Number(f.elements.from.value);
         document.activeElement?.blur();

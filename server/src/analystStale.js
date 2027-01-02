@@ -150,6 +150,8 @@ function judge(c, ctx) {
   const day = pickupDay(c, car);
   const age = Math.floor((dayMs(dayOfMs(now)) - dayMs(day)) / DAY_MS);
   const out = { c, v, car, pk, day, age, paid: 0, ask: false, close: null, issue: null };
+  // «Поменяем 1 января», а отчёта о пересадке нет: об этом — свой вопрос (swapWait.js), бронь не закрываем
+  if (c.swapWait) return out;
   // Раньше 12:00 следующего дня решать рано: на выдачу есть весь день
   if (now < dayMs(day) + DAY_MS * 1.5) return out;
   out.paid = bookingPaidThb(c, now);
@@ -221,7 +223,7 @@ function lastReport(c) {
 /** Бронь ещё не выдана и не отменена (перед закрытием и для открытых вопросов) */
 export function staleOpen(d, now = Date.now()) {
   const c = dealById(d.dealId, now);
-  return Boolean(c) && c.kind === 'booking' && ['waiting', 'missed'].includes(c.state);
+  return Boolean(c) && c.kind === 'booking' && ['waiting', 'missed'].includes(c.state) && !c.swapWait;
 }
 
 /** Закрыть бронь: дополняет data тем, что нужно для «↩ Отменить». false — уже выдана или отменена */
