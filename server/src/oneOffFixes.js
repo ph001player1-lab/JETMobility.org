@@ -32,10 +32,10 @@ import zlib from 'node:zlib';
 import { openSealed } from './push.js';
 import { fixCashIncome, setCashVehicle, withCashFixes } from './cashbook.js';
 import { saveCashHistory } from './cashHistory.js';
-import { invalidateStatuses, statusHistories, closeHiddenRent, clearStatusFix, setStatusFix, setEventWa, addCheck, addStatusEvent, addPastRent, storeOldCheck, storeWsRepair } from './vehicleStatus.js';
+import { invalidateStatuses, statusHistories, closeHiddenRent, clearStatusFix, getStatusFix, setStatusFix, setEventWa, addCheck, addStatusEvent, addPastRent, storeOldCheck, storeWsRepair } from './vehicleStatus.js';
 import { getWsSnapshot } from './ws/sync.js';
 import { checkoutTime } from './rentRules.js';
-import { catalogEntry, getVehicle, keyOf, listVehicles, saveVehicle, setCatalogFields, setVehicleDocs, setVehicleField } from './fleetStore.js';
+import { catalogEntry, getVehicle, keyOf, listVehicles, saveVehicle, setCatalogFields, setRepair, setVehicleDocs, setVehicleField } from './fleetStore.js';
 import { changePlate } from './plateAlias.js';
 import { archivePhotos } from './vehicleMedia.js';
 
@@ -2812,9 +2812,105 @@ export async function ownerAnswers913(file = new URL('./sealed/answers913.txt', 
   console.log(`One-off: owner's answers of 2 January — ${done.join('; ')}`);
 }
 
+/**
+ * Статусы техники по перепискам рабочего телефона (владелец 02.01.2027, #915): курьеры и менеджер пишут о возврате лично, а в группу –
+ * нет, и портал считает машину в аренде. Клиенты и основания — в запечатанном файле. Каждый шаг сам по себе и только если в портале
+ * всё ещё так, как было при сверке; деньги не трогаем, клиентам и в группы — ничего:
+ *  - returned: аренда этого клиента открыта → возврат в названное время;
+ *  - trips: выдали и вернули, а в портале осталась бронь;
+ *  - until: клиент ездит дальше, срок договорили лично;
+ *  - moved: бронь начнётся позже, до этого клиент на другой технике (её держим за ним, если она свободна);
+ *  - replaced: вместо забронированной клиент уже ездит на другой технике → бронь закрыта, предоплата осталась в его аренде;
+ *  - repair: новый срок ремонта со слов механика;
+ *  - pause: техника у человека без даты возврата — модель не предлагать, пока владелец не разрешит.
+ */
+export async function statusesByPhone915(file = new URL('./sealed/phone915.txt', import.meta.url), now = Date.now()) {
+  const FLAG = 'fix:statuses-by-phone-915';
+  if (db.getSetting(FLAG)) return;
+  let data;
+  try { data = JSON.parse(openSealed(fs.readFileSync(file, 'utf8').trim())); } catch (err) {
+    console.log(`One-off: statuses from the work phone are not for this server (${err.message})`);
+    return;
+  }
+  const WHO = { email: null, name: 'Рабочий телефон' };
+  const done = [];
+  const step = async (name, run) => { try { done.push(`${name}: ${await run()}`); } catch (err) { done.push(`${name}: failed (${err.message})`); } };
+  const tail = (p) => String(p || '').replace(/\D/g, '').slice(-8);
+  const nick = (v) => String(v || '').replace(/^.*@/, '').trim().toLowerCase();
+  const state = (plate) => statusHistories(now).get(keyOf(plate));
+  const isHis = (x, d) => [x?.client, x?.contact].some((c) => c && ((d.phone && tail(c.phone) === tail(d.phone)) || (d.nick && nick(c.name) === nick(d.nick))));
+  for (const d of data.returned || []) {
+    await step(`returned ${d.plate}`, () => {
+      const rent = state(d.plate)?.rent;
+      if (!rent) return 'already returned';
+      if (!isHis(rent, d) || rent.start >= Date.parse(d.at)) return 'another rental, not changed';
+      addStatusEvent({ plate: d.plate }, { kind: 'free', note: d.note }, WHO, Date.parse(d.at));
+      return 'done';
+    });
+  }
+  for (const d of data.trips || []) {
+    await step(`trip ${d.plate}`, () => {
+      const st = state(d.plate);
+      if (st?.rent) return 'rented now, not changed';
+      if (!st?.bookings.some((b) => isHis(b, d))) return 'no such booking';
+      addStatusEvent({ plate: d.plate }, { kind: 'rent', to: d.to, clientName: d.name, clientPhone: d.phone, note: d.note }, WHO, Date.parse(d.from));
+      addStatusEvent({ plate: d.plate }, { kind: 'free', note: d.note }, WHO, Date.parse(d.at));
+      return 'issued and returned';
+    });
+  }
+  for (const d of data.until || []) {
+    await step(`until ${d.plate}`, () => {
+      const rent = state(d.plate)?.rent;
+      if (!rent || rent.src !== 'group' || !isHis(rent, d)) return 'another rental, not changed';
+      if (rent.until && rent.until >= d.to) return `already ${rent.until}`;
+      const ref = `group:${rent.ref}`, old = getStatusFix(ref);
+      setStatusFix(ref, { from: old?.date_from || null, to: d.to, clientName: old?.client_name || '', clientPhone: old?.client_phone || '' }, WHO);
+      return d.to;
+    });
+  }
+  for (const d of data.moved || []) {
+    await step(`booking ${d.plate}`, () => {
+      const b = state(d.plate)?.bookings.find((x) => x.src === 'group' && x.from === d.was && isHis(x, d));
+      if (!b) return 'no such booking, not changed';
+      const o = d.meanwhile, st = state(o.plate);
+      if (st?.rent || st?.bookings.some((x) => x.from < o.to && x.to > o.from)) return `${o.plate} is busy, not changed`;
+      setStatusFix(`group:${b.ref}`, { from: d.from, to: b.to, clientName: b.client?.name || b.contact?.name || '', clientPhone: b.client?.phone || b.contact?.phone || '' }, WHO);
+      addStatusEvent({ plate: o.plate }, { kind: 'reserve', from: o.from, to: o.to, clientName: d.name, clientPhone: d.phone, note: d.note }, WHO, now);
+      return `from ${d.from}, ${o.plate} ${o.from}…${o.to}`;
+    });
+  }
+  for (const d of data.replaced || []) {
+    await step(`replaced ${d.plate}`, async () => {
+      if (!isHis(state(d.now)?.rent, d)) return `no rental of ${d.now}, not changed`;
+      const { bookingCards, invalidateDeals } = await import('./deals.js');
+      invalidateDeals();
+      const c = bookingCards(now).find((x) => x.from === d.from && ['planned', 'waiting', 'missed'].includes(x.state)
+        && keyOf(x.parts.at(-1)?.v?.plate) === keyOf(d.plate) && isHis(x, d));
+      if (!c) return 'no such booking';
+      await (await import('./analystBookingAnswer.js')).closeBooking(c, { code: 'other', comment: d.note, refund: { mode: 'moved' } }, { staff: WHO, quiet: true }, now);
+      return 'closed';
+    });
+  }
+  for (const d of data.repair || []) {
+    await step(`repair ${d.plate}`, () => {
+      const v = listVehicles().find((x) => keyOf(x.plate) === keyOf(d.plate));
+      if (v?.repair !== 'in_repair' || (v.repairUntil && v.repairUntil >= d.until)) return 'not changed';
+      setRepair(v.id, 'in_repair', WHO.name, d.until);
+      return d.until;
+    });
+  }
+  const { stopSale, isPaused } = await import('./saleStop.js');
+  for (const d of data.pause || []) await step(`pause ${d.model}`, () => (isPaused(d.model, now) ? 'already' : (stopSale({ model: d.model, until: null, why: d.why }, WHO, now), 'done')));
+  (await import('./publicApi.js')).resetCatalog();
+  (await import('./fleet.js')).invalidateFleet();
+  (await import('./pult.js')).dropPultCache();
+  db.setSetting(FLAG, `done ${new Date(now).toISOString()}: ${done.join('; ')}`);
+  console.log(`One-off: vehicle statuses from the work phone — ${done.join('; ')}`);
+}
+
 const FIXES = [fixRequest47, mergeRequests48to50, presetAvatars, markRequest83Staff, glueRepeats, fixAnalystIssued, closeTestRequest82, fixPlate9534,
   fixBooking4039Parts, fixJolionPeak, rereadMultiBlockReports, adsAgentSource, agentCommission10, markRent198Agent, mergeAgentDuplicates75,
-  fixAgentAdvance5257, markPartners434, linkAgentMarks437, reapplyBookingAnswers440, fixBooking3961Moved, restoreContacts475, fixTwoOrders479, fixOldTwoOrders483, archiveMoneyRequests484, fixSwap486, rereadReports488, forgetBotQuestions489, provenReports494, delivery1367Euro499, rental3961ToRequest107, reportQuestions514, aiLimit100, booking1788Note519, rent744November525, splitRent276On527, returnFiveRents528, inventoryQuestion550, stockCheck554, swapBookings558, portalTagPlates568, linkMoney575, rent4198Zero581, dupExpense3954, fixMileageScore616, fixMileage3652, askDebt3782, askCost188, returnExpenseNotes735, withdrawCostAsk188, cancelBooking9546On636, rent4198Reread643, wsStatusesToPortal643, correctionQuestions647, swap3954To284On654, twoCarsOrder660, requestSources663, catalogSpecs670, deposit9321Reread715, twin1455712, investorLedger716, olderRents828, investorSheets747, swapPlan752, taxDates753, splitRequest756, cashHistory778, closeIdea799, investorBuyout806, batteryVehicle817, investorClosings868, investorClosings886, autopilotOn884, deskOn893, deskBudget896, depositRule900, zoneRule906, sbpPhone906, ownerAnswers904, pauseLambretta908, deskBudget910, ownerAnswers913];
+  fixAgentAdvance5257, markPartners434, linkAgentMarks437, reapplyBookingAnswers440, fixBooking3961Moved, restoreContacts475, fixTwoOrders479, fixOldTwoOrders483, archiveMoneyRequests484, fixSwap486, rereadReports488, forgetBotQuestions489, provenReports494, delivery1367Euro499, rental3961ToRequest107, reportQuestions514, aiLimit100, booking1788Note519, rent744November525, splitRent276On527, returnFiveRents528, inventoryQuestion550, stockCheck554, swapBookings558, portalTagPlates568, linkMoney575, rent4198Zero581, dupExpense3954, fixMileageScore616, fixMileage3652, askDebt3782, askCost188, returnExpenseNotes735, withdrawCostAsk188, cancelBooking9546On636, rent4198Reread643, wsStatusesToPortal643, correctionQuestions647, swap3954To284On654, twoCarsOrder660, requestSources663, catalogSpecs670, deposit9321Reread715, twin1455712, investorLedger716, olderRents828, investorSheets747, swapPlan752, taxDates753, splitRequest756, cashHistory778, closeIdea799, investorBuyout806, batteryVehicle817, investorClosings868, investorClosings886, autopilotOn884, deskOn893, deskBudget896, depositRule900, zoneRule906, sbpPhone906, ownerAnswers904, pauseLambretta908, deskBudget910, ownerAnswers913, statusesByPhone915];
 export const _oneOffFixes = FIXES;
 
 /** after — что сделать, когда все правки внесены (таблицы инвесторов берут уже исправленные данные) */
