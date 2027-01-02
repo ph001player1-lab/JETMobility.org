@@ -29,7 +29,8 @@ import {
 
 const MODULE = 'contract';
 registerModule(MODULE, () => [...(chromiumPath() ? [] : ['pdf']), ...(aiAllowed('contract_photos').ok ? [] : ['ai'])]);
-// Принтер в офисе: договоры на день печатает кнопка на пульте, сам он начнёт, когда узнаем его модель
+// Принтер в офисе (Brother DCP-T420W, Wi-Fi): договоры на день печатает кнопка на пульте. Сервер в облаке до офисной сети не достаёт:
+// сам он начнёт, когда владелец выберет способ — компьютер рядом с принтером или почта принтера
 registerModule('print', () => ['printer']);
 
 const works = (d) => (d.data.test ? !stopped() && !missingOf(MODULE).length : isOn(MODULE));

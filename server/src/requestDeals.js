@@ -317,6 +317,21 @@ function loseByCancel(r, code, why, what = '', cancelAt = null) {
 }
 
 /**
+ * Закрыть заявку без сообщений в группы и клиенту: 'lost' (с причиной) или 'done'. Уже закрыта, объединена или в архиве — не
+ * трогаем. Возвращает 'closed' | 'already'
+ */
+export function closeRequestQuiet(id, { stage = 'done', reason = null, note = '', by = BOT_FIX.name } = {}) {
+  const r = db.getRequest(Number(id) || 0);
+  if (!r || r.channel === 'test' || r.archived_at || r.merged_into || !['new', 'taken'].includes(r.status)) return 'already';
+  q.ensure.run(r.id);
+  if (['lost', 'done'].includes(q.get.get(r.id)?.stage)) return 'already';
+  const why = String(note || '').trim().slice(0, 300) || null;
+  q.setStage.run(stage, new Date().toISOString(), by, stage === 'lost' ? reason || 'other' : null, stage === 'lost' ? why : null, r.id);
+  addNote(r.id, { email: null, name: by }, stage === 'lost' ? 'lost' : 'stage', stage === 'lost' ? [reason || 'other', why].filter(Boolean).join(': ') : stage);
+  return 'closed';
+}
+
+/**
  * Бронь по заявке отменили (opsRegistry.js, «Отменить» в «Операциях» или «✖ Отменить бронь»). Другая бронь по
  * заявке ещё действует — ничего. Отменили как тест или ошибку, и заявка родилась вместе с этой бронью
  * (кабинет агента, минута в минуту) — заявка закрывается сама: «Отказ» и архив. Причина «клиент пропал»

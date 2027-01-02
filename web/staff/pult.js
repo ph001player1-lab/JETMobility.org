@@ -22,7 +22,7 @@
     print: ['Печать договоров', 'Утром принтер печатает договоры на день']
   };
   const MISSING = {
-    building: 'собираем', requisites: 'нужны реквизиты', telegram: 'привяжите Telegram: «Настройки» → «Отчёты»', phone: 'нужно подключить телефон', printer: 'нужна модель принтера', pdf: 'на сервере нет печати в PDF',
+    building: 'собираем', requisites: 'нужны реквизиты', telegram: 'привяжите Telegram: «Настройки» → «Отчёты»', phone: 'нужно подключить телефон', printer: 'нужно решить, как печатать', pdf: 'на сервере нет печати в PDF',
     whatsapp: 'нет связи с WhatsApp', ai: 'ИИ выключен', group: 'не выбрана группа', approve: 'ждёт вашего решения, как общаться'
   };
   const STEPS = ['на сайте', 'пишет боту', 'выбирает модель', 'место, допы, заявка', 'реквизиты отправлены', 'чек или бронь'];
@@ -386,10 +386,10 @@ The system will appear in the list as Google Chrome (Mac OS). For now it only re
 
     function couriers() {
       const { people, tasks } = st.d.couriers;
-      const who = people.map((p) => `<button type="button" class="pl-man${p.shift ? ' is-on' : ''}" data-pl-card="${ref({ person: p.id })}"><b>${esc(p.name || tr('Имя не записано'))}</b><span>${esc(p.shift ? tr('на смене') : tr('сегодня не писал'))}</span><small>${esc([p.at ? tr('был на связи {t} назад', { t: ago(p.at) }) : '', p.tasks.length ? tr('заданий: {n}', { n: p.tasks.length }) : tr('свободен')].filter(Boolean).join(', '))}</small></button>`).join('');
+      const who = people.map((p) => `<button type="button" class="pl-man${p.shift ? ' is-on' : ''}" data-pl-card="${ref({ person: p.id })}"><b>${esc(p.name || tr('Имя не записано'))}</b><span>${esc(p.off ? tr('сегодня выходной') : p.shift ? tr('на смене') : tr('сегодня не писал'))}</span><small>${esc([p.at ? tr('был на связи {t} назад', { t: ago(p.at) }) : '', p.tasks.length ? tr('заданий: {n}', { n: p.tasks.length }) : tr('свободен')].filter(Boolean).join(', '))}</small></button>`).join('');
       const place = (x) => (/^https?:\/\/\S+$/i.test(x || '') ? `<p><a href="${esc(x)}" target="_blank" rel="noopener">${esc(tr('Место на карте'))}</a></p>` : x ? `<p>${esc(x)}</p>` : '');
       // Раздаёт бот (модуль «Курьеры»): кто едет или кого спросили и сколько ждём
-      const whom = (t) => (t.run?.state === 'taken' ? tr('едет {n}', { n: t.run.by }) : t.run?.state === 'asked' && t.run.asked.length ? tr('спросили: {n}, ждём «ок» {t}', { n: t.run.asked.join(', '), t: ago(Date.parse(t.run.at)) }) : t.nobody ? tr('никто не взял') : tr('назначены: {n}', { n: t.who.join(', ') }));
+      const whom = (t) => (t.run?.state === 'taken' ? tr('едет {n}', { n: t.run.by }) : t.run?.state === 'asked' && t.run.asked.length ? tr('спросили: {n}, ждём «ок» {t}', { n: t.run.asked.join(', '), t: ago(Date.parse(t.run.at)) }) : t.hand ? (t.hand.how === 'sent' ? tr('{n}, поручили с рабочего телефона', { n: t.hand.by }) : t.hand.how === 'driver' ? tr('водитель едет, клиенту написали') : tr('{n}: везёт сам(а), клиенту написали', { n: t.hand.by })) : t.nobody ? tr('никто не взял') : tr('назначены: {n}', { n: t.who.join(', ') }));
       // Красным — только «сейчас» без курьера: у остальных есть время
       const list = tasks.map((t) => `<article class="pl-al ${t.nobody && t.now && !t.day ? '' : 'is-y'}"><b>${esc(t.task === 'change' ? tr('Поменять {a} на {b}', { a: `${t.model} ${t.plate}`, b: `${t.modelTo || ''} ${t.plateTo || ''}` }) : tr(t.task === 'deliver' ? 'Отвезти {a}' : 'Забрать {a}', { a: `${t.model} ${t.plate}` }))}</b><p>${esc([t.day ? tr('завтра') : t.task === 'deliver' ? tr('сегодня') : '', t.now ? tr('сейчас') : t.time, ...(t.money || []), t.helmets ? tr('шлемов: {n}', { n: t.helmets }) : ''].filter(Boolean).map((x) => tr(x)).join(', '))}</p>${place(t.location)}<p>${esc(whom(t))}</p><div class="pl-acts">${btn(`data-pl-card="${ref({ task: t.id })}"`, tr('Спросить и сделать'), t.nobody && !t.day ? 'pl-go' : '')}</div></article>`).join('');
       return `<div class="pl-men">${who || `<p class="pl-dim">${esc(tr('Курьеров в «Доступах» нет.'))}</p>`}</div>${list || `<p class="pl-dim">${esc(tr('Открытых заданий нет.'))}</p>`}`;

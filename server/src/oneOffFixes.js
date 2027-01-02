@@ -2534,9 +2534,110 @@ export async function depositRule900(now = Date.now()) {
   console.log(`One-off: company rule «How to pay» — no deposit by rouble transfer (${same ? 'replaced' : 'added to the edited text'})`);
 }
 
+/**
+ * Ответы владельца на вопросы диспетчера (02.01.2027), разово и зашифровано: в них телефоны клиентов. Каждый шаг — только если
+ * дело ещё не решили без нас: повторный запуск и новый ответ клиента ничего не испортят.
+ *  - release: «пропусти» — Охранник отпускает разговор, бот сам отвечает на пропущенное;
+ *  - polite: «вежливо ответь или просто закрой» — готовый вежливый ответ; не ушёл — карточка просто закрывается;
+ *  - cancel: клиент взял технику в другом месте — бронь снята с отчётом в группу, вопросы о нём закрыты;
+ *  - settled: дело решено раньше — вопросы закрыты, заявка завершена.
+ */
+export async function ownerAnswers904(file = new URL('./sealed/answers904.txt', import.meta.url), now = Date.now(), wait = { times: 20, ms: 15000 }) {
+  const FLAG = 'fix:owner-answers-904';
+  if (db.getSetting(FLAG)) return;
+  let data;
+  try { data = JSON.parse(openSealed(fs.readFileSync(file, 'utf8').trim())); } catch (err) {
+    console.log(`One-off: the owner's answers are not for this server (${err.message})`);
+    return;
+  }
+  // Сразу после выкатки WhatsApp ещё подключается: ждём до пяти минут, иначе вежливый ответ не уйдёт
+  const { wabotStatus } = await import('./wabot.js');
+  for (let i = 0; i < wait.times && !wabotStatus().connected; i++) await new Promise((r) => { setTimeout(r, wait.ms); });
+  // Отметка — до сообщений клиентам: сбой на середине не должен отправить их второй раз
+  db.setSetting(FLAG, `started ${new Date(now).toISOString()}`);
+  const WHO = { email: null, name: 'Администратор' };
+  const [{ closeEvent, liveEvents }, tasks, desk, { closeRequestQuiet }] = await Promise.all([import('./apEvents.js'), import('./apTasks.js'), import('./desk.js'), import('./requestDeals.js')]);
+  const done = [];
+  const step = async (name, run) => { try { done.push(`${name}: ${await run()}`); } catch (err) { done.push(`${name}: failed (${err.message})`); } };
+  const openCases = (key) => db.raw.prepare("SELECT id, trust, state FROM disp_cases WHERE state IN ('ask', 'call') AND (chat_key = ? OR card = ?) ORDER BY id").all(key, `c:${key}`);
+  const closeTalk = (key, answer) => {
+    let n = 0;
+    for (const t of db.raw.prepare("SELECT id FROM ap_tasks WHERE card = ? AND state IN ('wait', 'answered', 'taken')").all(`c:${key}`)) { tasks.closeTask(t.id, WHO, 'off'); n += 1; }
+    for (const e of liveEvents().filter((x) => x.chatKey === key)) { closeEvent(e.id, { by: WHO.name, answer }); n += 1; }
+    return n;
+  };
+  if (data.release) {
+    await step('guard', async () => {
+      const { guardState, decide } = await import('./botGuard.js');
+      const stop = guardState(data.release.chat, now);
+      if (stop?.state !== 'held') return 'already decided';
+      decide(data.release.chat, 'release', WHO, now);
+      const { chatByKey, heldBy } = await import('./botChats.js');
+      const chat = chatByKey(data.release.chat);
+      // Кнопка «Пропустить» отдаёт боту только свежее (3 часа), а выкатка может быть позже: берём написанное за сутки после остановки
+      const said = db.raw.prepare("SELECT text FROM bot_messages WHERE chat_key = ? AND who = 'client' AND at > ? AND deleted_at IS NULL AND text <> '' ORDER BY id DESC LIMIT 3")
+        .all(data.release.chat, new Date(Math.max(Date.parse(stop.at), now - 24 * 3600000)).toISOString()).map((m) => m.text).reverse().join('\n');
+      if (!chat || heldBy(data.release.chat) || !said) return 'released, nothing to answer';
+      return (await (await import('./apPickup.js')).replayChat(chat, said)) ? 'released, the bot answers' : 'released, the bot does not answer';
+    });
+  }
+  if (data.polite) {
+    await step('polite', async () => {
+      const { chat, request, note, text } = data.polite;
+      // Тревога ещё горит — клиенту никто не ответил. Текст готовый, на его языке: без переводчика ушёл бы русский
+      const e = liveEvents().find((x) => x.chatKey === chat && x.kind === 'promise');
+      const said = e ? await (await import('./apAlerts.js')).decideOnPult(e.id, { act: 'answer', value: `own:${text}` }, WHO) : null;
+      const sent = Boolean(said && !said.keep);
+      if (!sent) (await import('./botChats.js')).markNoReply(chat, WHO, note);
+      const n = closeTalk(chat, note);
+      return `${sent ? 'answered' : 'closed without a message'}, closed ${n}, request ${closeRequestQuiet(request, { stage: 'lost', reason: 'other', note, by: WHO.name })}`;
+    });
+  }
+  if (data.cancel) {
+    await step('cancel', async () => {
+      const { chat, plate, from, tail, request, note, group } = data.cancel;
+      const c = (await import('./deals.js')).bookingCards(now).find((x) => x.from === from && ['planned', 'waiting', 'missed'].includes(x.state)
+        && String(x.parts.at(-1)?.v?.plate || '').replace(/\D/g, '') === plate && String(x.client?.phone || '').replace(/\D/g, '').endsWith(tail));
+      if (c) {
+        await (await import('./analystBookingAnswer.js')).closeBooking(c, { code: 'refused', comment: group, refund: { mode: 'kept' } }, { staff: { email: null, name: 'Portal' }, quiet: false }, now);
+      }
+      for (const x of openCases(chat)) if (x.state === 'ask') await desk.answerCase(x.id, 'no', WHO, { now });
+      const n = closeTalk(chat, note);
+      return `booking ${c ? 'cancelled' : 'not found'}, closed ${n}, request ${closeRequestQuiet(request, { stage: 'lost', reason: 'other', note, by: WHO.name })}`;
+    });
+  }
+  if (data.settled) {
+    await step('settled', async () => {
+      const { chat, request, note } = data.settled;
+      const n = closeTalk(chat, note);
+      return `closed ${n}, request ${closeRequestQuiet(request, { stage: 'done', note, by: WHO.name })}`;
+    });
+  }
+  if (data.keep) {
+    // Обмена не будет: клиент остаётся на своей технике. Срок аренды — до дня, который он уже оплатил
+    await step('keep', async () => {
+      const { chats, plate, tail, until, request, note } = data.keep;
+      const { statusHistories, getStatusFix, setStatusFix } = await import('./vehicleStatus.js');
+      const rent = statusHistories(now).get(plate)?.rent;
+      const ref = rent?.src === 'group' && String(rent.contact?.phone || '').replace(/\D/g, '').endsWith(tail) ? `group:${rent.ref}` : null;
+      if (ref) {
+        const old = getStatusFix(ref);
+        setStatusFix(ref, { from: old?.date_from || null, to: until, clientName: old?.client_name || '', clientPhone: old?.client_phone || '' }, WHO);
+      }
+      let n = chats.reduce((sum, chat) => sum + closeTalk(chat, note), 0);
+      for (const e of liveEvents().filter((x) => x.plate === plate && ['noreturn', 'late', 'noanswer'].includes(x.kind))) { closeEvent(e.id, { by: WHO.name, answer: note }); n += 1; }
+      return `${ref ? `rental until ${until}` : 'rental not found'}, closed ${n}, request ${closeRequestQuiet(request, { stage: 'done', note, by: WHO.name })}`;
+    });
+  }
+  (await import('./fleet.js')).invalidateFleet();
+  (await import('./pult.js')).dropPultCache();
+  db.setSetting(FLAG, `done ${new Date(now).toISOString()}: ${done.join('; ')}`);
+  console.log(`One-off: owner's answers — ${done.join('; ')}`);
+}
+
 const FIXES = [fixRequest47, mergeRequests48to50, presetAvatars, markRequest83Staff, glueRepeats, fixAnalystIssued, closeTestRequest82, fixPlate9534,
   fixBooking4039Parts, fixJolionPeak, rereadMultiBlockReports, adsAgentSource, agentCommission10, markRent198Agent, mergeAgentDuplicates75,
-  fixAgentAdvance5257, markPartners434, linkAgentMarks437, reapplyBookingAnswers440, fixBooking3961Moved, restoreContacts475, fixTwoOrders479, fixOldTwoOrders483, archiveMoneyRequests484, fixSwap486, rereadReports488, forgetBotQuestions489, provenReports494, delivery1367Euro499, rental3961ToRequest107, reportQuestions514, aiLimit100, booking1788Note519, rent744November525, splitRent276On527, returnFiveRents528, inventoryQuestion550, stockCheck554, swapBookings558, portalTagPlates568, linkMoney575, rent4198Zero581, dupExpense3954, fixMileageScore616, fixMileage3652, askDebt3782, askCost188, returnExpenseNotes735, withdrawCostAsk188, cancelBooking9546On636, rent4198Reread643, wsStatusesToPortal643, correctionQuestions647, swap3954To284On654, twoCarsOrder660, requestSources663, catalogSpecs670, deposit9321Reread715, twin1455712, investorLedger716, olderRents828, investorSheets747, swapPlan752, taxDates753, splitRequest756, cashHistory778, closeIdea799, investorBuyout806, batteryVehicle817, investorClosings868, investorClosings886, autopilotOn884, deskOn893, deskBudget896, depositRule900];
+  fixAgentAdvance5257, markPartners434, linkAgentMarks437, reapplyBookingAnswers440, fixBooking3961Moved, restoreContacts475, fixTwoOrders479, fixOldTwoOrders483, archiveMoneyRequests484, fixSwap486, rereadReports488, forgetBotQuestions489, provenReports494, delivery1367Euro499, rental3961ToRequest107, reportQuestions514, aiLimit100, booking1788Note519, rent744November525, splitRent276On527, returnFiveRents528, inventoryQuestion550, stockCheck554, swapBookings558, portalTagPlates568, linkMoney575, rent4198Zero581, dupExpense3954, fixMileageScore616, fixMileage3652, askDebt3782, askCost188, returnExpenseNotes735, withdrawCostAsk188, cancelBooking9546On636, rent4198Reread643, wsStatusesToPortal643, correctionQuestions647, swap3954To284On654, twoCarsOrder660, requestSources663, catalogSpecs670, deposit9321Reread715, twin1455712, investorLedger716, olderRents828, investorSheets747, swapPlan752, taxDates753, splitRequest756, cashHistory778, closeIdea799, investorBuyout806, batteryVehicle817, investorClosings868, investorClosings886, autopilotOn884, deskOn893, deskBudget896, depositRule900, ownerAnswers904];
 export const _oneOffFixes = FIXES;
 
 /** after — что сделать, когда все правки внесены (таблицы инвесторов берут уже исправленные данные) */

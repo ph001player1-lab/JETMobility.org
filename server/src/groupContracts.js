@@ -566,11 +566,68 @@ export function scanGroupContracts() {
   return { done };
 }
 
+/* ------------------------------------------------------------ Бронь перенесли — договор следом */
+
+// Договор, по которому ещё никто не работал: не выдан, не подписан, без актов, его не правил человек
+const draftRows = db.raw.prepare(`SELECT id, data FROM documents d WHERE kind = 'contract' AND event_id IS NULL AND json_extract(data, '$.source') = 'group'
+  AND json_extract(data, '$.group.kind') = 'booking' AND substr(json_extract(data, '$.from'), 1, 10) >= ?`);
+const movedHere = db.raw.prepare("SELECT * FROM vehicle_events WHERE kind = 'reserve' AND undone_at IS NULL AND instr(note, ?) > 0 AND date_to >= ?");
+const tailOf = (phone) => String(phone || '').replace(/\D/g, '').slice(-9);
+const dayGap = (a, b) => Math.abs(Date.parse(`${a}T00:00:00Z`) - Date.parse(`${b}T00:00:00Z`)) / DAY_MS;
+
+/** Где теперь бронь этого черновика: событие портала по ссылке или бронь с отметкой «↪ с #номер» (перенос пульта и Аналитика) */
+function bookingOfDraft(d, today) {
+  const ref = (d.group?.refs || []).map((r) => /^portal:(\d+)$/.exec(r)?.[1]).filter(Boolean).at(-1);
+  const own = ref ? getEvent(Number(ref)) : null;
+  if (own) return own.kind === 'reserve' && !own.undone_at ? own : null;
+  const day = d.from.slice(0, 10), tail = tailOf(d.renter?.phone);
+  const list = movedHere.all(`↪ с #${d.plate} `, today).filter((e) => dayGap(e.date_from, day) <= 1 && (!tail || !e.client_phone || tailOf(e.client_phone) === tail));
+  return list.length === 1 ? list[0] : null;
+}
+
+/**
+ * Договор-черновик следует за бронью (02.01.2027, авиационная система). Случай: бронь перенесли на другую машину и продлили, а в
+ * договоре остались прежний номер и прежний срок. Номер, техника и даты — как у брони; клиент, цена и залог — только если их
+ * не было. Возвращает номера исправленных договоров
+ */
+export function draftsFollow(now = Date.now()) {
+  const today = bkk(new Date(now).toISOString()).slice(0, 10);
+  const done = [];
+  for (const row of draftRows.all(today)) {
+    const d = parse(row.data, {});
+    const e = bookingOfDraft(d, today);
+    if (!e) continue;
+    const moved = keyOf(e.plate) !== keyOf(d.plate);
+    const dates = e.date_from !== d.from.slice(0, 10) || (e.date_to && e.date_to !== String(d.to || '').slice(0, 10));
+    if (!(moved || dates) || !canChange(contractById(row.id))) continue;
+    const vehicle = vehicleOf(e.plate);
+    if (!vehicle) continue;
+    const plan = fromPlan({ vehicleId: vehicle.id, type: vehicle.type, plate: vehicle.plate }, { kind: 'booking', src: 'portal', ref: e.id, from: e.date_from, to: e.date_to }, null);
+    if (!plan) continue;
+    const next = fill({
+      ...d, vehicleId: vehicle.id, vehicleType: vehicle.type,
+      ...(moved ? { model: '', plate: '', color: '', vin: '', mileage: null } : {}),
+      from: dates ? plan.data.from : d.from, to: dates ? plan.data.to : d.to,
+      // Сумма из этой же брони: другие даты — другая сумма
+      ...(dates && d.bookingOpId && d.bookingOpId === plan.data.bookingOpId ? { baseTotal: plan.data.baseTotal } : {})
+    }, plan.data);
+    const refs = [...new Set([...(d.group?.refs || []), `portal:${e.id}`])];
+    saveGroupContract({ id: row.id, data: next, group: { refs, missing: missingOf(next, { depositOptions: d.group?.depositOptions }) } });
+    q.put.run(`portal:${e.id}`, row.id, keyOf(vehicle.plate), 'booking', e.date_from, e.date_to || null, null, 'filled', new Date(now).toISOString(), null);
+    console.log(`Contract draft ${row.id} follows its booking: #${d.plate} → #${vehicle.plate}, ${e.date_from} – ${e.date_to || '?'}`);
+    done.push(row.id);
+  }
+  return done;
+}
+
 let timer = null;
 export function startGroupContracts() {
   if (timer) return;
   groupSettings();
-  const run = () => { try { scanGroupContracts(); } catch (err) { console.error('Group contracts scan failed:', err.message); } };
+  const run = () => {
+    try { scanGroupContracts(); } catch (err) { console.error('Group contracts scan failed:', err.message); }
+    try { draftsFollow(); } catch (err) { console.error('Contract drafts do not follow the bookings:', err.message); }
+  };
   setTimeout(run, 90 * 1000).unref();
   timer = setInterval(run, 2 * 60 * 1000);
   timer.unref();

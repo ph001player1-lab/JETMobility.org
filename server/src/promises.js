@@ -5,12 +5,13 @@
  * старую аренду и писал «делать ничего не нужно», а срочный вопрос о замене никто не брал.
  *
  * Ответом считается то, что сделал человек: написал клиенту, взял заявку, отметил «говорю с личного номера» или
- * «Ответ не нужен». Только чтение: ничего не пишет и никому не отправляет.
+ * «Ответ не нужен». Ответ с рабочего телефона, который портал узнал из истории, — тоже (handReply.js). Только чтение: ничего не пишет и никому не отправляет.
  */
 import * as db from './db.js';
 import { chatForRequest } from './botChats.js';
 import { untakenNew, clientsWaiting } from './leadRoute.js';
 import { directOf } from './requestDirect.js';
+import { handAt } from './handReply.js';
 import { DAY_MS } from './util.js';
 
 /** Старше недели — уже не «клиент ждёт ответа», а старая заявка (ею занимается «Движение») */
@@ -48,7 +49,7 @@ export function openPromises(now = Date.now(), { requests = null } = {}) {
     // Несколько обещаний одному клиенту — одна строка: ждёт с первого, срочно, если срочно хоть одно
     out.set(key, { ...(x.since < cur.since ? x : cur), urgent: cur.urgent || x.urgent });
   };
-  const answered = (key) => later(q().human.get(key)?.at, q().quiet.get(key)?.at, q().waved.get(key)?.at);
+  const answered = (key) => later(q().human.get(key)?.at, q().quiet.get(key)?.at, q().waved.get(key)?.at, handAt(key));
   for (const r of requests || db.listActiveRequests()) {
     if (!untakenNew(r) || directOf(r.id)) continue;
     const c = chatForRequest(r);

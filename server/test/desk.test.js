@@ -574,3 +574,47 @@ test('разовая правка: предел диспетчера 90 → 30, 
   await deskBudget896();
   assert.deepEqual([db.getSetting('ai.bot.dispatcher.budget_usd'), db.getSetting('ai_limit_usd')], ['50', '129']);
 });
+
+test('выходной: сотрудника не спрашиваем; несрочное ждёт его рабочего дня, срочное — сразу другому; красное в очереди первым', async () => {
+  reset();
+  const { workLine } = await import('../src/waLine.js');
+  workLine.connected = () => true;
+  add('Test Jay', 'manager', '66800000007');
+  for (const tel of ['66800000003', '66800000006', '66800000007']) wrote(tel, 'ok', 'Test');
+  skip(5);
+  const note = (text) => db.raw.prepare("INSERT INTO wp_messages (id, chat, at, who, text) VALUES (?, 'wa:work:66800000078', ?, 'we', ?)").run(`OFF${Math.random()}`, new Date().toISOString(), text);
+  const v = unit('7981', 'Click 160');
+  const soft = event({ key: 'tax:7981', kind: 'tax', level: 'yellow', title: 'Налог кончается: Honda Click 160 7981', text: 'Налог до 15 марта', plate: '7981', vehicleId: v.id, data: { days: 5 } });
+  await tick();
+  const first = last();
+  assert.equal(first.event_id, soft.id);
+  const asks = JSON.parse(first.option);
+  assert.equal(asks.trust, 'ask_staff');
+  // Предложил спросить — и тут стало известно, что у всех, кроме менеджера, выходной
+  db.raw.prepare("UPDATE disp_cases SET state = 'ask' WHERE id = ?").run(first.id);
+  db.raw.exec('DELETE FROM ap_tasks');
+  const before = sent.length;
+  note('Since all the drivers and mechanic off today, its only me sir.');
+  await tick();
+  const row = rows().find((c) => c.id === first.id);
+  assert.equal(row.state, 'gone');
+  assert.match(row.result, /сегодня выходной, спрошу в рабочий день/);
+  assert.ok(Date.parse(row.next_at) > Date.now() + 10 * 3600000, 'до утра');
+  skip(70); await tick();
+  assert.equal(sent.length, before, 'никого не дёргаем: налог подождёт');
+  // Срочное — тому, кто работает
+  wrote('66800000035', 'Where is my bike?', 'Dan Test');
+  const red = event({ key: 'promise:off', title: 'Бот обещал менеджера: Dan Test', text: 'Where is my bike?', chatKey: 'wa:66800000035', data: { own: 'answer' } });
+  let seen = '';
+  say((t) => { seen = t.split('OPTIONS:')[1]; return { option: pick(t, /^say:person/), decision: 'спросить менеджера', because: 'Клиент ждёт.', text: 'Где сейчас мотоцикл клиента?' }; });
+  await tick();
+  assert.equal(last().event_id, red.id);
+  assert.equal(JSON.parse(last().option).who, 'Test Jay');
+  assert.doesNotMatch(seen, /Test Mechanic|Test Driver/);
+  // В очереди сначала красное, даже если жёлтое спросили раньше
+  db.raw.prepare("UPDATE disp_cases SET state = 'ask', option = json_set(option, '$.trust', 'reply') WHERE id IN (?, ?)").run(first.id, last().id);
+  const view = desk.deskView();
+  assert.deepEqual(view.waiting.map((c) => c.event), [red.id, soft.id]);
+  assert.equal(view.now.event, red.id);
+  db.raw.exec('DELETE FROM wp_messages');
+});

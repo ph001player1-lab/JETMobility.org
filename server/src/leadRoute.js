@@ -40,6 +40,8 @@ import { heldBy, leaderOf, chatByKey, chatForRequest, messagesOf, markNoReply, N
 import { activeStaff } from './access.js';
 import { directOf, setDirect, DIRECT_CHANNELS } from './requestDirect.js';
 import { noReplyNeeded } from './thanksText.js';
+import { handAt } from './handReply.js';
+import { senderOf } from './staffSender.js';
 import { sendMessage, telegramEnabled } from './telegram/api.js';
 import { g } from './groupTexts.js';
 
@@ -124,6 +126,9 @@ export function requestLead(request) {
 /** Клиент ждёт ответа человека (с этого момента — страховка 30 минут). Уже ждёт — не сдвигаем */
 export function markWaiting(key, requestId = null, at = nowIso()) {
   if (!key) return;
+  // Старое ожидание закрыл ответ с рабочего телефона: новое сообщение ждёт с себя, а не с того времени
+  const old = q.wait.get(String(key));
+  if (old && handAt(key) >= old.since) q.dropWait.run(String(key));
   q.addWait.run(String(key), requestId ? Number(requestId) : null, at);
 }
 
@@ -145,9 +150,14 @@ export function clientWaits(key, { text = '', media = null } = {}, requestId = n
 /** Ожидание ещё в силе: сотрудник не ответил, «Ответ не нужен» не нажимали, ведущий есть */
 function stillWaiting(w, now) {
   if (now - Date.parse(w.since) > WAIT_MAX_MS) return false;
-  if (q.staffSince.get(w.chat_key, w.since)) return false;
+  if (q.staffSince.get(w.chat_key, w.since) || handAt(w.chat_key) >= w.since) return false;
   const noReply = q.noReply.get(w.chat_key)?.no_reply_at;
   if (noReply && noReply >= w.since) return false;
+  // Сотрудник пишет на рабочий телефон («Fuel 25% left») — это не клиент, который ждёт ответа
+  if (!w.request_id) {
+    const c = chatByKey(w.chat_key);
+    if (c && senderOf({ channel: c.channel, phone: c.phone, chatId: c.address })?.kind === 'staff') return false;
+  }
   return Boolean(chatLead(w.chat_key));
 }
 

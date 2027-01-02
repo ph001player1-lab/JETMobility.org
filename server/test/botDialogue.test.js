@@ -477,3 +477,42 @@ test('клиент просит поменять байк: день, котор�
   assert.match(notes, /Проверено по календарю: у клиента Honda ADV 350 7841/);
   assert.match(notes, /7842 с \d\d\.\d\d ждёт другой клиент/);
 });
+
+test('комбо и карточка: «1🔀», «Confirm», «пришлите QR» — ответ с первого раза; обещал карточку — карточка приходит', async () => {
+  const { comboPlan } = await import('../src/combo.js');
+  const from = shift(todayIso(), 60), to = shift(from, 9);
+  addStatusEvent({ plate: '7831' }, { kind: 'reserve', from: shift(from, 7), to, clientName: 'Test Other', clientPhone: '+66 80 000 0009' }, BY);
+  fleet.invalidateFleet();
+  const combo = await comboPlan(FORZA, from, to, { vehicleType: 'scooter' });
+  assert.ok(combo?.segments.length === 2, 'комбо есть');
+  const place = { handover: 'delivery', handoverTime: 'to the hotel at 11:00', whenAsked: true };
+  const at = (c, step) => db.saveSession(c.key, { step, lead: true, vehicleType: 'scooter', dateFrom: from, dateTo: to, combo, ...place, at: new Date().toISOString() });
+
+  // «1🔀» → карточка без ИИ; «Confirm» → заявка
+  let c = client('en');
+  at(c, 'combo');
+  asked.length = 0;
+  let said = await c.say('1🔀');
+  assert.match(said.at(-1), /Is everything correct/);
+  assert.equal(c.session().step, 'confirm');
+  await c.say('Comfirm, thank you');
+  assert.equal(requestsOf(c.id).length, 1, 'заявка с первого подтверждения');
+  assert.equal(asked.length, 0, 'ИИ для этого не нужен');
+
+  // Клиент успел спросить другое (шаг «ai»), ИИ понял «беру» — карточка в том же ответе
+  c = client('en');
+  at(c, 'ai');
+  script = [{ language: 'en', intent: 'book', model: FORZA, reply: 'Great, the combo it is. Please check and confirm the request below.' }];
+  said = await c.say('I like this plan, let us take it', 2);
+  assert.match(said.at(-1), /Is everything correct/);
+  assert.equal(c.session().step, 'confirm');
+  await c.say('Please send me the QR code to pay now');
+  assert.equal(requestsOf(c.id).length, 1);
+
+  // ИИ ответил на вопрос и пообещал карточку ниже — обещанное приходит
+  c = client('en');
+  at(c, 'ai');
+  script = [{ language: 'en', intent: 'answer', reply: 'Delivery at 11:00 is fine. Please confirm the request card below.' }];
+  said = await c.say('Will the driver come at 11?', 2);
+  assert.match(said.at(-1), /Is everything correct/);
+});

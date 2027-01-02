@@ -204,3 +204,31 @@ test('нет связи — честная ошибка, ничего не за�
   assert.equal(count(), was);
   connected = true;
 });
+
+test('у спрошенного выходной: срочный вопрос диспетчера сразу запасному, несрочный ждёт; запасной тоже отдыхает — красное', async () => {
+  const AI = { email: 'ai-dispatcher', name: 'ИИ-диспетчер', role: 'admin', roleId: 'admin', perms: [] };
+  const ask = (level, text) => tasks.send({ card: 'v:71', title: 'Honda Forza 300 1071', to: { type: 'person', key: key('66800000002') }, channel: 'bot', text }, AI, DAY).then((t) => {
+    const e = ev.openEvent({ module: 'alerts', kind: 'repair', key: `off:${t.id}`, level, title: 'Тест' });
+    db.raw.prepare("INSERT INTO disp_cases (at, event_id, event_key, kind, title, state, risk, trust, option, decision, by, steps, task_id) VALUES (?, ?, ?, 'repair', 'Тест', 'done', 'small', 'ask_staff', '{}', 'спросить', 'rule', '[]', ?)").run(new Date(DAY).toISOString(), e.id, e.key, t.id);
+    return t.id;
+  });
+  wrote('66800000002', 'ok'); wrote('66800000005', 'Hi', 'Jack Test');
+  db.raw.exec("UPDATE ap_tasks SET state = 'off' WHERE state = 'wait'");
+  const hot = await ask('red', 'Where is #1071 now?'), cold = await ask('yellow', 'Is the repair of #1071 finished?');
+  work('66800000078', 'All drivers off today', 'we', new Date(DAY - 1800000).toISOString());
+  const row = (id) => db.raw.prepare('SELECT * FROM ap_tasks WHERE id = ?').get(id);
+  db.raw.prepare("UPDATE bot_messages SET at = ? WHERE who = 'client'").run(new Date(DAY - 7200000).toISOString());
+  db.raw.prepare("UPDATE wp_messages SET at = ? WHERE who = 'them'").run(new Date(DAY - 7200000).toISOString());
+  db.raw.exec('DELETE FROM wa_messages');
+  await tasks.tasksTick(DAY + 60000);
+  assert.ok(row(hot).passed_at, 'полчаса не ждём');
+  assert.equal(row(cold).passed_at, null);
+  await tasks.tasksTick(DAY + 3 * 3600000);
+  assert.equal(row(cold).passed_at, null);
+  assert.equal(row(cold).red_at, null, 'красного по несрочному нет');
+  const late = await ask('red', 'Is #1071 back?');
+  work('66800000078', 'Jack off today', 'we', new Date(DAY - 1700000).toISOString());
+  await tasks.tasksTick(DAY + 60000);
+  assert.equal(row(late).passed_at, null);
+  assert.ok(row(late).red_at, 'спросить некого — сразу на пульт');
+});

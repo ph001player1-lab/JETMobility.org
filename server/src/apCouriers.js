@@ -87,8 +87,9 @@ function crewFor(who, people, list) {
   const named = who.map((n) => list.find((x) => low(x.name) === low(n))).filter(Boolean);
   if (named.length) return named;
   const find = (p) => list.find((x) => x.staffId === p.id);
-  const on = people.filter((p) => p.shift), seen = people.filter((p) => p.at);
-  return (on.length ? on : seen.length ? seen : people).map(find).filter((p) => p && (on.length || seen.length || directOf(p)));
+  // У кого сегодня выходной, того не дёргаем
+  const free = people.filter((p) => !p.off), on = free.filter((p) => p.shift), seen = free.filter((p) => p.at);
+  return (on.length ? on : seen.length ? seen : free).map(find).filter((p) => p && (on.length || seen.length || directOf(p)));
 }
 
 /** Уже написал человек: с рабочего телефона курьеру ушло сообщение с этим номером или задание поручили с пульта */
@@ -152,7 +153,7 @@ async function first(t, view, list, now) {
   if (when !== 'send') return false;
   const full = withMoney(t, day), crew = crewFor(t.who, view.people, list);
   const facts = { t: full, crew: crew.map((p) => p.key) };
-  if (byHand(t, crew, t.vehicleId ? (await tasksApi()).tasksOfCard(`v:${t.vehicleId}`, now) : [], now)) { addRun({ job: t.job, task: t.task, day, state: 'hand', sig: sigOf(full), data: facts }, now); return false; }
+  if (t.hand || byHand(t, crew, t.vehicleId ? (await tasksApi()).tasksOfCard(`v:${t.vehicleId}`, now) : [], now)) { addRun({ job: t.job, task: t.task, day, state: 'hand', sig: sigOf(full), data: facts }, now); return false; }
   const run = addRun({ job: t.job, task: t.task, day, sig: sigOf(full), data: facts }, now);
   const names = await ask(run, full, crew, now);
   setRun(run.id, { data: { ...facts, names } });

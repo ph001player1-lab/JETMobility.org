@@ -753,5 +753,17 @@
 {"what": "отказ от рублёвого перевода — верный ответ", "rule": "deposit", "client": "Can I transfer the deposit in rubles?", "text": "The deposit cannot be paid by transfer in roubles, but cash in roubles is fine.", "want": null},
 {"what": "прежний залог рублями вернуть можно", "rule": "deposit", "text": "Залог вернём переводом в рублях сегодня.", "want": null},
 {"what": "по-тайски: залог рублёвым переводом", "rule": "deposit", "text": "เงินมัดจำโอนเป็นรูเบิลได้ค่ะ", "want": "said"},
-{"what": "по-китайски: залог рублёвым переводом", "rule": "deposit", "text": "押金可以用卢布转账。", "want": "said"}
+{"what": "по-китайски: залог рублёвым переводом", "rule": "deposit", "text": "押金可以用卢布转账。", "want": "said"},
+{"what": "клиент скопировал вариант целиком: цифра и значок", "rule": "confirm", "text": "1✅", "want": 1},
+{"what": "комбо: цифра и значок из варианта", "rule": "confirm", "text": "1🔀", "want": 1},
+{"what": "подтвердил словом, а бот снова просил подтвердить", "rule": "confirm", "text": "Confirm", "want": "yes"},
+{"what": "опечатка в согласии", "rule": "confirm", "text": "Comfirm please", "want": "yes"},
+{"what": "карточка показана, клиент просит QR", "rule": "confirm", "text": "Please send me Thai Bank QR code to pay now", "want": "yes"},
+{"what": "«да, пришлите скорее» — согласие", "rule": "confirm", "text": "Yes please send me asap", "want": "yes"},
+{"what": "по-русски: согласен и просит реквизиты", "rule": "confirm", "text": "Подтвержаю, пришлите реквизиты", "want": "yes"},
+{"what": "согласие с условием разбирает ИИ", "rule": "confirm", "text": "Yes but can you bring it at 2pm", "want": null},
+{"what": "две единицы — не второй вариант", "rule": "confirm", "text": "2 bikes please", "want": null},
+{"what": "вопрос — не согласие", "rule": "confirm", "text": "Can you confirm?", "want": null},
+{"what": "«верните залог» — не «верно»", "rule": "confirm", "text": "Верните", "want": null},
+{"what": "отказ со значком — не выбор первого", "rule": "confirm", "text": "1❌", "want": null}
 ]

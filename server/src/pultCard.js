@@ -172,7 +172,7 @@ function askList(env, { clients = [], staff = [], vars = {}, order = DESK, first
   for (const p of people) {
     const c = couriers.get(p.staffId);
     out.push({
-      id: `person:${p.key}`, type: 'person', name: p.name, sub: [p.role, c ? (c.shift ? 'на смене' : 'сегодня не писал') : ''].filter(Boolean).join(', '), lang: p.lang,
+      id: `person:${p.key}`, type: 'person', name: p.name, sub: [p.role, c ? (c.off ? 'сегодня выходной' : c.shift ? 'на смене' : 'сегодня не писал') : ''].filter(Boolean).join(', '), lang: p.lang,
       channels: p.channels.map((x) => ({ id: x.id, state: x.state })), best: best(p.channels), texts: staff.map((k) => forStaff(k, vars, p.lang, env.today)), to: { type: 'person', key: p.key }
     });
   }
@@ -234,7 +234,9 @@ function vehicleCard(env, r, { d, o = null, event = null }) {
   const tasks = env.view.couriers.tasks.filter((t) => (bring ? (t.task === 'deliver' && t.plate === r.plate && (o === null || t.day === o)) || (t.task === 'change' && t.plateTo === r.plate)
     : t.task !== 'deliver' && (t.plate === r.plate || t.plateTo === r.plate)));
   const taken = asked.filter((t) => t.kind === 'task' && ['taken', 'answered'].includes(t.state)).pop();
-  const road = taken ? [L`${taken.answer?.by || taken.name}, подтверждено`, 'ok'] : tasks.length && tasks[0].task === 'deliver' ? [tasks[0].who.length ? L`${tasks[0].who.join(', ')}, отмечен в отчёте о брони` : 'никто не назначен', tasks[0].who.length ? '' : 'bad']
+  // «Везу сам»: в группе никто не отозвался, а с рабочего телефона уже написали клиенту или переслали курьеру
+  const ride = tasks.find((t) => t.hand)?.hand;
+  const road = taken ? [L`${taken.answer?.by || taken.name}, подтверждено`, 'ok'] : ride ? [ride.how === 'sent' ? L`${ride.by}, поручили с рабочего телефона` : ride.how === 'driver' ? 'водитель едет, клиенту написали' : L`${ride.by}: везёт сам(а), клиенту написали`, 'ok'] : tasks.length && tasks[0].task === 'deliver' ? [tasks[0].who.length ? L`${tasks[0].who.join(', ')}, отмечен в отчёте о брони` : 'никто не назначен', tasks[0].who.length ? '' : 'bad']
     : tasks.length ? [tasks[0].who.length ? L`${tasks[0].who.join(', ')}, задание в группе` : 'задание в группе, никто не назначен', tasks[0].who.length ? '' : 'bad'] : null;
   const taskPlace = tasks[0] ? [tasks[0].now ? 'сейчас' : tasks[0].time, tasks[0].location].filter(Boolean).join(', ') : '';
   const places = (p) => [p?.request?.handover_time || p?.extras?.time, p?.request?.client_stay || p?.extras?.address].filter(Boolean).join(', ');

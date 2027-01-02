@@ -10,6 +10,7 @@
 
 import * as db from '../db.js';
 import { t } from '../i18n.js';
+import { numberOf } from '../answerWords.js';
 
 const KEYCAPS = ['1️⃣', '2️⃣', '3️⃣', '4️⃣', '5️⃣', '6️⃣', '7️⃣', '8️⃣', '9️⃣', '🔟'];
 const CHOICE_TTL_MS = 24 * 3600 * 1000;
@@ -24,19 +25,22 @@ const q = {
 /** «🛵 Скутер» → «скутер»: без эмодзи и знаков, для сравнения с ответом клиента */
 const plain = (s) => String(s || '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
 
-/** «2», «2.», «2)», «2️⃣», «🔟» → номер варианта (с 1); иначе null */
-export function numberOf(text) {
-  const v = String(text || '').trim();
-  if (v === '🔟') return 10;
-  const m = /^(\d{1,2})\s*[.)]?$/.exec(v.replace(/️|⃣/g, ''));
-  return m ? Number(m[1]) : null;
-}
+/** «2», «2️⃣», «1✅», «1 да» → номер варианта (с 1); иначе null. Правило одно для WhatsApp и Telegram (answerWords.js) */
+export { numberOf };
 
 const tight = (s) => plain(s).replace(/ /g, '');
 const isPickSet = (options) => Array.isArray(options) && options.length > 0 && options.every((o) => String(o?.id || '').startsWith('pick:'));
 
 /** Номер — выбор из списка, только если пришёл после него. sent и shown — время сообщения клиента и показа списка */
 export const numberIsChoice = (text, sent, shown) => numberOf(text) > 0 && new Date(sent).getTime() >= new Date(shown).getTime();
+
+/** «1 Yes, send», «2. Изменить» — номер вместе с названием этого же варианта */
+function titled(text, options) {
+  const m = /^\D{0,3}(\d{1,2})(?!\d)([\s\S]{2,60})$/u.exec(String(text || '').replace(/[\uFE0F\u20E3]/gu, '').trim());
+  const o = m ? options[Number(m[1]) - 1] : null;
+  const rest = plain(m?.[2]);
+  return o && rest.length >= 2 && (plain(o.title) === rest || (rest.length >= 3 && plain(o.title).startsWith(rest))) ? o : null;
+}
 
 /** Ждёт ли бот номер из списка: меню или фото с номерами показаны и ещё действуют */
 export function menuWaits(chatKey) {
@@ -55,7 +59,7 @@ export function pickChoice(chatKey, text, sentAt = null) {
   let options;
   try { options = JSON.parse(row.options); } catch { return null; }
   const n = numberOf(text);
-  let found = n ? options[n - 1] : null;
+  let found = n ? options[n - 1] : titled(text, options);
   if (!found && !n) {
     const v = plain(text);
     if (v) {

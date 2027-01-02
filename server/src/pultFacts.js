@@ -24,6 +24,8 @@ import { activeStaff } from './access.js';
 import { staffPhones } from './staffUsers.js';
 import { listMessages, toEvent } from './journal/journal.js';
 import { presenceOf } from './presence.js';
+import { peopleOff } from './staffOff.js';
+import { handRide } from './handRide.js';
 import { openPromises } from './promises.js';
 import { saleStops } from './saleStop.js';
 import { monthHooks } from './apRegistry.js';
@@ -339,6 +341,8 @@ export async function couriersNow(cars, now = Date.now()) {
   for (const t of tasks) {
     t.job = jobOf(t, now);
     const r = runs.get(t.job);
+    // Никто не отозвался в группе, а клиенту уже написали «еду» или задание переслали курьеру
+    if (t.nobody && !t.day && !['taken', 'asked'].includes(r?.state)) { t.hand = handRide(t, now); if (t.hand) t.nobody = false; }
     if (!r || r.state === 'hand') continue;
     t.run = { id: r.id, state: r.state, by: r.taken_by || '', at: r.taken_at || r.at, asked: r.data.names || [] };
     if (r.state === 'taken' && r.taken_by) { t.assignees = [r.taken_by]; t.nobody = false; }
@@ -346,13 +350,14 @@ export async function couriersNow(cars, now = Date.now()) {
   const from = shiftFrom(now);
   const sh = saved(SHIFTS, {});
   const marks = sh.day === bangkokDay(now) ? sh.on : {};
+  const off = new Set([...peopleOff(now).values()].map((x) => x.id));
   const people = activeStaff().filter((s) => COURIER_ROLES.has(s.roleId)).map((s) => {
     const at = last.get(low(s.name)) || null;
     const p = s.email ? presenceOf(s.email, now) : null;
-    return { id: s.id, name: /^name\W*$/i.test(String(s.name || '').trim()) ? '' : s.name || s.email, at: Math.max(at || 0, p?.inputAt || 0) || null, shift: marks[s.id] ?? Boolean((at && at >= from) || p), tasks: tasks.filter((t) => t.assignees.some((a) => low(a) === low(s.name))).map((t) => t.id) };
+    return { id: s.id, name: /^name\W*$/i.test(String(s.name || '').trim()) ? '' : s.name || s.email, at: Math.max(at || 0, p?.inputAt || 0) || null, off: off.has(s.id), shift: marks[s.id] ?? (!off.has(s.id) && Boolean((at && at >= from) || p)), tasks: tasks.filter((t) => t.assignees.some((a) => low(a) === low(s.name))).map((t) => t.id) };
   });
   return { people, tasks: tasks.map((t) => ({ id: t.id, msg: t.msg || t.id, vehicleId: cars.find((c) => c.plate === t.plate)?.vehicleId || null, ts: t.ts, task: t.task, day: t.day, now: t.now, plate: t.plate, model: t.model, plateTo: t.plateTo, modelTo: t.modelTo, time: t.time, location: t.location, money: t.money, helmets: t.helmets,
-    contact: t.contact || '', notes: t.notes || [], at: t.at || '', job: t.job, run: t.run || null, who: t.assignees, nobody: t.nobody })), failed };
+    contact: t.contact || '', notes: t.notes || [], at: t.at || '', job: t.job, run: t.run || null, who: t.assignees, nobody: t.nobody, hand: t.hand || null })), failed };
 }
 
 /** Последние отчёты группы за сегодня: сколько выдали и приняли */

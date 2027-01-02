@@ -16,6 +16,7 @@ import { depositFlaws } from './depositRule.js';
 import { asksChange } from './rentChange.js';
 import { notOurAsk } from './requestFollowup.js';
 import { numberIsChoice } from './channels/wabot.js';
+import { agreesTo, numberOf } from './answerWords.js';
 import * as db from './db.js';
 import { alike, bare, draftWords, languageTalk, latinWords, scriptOf, withoutGreeting, SAME_SHARE, TALK_MS } from './botOutgoing.js';
 import { chooseModel } from './botPick.js';
@@ -80,6 +81,8 @@ export function solve(c) {
     // «Аренда ещё актуальна?» — только когда ход за клиентом; номер — выбор, только если список уже был показан
     case 'relevance': return notOurAsk(c);
     case 'number': return numberIsChoice(c.text, c.sent, c.shown);
+    // Ответ под карточкой или комбо: номер варианта, 'yes' — согласие словами или просьба реквизитов, null — разбирает ИИ
+    case 'confirm': return numberOf(c.text) ?? (agreesTo(c.text) ? 'yes' : null);
     case 'pick': { const r = chooseModel(c); return r?.ask ? { ask: r.ask } : r?.model || null; }
     case 'when': return whenForClient(c, c.lang, latinWords(c.names || [], c.own || ''));
     case 'join': return joinWhen(c.before, c.now);

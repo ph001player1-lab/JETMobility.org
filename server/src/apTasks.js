@@ -26,6 +26,8 @@ import { scriptOf, translateTo } from './chatTranslate.js';
 import { chatByKey, clientWrote } from './botChats.js';
 import { isWorkKey, lineKey, onWork, workLine } from './waLine.js';
 import { phoneIds, linked } from './workPhone.js';
+import { answeredByHand } from './handReply.js';
+import { isOff } from './staffOff.js';
 
 const MIN = 60000;
 /** Сотрудник молчит столько — спрашиваем запасного; ещё столько — зовём диспетчера */
@@ -51,6 +53,8 @@ const q = () => Q || (Q = {
   setBatch: db.raw.prepare('UPDATE ap_tasks SET batch = ?, copy_id = ? WHERE id = ?'),
   refuse: db.raw.prepare("UPDATE ap_tasks SET state = 'no' WHERE id = ?"),
   open: db.raw.prepare("SELECT * FROM ap_tasks WHERE state = 'wait' ORDER BY at DESC"),
+  // Из-за какой тревоги спросил ИИ-диспетчер
+  about: db.raw.prepare('SELECT d.kind, e.level FROM disp_cases d LEFT JOIN ap_events e ON e.id = d.event_id WHERE d.task_id = ? ORDER BY d.id DESC LIMIT 1'),
   listen: db.raw.prepare("SELECT * FROM ap_tasks WHERE state = 'wait' OR (state IN ('answered', 'taken', 'no') AND answer_at >= ?) ORDER BY at DESC"),
   card: db.raw.prepare('SELECT * FROM ap_tasks WHERE card = ? AND at >= ? ORDER BY at'),
   recent: db.raw.prepare("SELECT * FROM ap_tasks WHERE state != 'off' AND (at >= ? OR state = 'wait') ORDER BY at DESC LIMIT 100"),
@@ -441,6 +445,21 @@ async function forbidden(t, now) {
   return Boolean(otherModel(t.text_ru || t.text, { card: { plate: t.plate }, rows: await fleetRows(now) }));
 }
 
+/**
+ * ИИ-диспетчер спросил сотрудника о клиенте, а клиенту уже ответил человек — сам, с рабочего телефона или из портала: вопрос
+ * закрываем. Вопросы, которые задал человек, не трогаем. Если спрашивали не об ответе клиенту — только когда ответили позже вопроса
+ */
+function byHand() {
+  for (const t of q().open.all()) {
+    if (t.by_email !== 'ai-dispatcher' || t.target !== 'person' || !String(t.card || '').startsWith('c:')) continue;
+    const at = answeredByHand(t.card.slice(2));
+    if (!at || (at <= t.at && q().about.get(t.id)?.kind !== 'promise')) continue;
+    q().state.run('done', nowIso(), null, t.id);
+    closeEvent(`noanswer:${t.id}`, { answer: 'клиенту уже ответили' });
+    logEvent({ module: 'base', kind: 'order', title: `Вопрос снят: клиенту уже ответил человек (${t.name || 'сотрудник'})`, text: clip(t.text_ru || t.text, 300), plate: t.plate || null, vehicleId: t.vehicle_id || null, data: { card: t.card, taskId: t.id } });
+  }
+}
+
 async function silent(now) {
   if (night(now)) return;
   const waits = q().open.all();
@@ -451,14 +470,17 @@ async function silent(now) {
     if (t.target === 'client' || t.red_at) continue;
     // Одно дело у нескольких: запасному и на пульт — один раз, а не за каждого
     if (t.batch && waits.some((x) => x.batch === t.batch && x.id < t.id)) continue;
-    if (!t.passed_at && now - awakeFrom(t.at, now) >= PASS_MS) {
+    // У спрошенного выходной: несрочное ждёт его рабочего дня, срочное сразу уходит запасному
+    const off = t.by_email === 'ai-dispatcher' && Boolean(t.who) && isOff(t.who, now);
+    if (off && q().about.get(t.id)?.level === 'yellow') continue;
+    if (!t.passed_at && (off || now - awakeFrom(t.at, now) >= PASS_MS)) {
       if (await forbidden(t, now)) {
         q().state.run('off', new Date(now).toISOString(), null, t.id);
         logEvent({ module: 'base', kind: 'order', title: `Вопрос снят: другую модель предлагает только владелец (${t.name || 'группа'})`, text: clip(t.text_ru || t.text, 300), plate: t.plate });
         continue;
       }
       back ??= backupPerson(roster(now));
-      const sent = back && back.key !== t.who && !(t.batch && batchOf(t.batch).some((x) => x.who === back.key)) ? await pass(t, back, now).catch((err) => { console.error('Pult: question not passed on:', err.code || err.message); return false; }) : false;
+      const sent = back && !isOff(back.key, now) && back.key !== t.who && !(t.batch && batchOf(t.batch).some((x) => x.who === back.key)) ? await pass(t, back, now).catch((err) => { console.error('Pult: question not passed on:', err.code || err.message); return false; }) : false;
       if (!sent) await red(t, now);
     } else if (t.passed_at && now - awakeFrom(t.passed_at, now) >= RED_MS) await red(t, now);
   }
@@ -472,6 +494,7 @@ export async function tasksTick(now = Date.now()) {
   try {
     clientAnswers(now);
     await groupAnswers(now);
+    byHand();
     await silent(now);
   } finally { busy = false; }
 }

@@ -56,6 +56,7 @@ import { namedModels, pickedModel, chooseModel as decideModel } from './botPick.
 import { cleanWhen, hasTime, joinWhen, whenForClient } from './botWhen.js';
 import { stumbleIn, noteStumble, noteCalled } from './botStumbles.js';
 import { saysArrived } from './botArrived.js';
+import { agreesTo, numberOf } from './answerWords.js';
 
 // В списке WhatsApp максимум 10 строк: 9 моделей + «Помогите выбрать»
 const MAX_MODEL_OPTIONS = 9;
@@ -103,11 +104,14 @@ function comboText(lang, ui, c) {
 }
 
 // Граница слова после русских и тайских слов: \b в JS видит только латиницу
-const COMBO_YES = /^(1|1️⃣|да|ок|окей|подходит|комбо|давай|давайте|согласен|согласна|yes|yeah|ok|okay|sure|combo|fine|ใช่|โอเค|ได้|คอมโบ|好|好的|可以|组合)(?=$|[\s,.!)])/iu;
-const COMBO_OTHER = /^(2|2️⃣)$|друг(ая|ую|ой|ие) модел|другую машин|another (model|vehicle|bike|car)|other model|รุ่นอื่น|换.*车型/iu;
-const COMBO_DATES = /^(3|3️⃣)$|друг(ие|ое) (даты|дни|число)|other dates|different dates|another date|วันอื่น|换日期/iu;
+const COMBO_YES = /^(комбо|combo|согласен|согласна|fine|คอมโบ|组合)(?=$|[\s,.!)])/iu;
+const COMBO_OTHER = /друг(ая|ую|ой|ие) модел|другую машин|another (model|vehicle|bike|car)|other model|รุ่นอื่น|换.*车型/iu;
+const COMBO_DATES = /друг(ие|ое) (даты|дни|число)|other dates|different dates|another date|วันอื่น|换日期/iu;
 /** Ответ словами на комбо: 'yes', 'other', 'dates' или null (вопрос, что-то другое) */
 function comboAnswer(text) {
+  const n = numberOf(text);
+  if (n) return ['yes', 'other', 'dates'][n - 1] || null;
+  if (agreesTo(text)) return 'yes';
   const v = String(text || '').trim().toLowerCase().replace(/[!.,]+$/u, '');
   if (!v || /[?？]/u.test(v)) return null;
   if (COMBO_OTHER.test(v)) return 'other';
@@ -150,7 +154,8 @@ async function chooseCombo(chat, lang, value, { button = false } = {}) {
   const session = db.getSession(chat.key);
   const combo = comboOf(session?.combo);
   if (button) await chat.ui.ack();
-  if (session?.step !== 'combo' || !combo) {
+  // Между предложением и ответом клиент успел спросить другое (шаг «ai») — его «1» всё ещё про это комбо
+  if (!['combo', 'ai'].includes(session?.step) || !combo) {
     if (button) await chat.ui.closeChoices();
     return startFlow(chat);
   }
@@ -212,7 +217,7 @@ export function isRestartText(text) {
  */
 export function isCommandText(text) {
   const v = String(text || '').trim();
-  return /^(\d{1,2}|🔟|\d\uFE0F?\u20E3)\s*[.)]?$/u.test(v) || isRestartText(v) || isBackText(v) || LANGUAGE_WORDS.includes(firstWord(v));
+  return numberOf(v) !== null || isRestartText(v) || isBackText(v) || LANGUAGE_WORDS.includes(firstWord(v));
 }
 
 function isBackText(text) {
@@ -581,18 +586,19 @@ function extractPhone(text) {
 
 /* ------------------------------------------------ Подтверждение заявки клиентом */
 
-const CONFIRM_YES = new Set(['да', 'ага', 'угу', 'ок', 'окей', 'хорошо', 'верно', 'всё', 'все', 'правильно', 'подтверждаю', 'отправляй', 'отправляйте',
-  'отправить', 'отправь', 'конечно', 'так', 'точно', 'давай', 'давайте', 'yes', 'yeah', 'yep', 'ok', 'okay', 'sure', 'correct', 'right', 'send', 'it',
-  'confirm', 'please', 'пожалуйста', 'ใช่', 'ครับ', 'ค่ะ', 'ได้', 'โอเค', 'ส่ง', 'เลย', '是', '是的', '对', '好', '好的', '可以', '发送', '👍', '✅']);
 const CONFIRM_NO = /^(нет|не так|не то|не тот|не та|неверно|изменить|поменять|другую|другой|no|nope|change|wrong|ไม่|ไม่ใช่|不|不对|不是|修改)\b/u;
+// \b не видит кириллицу и тайский: «нет» и «не так» без продолжения — тоже «изменить»
+const CONFIRM_NO_ONLY = new Set(['нет', 'не так', 'не то', 'неверно', 'изменить', 'поменять', 'ไม่', 'ไม่ใช่', '不', '不对', '不是', '修改']);
 
 /** Ответ словами на «Всё верно?»: 'yes', 'no' или null (что-то другое — вопрос, другая модель) */
 function confirmAnswer(text) {
+  // 1 — «Да, отправить», 2 — «Изменить»: как в вариантах под карточкой
+  const n = numberOf(text);
+  if (n) return ['yes', 'no'][n - 1] || null;
   const v = String(text || '').toLowerCase().replace(/[!?.,;:()«»"']+/gu, ' ').trim();
   if (!v) return null;
-  if (CONFIRM_NO.test(v)) return 'no';
-  const words = v.split(/\s+/).filter(Boolean);
-  return words.length <= 5 && words.every((w) => CONFIRM_YES.has(w)) ? 'yes' : null;
+  if (CONFIRM_NO.test(v) || CONFIRM_NO_ONLY.has(v)) return 'no';
+  return agreesTo(text) ? 'yes' : null;
 }
 
 /** Как и когда клиент получает технику — на его языке (заметка для группы — на английском, botWhen.js) */
@@ -1953,6 +1959,10 @@ async function aiLead(chat, text, session) {
   return true;
 }
 
+/** ИИ написал «проверьте карточку ниже», «confirm the request below» — значит, карточка должна прийти сейчас */
+const PROMISED_CARD = /(?<!\p{L})(?:(?:card|request|booking|details)(?!\p{L})[^.!?\n]{0,45}\bbelow|below[^.!?\n]{0,20}(?:card|request)|(?:карточк|заявк)\p{L}*[^.!?\n]{0,45}ниже|ниже[^.!?\n]{0,30}(?:карточк|заявк)|confirm the (?:request |booking )?card)/iu;
+export const promisesCard = (text) => PROMISED_CARD.test(String(text || ''));
+
 async function leadTurn(chat, text, session) {
   const current = chatLanguage(chat);
   const state = leadState(session);
@@ -2079,6 +2089,17 @@ async function leadTurn(chat, text, session) {
   }
 
   const free = found.free || [];
+  // Клиент берёт предложенное комбо, или ИИ пообещал карточку ниже: карточка уходит тем же ответом. Раньше бот писал
+  // «подтвердите карточку ниже», а карточки не было, и клиент подтверждал снова и снова (02.01.2027)
+  const plan = comboOf(next.combo);
+  const inPlan = plan && !free.some((o) => same(o.model, r.model)) && (!r.model || same(r.model, plan.model) || plan.segments.some((x) => same(x.model, r.model)));
+  const promised = promisesCard(r.reply);
+  if (inPlan && !awaitingWhen && (r.intent === 'book' || promised)) {
+    if (r.reply) await ui.send(ui.esc(r.reply));
+    db.saveSession(chat.key, { ...next, step: 'combo' });
+    await chooseCombo(chat, lang, 'yes');
+    return true;
+  }
   // Какую модель берёт клиент — по порядку botPick.js: фото, на которое ответил; название в его словах; модель, о которой
   // бот спросил только что; модель ИИ; машина, о которой шёл разговор. Непонятно — спрашиваем, а не угадываем
   if (r.intent === 'book' && !awaitingWhen) {
@@ -2114,6 +2135,10 @@ async function leadTurn(chat, text, session) {
     if (pick || found.freeError) return bookModel(chat, lang, { ...next, combo: null }, pick || null, r);
   }
   if (r.intent === 'photos' && r.model) return morePhotos(chat, lang, next, r);
+  if (promised && !awaitingWhen && !awaitingConfirm && next.model) {
+    const pick = free.find((o) => same(o.model, next.model));
+    if (pick) return bookModel(chat, lang, { ...next, combo: null }, pick, r);
+  }
   // Ответили на вопрос, а бот ждёт «как и когда» — вопрос остаётся (ИИ задал его снова в ответе)
   if (awaitingWhen && !changed) {
     db.saveSession(chat.key, { ...next, step: 'when', model: session.model, estimateThb: session.estimateThb, freeUnits: session.freeUnits });

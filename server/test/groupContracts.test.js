@@ -247,3 +247,52 @@ test('Б: «Создать все» — договоры текущих брон
   await gc.docsGroupList(boss, req(), again);
   assert.ok(!again.body.items.some((x) => x.plate === '7714'));
 });
+
+/* ---------------- 02.01.2027: бронь перенесли на другую машину и продлили, а договор остался со старым номером и сроком */
+
+test('бронь переехала и стала длиннее — договор-черновик следует за ней; повтор ничего не меняет', async () => {
+  saveVehicle({ plate: '7721', type: 'car', brand: 'Toyota', model: 'Yaris', clientModel: 'Toyota Yaris' }, boss.email);
+  const other = saveVehicle({ plate: '7722', type: 'car', brand: 'Toyota', model: 'Yaris White', clientModel: 'Toyota Yaris' }, boss.email);
+  const { addStatusEvent, editEvent } = await import('../src/vehicleStatus.js');
+  const now = clock;
+  const id = store('BOOKING\n\nToyota Yaris #7721\n\nDate: 06.01.27\nReturn: 10.01.27\nTime: 12:00\nContact: Test Mover +66 80 000 0177\nPrice: 900 * 4 = 3,600 thb\nDeposit: 5,000 thb');
+  scan();
+  const doc = markOf(id).doc_id;
+  assert.equal(docs.contractById(doc).data.plate, '7721');
+  assert.deepEqual(gc.draftsFollow(now), [], 'бронь на месте — договор не трогаем');
+
+  const e = addStatusEvent({ plate: '7722' }, { kind: 'reserve', from: '2027-01-06', to: '2027-01-24', clientPhone: '+66800000177', note: '↪ с #7721 (ИИ-диспетчер)' }, boss);
+  assert.deepEqual(gc.draftsFollow(now), [doc]);
+  let d = docs.contractById(doc).data;
+  assert.equal(d.plate, '7722');
+  assert.equal(d.vehicleId, other.id);
+  assert.match(d.model, /Yaris/);
+  assert.equal(d.from.slice(0, 10), '2027-01-06');
+  assert.equal(d.to.slice(0, 10), '2027-01-24');
+  assert.equal(d.renter.name, 'Test Mover', 'клиент остался');
+  assert.equal(d.deposit, 5000);
+  assert.deepEqual(gc.draftsFollow(now), [], 'второй раз менять нечего');
+
+  // Сдвинули возврат ещё раз — договор тоже
+  editEvent(e.id, { to: '2027-01-26' });
+  assert.deepEqual(gc.draftsFollow(now), [doc]);
+  assert.equal(docs.contractById(doc).data.to.slice(0, 10), '2027-01-26');
+});
+
+test('договор не трогаем: его правил человек, бронь другого клиента, две похожие брони', async () => {
+  const { addStatusEvent } = await import('../src/vehicleStatus.js');
+  for (const plate of ['7731', '7732', '7733', '7734', '7735', '7736']) saveVehicle({ plate, type: 'car', brand: 'Toyota', model: 'Yaris', clientModel: 'Toyota Yaris' }, boss.email);
+  const book = (plate, phone) => `BOOKING\n\nToyota Yaris #${plate}\n\nDate: 12.01.27\nReturn: 15.01.27\nContact: Test Client ${phone}\nPrice: 900 * 3 = 2,700 thb\nDeposit: 5,000 thb`;
+  const edited = store(book('7731', '+66 80 000 0181'));
+  const foreign = store(book('7733', '+66 80 000 0183'));
+  const twice = store(book('7735', '+66 80 000 0185'));
+  scan();
+  const doc = (id) => markOf(id).doc_id;
+  docs.saveGroupContract({ id: doc(edited), group: { manual: true } });
+  addStatusEvent({ plate: '7732' }, { kind: 'reserve', from: '2027-01-12', to: '2027-01-15', clientPhone: '+66800000181', note: '↪ с #7731 (Test Boss)' }, boss);
+  addStatusEvent({ plate: '7734' }, { kind: 'reserve', from: '2027-01-12', to: '2027-01-15', clientPhone: '+66800000999', note: '↪ с #7733 (Test Boss)' }, boss);
+  addStatusEvent({ plate: '7736' }, { kind: 'reserve', from: '2027-01-12', to: '2027-01-15', clientPhone: '+66800000185', note: '↪ с #7735 (Test Boss)' }, boss);
+  addStatusEvent({ plate: '7734' }, { kind: 'reserve', from: '2027-01-13', to: '2027-01-16', clientPhone: '+66800000185', note: '↪ с #7735 (Test Boss)' }, boss);
+  assert.deepEqual(gc.draftsFollow(clock), []);
+  for (const [id, plate] of [[edited, '7731'], [foreign, '7733'], [twice, '7735']]) assert.equal(docs.contractById(doc(id)).data.plate, plate);
+});

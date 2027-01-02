@@ -35,6 +35,7 @@ import { isPowerful } from './apPay.js';
 import { saleStops } from './saleStop.js';
 import { dayName, dayOffNow, officeForAi } from './daysOff.js';
 import { isWorkTime } from './officeNet.js';
+import { isOff, nextMorning } from './staffOff.js';
 import { checkText, decide, readWords, review } from './deskAi.js';
 import * as tgm from './deskTg.js';
 import { checkCase, checkedOf, otherModel, asksReturn, pickedUp } from './deskCheck.js';
@@ -184,6 +185,8 @@ export async function optionsOf(card, event, now = Date.now()) {
   for (const a of card.ask.filter((x) => x.type === 'person' && x.best && x.best !== 'group')) {
     const p = people.get(a.to.key);
     if (!p || NOT_ASKED.has(p.roleId) || isAway(p.name, now) || waits('person', a.name) || staff >= 4) continue;
+    // Сегодня выходной — не спрашиваем. Это его дело (он в списке первый) — несрочное ждёт его рабочего дня
+    if (isOff(p.key, now)) { if (!staff) out.off ||= p.name; continue; }
     if (night || (closed && event.level !== 'red')) continue;
     // Свой предел на человека. По жёлтому ждём его же следующего часа, а не дёргаем остальных
     if (q().hour.get(DESK.email, p.key, new Date(now - HOUR).toISOString()).n >= PER_PERSON_HOUR) { if (event.level !== 'red') break; continue; }
@@ -195,7 +198,7 @@ export async function optionsOf(card, event, now = Date.now()) {
   if (!staff && !night) {
     for (const a of card.ask.filter((x) => x.type === 'person' && (!x.best || x.best === 'group')).slice(0, 3)) {
       const p = people.get(a.to.key);
-      if (!p?.phones?.length || NOT_ASKED.has(p.roleId) || isAway(p.name, now)) continue;
+      if (!p?.phones?.length || NOT_ASKED.has(p.roleId) || isAway(p.name, now) || isOff(p.key, now)) continue;
       // Рабочий телефон не привязан — писать с него бесполезно: ответа портал не увидит
       const at = (id) => p.channels.find((c) => c.id === id)?.state;
       if (at('work') !== 'closed' || at('bot') === 'open') continue;
@@ -442,6 +445,10 @@ const altsOf = (opts, chosen, others = []) => {
   return [...named, ...rest].filter((o) => { const k = o.trust === 'ask_staff' && o.key ? `s:${o.key}` : o.id; return !seen.has(k) && seen.add(k); }).slice(0, 3);
 };
 
+const DAY_OFF = /сегодня выходной/;
+/** Подождёт до рабочего дня: жёлтое, кроме налога, который кончается сегодня-завтра */
+const canWait = (e) => e.level === 'yellow' && !(e.kind === 'tax' && (e.data?.days ?? 99) <= 1);
+
 /** Одно дело: решить и сделать или спросить. Возвращает строку решения или null — пока ждём */
 export async function work(e, now = Date.now(), { more = false } = {}) {
   const before = tries(e);
@@ -456,7 +463,7 @@ export async function work(e, now = Date.now(), { more = false } = {}) {
   if (last && !more) {
     if (last.sig === sig && (!last.next_at || Date.parse(last.next_at) > now)) return null;
   }
-  const today = before.filter((c) => c.at >= dayStart(now));
+  const today = before.filter((c) => c.at >= dayStart(now) && !(c.state === 'gone' && DAY_OFF.test(c.result || '')));
   const tired = today.length >= PER_EVENT;
   if (tired && (e.level !== 'red' || today.some((c) => c.by === 'limit'))) return null;
   const all = await optionsOf(card, e, now);
@@ -470,6 +477,7 @@ export async function work(e, now = Date.now(), { more = false } = {}) {
   const facts = { ...factsOf(e, card, now), check };
   let pick = more ? null : rule(e, card, opts, now, check.back), by = 'rule', usd = 0, alts = [];
   if (pick?.wait) { hush(e, card, sig, now, pick.wait); return null; }
+  if (pick && all.off && pick.option.trust === 'ask_staff' && canWait(e)) { hush(e, card, sig, now, Math.ceil((nextMorning(now) - now) / MIN), `${all.off}: сегодня выходной, спрошу в рабочий день`); return null; }
   if (!pick && opts.length && aiReady(now)) {
     try {
       const wait = { id: 'wait', type: 'wait', label: 'подождать', about: 'wait, something is already under way' };
@@ -525,7 +533,7 @@ export async function deskTick(now = Date.now()) {
     const out = [];
     try {
       lastAt = now;
-      sweep();
+      sweep(now);
       const list = liveEvents().filter((e) => ours(e) && !(isNight(now) && !['trouble', 'here'].includes(e.kind)));
       let thought = 0;
       for (const e of list) {
@@ -552,13 +560,21 @@ export async function deskTick(now = Date.now()) {
 }
 
 /** Решилось без ответа владельца — вопрос снимаем */
-function sweep() {
+function sweep(now = Date.now()) {
   for (const c of q().open.all()) {
     const e = eventById(c.event_id);
     const call = c.state === 'call' ? parse(c.option, {}) : null;
     // Человек ответил на рабочий телефон: личная переписка есть, дальше спрашиваем сами
     if (call && roster().find((p) => p.key === call.person)?.channels.some((x) => x.id !== 'group' && x.state === 'open')) { tgm.closeAsk(setCase(c, { state: 'done', result: `${call.who} на связи, дальше пишу сам` }, `${call.who} на связи`)).catch(() => null); continue; }
-    if (e && !e.doneAt) continue;
+    if (e && !e.doneAt) {
+      // Предложил спросить того, у кого сегодня выходной: несрочное переносим на рабочий день, срочное решаем заново без него
+      const o = c.state === 'ask' ? parse(c.option, {}) : {};
+      if (o.trust === 'ask_staff' && String(o.to || '').startsWith('person:') && isOff(o.to.slice(7), now)) {
+        const later = canWait(e), why = later ? 'сегодня выходной, спрошу в рабочий день' : 'сегодня выходной, спрошу другого';
+        tgm.closeAsk(setCase(c, { state: 'gone', result: `${o.who}: ${why}`, next: new Date(later ? nextMorning(now) : now).toISOString() }, `${o.who}: ${why}`)).catch(() => null);
+      }
+      continue;
+    }
     const row = setCase(c, { state: 'gone', result: e?.doneBy ? `решил(а): ${e.doneBy}` : 'решилось само' }, 'Вопрос больше не нужен');
     tgm.closeAsk(row).catch(() => null);
   }
@@ -728,7 +744,9 @@ const view = (c) => {
 export function deskView(now = Date.now()) {
   const s = settings();
   const today = q().since.all(dayStart(now)).filter((c) => c.state !== 'doing' || now - Date.parse(c.at) < 2 * MIN);
-  const open = q().open.all();
+  // Сначала срочное, потом по порядку
+  const red = new Map();
+  const open = q().open.all().map((c) => { red.set(c.id, eventById(c.event_id)?.level === 'red' ? 0 : 1); return c; }).sort((a, b) => red.get(a.id) - red.get(b.id) || a.id - b.id);
   const last = today.find((c) => now - Date.parse(c.answered_at || c.at) < 5 * MIN) || null;
   const self = (c) => c.state === 'done' && !c.answered_by;
   return {
